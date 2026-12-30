@@ -97,7 +97,9 @@
 import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { WaitedLook, WakeWaited } from '@shared/host/op-waited';
-import type { CommandInput } from '@shared/ipc/schema';
+import type { CommandInput, PtySpawnPlacedInput } from '@shared/ipc/schema';
+import { FolderPlaceOutputSchema } from '@shared/ipc/schema/folder'; // RW9 F5
+import { OLDER_TERMINALS } from '@shared/ipc/schema/pty'; // RW9 F5
 import { WAITED_LOOK_MS, WAITS_MS, WAITS_SKEW_MS, plainWaitedText, type WaitedWhy } from '@shared/sessions/waited';
 import { standingOf, type StandingContext } from './standing';
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
@@ -184,6 +186,13 @@ function answered(answer: unknown): unknown {
   delete outcome.ledger;
   return outcome;
 }
+
+/** RW9 F5: `pty.spawnIn` as the pty host takes it: the folder in the binding's place. */
+const placedInput = ({ chat, label, cols, rows }: CommandInput<'pty.spawnIn'>, folder: PtySpawnPlacedInput['folder']): PtySpawnPlacedInput => ({ chat, label, cols, rows, folder });
+
+/** Whether a pty host answered an act as one that doesn't know it: no ledger at all, or a ledger, open, that has no such act. */
+const predatesAct = (answer: HostResponse): boolean =>
+  answer.ok ? isObject(answer.value) && answer.value.state === 'refused' && answer.value.reason === 'unavailable' && closedLedgerOf(answer.value) === null : answer.error.code === 'unknown_command';
 
 /** Why the engine host's ledger is closed, as its answer says it (`ledger`, on every answer while it is), or null: open. */
 export function closedLedgerOf(value: unknown): string | null {
@@ -429,6 +438,15 @@ export class Actions {
     return answered(answer.value);
   }
 
+  /** RW9 F5: the folder of an act's binding, or why it isn't to be had; null while the services can't be asked. */
+  async #placed(args: unknown, { folder: by }: Granted, dispatch: EndpointServices['dispatch']): Promise<PtySpawnPlacedInput['folder'] | null> {
+    if (by === undefined || !isObject(args)) return null;
+    const answer = await dispatch('machine', 'folder.place', { binding: args.binding, by });
+    const found = answer.ok ? FolderPlaceOutputSchema.safeParse(answer.value) : null;
+    if (found?.success !== true) return null;
+    return found.data.status === 'placed' ? { path: found.data.path, anchor: found.data.anchor } : { refused: found.data.reason };
+  }
+
   /** sminos's result of a lane A action (lane-a.ts). */
   result(result: RpcResult): void {
     this.#laneA.result(result);
@@ -545,6 +563,17 @@ export class Actions {
       // waiting, if any, is handed on in that step, before the send.
       const runId = action.action === 'delivery.send' ? runIdOf(action.args) : null;
       if (runId !== null && (decision.artifact?.artifactId == null || this.ctx.leases?.reserveRun(channel, runId, decision.artifact.artifactId) !== true)) return refuse('busy');
+      // RW9 F5: the folder a terminal is asked for, found by the machine's services as who asks may have it; the pty host
+      // compares it once more as the terminal starts. Its refusal goes there too, so that an act that ran already is
+      // answered from its ledger, whatever has become of the folder.
+      let folder: PtySpawnPlacedInput['folder'] | undefined;
+      if (action.action === 'pty.spawnIn') {
+        const found = await this.#placed(action.args, decision, dispatch);
+        if (channel.closed) return;
+        if (found === null) return refuse('unavailable');
+        if (decision.stands?.() === false) return this.#again(m, refuse);
+        folder = found;
+      }
       // The sheet's admission, in the step the act is accepted and sent: a decision that moved, or ranks that did, decide
       // the act again (once); the binding, the kind and the rank as they are now hold `converse`, or the act is `grade`
       // C8 (N28): a put goes with the keeper and generation it was judged on, set over whatever the device sent
@@ -569,11 +598,12 @@ export class Actions {
         // `own`, `relocate`'s row), and the acts that read in the directory take the opens (M9's review 1, F1).
         const setupInput = decision.setup === undefined ? action.args : { ...action.args, directory: decision.setup.directory, ...(OPENED_ACTS.has(action.action) ? { opened: decision.setup.opened } : {}) };
         const opened = decision.opened === undefined ? setupInput : { ...setupInput, opened: decision.opened }; // a link's (Fix 1c)
-        const input = judged === undefined ? opened : { ...opened, judged };
+        const input = folder !== undefined ? placedInput(action.args as CommandInput<'pty.spawnIn'>, folder) : judged === undefined ? opened : { ...opened, judged };
         // the question sheet's C6.1 (N9): every machine act's claim says the asking device's class; `pty.op`'s takes none
         const claimed = row.executor === 'machine' ? { clientClass: channel.clientClass, ...(sheet === undefined ? {} : { sheet }) } : {};
         // RW9 F3: an act on a folder no session is in goes with who asks, as its reads do (calls.ts' `#folder`)
-        const asked = decision.folder === undefined ? { name: action.action, input } : { name: 'folder.acted', input: { command: action.action, input, by: decision.folder } };
+        // (F5's terminal goes to the pty host with the folder found for them already, above)
+        const asked = decision.folder === undefined || folder !== undefined ? { name: action.action, input } : { name: 'folder.acted', input: { command: action.action, input, by: decision.folder } };
         const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, ...asked, ...kept };
         // the question sheet's C6.1: a sheet act's dispatch that rejects is an outcome the machine never told (`unknown`),
         // held to its completion's check like any other: the door may have run, and nothing is sent again
@@ -583,7 +613,9 @@ export class Actions {
         };
         const answer = row.executor === 'pty-host' ? await dispatch('pty-host', 'pty.op', op) : sheet === undefined ? await dispatch('machine', 'machine.op', op) : await dispatch('machine', 'machine.op', op).catch(unanswered);
         // A pty host older than `pty.op` (adopted by a newer mawsd) knows no ledger: nothing ran, ask again later.
-        const outcome = answer.ok ? answered(answer.value) : row.executor === 'pty-host' && answer.error.code === 'unknown_command' ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
+        // RW9 F5: a pty host from before this command (adopted while its terminals live) ran nothing, and won't until it is
+        // replaced: said as such, where any other `unavailable` is worth asking again
+        const outcome = folder !== undefined && predatesAct(answer) ? { state: 'done', result: { status: 'refused', reason: OLDER_TERMINALS } } : answer.ok ? answered(answer.value) : row.executor === 'pty-host' && answer.error.code === 'unknown_command' ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         // the run ended when its op did (its send answered) or never ran; anything else may still be running
         ended = answer.ok && isObject(answer.value) && (answer.value.state === 'done' || answer.value.state === 'refused');
         if (sheet !== undefined) {

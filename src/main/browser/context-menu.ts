@@ -25,6 +25,7 @@ export function registerContextMenuExtras(extra: ContextMenuExtra): () => void {
 export interface ContextMenuActions {
   openInNewTab(url: string): void;
   openExternal(url: string): void;
+  reachable(url: string): boolean; // whether a program outside the browser can load it (RW9 F5)
   copyText(text: string): void;
   navigate(to: 'back' | 'forward' | 'reload'): void;
   edit(command: 'cut' | 'copy' | 'paste' | 'selectAll'): void;
@@ -59,7 +60,7 @@ export function contextMenuTemplate(
   if (linkURL) {
     sections.push([
       { label: LABELS.openInNewTab, enabled: validateBrowserUrl(linkURL).ok, click: () => actions.openInNewTab(linkURL) },
-      { label: LABELS.openExternal, enabled: leavesForOutside(linkURL), click: () => actions.openExternal(linkURL) },
+      { label: LABELS.openExternal, enabled: leavesForOutside(linkURL) && actions.reachable(linkURL), click: () => actions.openExternal(linkURL) },
       { label: LABELS.copyLink, click: () => actions.copyText(linkURL) },
     ]);
   }
@@ -89,13 +90,14 @@ export interface ContextMenuDeps {
   store: Pick<TabStore, 'entry' | 'open'>;
   navigator: Pick<Navigator, 'navigate'>;
   openExternal(url: string): void;
+  outside?(entry: TabEntry, url: string): string | null; // RW9 F5: the address an outside program can load it by (forwarded.ts)
   popup?(template: MenuItemConstructorOptions[], options: Pick<PopupOptions, 'window' | 'frame'>): void;
 }
 
 // The frame the menu was opened on lets macOS offer its own features (Writing Tools) as it would in Chrome.
 const nativePopup = (template: MenuItemConstructorOptions[], options: Pick<PopupOptions, 'window' | 'frame'>) => Menu.buildFromTemplate(template).popup(options);
 
-export function attachContextMenu(entry: TabEntry, { store, navigator, openExternal, popup = nativePopup }: ContextMenuDeps): void {
+export function attachContextMenu(entry: TabEntry, { store, navigator, openExternal, outside = (_entry, url) => url, popup = nativePopup }: ContextMenuDeps): void {
   const view = entry.view!;
   const wc = view.webContents;
   const { tabId } = entry.tab;
@@ -103,8 +105,12 @@ export function attachContextMenu(entry: TabEntry, { store, navigator, openExter
     if (store.entry(tabId) !== entry || entry.view !== view) return;
     const actions: ContextMenuActions = {
       // Chrome's: in the background; in this page's partition (its cookies), as a window.open child is
-      openInNewTab: (url) => void store.open({ appSessionId: entry.tab.appSessionId, url, select: false, partition: entry.tab.partition }),
-      openExternal,
+      openInNewTab: (url) => void store.open({ appSessionId: entry.tab.appSessionId, url, select: false, partition: entry.tab.partition, machine: entry.tab.machine }),
+      openExternal: (url) => {
+        const reached = outside(entry, url); // as it is now: the menu may have stood open past its port's closing
+        if (reached !== null) openExternal(reached);
+      },
+      reachable: (url) => outside(entry, url) !== null,
       copyText: (text) => clipboard.writeText(text),
       navigate: (to) => void navigator.navigate(tabId, to),
       edit: (command) => wc[command](),

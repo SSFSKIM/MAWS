@@ -2,8 +2,9 @@
 // loopback link out of another machine's session names that machine's own loopback (a dev server there), so it opens in
 // the in-app browser through a port forwarded over the machine's link, never on this Mac's localhost:
 //
-// - the rule (`forwardOf`): a link the shared loopback rule forwards, out of a session on another machine; and a loopback
-//   link of such a session that is no forward (another scheme, the rest of 127/8, an IPv4-mapped host: `loopbackElsewhere`), which names
+// - the rule (`forwardOf`): a link the shared loopback rule forwards, of another machine: the one it is out of where that is
+//   said (a terminal's), else the chat's (RW9 F5: a chat not started that is set to another machine too); and a loopback
+//   link of such a machine that is no forward (another scheme, the rest of 127/8, an IPv4-mapped host: `loopbackElsewhere`), which names
 //   that machine's loopback all the same, so it opens nowhere;
 // - the open (`openForward`, the Browser tool's): `remote.forward.open` on this app, then the page on the local
 //   listener's port, in the session's browser, reusing a tab already at that URL;
@@ -19,10 +20,15 @@ import type { BrowserTab, BrowserTabForward } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { IpcError } from '@shared/ipc/errors';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { isAddress, machineOf } from '@shared/machine/address';
+import { forwardRefusal, type ForwardRefusal } from '@shared/browser/forward-refusal';
 import { forwardedUrl, isLoopbackLink, loopbackPort } from '@shared/machine/loopback-link';
+import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
+import { placeOf } from '../../ipc/place';
+import { nowOf } from '../../sessions/became';
+import { machineName } from '../../stores/org-projects';
+import { useMachines } from '../../stores/machines';
 import { BROWSER_COPY } from './copy';
 import { browser, sessionTabs } from './store';
 
@@ -51,18 +57,31 @@ export function resetForwards(): void {
   forwards.setState({ failures: new Map() });
 }
 
-/** The forward a link out of a session opens through: a loopback link of a session on another machine; else null. */
-export function forwardOf(appSessionId: AppSessionId, url: string, local: MachineRef = ipc.localMachine): ForwardTarget | null {
-  if (!isAddress(appSessionId) || machineOf(appSessionId) === local) return null;
-  const port = loopbackPort(url); // the shared rule's forwardable test
-  return port === null ? null : { machine: machineOf(appSessionId), port };
+/** The forward a link of `machine` opens through: a loopback link of another machine; else null. */
+export function forwardOf(machine: MachineRef, url: string): ForwardTarget | null {
+  const port = machine === ipc.localMachine ? null : loopbackPort(url); // the shared rule's forwardable test
+  return port === null ? null : { machine, port };
 }
 
-/** The machine whose loopback a link out of its session names when that link cannot be forwarded; else null. */
-export function loopbackElsewhere(appSessionId: AppSessionId, url: string, local: MachineRef = ipc.localMachine): MachineRef | null {
-  if (!isAddress(appSessionId) || machineOf(appSessionId) === local || loopbackPort(url) !== null) return null;
-  return isLoopbackLink(url) ? machineOf(appSessionId) : null; // the shared rule's never-open-here test
+/** Whether a link of `machine` names that other machine's loopback and cannot be forwarded: it opens nowhere here. */
+export const loopbackElsewhere = (machine: MachineRef, url: string): boolean => machine !== ipc.localMachine && loopbackPort(url) === null && isLoopbackLink(url); // the shared rule's never-open-here test
+
+/** The machine a tab opened for the chat means by `localhost`, where main can't tell it from the chat's id: one a chat not started is set to. */
+export function chatMachine(appSessionId: AppSessionId): { machine?: MachineRef } {
+  const place = placeOf(appSessionId);
+  return place.at === 'session' ? {} : { machine: place.machine };
 }
+
+/** Whose `localhost` the tab's page is on, where that needs saying: another machine's, or this Mac's in a chat of another machine (`chat`). */
+export function whoseLocalhost(tab: Pick<BrowserTab, 'url' | 'forward' | 'machine'>, chat: MachineRef): { machine: MachineRef; port: number | null } | null {
+  const forward = forwardMarkOf(tab);
+  if (forward !== null) return forward;
+  const machine = tab.machine ?? ipc.localMachine;
+  return isLoopbackLink(tab.url) && (machine !== ipc.localMachine || chat !== ipc.localMachine) ? { machine, port: null } : null;
+}
+
+/** A machine as the browser names it: this Mac by that name, since the page beside it is another machine's. */
+export const useNamed = (machine: MachineRef): string => useMachines((s) => (machine === ipc.localMachine ? BROWSER_COPY.thisMac : machineName(s.machines, machine, ipc.localMachine)));
 
 /** The forward a tab's page is served through: main's `tab.forward`, while the page is on that forward's listener. */
 export function forwardMarkOf(tab: Pick<BrowserTab, 'url' | 'forward'>): BrowserTabForward | null {
@@ -87,8 +106,9 @@ function setFailure(appSessionId: AppSessionId, failure: ForwardFailure | null):
 export const dismissForwardFailure = (appSessionId: AppSessionId): void => setFailure(appSessionId, null);
 
 /** Opens the forward, then the link's page on its local port in the session's browser; a refusal is kept for its pane. */
-export async function openForward(client: MawsBridge, appSessionId: AppSessionId, url: string, forward: ForwardTarget, requestId?: string): Promise<void> {
+export async function openForward(client: MawsBridge, from: AppSessionId, url: string, forward: ForwardTarget, requestId?: string): Promise<void> {
   const opened = await client.invoke('remote.forward.open', forward);
+  const appSessionId = nowOf(from); // the chat may have started meanwhile
   if (!opened.ok) {
     const { selected } = sessionTabs(browser.getState(), appSessionId);
     setFailure(appSessionId, { url, forward, error: opened.error, selected, ...(requestId !== undefined && { requestId }) });
@@ -96,7 +116,7 @@ export async function openForward(client: MawsBridge, appSessionId: AppSessionId
   }
   const { localPort } = opened.value;
   setFailure(appSessionId, null); // main marks the tab it opens at the listener (`tab.forward`)
-  const request = { appSessionId, url: forwardedUrl(url, localPort), select: true, reuse: 'url' as const, ...(requestId !== undefined && { requestId }) };
+  const request = { appSessionId, url: forwardedUrl(url, localPort), select: true, reuse: 'url' as const, ...(machineOf(appSessionId) !== forward.machine && { machine: forward.machine }), ...(requestId !== undefined && { requestId }) };
   const result = await client.invoke('browser.tabs.open', request);
   if (!result.ok) console.warn(`[browser] opening the forwarded page refused: ${result.error.message}`);
 }
@@ -107,17 +127,26 @@ export function retryForward(client: MawsBridge, appSessionId: AppSessionId): Pr
   return failure ? openForward(client, appSessionId, failure.url, failure.forward, failure.requestId) : Promise.resolve();
 }
 
-const refusalOf = (error: IpcError): unknown => (typeof error.issues === 'object' && error.issues !== null ? (error.issues as { refusal?: unknown }).refusal : undefined);
-
 /** What a refused `remote.forward.open` says (M3b's contract): the machine away, the grade, an older endpoint, the sheet. */
-export function forwardErrorWords(error: IpcError, machine: string): string {
+export const forwardErrorWords = (error: IpcError, machine: string): string => refusalWords(forwardRefusal(error), machine) ?? error.message; // a timeout's pending words, as main says them
+
+/** Why a port of the machine isn't open here; null: its own words say it. */
+export function refusalWords(why: ForwardRefusal | null, machine: string): string | null {
   const copy = BROWSER_COPY.forwarded;
-  if (error.code === 'host_unavailable') return copy.unreachable(machine);
-  if (error.code === 'internal') {
-    const refusal = refusalOf(error);
-    if (refusal === 'grade') return copy.notAllowed(machine);
-    if (refusal === 'not-offered') return copy.notOffered(machine);
-    if (refusal === 'step-up-cancelled') return copy.cancelled;
+  switch (why) {
+    case 'unreachable':
+      return copy.unreachable(machine);
+    case 'grade':
+      return copy.notAllowed(machine);
+    case 'not-offered':
+      return copy.notOffered(machine);
+    case 'cancelled':
+      return copy.cancelled;
+    case 'unasked':
+      return copy.unasked;
+    case 'unnamed':
+      return copy.unnamed;
+    case null:
+      return null;
   }
-  return error.message; // a timeout's pending words, as main says them
 }

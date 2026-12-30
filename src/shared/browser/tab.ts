@@ -6,6 +6,7 @@ import * as z from 'zod';
 import { AppSessionIdSchema } from '../graph/ids';
 import { MachineRefSchema } from '../machine/ref';
 import { LOAD_ERROR_KINDS } from './errors';
+import { FORWARD_REFUSALS } from './forward-refusal';
 
 export const BROWSER_TAB_ID = /^b_[0-9a-f]{12}$/;
 // Main's `invalid_input` message for a tab id it does not know (a tab closed meanwhile); the renderer drops only this one.
@@ -76,7 +77,11 @@ export const BrowserTabSchema = z.strictObject({
     .strictObject({ url: z.string(), host: z.string(), kind: z.enum(LOAD_ERROR_KINDS), code: z.number().int(), description: z.string() })
     .nullable(),
   crashed: z.strictObject({ reason: z.string() }).nullable(), // render-process-gone's reason until the next committed navigation
-  failed: z.strictObject({ message: z.string() }).nullable(), // the view could not be created; Retry clears it
+  // the view could not be created, or (RW9 F5, `forward`) its page is on another machine's loopback and could not be brought
+  // here: whose, the port (null: an address no port of that machine can be opened for), and why; Retry clears it
+  failed: z
+    .strictObject({ message: z.string(), forward: z.strictObject({ machine: MachineRefSchema, port: port.nullable(), why: z.enum(FORWARD_REFUSALS).nullable() }).optional() })
+    .nullable(),
   unresponsive: z.boolean(),
   blockedPopups: count, // window.open calls the gate denied since the last navigation
   find: z.strictObject({ active: count, matches: count }).nullable(), // the open find bar's last result
@@ -104,6 +109,11 @@ export const BrowserTabSchema = z.strictObject({
   // listener (src/main/browser/forwarded.ts). Absent for every other tab. The tab shows a page of the forward while its
   // URL is `127.0.0.1:<localPort>`.
   forward: BrowserTabForwardSchema.optional(),
+  // RW9 F5 additive: whose `localhost` the tab's addresses mean, given where the tab was opened (its session's machine, or
+  // the one a chat not started is set to) and kept with it, whatever the chat is set to later; the person can change it.
+  // Absent for a tab of this Mac's own; this Mac's own ref for a tab of another machine's session that means this Mac.
+  // Every load of the tab goes by it (src/main/browser/forwarded.ts).
+  machine: MachineRefSchema.optional(),
   // U12a additive (Interfaces §D): the device size the person chose for the tab (`browser.tabs.setViewport`), the same in
   // every pane that shows it; null for Responsive. Never persisted: `PersistedTabSchema` picks its fields by name, so a
   // relaunch returns every tab to Responsive, and a build that reads tabs.json strictly never meets it.

@@ -12,6 +12,7 @@
 // the tool opens the forward first and the page on its local port (../forward.ts).
 import { validateBrowserUrl } from '@shared/browser/url';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { MachineRef } from '@shared/machine/ref';
 import { panelHost, shownSession } from '../../../panel/host';
 import { titleOf } from '../../../sessions/record-ops';
 import { toast } from '../../../stores/notices';
@@ -32,7 +33,8 @@ export function browserSessionOf(appSessionId: AppSessionId): AppSessionId {
   return lineage?.kind === 'side-thread' ? lineage.parentAppSessionId : appSessionId;
 }
 
-export function openBrowserUrl(appSessionId: AppSessionId, url: string, forward?: ForwardTarget): void {
+// `machine`: whose `localhost` the page is on, where it isn't the chat's own (RW9 F5).
+export function openBrowserUrl(appSessionId: AppSessionId, url: string, forward?: ForwardTarget, machine?: MachineRef): void {
   const checked = validateBrowserUrl(url);
   if (!checked.ok) {
     say('commentCannotOpen', url, { level: 'warning', text: COMMENT_COPY.cannotOpen(url) });
@@ -40,7 +42,7 @@ export function openBrowserUrl(appSessionId: AppSessionId, url: string, forward?
   }
   const session = browserSessionOf(appSessionId);
   const shown = shownSession() === session;
-  const params: BrowserParams = { target: checked.url, appSessionId: session, ...(forward !== undefined && { forward }) };
+  const params: BrowserParams = { target: checked.url, appSessionId: session, ...(forward !== undefined && { forward }), ...(machine !== undefined && { machine }) };
   panelHost.addTool<BrowserParams>(browserTool.id, { appSessionId: session, params, activate: shown });
   if (!shown) say('commentOpenedElsewhere', titleOf(session), { level: 'info', text: COMMENT_COPY.openedElsewhere(titleOf(session)) });
 }
@@ -48,14 +50,13 @@ export function openBrowserUrl(appSessionId: AppSessionId, url: string, forward?
 // P5 O7 M3: a link out of a session's transcript or terminal, taken when it names another machine's loopback: a forward
 // opens in the in-app browser without asking, and one that cannot be forwarded opens nowhere, with a line saying why (it
 // would be this Mac's loopback anywhere else). False leaves the link to its surface's own opening.
-export function openForwardedLink(appSessionId: AppSessionId, url: string): boolean {
-  const forward = forwardOf(appSessionId, url);
+export function openForwardedLink(appSessionId: AppSessionId, url: string, machine: MachineRef): boolean {
+  const forward = forwardOf(machine, url);
   if (forward !== null) {
     openBrowserUrl(appSessionId, url, forward);
     return true;
   }
-  const machine = loopbackElsewhere(appSessionId, url);
-  if (machine === null) return false;
+  if (!loopbackElsewhere(machine, url)) return false;
   const name = machineName(useMachines.getState().machines, machine, ipc.localMachine);
   say('forwardRefused', name, { level: 'warning', text: BROWSER_COPY.forwarded.refused(name) });
   return true;

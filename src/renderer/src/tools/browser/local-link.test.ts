@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf, bareOf } from '@shared/machine/address';
-import { OTHER_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { registerPanelTool } from '../../panel/host';
+import { resetSpawnTargets, useRemoteSpawn } from '../../sessions/spawn-target';
 import { useMachines } from '../../stores/machines';
+import { useSessions } from '../../stores/sessions';
 import { useNotices } from '../../stores/notices';
 import { browserTab, T1 } from '../../test-support/browser';
 import { deferred, installFakeMain, ok } from '../../test-support/code';
@@ -105,6 +107,33 @@ describe('openLinkInApp, a session on another machine', () => {
     expect(toasts()).toEqual([BROWSER_COPY.forwarded.refused('mini')]);
     expect(openLinkInApp(A, url)).toBe(true); // the control: the same link of a session on this Mac opens in its browser
     expect(browserTabs(A)).toHaveLength(1);
+  });
+});
+
+// RW9 F5: a chat set to start on another machine keeps its id here; its links are that machine's all the same
+describe('openLinkInApp, a chat not started that is set to another machine', () => {
+  const set = (machine: typeof OTHER_MACHINE) => {
+    useSessions.setState({ records: new Map() });
+    useRemoteSpawn.getState().choose(A, { machine, name: 'mini', checkout: '/r', key: null, label: 'r', folder: { path: '/r', id: 'i', binding: 'f1.b' } });
+  };
+  afterEach(() => resetSpawnTargets());
+
+  it('opens the port there, in a tab that means that machine', async () => {
+    set(OTHER_MACHINE);
+    expect(openLinkInApp(A, 'http://0.0.0.0:3000/')).toBe(true);
+    await vi.waitFor(() => expect(main.callsOf('browser.tabs.open')).toHaveLength(1));
+    expect(main.callsOf('remote.forward.open')).toEqual([{ machine: OTHER_MACHINE, port: 3000 }]);
+    expect(main.callsOf('browser.tabs.open')[0]).toMatchObject({ url: 'http://127.0.0.1:54321/', machine: OTHER_MACHINE });
+  });
+
+  it('goes by the machine a terminal runs on, whatever the chat is set to since', async () => {
+    set(OTHER_MACHINE);
+    expect(openLinkInApp(A, LOCAL, { machine: TEST_MACHINE })).toBe(true); // a shell of this Mac, from before it was set there
+    expect(main.callsOf('browser.tabs.open')).toEqual([expect.objectContaining({ url: LOCAL, machine: TEST_MACHINE })]);
+    resetSpawnTargets(); // this Mac's again, and a shell still there
+    expect(openLinkInApp(A, LOCAL, { machine: OTHER_MACHINE })).toBe(true);
+    await vi.waitFor(() => expect(main.callsOf('browser.tabs.open')).toHaveLength(2));
+    expect(main.callsOf('browser.tabs.open')[1]).toMatchObject({ url: 'http://127.0.0.1:54321/', machine: OTHER_MACHINE });
   });
 });
 

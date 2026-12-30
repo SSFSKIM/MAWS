@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { ipc } from '../../ipc/client';
+import { usePlace } from '../../ipc/place';
 import { AgentBrowserNotice } from './agent/capability'; // P5 O5 M5
 import { Chrome } from './chrome/Chrome';
 import { useForwards } from './forward';
@@ -53,6 +54,7 @@ export function BrowserView({ appSessionId, surface, browserTabId, visible = tru
   const refused = useForwards((s) => (surface === 'panel' ? (s.failures.get(appSessionId) ?? null) : null));
   const failure = refused !== null && refused.selected === selected ? refused : null;
   // P5 O17 M10: the agent's tabs on the session's machine
+  const started = usePlace(appSessionId).at === 'session';
   const elsewhere = surface === 'panel' && isAddressElsewhere(appSessionId);
   const terminal = useRemoteLaneA(appSessionId); // a session a terminal holds there: its agent's browser is none of MAWS's
   const remote = useRemoteBrowser(appSessionId, elsewhere && visible && !terminal);
@@ -100,7 +102,8 @@ export function BrowserView({ appSessionId, surface, browserTabId, visible = tru
             {BROWSER_COPY.remote.terminal(machine)}
           </p>
         )}
-        {(!elsewhere || remote?.state.view.kind === 'unsupported') && <AgentBrowserNotice appSessionId={appSessionId} />}
+        {/* RW9 F5: a chat set to start elsewhere has no agent yet, and is told nothing of one */}
+        {started && (!elsewhere || remote?.state.view.kind === 'unsupported') && <AgentBrowserNotice appSessionId={appSessionId} />}
       </TipsAbove>
       <div className="min-h-0 flex-1">
         {shownRemote ? (

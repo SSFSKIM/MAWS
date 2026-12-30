@@ -5,9 +5,11 @@
 import { UNKNOWN_BROWSER_TAB, type BrowserTab, type BrowserViewport } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput } from '@shared/ipc/schema';
+import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { writeSettings } from '../../settings-tab/parts';
 import { useLayout } from '../../stores/layout';
+import { chatMachine } from './forward';
 import { raiseNotice, tabOpened } from './store';
 
 type Answer<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
@@ -34,7 +36,7 @@ export function place(report: CommandInput<'browser.view.place'>): void {
 // A new tab of the session, selected: the tab main made (already in the store, so whatever the caller opens on it finds
 // it), or null when it refused.
 export async function openTab(appSessionId: AppSessionId, url: string | null): Promise<BrowserTab | null> {
-  const value = quietly('opening a tab')(await ipc.invoke('browser.tabs.open', { appSessionId, url, select: true }));
+  const value = quietly('opening a tab')(await ipc.invoke('browser.tabs.open', { appSessionId, url, select: true, ...chatMachine(appSessionId) }));
   if (value) tabOpened(value.tab);
   return value?.tab ?? null;
 }
@@ -50,6 +52,20 @@ export function closeTab(tabId: string): void {
 
 export function selectTab(appSessionId: AppSessionId, tabId: string): void {
   void ipc.invoke('browser.tabs.select', { appSessionId, tabId }).then(quietly('selecting a tab'));
+}
+
+// RW9 F5: whose `localhost` the tab means from now on; a page it shows on one is loaded from there.
+export function setMachine(tabId: string, machine: MachineRef): void {
+  said.add(tabId);
+  meansMachine(tabId, machine);
+}
+const said = new Set<string>(); // the tabs the person said it of
+/** A tab that has shown nothing means the machine its chat is set to, as that changes, unless the person said which. */
+export function followChat(tab: BrowserTab, chat: { machine?: MachineRef }): void {
+  if (tab.url === '' && chat.machine !== undefined && !said.has(tab.tabId) && (tab.machine ?? ipc.localMachine) !== chat.machine) meansMachine(tab.tabId, chat.machine);
+}
+function meansMachine(tabId: string, machine: MachineRef): void {
+  void ipc.invoke('browser.tabs.setMachine', { tabId, machine }).then(quietly('changing whose localhost it is'));
 }
 
 export function zoom(tabId: string, action: CommandInput<'browser.tabs.zoom'>['action']): void {
@@ -99,6 +115,7 @@ export async function switchProfile(appSessionId: AppSessionId, surface: 'panel'
   return tab;
 }
 
-export function openExternal(url: string): void {
-  void ipc.invoke('layout.openExternal', { url }).then(quietly('opening the page in the system browser'));
+/** The tab's page in the default browser, at the address main knows it by now (RW9 F5: another machine's page is on a port that may have closed). */
+export function openExternal(tabId: string): void {
+  void ipc.invoke('browser.tabs.openExternal', { tabId }).then(quietly('opening the page in the system browser'));
 }

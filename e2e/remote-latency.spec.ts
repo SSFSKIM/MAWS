@@ -40,6 +40,8 @@
 // tabs hold their panes' sessions through the stall, so what the stream tells alone brings what the panes missed.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -711,5 +713,108 @@ test('while a diff comes and an upload goes over a slow hub route, an act and a 
     expect(Math.max(...loaded.map((ms, i) => ms - quiet[i])), line).toBeLessThanOrEqual(UNDER_BULK_MORE_MS);
   } finally {
     await cleanupAll([() => a?.cleanup(), () => scene?.stop(), () => rmSync(aUserData, { recursive: true, force: true }), () => rmSync(root, { recursive: true, force: true })]);
+  }
+});
+
+test('over a slow hub route a key in a terminal of a folder with no chat comes back as one in a session’s terminal there, and at most 100 ms later at the 95th percentile beside a page that pours through B’s port, or a diff (RW9 F5)', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-rb-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-rba-'));
+  const checkout = join(root, 'b-checkout');
+  const samples = join(root, 'samples');
+  for (const dir of [checkout, samples]) mkdirSync(dir);
+  execFileSync('git', ['init', '-q'], { cwd: checkout });
+  writeFileSync(join(checkout, 'big.txt'), `${'x'.repeat(79)}\n`.repeat(BIG_FILE_BYTES / 80));
+  const server = createServer((_request, response) => response.end(Buffer.alloc(BIG_FILE_BYTES, 7))); // B's loopback is this Mac's
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  const route = new NativeRoute('macos/relay/impaired');
+  let scene: RemoteScene | null = null;
+  let a: MawsLaunch | null = null;
+  try {
+    scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { env: { MAWS_E2E_ENGINE_BIN: writeSessionLatencyEngine(join(root, 'b-engine'), samples) }, prepare: trust(checkout) } });
+    const { b } = scene;
+    await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
+    const project = await b.request<{ id: string }>('session.projects.add', { directory: checkout });
+    const { app } = await startBSession(scene, project.id, checkout, samples, 'B’s session with a terminal');
+    a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+    const { page } = a;
+    await expect.poll(async () => (await linkOf(page, b.ref))?.state, { timeout: 60_000, message: 'A’s link to B comes up' }).toBe('up');
+    await expect.poll(async () => (await raw<{ rows: { session: string }[] }>(page, 'org.rows', undefined)).rows.some((r) => r.session === app), { timeout: 60_000, message: 'B’s session is a row of A’s' }).toBe(true);
+
+    const ptys = await page.evaluate(async ([ref, id, path]) => {
+      const ask = async (name: string, input: unknown): Promise<Record<string, string>> => {
+        const answer = (await window.maws.invoke(name as never, input as never, ref)) as { ok: boolean; value?: unknown; error?: { message: string } };
+        if (!answer.ok) throw new Error(`${name}: ${answer.error?.message}`);
+        return answer.value as Record<string, string>;
+      };
+      const size = { cols: 80, rows: 24 };
+      const { binding } = await ask('folder.open', { path });
+      const there = await ask('pty.spawnIn', { binding, chat: 'a-chat', label: 'before', ...size });
+      const theirs = await ask('pty.spawn', { appSessionId: id, label: 'session', cwd: path, ...size });
+      const at = new Map<string, () => void>();
+      (window as unknown as { __echo: typeof at }).__echo = at;
+      window.maws.on('pty.data', (event) => at.get((event as { ptyId: string }).ptyId)?.());
+      return [there.ptyId, theirs.ptyId];
+    }, [b.ref, app, checkout] as const);
+    for (const ptyId of ptys) {
+      await page.evaluate(([ref, id]) => window.maws.invoke('pty.attach', { ptyId: id } as never, ref), [b.ref, ptyId] as const);
+      await page.waitForTimeout(3_000); // the shell's start
+      await page.evaluate(([ref, id]) => window.maws.invoke('pty.write', { ptyId: id, data: 'cat > /dev/null\n' } as never, ref), [b.ref, ptyId] as const); // the terminal's own echo alone
+    }
+    await page.waitForTimeout(2_000);
+    // Each key once the last one is back, in turn in the two terminals; [median, 95th percentile] of each
+    const keys = () =>
+      page.evaluate(async ([ref, ids]) => {
+        const at = (window as unknown as { __echo: Map<string, () => void> }).__echo;
+        const took: number[][] = ids.map(() => []);
+        for (let i = 0; i < 48; i++) {
+          for (const [n, id] of ids.entries()) {
+            const back = new Promise<void>((done) => at.set(id, done));
+            const from = performance.now();
+            void window.maws.invoke('pty.write', { ptyId: id, data: 'x' } as never, ref);
+            await back;
+            took[n]!.push(performance.now() - from);
+            at.delete(id);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        }
+        return took.map((all) => all.sort((x, y) => x - y)).map((all) => [all[24]!, all[45]!] as const);
+      }, [b.ref, ptys] as const);
+    const cells: Record<string, Awaited<ReturnType<typeof keys>>> = { quiet: await keys() };
+
+    const { localPort } = await raw<{ localPort: number }>(page, 'remote.forward.open', { machine: b.ref, port });
+    await a.app.evaluate((_electron, url) => {
+      const pour = { bytes: 0, over: false };
+      (globalThis as unknown as { __pour: typeof pour }).__pour = pour;
+      void (async () => {
+        while (!pour.over) pour.bytes += (await (await fetch(url)).arrayBuffer()).byteLength;
+      })().catch(() => {});
+    }, `http://127.0.0.1:${localPort}/`);
+    await page.waitForTimeout(3_000);
+    cells.port = await keys();
+    expect(await a.app.evaluate(() => {
+      const { __pour } = globalThis as unknown as { __pour: { bytes: number; over: boolean } };
+      __pour.over = true;
+      return __pour.bytes;
+    }), 'the page poured').toBeGreaterThan(BIG_FILE_BYTES);
+    await page.waitForTimeout(3_000);
+    await page.evaluate(([ref, id, directory]) => {
+      const over = { over: false, diffs: 0 };
+      (window as unknown as { __diffs: typeof over }).__diffs = over;
+      void (async () => {
+        while (!over.over) if ((await window.maws.invoke('git.diff', { directory, scope: 'untracked', path: 'big.txt' } as never, { machine: ref, session: id } as never)).ok) over.diffs += 1;
+      })();
+    }, [b.ref, app, checkout] as const);
+    await page.waitForTimeout(3_000);
+    cells.diff = await keys();
+    await page.evaluate(() => void ((window as unknown as { __diffs: { over: boolean } }).__diffs.over = true));
+
+    const words = Object.entries(cells).map(([cell, [folder, session]]) => `${cell}: folder ${folder!.map((ms) => ms.toFixed(0)).join(' / ')}, session ${session!.map((ms) => ms.toFixed(0)).join(' / ')}`);
+    const line = `a key's echo over a slow hub route, median / 95th percentile ms: ${words.join('; ')}`;
+    console.log(line);
+    test.info().annotations.push({ type: 'remote-latency', description: line });
+    for (const cell of ['port', 'diff']) expect(cells[cell]![0]![1] - cells.quiet![0]![1], `${cell}: ${line}`).toBeLessThanOrEqual(UNDER_BULK_MORE_MS);
+  } finally {
+    await cleanupAll([() => a?.cleanup(), () => scene?.stop(), () => server.close(), () => rmSync(aUserData, { recursive: true, force: true }), () => rmSync(root, { recursive: true, force: true })]);
   }
 });

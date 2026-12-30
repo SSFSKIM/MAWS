@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
-import { OTHER_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { browserTab, T1 } from '../../test-support/browser';
-import { forwardMarkOf, forwards, openForward, resetForwards, retryForward } from './forward';
+import { forgetBecame, sayBecame } from '../../sessions/became';
+import { forwardMarkOf, forwards, openForward, resetForwards, retryForward, whoseLocalhost } from './forward';
 import { browser, resetBrowser } from './store';
 
 const R = addressOf(OTHER_MACHINE, 'session-r' as AppSessionId);
@@ -42,6 +43,15 @@ describe('openForward', () => {
     expect(forwards.getState().failures.has(R)).toBe(false);
     expect(fake.invoked('browser.tabs.open')).toHaveLength(1);
   });
+
+  it('opens the page in the session its chat became while the port was opened', async () => {
+    const done = openForward(fake.client, 'chat-1' as never, 'http://localhost:5173/', FORWARD);
+    sayBecame('chat-1' as never, R);
+    await fake.reply('remote.forward.open', { localPort: 54321 });
+    await done;
+    expect(fake.invoked('browser.tabs.open')).toMatchObject([{ appSessionId: R, url: 'http://127.0.0.1:54321/' }]);
+    forgetBecame();
+  });
 });
 
 // M3c fix wave 1: the mark reads main's `tab.forward`, while the tab's page is on that forward's listener
@@ -54,5 +64,18 @@ describe('forwardMarkOf', () => {
     expect(forwardMarkOf(browserTab(T1, R, { url: 'http://localhost:54321/', forward })), 'only the listener’s own address').toBeNull();
     expect(forwardMarkOf(browserTab(T1, R, { url: '', forward }))).toBeNull();
     expect(forwardMarkOf(browserTab(T1, R, { url: 'http://127.0.0.1:54321/' })), 'no forward main keeps').toBeNull();
+  });
+});
+
+// RW9 F5: whose localhost a page is on is said wherever another machine's is possible
+describe('whoseLocalhost', () => {
+  const on = (url: string, more: object = {}) => browserTab(T1, R, { url, ...more });
+  it('says the machine of a forwarded page, of an address on its way there, and this Mac beside another machine; nothing else', () => {
+    const forward = { machine: OTHER_MACHINE, port: 5173, localPort: 54321 };
+    expect(whoseLocalhost(on('http://127.0.0.1:54321/', { forward, machine: OTHER_MACHINE }), TEST_MACHINE)).toEqual(forward);
+    expect(whoseLocalhost(on('http://localhost:5173/', { machine: OTHER_MACHINE }), OTHER_MACHINE)).toEqual({ machine: OTHER_MACHINE, port: null });
+    expect(whoseLocalhost(on('http://localhost:3000/', { machine: TEST_MACHINE }), OTHER_MACHINE)).toEqual({ machine: TEST_MACHINE, port: null });
+    expect(whoseLocalhost(on('http://localhost:3000/'), TEST_MACHINE)).toBeNull();
+    expect(whoseLocalhost(on('https://example.com/', { machine: OTHER_MACHINE }), OTHER_MACHINE)).toBeNull();
   });
 });

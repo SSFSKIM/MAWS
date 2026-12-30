@@ -111,6 +111,38 @@ What changes something there is an **act**: a name in `FOLDER_ACTS` (and its out
 
 An older host doesn't know the ask. Give it a capability of its own (`src/endpoint/capabilities.ts`, with the next RL2 minor) and ask only a machine that lists it.
 
+## Terminals
+
+Capability `rl2.folder-terminals`, under the machine's `shell` right. A machine without it starts no terminal before a chat, and the app says so.
+
+| command | what it does |
+| --- | --- |
+| `pty.spawnIn` `{ binding, label, chat, … }` | Starts a shell in the folder the host checks at that moment (`enter`), or answers `refused` with a reason of this protocol. `older-terminals`: the machine still runs the terminal program from before its update |
+| `pty.listBefore` `{ chat }` | The chat's terminals, running or ended, with what runs in front; one still starting is waited for |
+| `pty.handOver` `{ chat, appSessionId }` | They are the session's from now on, as they run, one still starting too. It can be asked again |
+| `pty.endBefore` `{ chat, keep }` | The chat was discarded: its terminals end, one still starting too, but for the tabs of `keep` (by label) |
+
+`chat` is the app's word for its unstarted chat, which the host only compares. The checked folder decides where a terminal starts and nothing after that: a running terminal is held under the `shell` right alone, as a session's is, and its stream ends when that right does. How a shell ended can be read for 10 minutes after the last one there did, though no app runs on the machine. A chat's terminals are in no session's list (`pty.list`, `pty.listFor`) and reach no roster; `pty.all`, main's alone, has them for a quit and the output credit.
+
+In the app one module speaks for the chat, [`terminal/before-chat.ts`](../../src/renderer/src/terminal/before-chat.ts):
+
+- `runningIn(chat)`: what its discard would end, and the machines that can't be asked now.
+- `hasTerminalsThere(chat)`: whether it has a terminal on another machine at all. A chat that does is not empty. With `tabsThere` and `runningIn` this is what Discard and the rules for an empty chat ask (`registerPlaceWork`, `sessions/place-work.ts`).
+- `endAll(chat)`: ends them. The discard calls it. A machine that can't be told ends them when it is back ([`owed-ends.ts`](../../src/renderer/src/terminal/owed-ends.ts)); so it is with a tab closed while its machine is away, which is first asked about. The end is of the shell that ran then: a tab opened again waits for it.
+- `handOver(chat, session)`: gives them to the session. The start calls it.
+
+A tab keeps the machine and the word it was started under, not the chat's present choice. A pinned tab is no chat's own: it outlives the chat, with what runs in it, and `runningIn` and `endAll` leave it out; it keeps its chat's session once there is one, whatever it is shown beside.
+
+## Pages
+
+`localhost` in a browser tab means one machine, `BrowserTab.machine`: the session's, or the one the unstarted chat is set to when the tab is opened. The tab shows whose it is, keeps it when the chat is set elsewhere, and the person can change it (Browser options, "localhost opens on").
+
+[`main/browser/forwarded.ts`](../../src/main/browser/forwarded.ts) holds this for every request of the tab, whoever began it (a typed address, a link, a redirect, Reload, Back, a restored tab). A page of another machine comes through that machine's forwarded port or is not shown. It never falls back to this Mac's own port under the same number.
+
+Who may open a port is `remote.forward.open`'s, as before. A page can't open one by itself unless it is that machine's own page or the person has just used it. Every program on this Mac can reach an open port, so what a page loads besides opens none. An outside browser, and the icon main fetches for a page, are given the open port's address or none.
+
+`browser.tabs.handOver { chat, appSessionId }` gives a chat's tabs to its session as they are; `sessions/remote-spawn.ts` calls it.
+
 ## In the app: ask the place
 
 [`ipc/place.ts`](../../src/renderer/src/ipc/place.ts) says where a chat's tools work. A chat's id names this Mac until the chat starts, so never read the machine from the id.

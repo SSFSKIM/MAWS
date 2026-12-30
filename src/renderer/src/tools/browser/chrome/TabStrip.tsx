@@ -13,13 +13,12 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import type { BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipc } from '../../../ipc/client';
-import { useMachines } from '../../../stores/machines';
-import { machineName } from '../../../stores/org-projects';
+import { usePlace } from '../../../ipc/place';
 import { NamedGlyph } from '../../../ui/glyph';
 import { Tip } from '../../../ui/tip';
 import { closeTab, openMainTab, openTab, selectTab } from '../actions';
 import { BROWSER_COPY } from '../copy';
-import { forwardMarkOf } from '../forward';
+import { useNamed, whoseLocalhost } from '../forward';
 import { BrowserIcon, CloseIcon, PlusIcon } from '../icons';
 import { tabTitle } from '../store';
 import './chrome.css';
@@ -101,12 +100,13 @@ export function chipTip(title: string, url: string, marks: { fact: string; named
 
 function Chip({ tab, selected, tabbable, onSelect }: { tab: BrowserTab; selected: boolean; tabbable: boolean; onSelect(): void }) {
   const title = tabTitle(tab) || BROWSER_COPY.newTab;
-  const forward = forwardMarkOf(tab);
-  const machine = useMachines((s) => (forward === null ? null : machineName(s.machines, forward.machine, ipc.localMachine)));
+  const chat = usePlace(tab.appSessionId as AppSessionId).machine;
+  const whose = whoseLocalhost(tab, chat); // RW9 F5: also this Mac's, beside another machine's
+  const machine = useNamed(whose?.machine ?? ipc.localMachine);
   const tip = chipTip(title, tab.internal === null ? tab.url : '' /* an internal tab's URL is never drawn (cua #90) */, [
     ...(tab.control === 'agent' ? [{ fact: BROWSER_COPY.acting, named: true }] : []), // the dot's name is the words
     ...(tab.agentBadge !== null ? [{ fact: BROWSER_COPY.agentBadge, named: false }] : []),
-    ...(forward !== null && machine !== null ? [{ fact: BROWSER_COPY.forwarded.markTitle(machine, forward.port), named: false }] : []),
+    ...(whose !== null ? [{ fact: whose.port === null ? BROWSER_COPY.localhostTitle(machine) : BROWSER_COPY.forwarded.markTitle(machine, whose.port), named: false }] : []),
   ]);
   const tone = selected ? 'bg-bg text-fg' : tab.suspended ? 'text-fg-muted hover:bg-bg-hover' : 'text-fg-muted hover:bg-bg-hover hover:text-fg';
   const revealed = selected ? '' : 'invisible group-hover:visible group-focus-within:visible';
@@ -129,7 +129,7 @@ function Chip({ tab, selected, tabbable, onSelect }: { tab: BrowserTab; selected
           {tab.control === 'agent' && <ActingDot /> /* E4c */}
           <span className={`min-w-0 truncate ${tab.loading ? 'browser-chip-loading' : ''}`}>{title}</span>
           {tab.agentBadge !== null && <AgentBadge text={tab.agentBadge} /> /* E13 */}
-          {forward !== null && machine !== null && <ForwardMark machine={machine} /> /* P5 O7 M3 */}
+          {whose !== null && <ForwardMark machine={machine} forwarded={whose.port !== null} /> /* P5 O7 M3 */}
         </button>
       </Tip>
       <NamedGlyph
@@ -167,10 +167,10 @@ function AgentBadge({ text }: { text: string }) {
 // P5 O7 M3 start: the forwarded mark (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Forwarding"): the page is
 // another machine's loopback, served through a port forwarded over its link, so the strip says whose it is. Its port
 // and what it means are a line of the chip's tooltip and part of its description (`chipTip`).
-function ForwardMark({ machine }: { machine: string }) {
+function ForwardMark({ machine, forwarded }: { machine: string; forwarded: boolean }) {
   return (
     <span data-forward-mark="" className="max-w-24 shrink-0 truncate rounded-sm bg-bg-raised px-1 text-fg-muted">
-      <span className="sr-only">{BROWSER_COPY.forwarded.markLead}</span>
+      <span className="sr-only">{forwarded ? BROWSER_COPY.forwarded.markLead : BROWSER_COPY.localhostLead}</span>
       {BROWSER_COPY.forwarded.mark(machine)}
     </span>
   );

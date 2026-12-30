@@ -9,12 +9,15 @@
 // A pull request's address in a conversation opens as its tab in that session's space, whichever machine the session is
 // on, since it is read with this Mac's login (docs/doperpowers/specs/2026-12-22-pull-requests-design.md); ⌘ leaves the app.
 import type { AppSessionId } from '@shared/graph/ids';
-import { isAddress, machineOf } from '@shared/machine/address';
+import { isAddress } from '@shared/machine/address';
 import { isLoopbackLink } from '@shared/machine/loopback-link';
+import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
+import { placeOf } from '../../ipc/place';
 import { DEFAULT_ACTIONS } from '../../transcript/view/default-actions';
 import { openPullUrl } from '../../pulls/open';
 import { openBrowserUrl, openForwardedLink } from './comment/actions';
+import { chatMachine } from './forward';
 
 /** `http:` or `https:`, on a loopback host (`isLoopbackLink`). */
 function isLocalWebLink(url: string): boolean {
@@ -28,16 +31,18 @@ function isLocalWebLink(url: string): boolean {
 }
 
 /** The one decision for a web link out of a session's transcript or terminal. True: it was taken (forwarded, refused with its line, or opened in the in-app browser). False: the surface opens it as before. */
-export function openLinkInApp(appSessionId: AppSessionId, url: string, options?: { external?: boolean }): boolean {
+export function openLinkInApp(appSessionId: AppSessionId, url: string, options?: { external?: boolean; machine?: MachineRef }): boolean {
   // Each branch names its own machine: the in-app open requires an address of this Mac, the forward one of another
   // machine, so neither depends on the other's place. An id that is no address names no machine (every mounted route
   // passes an address: a transcript's store key, a terminal's session), and its link is left to the surface.
-  const machine = isAddress(appSessionId) ? machineOf(appSessionId) : null;
+  // RW9 F5: a terminal says the machine it runs on, which the chat may have been set away from since; a chat not started
+  // is on the machine it is set to, whatever its id says.
+  const machine = options?.machine ?? (isAddress(appSessionId) ? placeOf(appSessionId).machine : null);
   if (machine === ipc.localMachine && options?.external !== true && isLocalWebLink(url)) {
-    openBrowserUrl(appSessionId, url);
+    openBrowserUrl(appSessionId, url, undefined, chatMachine(appSessionId).machine === undefined ? undefined : machine);
     return true;
   }
-  if (machine !== null && machine !== ipc.localMachine) return openForwardedLink(appSessionId, url);
+  if (machine !== null && machine !== ipc.localMachine) return openForwardedLink(appSessionId, url, machine);
   return false;
 }
 

@@ -34,8 +34,10 @@ import { rememberRemoteDraft } from '../composer/editor/drafts';
 import type { Serialized } from '../composer/editor/serialize';
 import { ipc } from '../ipc/client';
 import { useLayout } from '../stores/layout';
+import { handOver } from '../terminal/before-chat';
 import { handOverDocuments } from '../tools/code/files/documents';
 import { inOneChange } from '../tools/code/files/tabs';
+import { handOverPages } from '../tools/browser/hand-over';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { markSpawnedHere } from './spawned-here';
 import { dropTarget, resetSpawnTargets, restoreHeldAttempts, sameFolder, spawnTargetOf, chooseSpawnTarget, unconfirmed, useRemoteSpawn, useSpawnTarget, type RemoteSpawnStore, type SpawnTarget } from './spawn-target';
@@ -240,6 +242,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
   markSpawnedHere(spawned); // P5 O7 M8: it leads its sidebar group until its first turn ends
   if (handed || editKept) rememberRemoteDraft(spawned, doc);
   if (handed) queueFirstSend(spawned);
+  handOverPages(from, spawned, client); // RW9 F5: its browser tabs, before anything asks for the session's
   carryArtifactStates(from, spawned, () =>
     // RW9 F3: with the documents its tabs show, unsaved text and all; until both are done no tab holds some of them
     inOneChange(() => {
@@ -247,6 +250,7 @@ export async function spawnOnMachine(request: SpawnRequest, client: MawsBridge =
       useLayout.getState().handOver(from, spawned);
     }),
   );
+  void handOver(from, spawned); // RW9 F5: its terminals there, while the chat's choice still says where
   dropTarget(from);
   void client.invoke('session.intent.discard', { appSessionId: from }).then((result) => {
     if (!result.ok) console.warn('[sessions] the New chat tab’s intent was not discarded after its spawn', result.error);

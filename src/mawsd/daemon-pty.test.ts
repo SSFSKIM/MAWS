@@ -65,9 +65,13 @@ function bringUp(pid: number) {
     ptyOps({
       ledger: openPtyOpsLedger(scene.ptyProfile.dir),
       table: {
-        spawn: (input) => real.table()!.spawn(input),
+        spawn: (input, elsewhere) => real.table()!.spawn(input, elsewhere),
         listFor: (input) => real.table()!.listFor(input),
         attachMetadata: (ptyId) => real.table()!.attachMetadata(ptyId),
+        spawnIn: (input) => real.table()!.spawnIn(input),
+        listBefore: (input) => real.table()!.listBefore(input),
+        handOver: (input) => real.table()!.handOver(input),
+        endBefore: (input) => real.table()!.endBefore(input),
         kill: async (input) => {
           await gate;
           killRuns += 1;
@@ -261,6 +265,35 @@ describe('a remote act through the pty host’s ledger (P5 O7 M3)', () => {
     const third = await scene.app('pty-host'); // in its place, with no goodbye
     third.ready();
     await until(() => written(ptyId) >= 4 * FLOOD, WAIT_MS, 'the rest under an app that took its place');
+  });
+
+  it('the end of a terminal another machine started can be read after it, no app here; then the pty host parks', async () => {
+    const endpoint = new SeamEndpoint();
+    await scene.start({ endpoint, endReadMs: 1500 });
+    const parked = () => scene.logs.some((line) => line.includes('the pty host exits now and parks'));
+    const ends = { appSessionId: 'app-session-remote', label: 'ending', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', 'read line; exit 7'] };
+    const { ptyId } = answered(await endpoint.s.dispatch('pty-host', 'pty.op', remoteAct('pty.spawn', ends))).result!.value as { ptyId: string };
+    table().write({ ptyId, data: '\n' });
+    await until(() => table().list().ptys.some((pty) => pty.ptyId === ptyId && !pty.alive), WAIT_MS, 'the end');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(parked()).toBe(false);
+    expect(await endpoint.s.dispatch('pty-host', 'pty.list', undefined)).toMatchObject({ ok: true, value: { ptys: [{ ptyId, alive: false, exit: { exitCode: 7 } }] } });
+    await until(parked, WAIT_MS, 'the park, once the time to read it is over');
+  });
+
+  it('after mawsd starts again it still knows which terminals another machine started: one flows on beside the app', async () => {
+    const endpoint = new SeamEndpoint();
+    const daemon = await scene.start({ endpoint });
+    const floods = { appSessionId: 'app-session-remote', label: 'flooding', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', `while read line; do head -c ${FLOOD} /dev/zero | tr '\\0' x; done`] };
+    const { ptyId } = answered(await endpoint.s.dispatch('pty-host', 'pty.op', remoteAct('pty.spawn', floods))).result!.value as { ptyId: string };
+    await daemon.stop('test');
+    scene.daemons.length = 0;
+    await scene.start({ endpoint: new SeamEndpoint() });
+    const app = await scene.app('pty-host');
+    app.ready();
+    table().write({ ptyId, data: '\n' });
+    await until(() => written(ptyId) >= FLOOD, WAIT_MS, 'the flood');
+    expect(table().inspect(ptyId).flow.mode).toBe('flowing');
   });
 
   it('a kill in flight across mawsd’s restart completes in the adopted pty host: its query goes in-progress to done with the original binding, once, no host replaced', async () => {

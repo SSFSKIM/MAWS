@@ -144,6 +144,7 @@ import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 import { isGatewayModel, type ModelCatalogue } from '@shared/sessions/models'; // P5 O7 M9
 import { LOG_ROTATE_BYTES, openSupervisorLog } from '../engine-host/supervisor-log';
+import { everyPty } from '@shared/terminal/every-pty'; // RW9 F5
 import { ptyHostFiles } from '../pty-host/files';
 import { DaemonClocks, DEFAULT_IDLE_EXIT_MS } from './clocks';
 import { engineRequests } from './engine-requests';
@@ -202,6 +203,7 @@ const SINGLETON_LOCK_SIGNAL_DEFAULT = true;
 export const SPINE_LOCK_FILE = 'spine.lock'; // src/services/settings/spine-lock.ts's SPINE_LOCK, which mawsd's eager graph cannot import
 export const SINGLETON_LOCK_FILE = 'SingletonLock'; // Electron's single-instance lock in the profile (src/main/files/profile-lock.ts)
 const STATUS_BOUND_MS = 5_000; // daemon.status waits this long for the engine host's own status
+const END_READ_MS = 10 * 60_000; // the pty host stays this long for the end of a terminal another machine started (settleCredit)
 // P5 O16 M3b: `restart --engine-host`'s waits. The host's own grace for its drain before it answers `deferred`; then the
 // successor's welcome (the detach's writes, the exit order and a spawn, well inside it); then the successor's
 // adoptions (ADOPT_MS, 60 s, bounds each, in parallel), asked every ADOPTIONS_POLL_MS. The CLI waits for all three.
@@ -239,6 +241,7 @@ export interface DaemonOptions {
   execPath?: string;
   electron?: boolean; // MAWS #1048: whether the runtime both hosts run is Electron's (isElectronRuntime() unless a test says)
   departureBoundMs?: number;
+  endReadMs?: number; // how long the pty host stays for the end of a terminal another machine started
   helloHoldMs?: number;
   restartBackoffMs?: readonly number[];
   collect?: Collect; // the idle collection (@shared/host/idle-collect.ts's lastResortCollect)
@@ -1072,23 +1075,36 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // it, and no remote viewer holds credit; so until the app attaches to one, it is acknowledged here, or it would stop at
   // the host's watermark for good.
   let credit: 'daemon' | 'app' = 'daemon';
-  const elsewhere = new Set<string>(); // the live ptys another machine started
+  const elsewhere = new Set<string>(); // the ptys another machine started, as the pty host last said
   const appReads = new Map<string, Set<object>>(); // the ptys this app attached to, by each attach that took credit
   const creditHere = (ptyId: string) => credit === 'daemon' || (elsewhere.has(ptyId) && !appReads.has(ptyId));
-  let ptyCheck = 0; // a park check in flight is stale once this moved
+  let ptyCheck = 0; // a check in flight is stale once this moved
   let ptyRequests = 0; // the endpoint's requests to the pty host in flight: no park under them
   const ptyReady = () => hosts.snapshot('pty-host').state === 'ready' && !hosts.parked('pty-host');
   // The credit kept here: every live pty of it acknowledged at its offset (a pty paused while mawsd was down
-  // resumes), then the pty host parks when nothing lives and no app is attached.
+  // resumes), then the pty host parks when nothing lives and no app is attached. The end of a terminal another machine
+  // started is read by a request of its own after the exit, later when the link was away: the host stays END_READ_MS for
+  // it, or that machine would be told only that its terminal is lost (RW9 F5).
+  let endUnread: ReturnType<typeof setTimeout> | null = null;
+  let endsKept = true;
   const settleCredit = async () => {
     if (!ptyReady()) return;
     const check = ++ptyCheck;
-    const listed = await hosts.dispatch('pty-host', 'pty.list', undefined);
+    const listed = await everyPty((name) => hosts.dispatch('pty-host', name, undefined));
     if (!listed.ok || check !== ptyCheck) return;
-    const { ptys } = listed.value as { ptys: { ptyId: string; alive: boolean; offset: number }[] };
-    for (const ptyId of elsewhere) if (!ptys.some((p) => p.alive && p.ptyId === ptyId)) elsewhere.delete(ptyId);
+    const { ptys } = listed;
+    elsewhere.clear();
+    for (const ptyId of listed.elsewhere) elsewhere.add(ptyId);
     for (const pty of ptys.filter((p) => p.alive && creditHere(p.ptyId))) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: pty.ptyId, offset: pty.offset });
     if (credit !== 'daemon' || ptys.some((p) => p.alive) || ptyRelay.attachedApp() || ptyRequests > 0) return;
+    if (endsKept && ptys.some((p) => elsewhere.has(p.ptyId))) {
+      endUnread ??= setTimeout(() => {
+        endUnread = null;
+        endsKept = false;
+        void settleCredit();
+      }, options.endReadMs ?? END_READ_MS).unref();
+      return;
+    }
     log('no app on pty-host.sock and no pty alive: the pty host exits now and parks');
     hosts.exitSupervisor('now', 'pty-host');
   };
@@ -1210,10 +1226,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (creditHere(payload.ptyId)) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: payload.ptyId, offset: payload.offset + payload.data.byteLength });
     }
     if (message.name === 'pty.exit') {
-      if (typeof payload?.ptyId === 'string') {
-        elsewhere.delete(payload.ptyId);
-        appReads.delete(payload.ptyId);
-      }
+      if (typeof payload?.ptyId === 'string') appReads.delete(payload.ptyId);
+      if (endUnread !== null) clearTimeout(endUnread);
+      endUnread = null;
+      endsKept = true; // each end has the whole time
       if (credit === 'daemon') void settleCredit();
     }
   });
@@ -1732,10 +1748,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       // the pty host it woke stays up for the request (a spawn), and parks after it if nothing lives and no app is on
       ptyRequests += 1;
       try {
-        const answer = await hosts.forward(host, { name, input: sent, ...(client && { client }) });
-        const started = ptyName === 'pty.spawn' ? startedPty(answer) : null;
-        if (started !== null) elsewhere.add(started);
-        return answer;
+        return await hosts.forward(host, { name, input: sent, ...(client && { client }) });
       } finally {
         ptyRequests -= 1;
         if (ptyRequests === 0) void settleCredit();
@@ -2141,14 +2154,6 @@ function listen(server: Server, path: string): Promise<void> {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
-
-/** The terminal a start through the seam made, bare or as an act of the pty host's ledger. */
-function startedPty(answer: HostResponse): string | null {
-  const said = answer.ok && isRecord(answer.value) ? answer.value : {};
-  const made = isRecord(said.result) ? said.result.value : said;
-  return isRecord(made) && typeof made.ptyId === 'string' ? made.ptyId : null;
-}
-
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value); // P5 O7 M3
 
 function unlinkQuietly(path: string): void {
