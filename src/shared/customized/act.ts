@@ -6,6 +6,7 @@
 // What comes back is a word of a closed list for each item, and nothing that a program there printed; the one text is the
 // command a marketplace asks to run, which has to be read before it is agreed to.
 import * as z from 'zod';
+import { CameSchema, CONNECTOR_ITEMS, VisitSchema } from './act-connectors';
 import { LOOK_BOUNDS, type Look, type Marks } from './contract';
 
 /** The endpoint takes `MACHINE_CUSTOMIZE_ACT` and answers `MACHINE_CUSTOMIZING_CALL`; asked of nobody who didn't list it. */
@@ -38,6 +39,7 @@ export const ItemSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('marketplace-add'), id: Name, was: z.literal('absent'), from: SourceSchema }),
   z.strictObject({ do: z.enum(['plugin-on', 'plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
+  ...CONNECTOR_ITEMS,
 ]);
 export type Item = z.infer<typeof ItemSchema>;
 /** `key`: the look's, under which each `was` was made. */
@@ -62,6 +64,10 @@ export const WHY_REFUSED = [
   'read-only', // the machine takes no change now
   'unwritten', // its beginning couldn't be written down
   'values', // the plugin takes no such value
+  'no-page', // the sign-in gave no page to open, or its browser came back to nothing
+  'denied', // the page said no
+  'old-claude', // Claude Code there is too old for it
+  'gone', // it was taken away to be given anew, and Claude Code took neither the new one nor the old one back
   'time', // it took too long and was ended
   'claude', // Claude Code there refused it
 ] as const;
@@ -75,10 +81,10 @@ export const CustomizedEndsSchema = z.strictObject({ ends: z.array(EndSchema).ma
 /** Refusals of the whole list, before anything of it was begun: another list is at work there, or no change is taken now. */
 export const CUSTOMIZE_REFUSALS = ['busy', 'not-offered', 'owners-only', 'read-only', 'state-too-old'] as const;
 
-export const CustomizingInputSchema = z.strictObject({ op: z.string().min(1).max(128), stop: z.literal(true).optional() });
+export const CustomizingInputSchema = z.strictObject({ op: z.string().min(1).max(128), stop: z.literal(true).optional(), came: CameSchema.optional() /* the browser of the sign-in at work */ });
 export type CustomizingInput = z.infer<typeof CustomizingInputSchema>;
 /** `at`: the item at work, null between two; `known` false: no list of that id is at work here. */
-export const CustomizingSchema = z.strictObject({ known: z.boolean(), ends: z.array(EndSchema).max(ITEMS_MAX), at: z.number().int().nonnegative().nullable() });
+export const CustomizingSchema = z.strictObject({ known: z.boolean(), ends: z.array(EndSchema).max(ITEMS_MAX), at: z.number().int().nonnegative().nullable(), visit: VisitSchema.optional() /* the item at work waits for it */ });
 export type Customizing = z.infer<typeof CustomizingSchema>;
 
 type PluginRow = Look['plugins']['rows'][number];
