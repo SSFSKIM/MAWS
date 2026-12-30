@@ -89,12 +89,14 @@ it('an instruction can be ticked once both were seen, and a key goes by its own 
   const sheet = within(screen.getByRole('dialog', { name: 'Make studio like this Mac' }));
   const box = (name: RegExp) => sheet.getByRole<HTMLInputElement>('checkbox', { name });
   expect([box(/^CLAUDE\.md/).disabled, box(/^maps/).disabled, box(/^survey-import/).disabled]).toEqual([true, true, false]);
+  expect(box(/^CLAUDE\.md/).closest('li')!.textContent).toContain('See both first');
   expect(fake.invoked('customization.both')).toEqual([]);
   fireEvent.click(sheet.getByRole('button', { name: 'See both: CLAUDE.md' }));
   expect(fake.invoked('customization.both')).toEqual([{ machine: OTHER_MACHINE, question: 'q1', at: 3 }]);
   await answers('customization.both', { is: 'both', here: 'Be brief.\nUse metric.\n', there: 'Be thorough.\nUse metric.\n' });
   const texts = await sheet.findByRole('region', { name: 'CLAUDE.md on both' }).then((region) => vi.waitFor(() => { const lines = [...region.querySelectorAll('[data-diff]')]; if (lines.length === 0) throw new Error('not drawn'); return lines.map((each) => [each.getAttribute('data-diff'), each.lastChild!.textContent]); }));
   expect(texts).toEqual([['del', 'Be thorough.'], ['add', 'Be brief.'], ['context', 'Use metric.']]);
+  expect(box(/^CLAUDE\.md/).closest('li')!.textContent).not.toContain('See both first');
   fireEvent.click(box(/^CLAUDE\.md/));
   fireEvent.click(sheet.getByRole('checkbox', { name: '.env' }));
   fireEvent.click(sheet.getByRole('button', { name: 'Change studio' }));

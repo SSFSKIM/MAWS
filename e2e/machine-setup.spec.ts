@@ -373,7 +373,7 @@ test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, 
     await open(page);
 
     await test.step('what can’t be looked into is said, and offers no change', async () => {
-      await expect(row('skills', 'elsewhere')).toContainText(`leads outside the home folder on ${NAME}`, { timeout: 60_000 });
+      await expect(row('skills', 'elsewhere')).toContainText(`not read: outside the home on ${NAME}`, { timeout: 60_000 });
       await expect(row('skills', 'elsewhere').getByRole('button', { name: /^(Add|Use|Remove)/ })).toHaveCount(0);
       await expect(row('skills', 'huge')).toContainText('too large to compare here');
       await row('skills', 'huge').hover();

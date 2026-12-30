@@ -119,7 +119,7 @@ function Line({ sending, thing, at, question, seen, onSeen, machine, linux, alon
   const { words, runs, label = CHANGE.runs } = lineOf(thing, machine, linux);
   const both = thing.file?.both === true;
   const [shown, setShown] = useState(both && alone); // the one thing that was pressed is there to be read
-  const see = both && !alone ? <> <button type="button" aria-expanded={shown} aria-label={`${BOTH.see}: ${nameOf(thing)}`} className="cursor-default rounded-sm text-fg underline decoration-border-strong underline-offset-2 outline-focus focus-visible:outline-2" onClick={() => setShown(!shown)}>{BOTH.see}</button></> : null;
+  const see = both && !alone ? <> <button type="button" aria-expanded={shown} aria-label={`${BOTH.see}: ${nameOf(thing)}`} className="cursor-default rounded-sm text-fg underline decoration-border-strong underline-offset-2 outline-focus focus-visible:outline-2" onClick={() => setShown(!shown)}>{BOTH.see}</button>{!seen && ' first'}</> : null;
   const texts = both && (shown || seen) ? <div hidden={!shown} className={alone ? '' : 'pl-6'}><Both machine={at} name={machine} question={question} at={thing.at} of={nameOf(thing)} seen={onSeen} /></div> : null;
   const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{label}</span> {runs}</>}{see}</span>;
   const can = thing.no === null;

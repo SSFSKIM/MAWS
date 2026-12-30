@@ -104,7 +104,7 @@ const day = (at: number, now: number): string => (now - at < 60_000 ? 'just now'
 const newerWords = (newer: { side: 'here' | 'there'; at: number } | null, machine: string, now: number): string => (newer === null ? 'differs' : `newer ${newer.side === 'here' ? 'here' : `on ${machine}`}, ${day(newer.at, now)}`);
 function whyWords(why: { side: 'here' | 'there'; of: string }, machine: string): string {
   const where = why.side === 'here' ? 'here' : `on ${machine}`;
-  return why.of === 'elsewhere' ? `leads outside the home folder ${where}, so it isn’t read` : why.of === 'too-large' ? `too large to compare ${where}` : `couldn’t be read ${where}`;
+  return why.of === 'elsewhere' ? `not read: outside the home ${where}` : why.of === 'too-large' ? `too large to compare ${where}` : `couldn’t be read ${where}`;
 }
 
 export function sectionsOf(beside: Beside, machine: string, now: number): Section[] {

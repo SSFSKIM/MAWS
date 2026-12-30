@@ -84,7 +84,7 @@ describe('its words', () => {
     expect(row('connectors', 'charts')).toMatchObject({ what: 'runs uvx, which studio lacks', end: 'started otherwise there', details: [{ name: 'Here', says: 'runs node' }] });
     expect(row('plugins', 'map-review')).toMatchObject({ is: 'unknown', end: 'its values aren’t known on studio' });
     const only = beside({ ...here, look: { ...here.look, skills: { read: true, rows: [{ id: 'far', files: null, why: 'elsewhere' }] } } }, { ...here, look: { ...here.look, skills: { read: true, rows: [] } } });
-    expect(sectionsOf(only, 'studio', NOW).find(({ name }) => name === 'skills')!.rows[0]).toMatchObject({ is: 'unknown', end: 'leads outside the home folder here, so it isn’t read', open: null });
+    expect(sectionsOf(only, 'studio', NOW).find(({ name }) => name === 'skills')!.rows[0]).toMatchObject({ is: 'unknown', end: 'not read: outside the home here', open: null });
     expect(headOf('studio', only).words).toBe('studio is set up like this Mac, as far as it could be read');
   });
   it('claim no more than was read', () => {
@@ -97,7 +97,7 @@ describe('its words', () => {
     const elsewhere = beside(here, { ...there, look: { ...there.look, skills: { read: true, rows: [{ id: 'survey-import', files: null, why: 'elsewhere' }] } } });
     const only = { ...here, look: { ...here.look, skills: { read: true, rows: [{ id: 'survey-import', files: null, why: 'elsewhere' as const }] } } };
     expect(headOf('studio', beside(only, only)).words, 'a thing that couldn’t be compared').toBe('studio is set up like this Mac, as far as it could be read');
-    expect(sectionsOf(elsewhere, 'studio', NOW).find(({ name }) => name === 'skills')!.rows.find(({ name }) => name === 'survey-import')).toMatchObject({ is: 'unknown', end: 'leads outside the home folder on studio, so it isn’t read', open: null });
+    expect(sectionsOf(elsewhere, 'studio', NOW).find(({ name }) => name === 'skills')!.rows.find(({ name }) => name === 'survey-import')).toMatchObject({ is: 'unknown', end: 'not read: outside the home on studio', open: null });
   });
 });
 
