@@ -107,7 +107,7 @@ Terminals that run on in an older service are learned of from this call alone, a
 | Its service is there and isn't running, by the system's own word | MAWS isn't running on M | Start it |
 | Its service runs and doesn't answer in time, asked without waking anything | MAWS on M doesn't answer | Restart it; says that the machine's connections drop and agents' browser pages end |
 | It runs and answers | MAWS runs on M. What is in the way is between the two | – |
-| It is older (Linux), and it isn't running or doesn't answer | the same, and which it is | Update, in place of Start or Restart |
+| It is older (Linux), in any of the three states before | the same, and that the version there is older; of one that runs and answers, that an update doesn't change what is in the way | Update, in place of Start or Restart |
 | There is no such service, or it couldn't be told | what couldn't be told, and what to do there | – |
 
 - **[binding]** *Start only starts.* It does nothing to one that runs by then, so two people who start it start it once. *Restart* names the process that was seen not to answer; another one there is left alone, and the look is made again.
@@ -116,7 +116,7 @@ Terminals that run on in an older service are learned of from this call alone, a
 
 ## One place for the words
 
-`condition.ts` takes what is under way for a machine, handed over with its state, so that every surface says "being updated" or "restarting" for it. Only an update restarts `mawsd` and with it the link, so only for an update does no surface say "doesn't answer" of the silence it made. A machine that is silent after a restart of a part is told as any silent one, with when the restart was asked for beneath. That lasts until the result, and no longer than five minutes; then the machine is told as it is. The presses `restart-chats`, `restart-terminals` and `update-maws` stay on the faults they mend and leave those of the table's "none"; two names are new, `end-older-terminals` and `look-over-ssh`.
+`condition.ts` takes what is under way for a machine, handed over with its state, so that every surface says "being updated" or "restarting" for it. Only an update restarts `mawsd` and with it the link, so only for an update does no surface say "doesn't answer" of the silence it made. A machine that is silent after a restart of a part is told as any silent one, with when the restart was asked for beneath. It is said while the run goes on, and from when it could begin there until the result, for no longer than five minutes; then the machine is told as it is. It is said of a machine that was silent before too, since what a look offers begins on one that is, and "starting" beside the two for a start. The bodies that speak for the hub's copy of a machine (the board's list and the question sheet, which Fleet Web draws too) know the hub's word alone and go on saying that it doesn't answer. The presses `restart-chats`, `restart-terminals` and `update-maws` stay on the faults they mend and leave those of the table's "none"; two names are new, `end-older-terminals` and `look-over-ssh`.
 
 ## Older on either side
 
