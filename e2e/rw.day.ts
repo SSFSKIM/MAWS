@@ -171,7 +171,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         expect(await notices.evaluateAll(rows => rows.filter(r => r.scrollWidth > r.clientWidth + 1).length), 'approval words stay inside the toast').toBe(0);
         await b.request('session.answer', { appSessionId: app.id, requestId: 'rw-permission-' + app.ordinal, answer: { kind: 'permission', decision: 'allow', scope: 'once' } });
         await expect(asks(app)).toHaveCount(0, budget);
-        expect(stage.reached(app, 'settled')).toBe(1);
+        await expect.poll(() => stage.reached(app, 'settled'), budget).toBe(1);
         await unchanged();
         await expect(asks(terminal)).toHaveCount(1);
         const other = await stage.second();
@@ -253,7 +253,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         await approve(page).click();
         await expect.poll(() => stage.waits(next), budget).toBe(0);
         await expect(asks(next)).toHaveCount(0);
-        expect(stage.reached(next, 'settled')).toBe(1);
+        await expect.poll(() => stage.reached(next, 'settled'), budget).toBe(1);
         await shoot('06-mawsd-back');
 
         await open(app);
@@ -304,9 +304,11 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         await message(page).click();
         await page.keyboard.insertText(pending);
         await expect.poll(async () => JSON.stringify(await invoke(page, 'session.drafts.get', { appSessionId: terminal.engine }, b.ref)), budget).toContain(pending);
+        expect(stage.a.consoleErrors()).toEqual([]);
         await stage.endApp('quit');
         await stage.launch();
         await up();
+        await expect(main(stage.page).locator('[data-composer]:visible')).toHaveAttribute('data-composer', terminal.address, budget);
         await expect(message(stage.page)).toHaveText(pending, budget);
         expect(stage.entered(terminal, pending)).toBe(0);
         await shoot('08-reopened');

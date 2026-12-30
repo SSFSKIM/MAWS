@@ -5697,10 +5697,12 @@ async function toldScene(opts: { root: string; aUserData: string; direct: boolea
   const hold = () => {
     const waiting: (() => void)[] = [];
     pause = send => { waiting.push(send); };
-    return () => {
-      pause = null;
-      expect(waiting.length).toBeGreaterThan(0);
-      waiting.forEach(send => send());
+    return {
+      ready: () => waiting.length > 0,
+      release() {
+        pause = null;
+        waiting.forEach(send => send());
+      },
     };
   };
   scene.sminos.laneA(PROJECT, { snapshot: send => pause ? pause(send) : send(), engine: TOLD.terminal.engine, title: TOLD.terminal.title, cwd: checkout, owners: [scene.member], launch: TOLD.terminal.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES, rpc: (command) => (sent.push(command), { state: 'done', result: {} }) });
@@ -5856,23 +5858,24 @@ for (const direct of [false, true]) {
       });
 
       await test.step('a reply to the terminal’s from the card', async () => {
-        const release = process.env.RW_DAY === 'current' ? s.hold() : null;
+        const gate = process.env.RW_DAY === 'current' ? s.hold() : null;
         const card = await s.card('terminal');
         const field = card.getByRole('textbox', { name: `Reply to ${TOLD.terminal.title}` });
         await field.click();
         await page.keyboard.type('Thank you.');
+        if (gate) await expect.poll(gate.ready, { timeout: 15_000 }).toBe(true);
         await page.keyboard.press('Enter');
-        if (release) {
+        if (gate) {
           await quoting(expect(card.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({ timeout: 3500 }), s.said);
           await page.mouse.move(900, 500);
           await page.keyboard.press('Escape');
           await expect(card).toBeHidden({ timeout: 1500 });
           expect(s.sent).toHaveLength(0);
-          release();
+          gate.release();
         }
         await quoting(expect.poll(() => s.sent.length, { timeout: 30_000 }).toBe(1), s.said);
         expect(s.sent[0]).toMatchObject({ rpc: 'send', args: { session: TOLD.terminal.engine, text: 'Thank you.' } });
-        if (!release) await expect(card.getByText(`The terminal on ${B_NAME} has it`)).toBeVisible({ timeout: 15_000 });
+        if (!gate) await expect(card.getByText(`The terminal on ${B_NAME} has it`)).toBeVisible({ timeout: 15_000 });
       });
 
       await test.step('B out of hearing: its rows are as last heard, and the turn that ends meanwhile is told when it is back, once', async () => {
