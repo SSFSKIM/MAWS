@@ -63,8 +63,17 @@ const notMember = () => refused(403, 'not-a-member', 'the org state no longer li
 /** What an accepted state changed beyond the chain: its version, and the members it dropped. */
 export type Accepted = { version: number; removed: MemberId[] };
 
+/**
+ * What else of the Registry an accepted state decides, in its own transaction (RW11 H3): `admits` before it is stored, a
+ * refusal storing nothing; `stored` once the projections are the new head's.
+ */
+export type ChainGate = { admits(before: OrgState | undefined, next: OrgState): Refused | null; stored(before: OrgState | undefined, next: OrgState): void };
+
 export class OrgChain {
-  constructor(private readonly storage: DurableObjectStorage) {
+  constructor(
+    private readonly storage: DurableObjectStorage,
+    private readonly gate?: ChainGate,
+  ) {
     storage.sql.exec(SCHEMA);
   }
 
@@ -191,6 +200,8 @@ export class OrgChain {
       if (before?.legacyRetired !== undefined && s.state.legacyRetired === undefined && this.keyPurged()) {
         return refused(409, 'key-purged', "the org key's wrapped copies are purged: a successor keeps legacyRetired");
       }
+      const kept = this.gate?.admits(before, s.state) ?? null;
+      if (kept !== null) return kept;
       const now = iso(Date.now());
       this.sql.exec('INSERT INTO org_states (version, body, accepted) VALUES (?, ?, ?)', s.state.version, canonicalize(s), now);
       const removed = this.projectMembers(s.state, now);
@@ -198,6 +209,7 @@ export class OrgChain {
       if (before) this.dropEndedSubscriptions(before, s.state);
       this.sql.exec('DELETE FROM state_machines');
       for (const m of s.state.machines) this.sql.exec('INSERT INTO state_machines (ref, name, pub, owners) VALUES (?, ?, ?, ?)', m.ref, m.name, m.pub, JSON.stringify(m.owners));
+      this.gate?.stored(before, s.state);
       return { ok: true as const, value: { version: s.state.version, removed } };
     });
   }

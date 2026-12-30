@@ -27,6 +27,7 @@ import { liveModeBinding, MODE_OPTIONS, MODE_REFUSAL_WORDS, type ModeBinding } f
 import type { Availability } from '@shared/ipc/schema/session'; // P2-A
 import { acquireSession, refusalWords } from '../../sessions/acquire'; // P2-A
 import type { LastRun } from '../../sessions/observed';
+import type { Capability } from '../../session/controls/types';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { availabilityRefusal } from '../../sessions/availability'; // P2-A
 import { locationPath, type HookResult, type ModelInfo, type SetupIntentHook, type SetupProject } from '../setup-intent';
@@ -71,6 +72,7 @@ export interface LocationView {
 export type ProjectRowBinding = SetupProject & { disabled: string | null };
 
 export interface FrameBindings {
+  terminalMedia?: Capability; // remote terminal: the picker and drop must agree on what can go
   location: LocationView; // the toolbar's LocationChip (W2), shown once the session has started
   project: ProjectRowBinding | null; // New chat: the row above the box on an unstarted tab (null once started)
   model: ModelBinding; // the toolbar's ModelChip; the selector C11 registers opens from it (W3)

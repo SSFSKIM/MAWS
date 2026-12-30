@@ -25,7 +25,7 @@ const ENTRY = { id: 'NewMacQ9xYc0dE000001', class: 'native-mac' as const, keySto
 const pairing = (patch: Partial<NonNullable<OrgPairingStatus>> = {}): OrgPairingStatus => ({ generation: 1, member: ME, class: 'native-mac', expires: EXPIRES, entry: null, problem: null, ...patch });
 const started: PairStartResult = { ok: true, code: PAIR_CODE, expires: EXPIRES };
 // what a cancel can no longer withdraw (the spec's "Once the slot is written the proposal is durable")
-const DURABLE = 'Once Touch ID is given and the signed state is kept, cancelling no longer withdraws it: it settles like any pending state, and Discard (Org › Pending) is the way back.';
+const DURABLE = 'After Touch ID, closing this doesn’t undo it. Until the hub has it, you can discard it under Org › Pending.';
 
 async function openPair(member: string) {
   await group('people');

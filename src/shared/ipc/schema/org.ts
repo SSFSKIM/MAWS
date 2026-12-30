@@ -134,7 +134,10 @@ export type OrgPairingStatus = z.infer<typeof OrgPairingStatusSchema>;
  * it, `sheet` (the enrollment sheet, `org.enroll.*`) or `ssh` (the SSH run, `ssh.add.*`), the one path that may approve or
  * cancel it.
  */
-export const ENROLL_PROBLEMS = ['expired', 'not-yours', 'unknown-enrollment', 'key-changed', 'machine-names'] as const;
+// RW11 H3: `ended`: somebody else ended it, the machine gave it up or its day was over (`ended`); `ref-taken`: the machine that
+// used the code has the identity of `holder` (a copied MAWS folder); `name-retired`: the name belongs to another computer;
+// `held`: the computer is being enrolled already, as `holder`, by the enrollment `underWay`, which can be ended.
+export const ENROLL_PROBLEMS = ['expired', 'not-yours', 'unknown-enrollment', 'key-changed', 'machine-names', 'ended', 'ref-taken', 'name-retired', 'held'] as const;
 export const OrgEnrollingStatusSchema = z
   .strictObject({
     generation: z.number().int().positive(),
@@ -144,6 +147,11 @@ export const OrgEnrollingStatusSchema = z
     candidate: z.strictObject({ name: z.string(), ref: z.string(), keyId: z.string(), digest: z.string() }).nullable(),
     problem: z.enum(ENROLL_PROBLEMS).nullable(),
     owner: z.enum(['sheet', 'ssh']),
+    beside: z.boolean(), // RW11 H3: the hub keeps what is in force until this one is approved, and ends this one on its own
+    ended: z.enum(['member', 'machine', 'time']).nullable(), // with `problem: 'ended'`: who ended it
+    ender: z.strictObject({ name: z.string(), you: z.boolean() }).nullable(), // the member who did, where the hub names one
+    holder: z.string().nullable(), // with `problem: 'ref-taken'`: the machine whose identity it is, where the hub names one; with `held`, its name there
+    underWay: z.lazy(() => EnrollUnderWaySchema).optional(), // with `problem: 'held'`
   })
   .nullable();
 export type OrgEnrollingStatus = z.infer<typeof OrgEnrollingStatusSchema>;
@@ -206,7 +214,7 @@ const DiscardInputSchema = z.strictObject({ confirmed: z.literal(true), hash: z.
  * `kept: false` (board ticket 934, A34): the refusal came before the signer's slot was written, so nothing was signed or
  * kept; absent, the refusal cannot say (a hub's refusal of a state already kept, among others).
  */
-export const SIGN_REASONS = ['not-root', 'unmarked', 'signing', 'cancelled', 'pending', 'invalid', 'hub', 'busy', 'refused', 'stale', 'secret-store', 'unsent'] as const;
+export const SIGN_REASONS = ['not-root', 'unmarked', 'signing', 'cancelled', 'pending', 'invalid', 'hub', 'busy', 'refused', 'stale', 'secret-store', 'unsent', 'enroll-ended', 'overtaken'] as const; // RW11 H3: the last two are an enrollment's: it ended first, or another state did
 export const SignResultSchema = z.union([
   z.strictObject({ ok: z.literal(true), version: z.number().int().positive(), secret: z.strictObject({ version: z.string(), createTime: z.string() }).optional() }),
   z.strictObject({ ok: z.literal(false), reason: z.enum(SIGN_REASONS), detail: z.string().optional(), kept: z.literal(false).optional() }),
@@ -497,11 +505,20 @@ export type PairStartResult = z.infer<typeof PairStartResultSchema>;
  * re-enrollment of a certified machine (`certified-machine`) or of no listed machine (`no-machine`); after it, the hub's
  * refusal of the mint (`refused`, its status and code in `detail`), or a cancel while it was minted (`cancelled`).
  */
-export const ENROLL_REFUSALS = ['not-root', 'not-admin', 'busy', 'hub', 'shape', 'machine-name-taken', 'prefix-names-machine', 'certified-machine', 'no-machine', 'refused', 'cancelled'] as const;
+export const ENROLL_REFUSALS = ['not-root', 'not-admin', 'busy', 'hub', 'shape', 'machine-name-taken', 'prefix-names-machine', 'certified-machine', 'no-machine', 'refused', 'cancelled', 'name-bound', 'attempt-open'] as const;
+/** RW11 H3: the enrollment that holds a name (`attempt-open`): whose, since when, and whether this Mac's account may end it. */
+export const EnrollUnderWaySchema = z.strictObject({ id: z.string(), by: z.string().nullable(), since: z.string(), mine: z.boolean() });
+export type EnrollUnderWay = z.infer<typeof EnrollUnderWaySchema>;
 export const EnrollStartResultSchema = z.union([
   // `generation`: the run this start made, so the sheet that sent it owns exactly that run (fix wave 4)
   z.strictObject({ ok: z.literal(true), code: z.string(), expires: z.string(), generation: z.number().int().positive() }),
-  z.strictObject({ ok: z.literal(false), reason: z.enum(ENROLL_REFUSALS), detail: z.string().optional() }),
+  z.strictObject({
+    ok: z.literal(false),
+    reason: z.enum(ENROLL_REFUSALS),
+    detail: z.string().optional(),
+    suggest: z.string().optional(), // RW11 H3: with `name-bound`, a free name near the one asked for
+    underWay: EnrollUnderWaySchema.optional(), // RW11 H3: with `attempt-open`
+  }),
 ]);
 export type EnrollStartResult = z.infer<typeof EnrollStartResultSchema>;
 /**
@@ -513,6 +530,19 @@ export type EnrollStartResult = z.infer<typeof EnrollStartResultSchema>;
 export const EnrollCancelInputSchema = z.strictObject({ generation: z.number().int().positive().nullable() });
 export const EnrollCancelResultSchema = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), reason: z.literal('not-current'), detail: z.string() })]);
 export type EnrollCancelResult = z.infer<typeof EnrollCancelResultSchema>;
+/**
+ * RW11 H3: an enrollment under way ended by hand, this Mac's or another administrator's. `listed`: it was approved first, and
+ * nothing was touched.
+ */
+export const EnrollEndResultSchema = z.union([z.strictObject({ ok: z.literal(true), state: z.enum(['ended', 'listed']) }), z.strictObject({ ok: z.literal(false), reason: z.enum(['hub', 'refused']), detail: z.string().optional() })]);
+export type EnrollEndResult = z.infer<typeof EnrollEndResultSchema>;
+/**
+ * RW11 H3: what a new key for a listed machine interrupts, asked before its code is made. `works`: it goes on under its key
+ * until the new one is approved. `stops`: it stops at the code, since the hub (`hub`) or MAWS on the machine (`machine`) is
+ * older. `unknown`: one of them couldn't be asked.
+ */
+export const EnrollEffectSchema = z.union([z.strictObject({ effect: z.literal('works') }), z.strictObject({ effect: z.literal('stops'), older: z.enum(['hub', 'machine']) }), z.strictObject({ effect: z.literal('unknown'), silent: z.enum(['hub', 'machine']) })]);
+export type EnrollEffect = z.infer<typeof EnrollEffectSchema>;
 /** M4b: a dropped machine's hub row deleted again. `none`: no drop of that name awaits its row's delete; `hub`: not reached. */
 export const DropRetryResultSchema = z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ ok: z.literal(false), reason: z.enum(['none', 'hub', 'refused']), detail: z.string().optional() })]);
 export type DropRetryResult = z.infer<typeof DropRetryResultSchema>;
@@ -552,6 +582,7 @@ export const GrantsViewSchema = z.union([
         version: GrantVersionSchema,
         state: z.enum(['on-machine', 'pending', 'refused']),
         reason: z.string().optional(),
+        now: z.array(GrantRightSchema).optional(), // RW11 H3: what the machine's own ledger gives them, while another grant is pending or refused
       }),
     ),
     missing: z.array(z.strictObject({ member: z.string(), rights: z.array(GrantRightSchema), version: GrantVersionSchema })),
@@ -945,7 +976,10 @@ export const commands = {
   'org.pair.start': { input: z.strictObject({ member: MemberIdSchema, class: DeviceClassSchema }), output: PairStartResultSchema, owner: 'main' }, // M4a
   'org.pair.approve': { input: z.strictObject({ generation: z.number().int().positive(), digest: z.string().min(1).max(128) }), output: SignResultSchema, owner: 'main' }, // M4a
   'org.pair.cancel': { input: z.void(), output: z.void(), owner: 'main' }, // M4a
-  'org.enroll.start': { input: z.strictObject({ name: MachineNameSchema, replace: OrgMachineRefSchema.optional() }), output: EnrollStartResultSchema, owner: 'main' }, // M4b
+  // M4b. `same` (RW11 H3): the person says that this is the computer the name belonged to before
+  'org.enroll.start': { input: z.strictObject({ name: MachineNameSchema, replace: OrgMachineRefSchema.optional(), same: z.literal(true).optional() }), output: EnrollStartResultSchema, owner: 'main' },
+  'org.enroll.end': { input: z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/) }), output: EnrollEndResultSchema, owner: 'main' }, // RW11 H3
+  'org.enroll.effect': { input: z.strictObject({ ref: OrgMachineRefSchema }), output: EnrollEffectSchema, owner: 'main' }, // RW11 H3
   'org.enroll.approve': { input: z.strictObject({ generation: z.number().int().positive(), digest: z.string().min(1).max(128) }), output: SignResultSchema, owner: 'main' }, // M4b
   'org.enroll.cancel': { input: EnrollCancelInputSchema, output: EnrollCancelResultSchema, owner: 'main' }, // M4b; scoped to its run in the fix wave
   'org.drop.retry': { input: z.strictObject({ name: MachineNameSchema }), output: DropRetryResultSchema, owner: 'main' }, // M4b: the hub row's DELETE alone

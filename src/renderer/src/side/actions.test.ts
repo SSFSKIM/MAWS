@@ -16,6 +16,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { laneAState } from '../lane-a/test-support/lane-a-state';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
+import { useMachines } from '../stores/machines';
 import { resetQueueStore } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
 import { registerMessageReturn } from '../sessions/message-return';
@@ -231,6 +232,23 @@ describe('sendComments, ticked: the session’s own conversation', () => {
       await expect(sendComments(REMOTE, [comment(1), comment(2)], true, {}, fake.client)).resolves.toMatchObject({ ok: true, to: 'main' });
       expect(fake.invoked('side.comment.content')).toEqual([{ comments: [asked(1, null), asked(2, null)] }]);
       expect(fake.invoked('laneA.send')).toHaveLength(1);
+    });
+
+    it('binds a remote screenshot to the launch shown before main read its bytes', async () => {
+      remote('look');
+      useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities: ['rl2.terminal-media'] }]);
+      const fake = fakeClient({ 'laneA.media': { state: 'refused', code: 'changed', message: 'the terminal changed' } });
+      try {
+        const sent = sendComments(REMOTE, [comment(1)], true, {}, fake.client);
+        expect(fake.invoked('side.comment.content')).toEqual([{ comments: [asked(1, shot(1))] }]);
+        applyLaneAState(REMOTE, laneAState(REMOTE, { launch: 'next', link: LINK }));
+        await fake.reply('side.comment.content', { content: [IMAGE, TEXT] });
+        expect(await sent).toMatchObject({ ok: false });
+        expect(fake.invoked('laneA.media')).toMatchObject([{ shown: 'launch-1' }]);
+        expect(fake.invoked('laneA.send')).toEqual([]);
+      } finally {
+        useMachines.getState().applyRoster([]);
+      }
     });
 
     it('refuses a text past 65,536 UTF-16 units in its own words before anything is sent', async () => {

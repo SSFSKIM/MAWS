@@ -12,12 +12,13 @@ import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import { record, status } from '../../../test/support/builders';
+import { createRemoteLaneA, type LaneACommand } from '../lane-a/remote';
 import { createRemoteLaneB, routeLaneB } from '../lane-b/remote';
 import { ActTable, type ActHandle, type ActRequest } from '../machines/remote/acts';
 import { timingOf } from '../machines/remote/timing';
 import type { SignedIn } from '../org/session';
 import { IntentBook } from './book';
-import type { IntentStore, KeptIntent } from './store';
+import { KeptIntentSchema, type IntentStore, type KeptIntent } from './store';
 import { fateOfAct, recordActs, remoteWay } from './ways';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
@@ -44,7 +45,7 @@ class Machine {
       const { opId } = message.action;
       if (this.ops.has(opId)) throw new Error('a second copy of an operation reached the machine');
       this.ran.push(String((message.action.args as { content?: unknown }).content ?? message.action.action));
-      const outcome = this.how === 'unwritten' ? { state: 'unknown', reason: 'unwritten' } : { state: 'done', result: { messageUuid: '11111111-1111-4111-8111-111111111111', disposition: 'sent', queueId: 'q' } };
+      const outcome = message.action.action === 'endpoint.mediaPart' ? { state: 'done', result: { status: 'more', offset: 2 * 1024 ** 2 } } : message.action.action === 'sminos.mediaCommit' ? { state: 'done', result: { upload: 'u' } } : this.how === 'unwritten' ? { state: 'unknown', reason: 'unwritten' } : { state: 'done', result: { messageUuid: '11111111-1111-4111-8111-111111111111', disposition: 'sent', queueId: 'q' } };
       this.ops.set(opId, this.how === 'done' ? { state: 'done', outcome } : { state: 'in-progress' });
       return [{ t: 'ack', opId, state: 'accepted' }, ...(this.how === 'working' ? [] : [{ t: 'done', opId, outcome }])];
     }
@@ -82,6 +83,7 @@ class CutLink extends FakeLink {
 
 class App {
   readonly link = new CutLink();
+  readonly lane = createRemoteLaneA({ local: LOCAL, emit: () => {}, log: () => {} });
   readonly said = new Map<string, Intent>();
   readonly heard: string[] = [];
   readonly page: EndableClientRef = endableClientRef(`page-${Math.random()}`);
@@ -125,7 +127,7 @@ class App {
     const route = routeLaneB(async () => ({ ok: false, error: { code: 'internal', message: 'not lane B’s' } }) as CommandResult<CommandName>, () => this.link, adapter);
     const way = {
       remote: () => this.link, onRemote: () => () => {}, nameOf: () => 'mini', linked: () => false, now: () => Date.now(),
-      route: (name: CommandName, input: unknown, ctx: Parameters<typeof route>[3]) => route(MINI, name, input, ctx),
+      route: (name: CommandName, input: unknown, ctx: Parameters<typeof route>[3]) => name.startsWith('laneA.') ? this.lane.dispatch(this.link, name as LaneACommand, input, ctx) : route(MINI, name, input, ctx),
       outcome: (act: string) => adapter.outcome(act),
       conversation: () => this.engineSession, named: () => 'branch-1',
     };
@@ -207,6 +209,109 @@ const running = async (up = true) => {
 };
 const NO_ANSWER = 'Not sent: mini doesn’t answer';
 const CANT_SAY = 'mini can’t say whether this arrived';
+
+describe('a remote terminal upload under its press', () => {
+  const id = '00000000-0000-4000-8000-000000000004';
+  const remaining = { text: 'read', doc: { from: 'content', content: 'read', options: { origin: 'reply' } } };
+  const file = { name: 'secret.pdf', mediaType: 'application/pdf', data: 'JVBERi0=' };
+  const input = { appSessionId: TO, shown: 'L', files: [file] };
+
+  async function upload(caption = true, multipart = false) {
+    const { app, machine, disk, reopen } = await running();
+    app.link.peers.push('rl2.paced', 'rl2.terminal-media');
+    app.link.table.told({ sminos: 'terminal-ledger' });
+    await app.lane.dispatch(app.link, 'laneA.watch', { appSessionId: APP }, { client: app.page, target: MINI });
+    const sub = app.link.open().at(-1)!;
+    const at = { epoch: 'L', seq: 0 };
+    sub.sink.subbed('snapshot', at);
+    sub.sink.snapshot(at, {
+      kind: 'snapshot', project: 'p', machine: 'mini', session: APP, sub: 'up-1', n: 0,
+      body: { rows: [], more: false, subagents: [], streaming: [], presence: {
+        record: { status: 'idle' }, bridge: true, launch: 'L',
+        capabilities: { sminos: '1.159.0', protocol: 1, engine: '2.1.312', ops: ['deliver', 'media'], reads: [], routes: {}, controls: { media: { available: true } } },
+      } },
+    });
+    app.book.begin({ id, to: TO, pressedAt: Date.now(), conversation: null, draft: 'v1', stored: true, after: false, files: true, text: 'secret.pdf', doc: { file } }, app.page);
+    app.loses = 'coming';
+    const files = multipart ? [{ ...file, data: Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(2 * 1024 ** 2)]).toString('base64') }] : input.files;
+    const result = app.book.send(id, 1, 'laneA.media', { ...input, files }, app.page, caption ? remaining : null);
+    await pass(50);
+    expect(machine.ran).toEqual([multipart ? 'endpoint.mediaPart' : 'sminos.mediaCommit']);
+    return { app, machine, disk, result, reopen };
+  }
+
+  it.each([500, 5001])('a cut of %i ms late in a long upload counts from the loss, not the press', async (ms) => {
+    const { app, machine, result } = await upload(false, true);
+    await pass(5500);
+    app.cut();
+    await pass(ms);
+    app.back();
+    await pass(100);
+    await result;
+    expect(machine.ran).toEqual(ms > 5000 ? ['endpoint.mediaPart'] : ['endpoint.mediaPart', 'sminos.mediaCommit']);
+    expect(app.said.get(id)?.stands).toBe(ms > 5000 ? 'not-sent' : 'landed');
+  });
+
+  it.each([false, true])('a reply lost across a renderer reload settles only the uploaded files (caption: %s)', async (caption) => {
+    const { app, machine, disk } = await upload(caption);
+    app.page.end();
+    expect(app.said.get(id)?.stands).toBe('out');
+    expect(await disk.load()).toMatchObject([{ id, attempt: { executor: 'sminos', ledger: 'terminal-ledger', opId: [...machine.ops.keys()][0] } }]);
+    expect(disk.text).not.toMatch(/secret|read|JVBER/);
+    app.cut();
+    app.back();
+    await pass(100);
+    expect(app.said.get(id)).toMatchObject(caption ? { stands: 'not-sent', less: true, ...remaining } : { stands: 'landed' });
+    expect(machine.ran).toEqual(['sminos.mediaCommit']);
+  });
+
+  it('a restart asks the recorded sminos operation, and the caption survives a second restart without its files', async () => {
+    const { app, machine, disk, reopen } = await upload();
+    app.quit();
+    expect(KeptIntentSchema.parse((await disk.load())[0]).attempt).toMatchObject({ name: 'laneA.media', caption: true });
+    const next = await reopen();
+    // The draft came back before the ledger answered. It must not stay whole once the answer comes.
+    next.book.words(id, { of: 'v1', text: 'secret.pdf', doc: { file }, remaining });
+    await pass(100);
+    expect(next.said.get(id)).toMatchObject({ stands: 'not-sent', less: true, draft: 'v1', ...remaining });
+    expect(KeptIntentSchema.parse((await disk.load())[0])).toMatchObject({ stands: 'not-sent', less: true });
+    next.quit();
+    const last = await reopen();
+    await pass(100);
+    expect(last.said.get(id)).toMatchObject({ stands: 'not-sent', less: true, draft: 'v1' });
+    expect(machine.ran).toEqual(['sminos.mediaCommit']);
+  });
+
+  it('the window owes a caption after the files arrived and cannot send it automatically through a later long cut', async () => {
+    const { app, machine, result } = await upload();
+    app.cut();
+    await pass(100);
+    app.back();
+    await pass(100);
+    expect(await result).toMatchObject({ ok: true, value: { state: 'done' } });
+    expect(app.said.get(id)).toMatchObject({ less: true, stands: 'out' });
+    app.cut();
+    await pass(5001);
+    app.back();
+    void app.book.send(id, 1, 'laneA.send', { appSessionId: TO, shown: 'L', text: 'read' }, app.page);
+    await pass(100);
+    expect(machine.ran).toEqual(['sminos.mediaCommit']);
+    expect(app.said.get(id)).toMatchObject({ less: true, stands: 'not-sent', why: expect.stringMatching(/connection was interrupted/i) });
+  });
+
+  it.each([5000, 5001])('checks the commit after %i ms away but permits the caption only within grace', async (ms) => {
+    const { app, machine, result } = await upload();
+    app.cut();
+    await pass(ms);
+    app.back();
+    await pass(100);
+    expect(await result).toMatchObject({ ok: true, value: { state: 'done', result: { upload: 'u', ...(ms > 5000 && { interrupted: true }) } } });
+    expect(app.said.get(id)).toMatchObject({ ...remaining, less: true, stands: ms > 5000 ? 'not-sent' : 'out' });
+    void app.book.send(id, 1, 'laneA.send', { appSessionId: TO, shown: 'L', text: 'read' }, app.page);
+    await pass(100);
+    expect(machine.ran).toEqual(ms > 5000 ? ['sminos.mediaCommit'] : ['sminos.mediaCommit', 'sminos.send']);
+  });
+});
 
 describe('a message to another machine, cut at every point (acceptance 1)', () => {
   it('on a healthy link: it runs once, and is never said to be checked', async () => {
