@@ -5,6 +5,7 @@
 // way: its heading names the port and machine, why is under it, and Try again asks for the port again.
 import type { BrowserTab } from '@shared/browser/tab';
 import { ipc } from '../../../ipc/client';
+import { useLinkWords } from '../../../app/machine-mark';
 import { closeTab, navigate } from '../actions';
 import { BROWSER_COPY } from '../copy';
 import { refusalWords, useNamed } from '../forward';
@@ -25,6 +26,7 @@ export function CrashPage({ tabId, reason }: { tabId: string; reason: string }) 
 export function ViewFailedPage({ tab: { tabId, canGoBack }, failed }: { tab: Pick<BrowserTab, 'tabId' | 'canGoBack'>; failed: NonNullable<BrowserTab['failed']> }) {
   const { message, forward } = failed;
   const machine = useNamed(forward?.machine ?? ipc.localMachine);
+  const away = useLinkWords(forward?.machine ?? ipc.localMachine, machine);
   const retry = (label: string) => (
     <div className="mt-3">
       <button type="button" className={PAGE_BUTTON} onClick={() => navigate(tabId, 'reload')}>
@@ -53,7 +55,7 @@ export function ViewFailedPage({ tab: { tabId, canGoBack }, failed }: { tab: Pic
   const copy = BROWSER_COPY.forwarded;
   const { port, why } = forward;
   return (
-    <PageFrame page="forward-failed" heading={port === null ? copy.refused(machine) : copy.failedHeading(port, machine)} summary={refusalWords(why, machine) ?? message}>
+    <PageFrame page="forward-failed" heading={port === null ? copy.refused(machine) : copy.failedHeading(port, machine)} summary={refusalWords(why, machine, away) ?? message}>
       {why !== 'unnamed' && retry(why === 'unasked' ? copy.open : copy.tryAgain)}
     </PageFrame>
   );

@@ -24,7 +24,7 @@ describe('a location’s state in words', () => {
   // do (`locationView`): a machine that connects, or reconnects within the minute, is not offline; offline past the
   // minute or after a first attempt that failed, and removed, it is. Only the words follow the phase: the link not up,
   // the line is not `up`, so it suggests nothing and its acts stay closed (`acts = location.acts && line.up`).
-  it('says offline in the card only when offline or removed, not while the machine connects or reconnects, its acts closed while the link is down', () => {
+  it('says why in the card only when it doesn’t answer or was removed, not while the machine connects or reconnects, its acts closed while the link is down', () => {
     const NOW = Date.parse('2026-11-13T09:00:00.000Z');
     const recently = new Date(NOW - 30_000).toISOString();
     const smns = location(MINI, 'p', { stated: 'linked', source: 'smns', key: `smns:${OTHER_ID}` as OrgKey });
@@ -36,9 +36,9 @@ describe('a location’s state in words', () => {
     const closed = { up: false, suggestion: null };
     expect(lineAt({ state: 'connecting', generation: 0 }), 'connecting').toMatchObject({ ...closed, state: null });
     expect(lineAt({ state: 'down', since: recently }), 'reconnecting').toMatchObject({ ...closed, state: null });
-    expect(lineAt({ state: 'down', since: recently }, NOW + 30_000), 'offline past the minute').toMatchObject({ ...closed, state: { kind: 'offline', card: `offline since ${formatDayTime(Date.parse(recently))}` } });
-    expect(lineAt({ state: 'down', generation: 0 }), 'offline after a first attempt that failed').toMatchObject({ ...closed, state: { kind: 'offline', words: 'offline', card: `offline since ${formatDayTime(Date.parse(DOWN_SINCE))}` } });
-    expect(lineAt({ state: 'down', since: recently, refusal: 'removed' }), 'removed').toMatchObject({ ...closed, state: { kind: 'offline' } });
+    expect(lineAt({ state: 'down', since: recently }, NOW + 30_000), 'offline past the minute').toMatchObject({ ...closed, state: { kind: 'offline', card: `doesn’t answer, last heard from ${formatDayTime(Date.parse(recently))}` } });
+    expect(lineAt({ state: 'down', generation: 0 }), 'offline after a first attempt that failed').toMatchObject({ ...closed, state: { kind: 'offline', words: 'doesn’t answer', card: 'doesn’t answer' } }); // nobody noted when it was last heard from
+    expect(lineAt({ state: 'down', since: recently, refusal: 'removed' }), 'removed').toMatchObject({ ...closed, state: { kind: 'offline', words: 'not allowed' } });
     expect(lineAt({}), 'up: its acts open again').toMatchObject({ up: true, state: null });
   });
 });

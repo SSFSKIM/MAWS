@@ -329,13 +329,22 @@ describe('the cap and the bounds', () => {
     const s = scene();
     s.link.set('down');
     const down = await s.handler(new Request(url(PAGE)));
-    expect([down.status, await down.text()]).toEqual([503, 'mini is offline']);
+    expect([down.status, await down.text()]).toEqual([503, 'mini doesn’t answer']);
     s.link.set('up');
     const page = s.handler(new Request(url(PAGE)));
     await s.opened(0);
     s.link.set('down');
     const lost = await page;
-    expect([lost.status, await lost.text()]).toEqual([503, 'mini is offline']);
+    expect([lost.status, await lost.text()]).toEqual([503, 'mini doesn’t answer']);
+  });
+
+  it('says that the machine removed this Mac, to what is asked after it and to what was out', async () => {
+    const s = scene();
+    const page = s.handler(new Request(url(PAGE)));
+    await s.opened(0);
+    s.link.end('removed');
+    expect(await (await page).text()).toBe('This Mac is no longer allowed on mini');
+    expect(await (await s.handler(new Request(url(PAGE)))).text()).toBe('This Mac is no longer allowed on mini');
   });
 
   it('opens a request lost with its channel before its answer again on the next one', async () => {

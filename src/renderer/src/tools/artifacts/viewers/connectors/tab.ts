@@ -286,7 +286,7 @@ export class ConnectorsTab {
       this.deps.log?.(`a connector server action failed: ${error instanceof Error ? error.message : String(error)}`);
       // P5 O7 M5c: another machine's refusal in its own words (a right it lacks, a cancelled confirmation, the link down)
       const machine = this.remoteMachine();
-      refused = machine !== null && error instanceof ArtifactCommandError ? { target, why: null, words: remoteRefusalWords(error.error, machineNameOf(machine)) } : { target, why: 'stale' };
+      refused = machine !== null && error instanceof ArtifactCommandError ? { target, why: null, words: remoteRefusalWords(error.error, machineNameOf(machine), machine) } : { target, why: 'stale' };
     }
     if (this.disposed) return;
     this.update({ serverBusy: null, servers: { ...this.view.getState().servers, refused } });
@@ -327,7 +327,7 @@ export class ConnectorsTab {
       refusal = { ok: false, state: 'failed', reason: 'routeFailed' };
       // P5 O7 M5c: another machine's refusal in its own words (a right it lacks, a cancelled confirmation, the link down)
       const machine = this.remoteMachine();
-      if (machine !== null && error instanceof ArtifactCommandError) words = remoteRefusalWords(error.error, machineNameOf(machine));
+      if (machine !== null && error instanceof ArtifactCommandError) words = remoteRefusalWords(error.error, machineNameOf(machine), machine);
     }
     if (this.disposed) return;
     const refusals = { ...this.view.getState().refusals };

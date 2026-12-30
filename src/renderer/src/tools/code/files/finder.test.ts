@@ -292,11 +292,11 @@ describe('useFinder (S1, S4, S5; B2, B6, B7)', () => {
       expect(asks[0].target).toEqual({ machine: OTHER_MACHINE, session: 'app-r' }); // that machine's files (B7)
       expect(asks[0].input).toStrictEqual({ directory: '/b', query: 'tide', limit: FINDER_ASK });
       roster('down');
-      expect(state()).toEqual({ status: 'offline', words: 'File search is unavailable while mini is offline.' });
+      expect(state()).toEqual({ status: 'offline', words: 'File search is unavailable while mini doesn’t answer.' });
       type('tides');
       wait(60_000);
       expect(asks).toHaveLength(1); // nothing is asked while offline
-      expect(state()).toEqual({ status: 'offline', words: 'File search is unavailable while mini is offline.' });
+      expect(state()).toEqual({ status: 'offline', words: 'File search is unavailable while mini doesn’t answer.' });
       roster('up'); // the control: the same hook asks when the phase is up
       expect(queries()).toEqual(['tide', 'tides']);
       expect(state()).toEqual({ status: 'waiting', shown: null, held: false });

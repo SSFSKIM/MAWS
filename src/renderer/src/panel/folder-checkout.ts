@@ -15,7 +15,7 @@ import { usePlaceState } from '../sessions/place-state';
 import { entryOf, useGit } from '../stores/git';
 import { useMachines } from '../stores/machines';
 import type { StandingState } from '../ui/standing';
-import { SESSION_STANDING } from './session-standing';
+import { awayFrom, SESSION_STANDING } from './session-standing';
 import { useUnstartedFolder } from './unstarted-folder';
 
 /** The mark of the machine a chat's tools work on, which its id doesn't name before it starts. */
@@ -38,8 +38,8 @@ export function useFolderWhy(appSessionId: AppSessionId, subject: string, drawn:
   if (state.is === 'no') return noticed(appSessionId, state.what, name);
   if (place.at === 'folder' && drawn) return null;
   // nothing is claimed of the folder until its machine answers
-  if (state.is === 'away') return { kind: 'away', machine: name, words: state.words, since: state.since, returns: SESSION_STANDING.returns(subject) };
-  if (mark.phase !== 'up') return { kind: 'reading', what: BEFORE_CHAT.connecting(name), retry: null };
+  if (state.is === 'away') return awayFrom({ name, phase: 'offline', words: state.words, since: state.since }, SESSION_STANDING.returns(subject));
+  if (mark.phase !== 'up') return { kind: 'reading', what: BEFORE_CHAT.connecting(name, mark.phase), retry: null };
   return place.at === 'folder' ? null : noticed(appSessionId, 'opening', name);
 }
 

@@ -1245,7 +1245,7 @@ describe('a New chat tab started on another machine', () => {
       says({ stands: 'not-started', why: { from: 'folder', reason: 'repository-replaced' } });
       expect(line()?.textContent).toContain('Not started. ');
       says({ stands: 'not-started', why: { from: 'link', reason: 'not-sent', words: 'Not sent: mini never received it' } });
-      expect(line()?.textContent).toBe('Not started: mini can’t be reachedTry again');
+      expect(line()?.textContent).toBe('Not started: mini doesn’t answerTry again');
       expect(editorOf().editor.isEditable).toBe(true);
       await userEvent.setup().click(within(line()!).getByRole('button', { name: 'Try again' }));
       await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
@@ -2140,7 +2140,7 @@ describe('a lane B session on another machine', () => {
     mount([{ index: 0, id: R }]);
     await waitFor(() => expect(primary().textContent).toBe('Stop'));
     expect(greyed(primary())).toBe(true);
-    expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini is offline.');
+    expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini doesn’t answer.');
     await type('kept for later');
     await waitFor(() => expect(primary().textContent).toBe('Send'));
     expect(greyed(primary())).toBe(false);
@@ -2200,7 +2200,7 @@ describe('a lane B session on another machine', () => {
     unreached();
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', ...roster }]);
     useSessions.setState((s) => ({ records: new Map([...s.records].filter(([id]) => id !== R)), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]), recordsVersion: s.recordsVersion + 1 }));
-    act(() => applyLaneAState(R, laneAState(R, { link: { state: 'down', refusal: null, carrier: null, member: null, clientClass: null, rights: [], reason: 'mini isn’t reachable' } })));
+    act(() => applyLaneAState(R, laneAState(R, { link: { state: 'down', refusal: null, carrier: null, member: null, clientClass: null, rights: [], reason: 'mini doesn’t answer' } })));
     mount([{ index: 0, id: R }]);
     await type('kept for later');
     await waitFor(() => expect(greyed(primary())).toBe(false));
@@ -2221,10 +2221,10 @@ describe('a lane B session on another machine', () => {
       queueComposerAttachment(R, { files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })], text: '' });
       await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt'));
     } else await type('/deploy to staging');
-    await waitFor(() => expect(accessibleDescription(primary())).toContain('Send is unavailable while mini is offline.'));
+    await waitFor(() => expect(accessibleDescription(primary())).toContain('Send is unavailable while mini doesn’t answer.'));
     expect(greyed(primary())).toBe(true);
     await key(editorOf(), { key: 'Enter' });
-    await waitFor(() => expect(noticesOf()).toEqual([['Send is unavailable while mini is offline.', []]]));
+    await waitFor(() => expect(noticesOf()).toEqual([['Send is unavailable while mini doesn’t answer.', []]]));
     expect(remote.invoked('intent.begin')).toEqual([]);
     expect(editorOf().editor.getText().trim(), 'the draft stays').toBe(what === 'a file' ? 'look' : '/deploy to staging');
   });
@@ -2259,8 +2259,8 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt'));
     await key(editorOf(), { key: 'Enter' });
     await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
-    await act(() => remote.fail('files.upload', 'Not sent: mini is offline', 'host_unavailable'));
-    await waitFor(() => expect(noticesOf()).toEqual([['Not sent: mini is offline', []]]));
+    await act(() => remote.fail('files.upload', 'Not sent: mini doesn’t answer', 'host_unavailable'));
+    await waitFor(() => expect(noticesOf()).toEqual([['Not sent: mini doesn’t answer', []]]));
     expect(remote.invoked('session.send')).toEqual([]);
     expect(editorOf().editor.getText().trim()).toBe('look');
     expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('notes.txt');
@@ -2278,8 +2278,8 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(remote.pending('files.upload')).toBe(1));
     await waitFor(() => expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull());
     await type('and next');
-    await act(() => remote.fail('files.upload', 'mini is offline', 'host_unavailable'));
-    await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini is offline'));
+    await act(() => remote.fail('files.upload', 'mini doesn’t answer', 'host_unavailable'));
+    await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini doesn’t answer'));
     expect([noticesOf(), remote.invoked('session.send')]).toEqual([[], []]);
     await act(async () => lineButton('Edit').click());
     await waitFor(() => expect(editorOf().editor.getText()).toMatch(/^look\s+and next$/));
@@ -2539,8 +2539,8 @@ describe('a lane B session on another machine', () => {
     const now = vi.spyOn(Date, 'now');
     try {
       await dropPdf();
-      await act(() => remote.fail('session.send', 'Not sent: mini is offline', 'host_unavailable'));
-      await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini is offline'));
+      await act(() => remote.fail('session.send', 'Not sent: mini doesn’t answer', 'host_unavailable'));
+      await waitFor(() => expect(lineOf()?.textContent).toContain('Not sent: mini doesn’t answer'));
       now.mockReturnValue(Date.now() + UPLOAD_KEPT_MS + 1);
       await act(async () => lineButton('Send again').click());
       await waitFor(() => expect(remote.pending('session.send')).toBe(1));
@@ -3111,8 +3111,8 @@ describe('a Stop that fails says so (S-01)', () => {
       mount([{ index: 0, id: R }]);
       await waitFor(() => expect(primary().textContent).toBe('Stop'));
       await act(async () => primary().click());
-      await act(() => stops.fail('session.interrupt', 'Not stopped: mini is offline', 'host_unavailable', { refusal: 'offline' }));
-      await waitFor(() => expect(notices()).toEqual(['Not stopped: mini is offline']));
+      await act(() => stops.fail('session.interrupt', 'Not stopped: mini doesn’t answer', 'host_unavailable', { refusal: 'offline' }));
+      await waitFor(() => expect(notices()).toEqual(['Not stopped: mini doesn’t answer']));
       await act(async () => primary().click());
       const checking = 'Checking whether mini got your Stop…';
       await act(() => stops.fail('session.interrupt', checking, 'timeout', { pending: 'act-1' }));
@@ -3148,7 +3148,7 @@ describe('a Stop that fails says so (S-01)', () => {
       useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-13T09:00:00.000Z', generation: 0 }]);
       focusOn(R);
       mount([{ index: 0, id: R }], <ComposerAppKeys />);
-      await waitFor(() => expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini is offline.'));
+      await waitFor(() => expect(accessibleDescription(primary())).toContain('Stop is unavailable while mini doesn’t answer.'));
       act(() => editorOf().focus());
       await key(editorOf(), { key: 'Escape' });
       await key(editorOf(), { key: '.', code: 'Period', metaKey: true });

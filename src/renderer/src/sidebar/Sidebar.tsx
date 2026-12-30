@@ -67,6 +67,7 @@ import { SidebarInteractionContext } from './interaction';
 import { menuTargetOf, SidebarMenuContent, type MenuTarget } from './menus';
 import { ProjectFilter } from './ProjectFilter';
 import { ProjectRow, type Rollup } from './ProjectRow';
+import { Machines } from './Machines';
 import { registerProjectRevealer } from './reveal';
 import { SHOW_MORE, WordRow } from './RowList';
 import { Search } from './Search';
@@ -302,7 +303,7 @@ function SidebarBody() {
   const ranked = useMemo(
     () =>
       !inProjects ? NO_ENTRIES : projectList({ records, digests, projects, local, machineName: (m) => machineName(machines, m, local), alsoListed: filing.all, listed: listedSessions, people, seen, chats, registry }).map((entry) =>
-        entry.machine === local ? { ...entry, name: NO_PROJECT_WORDS } : entry,
+        entry.machine === null ? entry : { ...entry, name: entry.machine === local ? NO_PROJECT_WORDS : SIDEBAR.noProjectOn(entry.name) },
       ),
     [inProjects, records, digests, projects, local, machines, filing, listedSessions, people, seen, chats, registry],
   );
@@ -648,6 +649,7 @@ function SidebarBody() {
                       <EndLink onPress={() => openDialog({ kind: 'archived', projectId: null })}>{SIDEBAR.archived}</EndLink>
                     </div>
                   )}
+                  {!searching && <Machines offersPeople={({ ref }) => entries.some((entry) => entry.machine === ref && (entry.others > 0 || people.has(entry.key)))} />}
                 </>
               )}
             </div>

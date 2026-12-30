@@ -767,6 +767,7 @@ export const DestinationSchema = z.discriminatedUnion('kind', [
   // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 3): `machine`, the Mac the
   // task is on, written only for another Mac's task and never as null, since a build before it reads a destination with a
   // member it does not know as no page.
+  z.strictObject({ kind: z.literal('machine'), ref: MachineRefSchema }), // RW11 H1: one of the person's other machines; a build before it reads it as no page
   z.strictObject({ kind: z.literal('taskBoard'), task: z.string().regex(/^t[1-9][0-9]*$/).nullable(), machine: MachineRefSchema.optional() }),
 ]);
 export type Destination = z.infer<typeof DestinationSchema>;

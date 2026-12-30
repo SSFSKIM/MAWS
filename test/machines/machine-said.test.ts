@@ -119,7 +119,7 @@ describe('a machine and the app that holds what it says', () => {
 
   it('a member’s facts come with a right, and go with it from here and from the disk', async () => {
     const p = await pair('B');
-    await until(() => p.of()?.heard !== undefined, 'the first statement', 10_000);
+    await until(() => p.of()?.heard?.live === true, 'the first statement', 10_000);
     expect(p.of()!.heard).toEqual({ at: expect.any(String), live: true, may: { chat: false, terminal: false, folder: false, manage: false } });
     await p.grant(['shell']);
     await until(() => p.of()?.heard?.facts !== undefined, 'the facts');

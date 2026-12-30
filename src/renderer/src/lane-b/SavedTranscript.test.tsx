@@ -99,7 +99,7 @@ it('with the machine away: the conversation at rest, its age, and nothing in it 
   await open();
   expect(words()).toContain('Fix the login');
   expect(words()).toContain('The login works again.');
-  expect(screen.getByRole('status', { name: '' }).textContent).toBe('studio doesn’t answer. This is the conversation as of 2 hours ago');
+  expect(screen.getByRole('status', { name: '' }).textContent).toBe('studio doesn’t answer. This is the conversation as of 2 hours ago See studio');
   expect(words()).not.toMatch(/Working|Stopped|TOKEN|cat \.env/);
   expect(document.querySelector('.transcript-working-dots')).toBeNull();
   expect(screen.queryByRole('button', { name: /^(Edit|Reply|Fork|Restore)/ })).toBeNull();
@@ -190,7 +190,7 @@ it('the cards stand beside it from the first, as they will with the session’s 
   render(<FloatingSummary appSessionId={APP} />);
   expect(words()).toBe('');
   await open();
-  expect(screen.getByRole('group', { name: 'Session cards' }).textContent).toContain('studio is offline');
+  expect(screen.getByRole('group', { name: 'Session cards' }).textContent).toContain('studio doesn’t answer');
   expect(words()).toContain('Its details come back when studio does.');
 });
 
@@ -207,13 +207,13 @@ it('goes from the screen in the step in which it may not be shown any more', asy
   start(copyOf(conversation()));
   await open();
   await act(async () => fake.event('remote.unsaved', { of: APP }));
-  expect(words()).toBe('studio doesn’t answer');
+  expect(words()).toBe('studio doesn’t answer See studio');
 });
 
 it('without a copy the tab says what it always did', async () => {
   start(null);
   await open();
-  expect(words()).toBe('studio doesn’t answer');
+  expect(words()).toBe('studio doesn’t answer See studio');
 });
 
 it('what waits there stands over the copy, a request with it: none is drawn in the copy', async () => {

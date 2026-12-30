@@ -415,8 +415,8 @@ describe('what a Delete says', () => {
   });
 
   it('any other refusal is said as a toast, and the record is not read', async () => {
-    const { invoke } = await deleteOn({ 'session.steer.cancel': { ok: false, error: { code: 'host_unavailable', message: 'Not taken back: mini is offline', issues: { refusal: 'offline' } } } });
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Not taken back: mini is offline']));
+    const { invoke } = await deleteOn({ 'session.steer.cancel': { ok: false, error: { code: 'host_unavailable', message: 'Not taken back: mini doesn’t answer', issues: { refusal: 'offline' } } } });
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Not taken back: mini doesn’t answer']));
     expect(invoke.mock.calls.map(([name]) => name)).toEqual(['session.steer.cancel']);
     expect(notice()).toBeNull();
   });
@@ -465,10 +465,10 @@ describe('Send now on an after-the-turn row while a turn runs', () => {
 
   it('a send-now that fails after the promote is said as any Send now’s failure, and nothing more is invoked: the message stays waiting at the next step', async () => {
     running(APP);
-    const { client, invoke } = bridge({ 'session.queue.promote': { ok: true, value: { messageUuid: U2 } }, 'session.steer.sendNow': { ok: false, error: { code: 'internal', message: 'Not sent now: mini is offline' } } });
+    const { client, invoke } = bridge({ 'session.queue.promote': { ok: true, value: { messageUuid: U2 } }, 'session.steer.sendNow': { ok: false, error: { code: 'internal', message: 'Not sent now: mini doesn’t answer' } } });
     render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1')], { steers: [steer(U1, 'waits at the next step')] })} client={client} />);
     await userEvent.setup().click(within(rows()[1]).getByRole('button', { name: 'Send now' }));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Not sent now: mini is offline']));
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Not sent now: mini doesn’t answer']));
     await waitFor(() => expect((within(rows()[1]).getByRole('button', { name: 'Send now' }) as HTMLButtonElement).disabled).toBe(false));
     expect(invoke.mock.calls).toEqual([['session.queue.promote', NEXT], ['session.steer.sendNow', { appSessionId: APP, messageUuid: U2 }]]); // no rollback, no interrupt, no second promote
     expect(screen.queryByText('Sending…')).toBeNull();

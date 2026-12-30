@@ -1513,7 +1513,7 @@ describe('pages and documents across machines (P5 O7 M5b)', { timeout: 30_000 },
     expect(r.provider.state).toMatchObject({ phase: 'off', unsaved: 1 });
     await until(() => l.a.link.state() === 'down', 'the link down');
     r.doc.get('root').insert(10, ' offline'); // typed while the machine can't hear it
-    expect(await l.a.route('artifacts.open', { artifactId: DOC_ID }, { client: r.client })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'mini is offline' } });
+    expect(await l.a.route('artifacts.open', { artifactId: DOC_ID }, { client: r.client })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'mini doesn’t answer' } });
 
     l.a.direct.dead = false;
     l.a.link.probe('network');

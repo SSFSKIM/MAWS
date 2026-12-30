@@ -3,12 +3,15 @@
 // rest of the app draws (attention/glyph.ts), a dot for a message to the person, a turning ring while it runs (around
 // the dot for both), a hollow one while it is open and nothing runs, a clock and a tick for what was put away.
 import type { ReactNode } from 'react';
+import { machineOf } from '@shared/machine/address';
+import { heardLast } from '@shared/machine/condition';
 import { useShownOffline } from '../app/machine-mark';
 import { readable, useWhileShown } from '../app/shown';
 import { glyphFor, LAST_HEARD, listedGlyph, MESSAGE_BACK, type Glyph } from '../attention/glyph';
 import { GlyphMark } from '../attention/GlyphMark';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useMessageBack } from '../stores/intents'; // RW6
+import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { Mark } from '../ui/Mark';
 import { Turning } from '../ui/Turning';
@@ -66,7 +69,9 @@ function useDrawn(listing: Listing): { glyph: Glyph } | Drawn {
   const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, id));
   const word = useWhileShown(sessionsStore, (s) => s.listed.get(id)?.state);
   const back = useMessageBack(id);
-  const away = useShownOffline(id);
+  const terminal = useWhileShown(sessionsStore, (s) => s.listed.get(id)?.lane === 'A');
+  const unheard = useMachines((s) => heardLast(s.machines.get(machineOf(id)), terminal ? 'sminos' : 'chats'));
+  const away = useShownOffline(id) || unheard;
   if (placed.why === 'blocked' && pending.length > 0) {
     const glyph = record !== undefined ? glyphFor(record, null, pending) : listedGlyph({ state: word ?? 'waiting' }, pending);
     if (glyph.tone !== 'faint' && glyph.char !== '⌁') return { glyph };

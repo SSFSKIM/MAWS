@@ -48,7 +48,7 @@ describe('the words of a link that is not up', () => {
     };
     expect(words(offline)).toBe('Studio doesn’t answer');
     expect(words(offline, 'unreachable')).toBe('Neither Studio nor the hub answers');
-    expect(words(offline, 'expired')).toBe('Studio doesn’t answer directly, and this Mac’s hub sign-in has expired. Sign in again in Settings');
+    expect(words(offline, 'expired')).toBe('Studio doesn’t answer directly, and this Mac’s hub sign-in has expired');
     expect(words(offline, 'denied')).toBe('Studio doesn’t answer directly, and the hub no longer admits this account');
     expect(words({ ...offline, owner: undefined }, 'expired'), 'a profile’s socket: no hub between').toBe('Studio doesn’t answer');
     expect(words({ ...offline, since: ago(0) }, 'expired'), 'a loss a moment ago').toBe('Reconnecting to Studio…');

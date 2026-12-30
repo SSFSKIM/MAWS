@@ -204,6 +204,7 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
       }
     })();
     if (!isRecord(said) || typeof said.loggedIn !== 'boolean') return { is: 'unknown', looked: at(), ...found };
+    if (!said.loggedIn && !deps.shell.answered()) return { is: 'unknown', looked: at(), ...found }; // asked of the usual settings folder, which the shell may name another for
     return { is: said.loggedIn ? 'ok' : 'signed-out', looked: at(), ...found };
   }
 
@@ -218,8 +219,9 @@ export function createMachineParts(deps: MachinePartsDeps): MachineParts & { mov
     const manifest = path === null ? null : await jsonOf(join(path, '..', '..', '.claude-plugin', 'plugin.json'));
     const version = isRecord(manifest) && typeof manifest.version === 'string' ? manifest.version : null;
     if (!kept) {
-      const absent = path === null && 'reason' in found && found.reason === 'not-installed' && (await registryAbsentOrRead(configHome));
-      return { installed: path !== null ? true : absent ? false : null, running: path !== null || absent ? false : null, version, looked: at() };
+      const sure = deps.shell.answered(); // until it did, its folders and commands may be elsewhere, and what isn't found isn't missing
+      const absent = sure && path === null && 'reason' in found && found.reason === 'not-installed' && (await registryAbsentOrRead(configHome));
+      return { installed: path !== null ? true : absent ? false : null, running: (sure && path !== null) || absent ? false : null, version, looked: at() };
     }
     if (run === null) return { installed: true, running: null, version, looked: at() }; // whether it runs was not asked
     const uid = process.getuid?.() ?? 0;

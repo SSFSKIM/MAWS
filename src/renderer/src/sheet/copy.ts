@@ -1,6 +1,8 @@
 // Every word the question sheet's components draw (the composite's §8; the C3 plan's "The look", L6, and §I's lists of
 // strings). The strings the composite fixes and the ones the drawn example or the composite's writer settled are marked
 // by where they come from; the rest are this child's own until the owner sees the built look (M6).
+import { silentWords } from '@shared/machine/link-phase';
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** A reason as a sentence of its own: a machine's or the hub's may come with its full stop or without. */
 const sentence = (why: string) => (/[.!?]$/.test(why) ? why : `${why}.`);
@@ -145,7 +147,7 @@ export const SHEET_WORDS = {
     thisMac: 'this Mac', // own (S15): the Mac's name where a store's sheet is given no machine
     copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
     copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
-    offline: (mac: string, age: string | null | undefined) => `${mac} is offline${age === undefined ? '' : ` · as of ${age === null ? 'just now' : `${age} ago`}`}`, // H8, the board's words: where the surface knows it; undefined: since when is not known
+    offline: (mac: string, age: string | null | undefined) => `${silentWords(mac)}${age === undefined ? '' : ` · as of ${age === null ? 'just now' : `${age} ago`}`}`, // H8, the board's words: where the surface knows it; undefined: since when is not known
     noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's sheets
     waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS11: the owner's F4
     handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS11; ux-wave): an answer its Mac has taken and not answered; proposed to the owner in place of F4's words there

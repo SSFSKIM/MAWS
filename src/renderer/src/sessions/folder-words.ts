@@ -1,5 +1,7 @@
 // What the app says of a folder on another machine before a chat starts in it (RW9 F1; ../ipc/place.ts for the states).
 // RW9 F2: the same in one line with one press, for the chat's middle (`placeWords`; ./place-state.ts for the states).
+import type { LinkPhase } from '@shared/ipc/remote-unavailable';
+import { linkingWords, silentWords } from '@shared/machine/condition';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { NoFolder } from '../ipc/place';
@@ -30,7 +32,7 @@ export function folderNotice(what: FolderReason | NoFolder, machine: string): Fo
     case 'opening':
       return { title: `Opening the folder on ${machine}` };
     case 'unreached':
-      return { title: `Can’t reach ${machine}`, detail: 'The folder opens when it is back.', again: { label: 'Try again' } };
+      return { title: silentWords(machine), detail: 'The folder opens when it is back.', again: { label: 'Try again' } };
     case 'refused':
     case 'unreadable':
       return { title: `${machine} can’t read this folder right now`, again: { label: 'Try again' } };
@@ -121,7 +123,7 @@ export function runningWords({ running, unreached }: StillRunning): string[] {
     if (there.length === 2 && first !== null && second !== null && first !== second) return `${first} and ${second} are still running in terminals on ${machine}, and stop.`;
     return `${there.length} programs are still running in terminals on ${machine}, and stop.`;
   });
-  return [...ends, ...unreached.map((machine) => `${machine} doesn’t answer. Anything still running in a terminal there stops when it’s back.`)];
+  return [...ends, ...unreached.map((machine) => `${silentWords(machine)}. Anything still running in a terminal there stops when it’s back.`)];
 }
 
 export const PLACE = {
@@ -148,7 +150,8 @@ export const BEFORE_CHAT = {
   act: (machine: string) => `Not on ${machine} before the chat starts yet`,
   elsewhereNow: (file: string, now: string) => `This file is on ${file}, and this chat is set to ${now} now`,
   openFolder: 'Open folder…',
-  connecting: (machine: string) => `Connecting to ${machine}`,
+  /** A link on its way, as what a tool waits for. */
+  connecting: (machine: string, phase: LinkPhase) => (linkingWords(phase, machine) ?? `Connecting to ${machine}`).replace(/…$/, ''),
   ownersOnly: (machine: string) => `Only ${machine}’s owners can open a folder there`,
   openTitle: (machine: string) => `Open a folder on ${machine}`,
   openAct: 'open a folder', // follows "Can’t": the shared words of an older machine

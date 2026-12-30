@@ -1514,7 +1514,7 @@ describe('the Files list’s menu for a session on another machine (U6f)', () =>
     act(() => useLayout.getState().goTo(T));
     render(<TestHost />);
     act(() => void panelHost.addTool('files', { appSessionId: T }));
-    await waitFor(() => expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('studio is offline'));
+    await waitFor(() => expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('studio doesn’t answer'));
     expect(screen.queryByRole('alert')).toBeNull();
     up = true;
     act(() => rosterSays(T, { state: 'up' }));

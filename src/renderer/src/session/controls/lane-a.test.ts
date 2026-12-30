@@ -518,9 +518,9 @@ describe('a session on another machine', () => {
   });
 
   it('closes every control, answers included, with the link’s reason while this device can’t act', () => {
-    const { controls } = remotePort({ link: { ...LINK, state: 'down', carrier: null, reason: 'mini isn’t reachable' } });
-    for (const key of ['send', 'interrupt', 'command', 'model', 'btw', 'compact', 'answer'] as const) expect(controls.capability(key), key).toEqual({ available: false, reason: 'Mini isn’t reachable' });
-    expect(controls.answerCapability(asking('toolu_1'), ALLOW)).toEqual({ available: false, reason: 'Mini isn’t reachable' });
+    const { controls } = remotePort({ link: { ...LINK, state: 'down', carrier: null, reason: 'mini doesn’t answer' } });
+    for (const key of ['send', 'interrupt', 'command', 'model', 'btw', 'compact', 'answer'] as const) expect(controls.capability(key), key).toEqual({ available: false, reason: 'Mini doesn’t answer' });
+    expect(controls.answerCapability(asking('toolu_1'), ALLOW)).toEqual({ available: false, reason: 'Mini doesn’t answer' });
     expect(controls.capability('subagent-rows')).toEqual({ available: false, reason: LANE_A_WORDS.remoteSubagentRows('mini') }); // a gap keeps its own words
   });
 
@@ -531,7 +531,7 @@ describe('a session on another machine', () => {
     expect(remotePort({}, {}, ['rl2.feeds', 'rl2.agent-scope']).controls.capability('subagent-rows')).toEqual({ available: true });
     expect(remotePort({}, {}, null).controls.capability('subagent-rows')).toEqual({ available: true });
     expect(remotePort({}, {}, []).controls.capability('subagent-rows')).toEqual({ available: false, reason: 'mini can’t send a subagent’s own transcript to this Mac yet; update MAWS on mini' });
-    expect(remotePort({ link: { ...LINK, state: 'down', carrier: null, reason: 'mini isn’t reachable' } }, {}, ['rl2.agent-scope']).controls.capability('subagent-rows')).toEqual({ available: true });
+    expect(remotePort({ link: { ...LINK, state: 'down', carrier: null, reason: 'mini doesn’t answer' } }, {}, ['rl2.agent-scope']).controls.capability('subagent-rows')).toEqual({ available: true });
   });
 
   it('shows a control’s act on its way by its progress, and opens the control again at its outcome', () => {

@@ -30,11 +30,12 @@ export function placeOf(p: Projection): Place {
   return p.page !== null ? { kind: 'page', destination: p.page } : { kind: 'space', key: p.shown };
 }
 
-// A page by its kind (what its `Destination` carries besides, Customize's view and filter, is the entry's state, not
+// A page by its kind, and a machine's by whose it is (what its `Destination` carries besides, Customize's view and filter, is the entry's state, not
 // another place; the Library's query lives in its own store and is not the record's, Decision Log 12).
 function samePlace(a: Place, b: Place): boolean {
   if (a.kind === 'space') return b.kind === 'space' && a.key === b.key;
-  return b.kind === 'page' && a.destination.kind === b.destination.kind;
+  if (b.kind !== 'page' || a.destination.kind !== b.destination.kind) return false;
+  return a.destination.kind !== 'machine' || b.destination.kind !== 'machine' || a.destination.ref === b.destination.ref;
 }
 
 const replaced = (entries: readonly Place[], index: number, place: Place): Place[] => entries.map((entry, i) => (i === index ? place : entry));

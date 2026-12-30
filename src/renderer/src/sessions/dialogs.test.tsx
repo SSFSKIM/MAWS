@@ -512,7 +512,7 @@ describe('dialogs', () => {
       const submit = within(dialog).getByRole('button', { name: 'Archive' });
       expect(submit).toHaveProperty('disabled', false);
       act(() => studioDown(Date.now() - REMOTE_ACT_PENDING_MS - 1_000));
-      expect(await within(dialog).findByText('Archive is unavailable while Studio is offline.')).toBeTruthy();
+      expect(await within(dialog).findByText('Archive is unavailable while Studio doesn’t answer.')).toBeTruthy();
       expect(submit).toHaveProperty('disabled', true);
       await userEvent.keyboard('{Enter}');
       expect(fake.invoked('session.archive')).toEqual([]);

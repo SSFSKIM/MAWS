@@ -22,6 +22,7 @@
 // since then leaves the set and names the capability a machine's endpoint lists once it serves it (`REMOTE_NEEDS`), and
 // one function words, for every act, why its control is disabled and why it ended without its effect (UC-7.5).
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
+import { orgOldWords, readOnlyWords, silentWords } from '@shared/machine/condition';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { gradeOf } from './grades';
 import { RESULTS_CAPABILITY } from './schema/history';
@@ -266,6 +267,7 @@ export type RemoteStanding = {
   phase: LinkPhase;
   capabilities: readonly string[] | null; // the roster's list; null while none is known (the link is not up)
   owner: boolean | null; // MachineState.owner; null while not known
+  away?: string; // RW11 H1: why the machine is away, for a sentence's reason (condition.ts's `awayReason`); without it, that it doesn't answer
   kept?: string; // RW5: why no Send, Stop or answer goes while the tab shows what was kept of the session (view-words.ts's `keptWords`)
 };
 
@@ -287,7 +289,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   const { machine, phase, capabilities } = standing;
   const needs = REMOTE_NEEDS[command];
   if (needs !== undefined && capabilities !== null && !capabilities.includes(needs)) return `Can’t ${act ?? 'do this'} on ${machine} yet. Update MAWS on ${machine} and try again.`;
-  if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${machine} is offline.`;
+  if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
   if (standing.kept !== undefined && ANSWERS.has(command)) return standing.kept;
@@ -311,7 +313,7 @@ function refusedAt(command: CommandName): string | undefined {
 export function refusalReason(command: CommandName, machine: string, refusal: string, detail?: { mode?: string }): string {
   switch (refusal) {
     case 'offline':
-      return `${machine} is offline`;
+      return silentWords(machine);
     case 'not-sent': // asked, the machine says it never came and has given it up
       return `${machine} never got it`;
     case 'not-offered':
@@ -330,14 +332,15 @@ export function refusalReason(command: CommandName, machine: string, refusal: st
     case 'step-up':
       return 'the confirmation was cancelled';
     case 'read-only':
-      return `${machine} is in read-only mode`;
+      return readOnlyWords(machine);
     case 'ceiling':
       return detail?.mode === undefined ? `${machine} refused it (ceiling)` : `${machine} doesn’t start sessions in ${detail.mode} from another machine`;
     case 'unavailable':
     case 'restart':
     case 'busy':
-    case 'state-too-old':
       return `${machine} is busy; try again in a moment`;
+    case 'state-too-old':
+      return orgOldWords(machine);
     // U4b (decision 14): the device's own word, never on the link, for an act the endpoint accepted and an earlier engine
     // host, still serving the session after an update, refused `unavailable` (it has no handler for the command)
     case 'host-older':

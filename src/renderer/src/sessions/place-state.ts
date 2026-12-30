@@ -12,11 +12,12 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import type { MachineRef } from '@shared/machine/ref';
-import { linkPhaseNow, linkWordsNow, useLinkPhase, useLinkWords } from '../app/machine-mark';
+import { lastHeard, linkPhaseNow, linkWordsNow, useLinkPhase, useLinkWords } from '../app/machine-mark';
 import { elsewhereFor, folderStandingOf, opensFolders, placeOf, useFolderStanding, usePlace, type NoFolder } from '../ipc/place';
 import { GONE_WORDS } from '../lane-b/access';
 import { useHubAccess, type OrgStanding } from '../stores/hub-access';
 import { useMachines } from '../stores/machines';
+import { useSessions } from '../stores/sessions';
 
 export type PlaceState = { machine: MachineRef; name: string; path: string | null } & (
   | { is: 'here' } // the folder is open as far as is known, or none is needed to start
@@ -57,7 +58,7 @@ function stateOf(tab: AppSessionId, roster: Roster, phase: ReturnType<typeof lin
   const base = { machine, name, path: target.checkout === null ? null : (target.folder?.path ?? target.checkout) };
   const left = leftOf(roster, standing, machine, name);
   if (left !== null) return { ...base, is: 'left', ...left };
-  if (phase === 'offline') return { ...base, is: 'away', words: linkWords ?? '', since: roster.machines.get(machine)?.since ?? null };
+  if (phase === 'offline') return { ...base, is: 'away', words: linkWords ?? '', since: lastHeard(roster.machines.get(machine), useSessions.getState().registry.seen[machine]) };
   if (phase !== 'up') return { ...base, is: 'waiting' };
   if (target.checkout === null) return { ...base, is: 'no', what: 'choose', ...(opensFolders(machine) === false && { older: true as const }) };
   if (target.checkout === HOME_CHECKOUT) return { ...base, is: 'no', what: 'home' };

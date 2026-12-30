@@ -2,19 +2,20 @@
 // person's any more, with what they wrote here and never sent, to read and to copy; nothing sends it.
 import { useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { MachineRef } from '@shared/machine/ref';
 import { useMachineLeft } from '../lane-b/access';
 import { useWordsLeftHere } from '../lane-b/left-words';
 import { LinkMiddleWords } from '../lane-b/link-status';
 import { SECONDARY } from '../sessions/ui';
 
-export function GonePane({ appSessionId, words }: { appSessionId: AppSessionId; words: string }) {
+export function GonePane({ appSessionId, words, see = null }: { appSessionId: AppSessionId; words: string; see?: MachineRef | null }) {
   const left = useMachineLeft(appSessionId);
   const wrote = useWordsLeftHere(left ? appSessionId : null);
-  if (wrote.length === 0) return <LinkMiddleWords phase="removed" words={words} />;
+  if (wrote.length === 0) return <LinkMiddleWords phase="removed" words={words} see={see} />;
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="min-h-24 flex-1">
-        <LinkMiddleWords phase="removed" words={words} />
+        <LinkMiddleWords phase="removed" words={words} see={see} />
       </div>
       {wrote.map(({ said, text }, i) => (
         <Left key={`${i}:${text}`} said={said} text={text} />

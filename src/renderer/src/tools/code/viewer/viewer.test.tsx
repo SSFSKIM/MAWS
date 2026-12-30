@@ -1937,7 +1937,7 @@ describe('the notice of a file that cannot be read (U6b-4b)', () => {
       recordArtifactMachine(ARTIFACT, OTHER_MACHINE, TEST_MACHINE);
       artifactView(`artifact:${ARTIFACT}:3`, OTHER_MACHINE);
       await waitFor(() => expect(noticeCause()).toBe('unreachable'));
-      expect(noticeLines()[0]).toBe('studio is not reachable.');
+      expect(noticeLines()[0]).toBe('studio doesn’t answer.');
       expect(retry()).not.toBeNull();
       // the control: the same artifact of this Mac
       cleanup();

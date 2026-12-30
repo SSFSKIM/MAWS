@@ -12,6 +12,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import { validateCommandInput } from '@shared/ipc/validate';
 import type { SshAddStatus, SshHosts, SshPromptShown } from '@shared/ipc/schema/ssh';
 import { addressOf } from '@shared/machine/address';
+import { NOT_LINKED } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
@@ -152,7 +153,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ machine: GPU, purpose: 'update' }]));
   });
 
-  it('Update mawsd follows main’s live links: it goes as the machine disconnects, never beside Not connected', async () => {
+  it('Update mawsd follows main’s live links: it goes as the machine disconnects, never beside one that doesn’t answer', async () => {
     updateOffered();
     const picker = await open();
     expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')}${ADD.update}`);
@@ -162,7 +163,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
       useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: false }] });
     });
     expect(within(picker).queryByRole('option', { name: ADD.update })).toBeNull();
-    expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')} · ${ADD.notConnected}`);
+    expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')} · doesn’t answer`);
     // back up on another build, main offers it again; the hosts were read once
     act(() => {
       useMachines.getState().applyRoster([gpuUp]);
@@ -182,8 +183,8 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     const picker = await open({ appSessionId: TAB, projectId: null, projectKey: null });
     const gpu = within(picker).getByText('gpu-1').closest('[role="option"]')!;
     expect(gpu.getAttribute('aria-disabled'), 'not up: no choice').toBe('true');
-    expect(document.getElementById(gpu.getAttribute('aria-describedby')!)?.textContent, 'the ruling’s words, in the reason slot').toBe(ADD.notConnected);
-    expect(within(picker).getByText(ADD.notConnected).parentElement!.textContent).toBe(`${ADD.enrolledAs('gpu-1')} · ${ADD.notConnected}`);
+    expect(document.getElementById(gpu.getAttribute('aria-describedby')!)?.textContent, 'the ruling’s words, in the reason slot').toBe(NOT_LINKED);
+    expect(within(picker).getByText(NOT_LINKED).parentElement!.textContent).toBe(`${ADD.enrolledAs('gpu-1')} · ${NOT_LINKED}`);
     act(() => useMachines.getState().applyRoster([local, up])); // the roster followed live
     await waitFor(() => expect(gpu.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(gpu);
