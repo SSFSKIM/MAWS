@@ -65,18 +65,16 @@ They fail if the other source is missing, and give no latency.
 - [Two endpoints](../../../e2e/rw.peer.ts) (`-g 'X2: loopback peer'`): two scratch daemons and their sminos producers
   share a local test hub. It requires a projected checkout, one remote spawn claim, the exact running seat and signed
   membership imported at the opposite endpoint in each direction; a local listing alone cannot establish replication.
-- [Peer RPC](../../../e2e/rw.rpc.ts) (`-g 'X2: loopback RPC'`): retire, halt, a cold spawn and a query or halt during a
-  held spawn. The halt cases start with an eligible synthetic target. The foreground opens its own authenticated
-  channel on the same shaped route and has to answer before the unrelated launch is released. For mixed builds,
-  `RW_OLD_ROOT` and `RW_OLD_PIN` select the target only. To check an older initiator, swap the product and target
-  pins and roots; use the ordinary cases, since an older initiator still serializes its own work.
 - [Local delivery](../../../e2e/rw.peer-local.ts) (`-g 'X2: local peer'`): one session's message reaches another on this Mac
   and is answered, beside the app with ten tabs and twenty sessions. A separate process, the pinned tree's
   `peer_local.py`, is the peer and the only clock.
 
-`RW_PEER` and `RW_RPC` phase names mark **entry**; only `pass` after teardown and a successful exit establish a check.
+`RW_PEER` phase names mark **entry**; only `pass` after teardown and a successful exit establish a check.
 
 For another build, point `RW_PRODUCT_ROOT` and `RW_PRODUCT_PIN` at its own clean, built MAWS checkout.
+
+[RW10's lifecycle check](../../../scripts/rw-life.sh) runs separately on Linux. It starts two real sminos services,
+holds a competing launch through stop, wake and retirement, and requires recovery by the original ID after lost replies.
 
 ## Who witnesses what
 
