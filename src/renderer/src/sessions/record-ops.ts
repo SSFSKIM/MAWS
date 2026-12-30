@@ -9,6 +9,7 @@ import type { FirstMessage, ForkTarget } from '@shared/sessions/intent';
 import type { StartOutcome } from '@shared/sessions/setup';
 import type { ResubmitProvider } from '../composer/resubmit-seam';
 import { failureWords } from '@shared/ipc/remote-unavailable';
+import { undeliveredWhy, wakingWords } from '@shared/sessions/waking'; // RW10 G10
 import { ipc } from '../ipc/client';
 import { untilKnown } from '../lane-b/late-outcome';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // the UX wave, U9
@@ -25,7 +26,7 @@ import { confirm } from './dialogs'; // W7
 import { resumeSession } from './setup-actions'; // W7
 import { displayTitle } from './title';
 import { terminals } from '../terminal/registry';
-import { isAddress, machineOf } from '@shared/machine/address';
+import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 
 const fail = (text: string) => toast({ level: 'danger', text, actions: [], dismissible: true });
 
@@ -163,6 +164,19 @@ async function forkThere(
   } finally {
     useNotices.getState().dismiss(notice);
   }
+}
+
+/**
+ * RW10 G10: a side thread opened on another machine, by what that machine answered. Nothing of it is taken up here but its
+ * address: its setup is that machine's, and its record comes once main follows it. An end asked for later (`remote.outcome`)
+ * names the thread as its machine does.
+ */
+export function adoptThere(source: AppSessionId, outcome: StartOutcome): { ok: true; appSessionId: AppSessionId } | { ok: false; error: string } {
+  const machine = machineOf(source);
+  const thread = outcome.appSessionId as AppSessionId;
+  if (outcome.status === 'starting') return { ok: true, appSessionId: isAddress(thread) ? thread : addressOf(machine, thread) };
+  const why = outcome.status === 'invalid' || outcome.status === 'refused' ? outcome.message : wakingWords(undeliveredWhy(outcome.status), machineName(useMachines.getState().machines, machine, ipc.localMachine));
+  return { ok: false, error: failureWords('side.thread.open', why) };
 }
 
 // A start outcome that started nothing, in words.

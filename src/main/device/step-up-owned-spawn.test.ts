@@ -185,6 +185,19 @@ describe('a session.fork on a machine the member owns', () => {
   });
 });
 
+// RW10 G10: a side thread is a fork of its chat, so by the same conditions
+describe('a side.thread.open', () => {
+  const threadOn = (machine: string): StepUpRequest => ({ machine, action: 'side.thread.open', args: { appSessionId: 'app-session-1', from: { kind: 'btw', exchanges: [{ id: 'q1', question: 'Why?', answer: 'Because.' }], text: null } } });
+  it('is signed with no prompt on a machine the member owns, and asks on another', async () => {
+    const h = harness({ ok: false, reason: 'cancelled' });
+    const stepUp = await signer(h.confirm);
+    expect((await stepUp.sign(threadOn(MINE))).ok).toBe(true);
+    expect(h.prompts).toEqual([]);
+    expect(await stepUp.sign(threadOn(THEIRS))).toEqual({ ok: false, reason: 'cancelled' });
+    expect(h.prompts).toMatchObject([{ summary: expect.stringMatching(/^Open a side thread on /) }]);
+  });
+});
+
 describe('every other act keeps the prompt: each asks, and declined it signs nothing', () => {
   const answerLane = { session: 'app-session-1', context: { lane: 'B' as const, launchId: 'launch-1', engineSessionId: 'engine-1' } };
   const cases: Array<[string, StepUpRequest]> = [

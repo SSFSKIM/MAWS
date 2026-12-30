@@ -17,7 +17,7 @@ export const SIDE_COPY = {
     main: SEND_TO_MAIN_LABEL,
     mainBusy: SENDS_AT_NEXT_STEP, // the composer's own wording for a `next` steer
     mainIdle: 'Sent now',
-    threadRemote: (machine: string) => `A side thread is not available on ${machine} yet`,
+    threadTerminal: (machine: string) => `A terminal session on ${machine} can’t have side threads yet`, // RW10 G10
     noConversation: 'This session has no conversation to fork yet',
     leftOut: (count: number, reason: string) => `${count === 1 ? '1 screenshot is' : `${count} screenshots are`} left out: ${reason}`,
     tooLongRemote: 'Too long for a terminal session on another machine: send fewer comments at a time',
@@ -67,6 +67,7 @@ export const SIDE_COPY = {
     sendReply: 'Send reply',
     starting: 'Starting…', // the echo's quiet spinner's name while the thread starts (the word cut, P432)
     retry: 'Retry',
+    openAgain: 'Try again', // RW10 G10: a thread on another machine that couldn't be shown
     replyRefused: 'The reply was not sent', // a refusal the seam gave no reason for
     replyRefusedAfterClose: (reason: string) => `The reply was not sent: ${reason}`, // P2-F F-C1: the card went meanwhile
     copyReply: 'Copy reply',

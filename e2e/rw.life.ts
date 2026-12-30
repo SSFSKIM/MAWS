@@ -61,20 +61,38 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G8: a peer’s li
       await until('signed caller imported on receiver', () => replicated(b, a, { engine: writer, project, cwd: a.cwd }, false));
       const rows = async () => JSON.parse(await a.ask(['list', '--project', 'life', '--json', '--all'], writer)) as Row[];
       const row = async (session: string) => (await rows()).find(r => r.session === session);
-      const spawn = async (from: Machine, to: Machine, caller: string, alias: string, text: string, door?: string) => {
+      const spawn = async (from: Machine, to: Machine, caller: string, alias: string, text: string, door?: string, lostTwice = false) => {
         const result = await from.ask(['spawn', '--thread', '--within', '100', '--host', to.machine, '--cwd', to.cwd, '--alias', alias, text], caller, door);
-        const r: Receipt = JSON.parse(result);
+        let r: Receipt = JSON.parse(result);
+        if (lostTwice) {
+          assert.equal(r.outcome, 'unknown', result);
+          const request = r.request;
+          await from.ask(['thread-ack', request], caller);
+          const op = 'thread-' + request;
+          await until('query the held spawn without a second dispatch', async () => {
+            const { operations } = JSON.parse(await from.ask(['peer-result', '--json', op], caller));
+            assert.equal(operations.length, 1);
+            assert.equal(operations[0].id, op);
+            assert.equal(operations[0].targetRef, to.ref);
+            r = { ...operations[0], request };
+            return r.outcome !== 'unknown';
+          }, 15_000);
+          mark('held spawn recovered after losing both the reply and its first query');
+        }
         assert.equal(r.outcome, 'started', result);
         assert(r.cwd === to.cwd && r.project === project && r.alias === alias && r.machine === to.machine);
         assert.equal(r.address, '@' + project + '/' + r.session.slice(0, 8));
-        await from.ask(['thread-ack', r.request], caller);
+        if (!lostTwice) await from.ask(['thread-ack', r.request], caller);
         return r;
       };
       const pressure = async (from: Machine, to: Machine, caller: string) => {
         const hold = join(to.state, 'hold');
         const waiting = join(to.state, 'waiting');
         writeFileSync(hold, '');
-        const beside = spawn(from, to, caller, 'other-' + to.machine, 'hold-another-call');
+        // On the upgraded pair lose both the held action's reply and the
+        // automatic query. The caller must be able to ask by ID later.
+        const other = (door?: string) => spawn(from, to, caller, 'other-' + to.machine, 'hold-another-call', door, !!door);
+        const beside = from === a ? withoutAnswer(from, to, other, true) : other();
         const release = async () => {
           rmSync(hold, { force: true });
           await beside;

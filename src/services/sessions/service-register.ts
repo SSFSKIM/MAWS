@@ -63,7 +63,8 @@ export function registerSessionServiceHandlers(service: SessionService, { regist
   register('session.deletions.keep', ({ appSessionId }) => service.keepDeletion(id(appSessionId)));
   register('session.deletions.preview', ({ appSessionId }, { remote }) => service.previewDeletion(id(appSessionId), remote));
   // E3 start: the side namespace's main commands (E3 execution document, Design §3, §8 and §9)
-  register('side.thread.open', ({ appSessionId, from }) => relaySide(['from'], () => service.openSideThread(id(appSessionId), from)));
+  // RW10 G10: one under an operation's claim is another machine's, held to the ceiling as its fork is
+  register('side.thread.open', ({ appSessionId, from }, { op }) => relaySide(['from'], () => (op === undefined ? service.openSideThread(id(appSessionId), from) : relayCeiling(() => service.openSideThreadFromAnotherMachine(id(appSessionId), from)))));
   register('side.sendToMain', (input) => relaySide([], () => service.sendToMain(input)));
   register('side.screenshot.preview', ({ appSessionId, screenshot }) => relaySide([], () => service.screenshotPreview(id(appSessionId), screenshot.path))); // E11 F2b (Q4)
   // E3 end
@@ -108,7 +109,7 @@ async function relaySide<T>(at: string[], call: () => Promise<T>): Promise<T> {
   }
 }
 
-// The UX wave (U9, M2): a fork from another machine above the machine's ceiling is `internal` with the refusal and the
+// The UX wave (U9, M2): a fork, or a side thread, from another machine above the machine's ceiling is `internal` with the refusal and the
 // mode in `issues`, which the asking device words (src/main/lane-b/remote-outcomes.ts); every other throw as `relay`'s.
 async function relayCeiling<T>(call: () => Promise<T>): Promise<T> {
   try {

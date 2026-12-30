@@ -206,6 +206,7 @@
   "remote.replying",
   "remote.save",
   "remote.saved",
+  "remote.showing",
   "side.comment.content",
   "ssh.add.answer",
   "ssh.add.approve",

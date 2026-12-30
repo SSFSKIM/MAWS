@@ -9,7 +9,7 @@
 // checkbox, "Send to main", unchecked unless the surface asked for main. Whether a tick can send is the session's port's
 // answer (`capability('send')`), the composer's own, so one rule covers a session MAWS runs, a terminal session and one
 // on another machine; whether unchecked can is known here for an archived session, one with no conversation to fork,
-// and one on another machine (where the box is ticked and locked). The box cannot be moved into a state that can't
+// and one on another machine that takes none (where the box is ticked and locked). The box cannot be moved into a state that can't
 // send, its reason the box's title; a state it is in that can't send says why in a line under the field. A tick sends
 // through `sendComments`, which starts a session that is not running itself (the button reads Starting… meanwhile);
 // the sheet says what is not a plain delivery as a toast.
@@ -22,21 +22,17 @@ import type { Anchor, AnchorScreenshot } from '@shared/anchor/anchor';
 import { MESSAGE_COMMENTS_MAX } from '@shared/anchor/message'; // Decision Log 52
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { isAddress, machineOf } from '@shared/machine/address';
 import { ARCHIVED, STARTS, submitState, type SubmitInput } from '../composer/submit/submit-state'; // P2-A; UX wave U5a: submitState
-import { ipc } from '../ipc/client';
 import { useIsRemoteLaneB } from '../lane-b/remote-session';
 import { heldWords, screenshotRoom, useSessionControls } from '../session/controls/controls-for';
 import { useAvailability } from '../sessions/availability'; // P2-A
 import { holderWords } from '../sessions/holder-words';
 import { useReaderClosed } from '../sessions/share/reader';
-import { useMachines } from '../stores/machines';
 import { toast } from '../stores/notices';
-import { machineName } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
 import { sendComments, sendPass, tellWhere, type CommentDestination } from './actions';
 import { flightToMain, removeScreenshot, setCommentText, setPassToMain, useCommentCard, type PassComment } from './card/store';
-import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
+import { useThreadUnavailable } from './thread-unavailable'; // RW10 G10
 import { SIDE_COPY } from './copy';
 
 const COPY = SIDE_COPY.composer;
@@ -70,8 +66,9 @@ function useRoute(parent: AppSessionId) {
   const remoteLaneB = useIsRemoteLaneB(parent);
   const availability = useAvailability(parent);
   const forkable = useSessions((s) => s.records.get(parent)?.engineSessionId !== null); // no record: the machine side says
-  const threadRemote = useRemoteUnavailable(parent, 'side.thread.open'); // P5 O7 M8: not on another machine yet
-  const machine = useMachines((s) => (isAddress(parent) ? machineName(s.machines, machineOf(parent), ipc.localMachine) : ''));
+  // RW10 G10: where the session takes no side thread at all the box is fixed; while its machine is only away the comment
+  // waits in the form, its destination as chosen
+  const thread = useThreadUnavailable(parent);
   const holder = useSessions((s) => s.records.get(parent)?.holder ?? null);
   const closed = useReaderClosed(parent); // board 525: another member's session that refused the member's words
   const turn = controls?.turn() ?? null; // a bridged session's own turn; null where the status says it (lane B)
@@ -79,10 +76,10 @@ function useRoute(parent: AppSessionId) {
   // reads (a session another process drives first, then the availability of one with no ready process), for a typed
   // message; with no port, nothing sends, as the composer's Enter does nothing
   const mainRefusal = controls ? refusalOfTable({ status, availability, holder, closed, driven: turn && { running: turn.running, send: controls.capability('send'), stop: controls.capability('interrupt') } }) : heldWords(parent);
-  const threadRefusal = threadRemote !== null ? COPY.threadRemote(machine) : availability === 'archived' ? ARCHIVED : forkable ? null : COPY.noConversation;
+  const threadRefusal = thread.now ?? (availability === 'archived' ? ARCHIVED : forkable ? null : COPY.noConversation);
   const ready = status?.process === 'ready';
   return {
-    threadRemote,
+    mainOnly: thread.never !== null,
     mainRefusal,
     threadRefusal,
     refusalOf: (to: CommentDestination) => (to === 'main' ? mainRefusal : threadRefusal),
@@ -95,10 +92,10 @@ function useRoute(parent: AppSessionId) {
 
 // What the form draws, from the route and the state it is in (one shape for the sheet and the card).
 function formOf(route: ReturnType<typeof useRoute>, state: { wantsMain: boolean; screenshot: AnchorScreenshot | null; screenshots: number; flightTo: CommentDestination | null; withText: number; boxHeld: boolean }) {
-  const { threadRemote, mainRefusal, threadRefusal, refusalOf, starts, running } = route;
-  // ticked and locked for another machine's session (no side thread there yet, whatever its port says meanwhile);
+  const { mainOnly, mainRefusal, threadRefusal, refusalOf, starts, running } = route;
+  // ticked and locked where the session takes no side thread at all (another machine's, above), whatever its port says;
   // otherwise the person's choice, which cannot be moved into a state that can't send
-  const toMain = threadRemote !== null || state.wantsMain;
+  const toMain = mainOnly || state.wantsMain;
   const destination: CommentDestination = toMain ? 'main' : 'thread';
   const otherRefusal = refusalOf(toMain ? 'thread' : 'main');
   const room = route.room(toMain);
@@ -110,7 +107,7 @@ function formOf(route: ReturnType<typeof useRoute>, state: { wantsMain: boolean;
     // (`boxHeld`); a card's pass may change it during a flight (§D), which keeps the destination it set out with
     toMainFixed: state.boxHeld || otherRefusal !== null,
     // its tip: why a tick can't send, or why it can't be left, else what a tick does now (the composer's words)
-    toMainTitle: (threadRemote !== null ? threadRefusal : null) ?? mainRefusal ?? (toMain ? threadRefusal : null) ?? (starts ? STARTS : running ? COPY.mainBusy : COPY.mainIdle),
+    toMainTitle: (mainOnly ? threadRefusal : null) ?? mainRefusal ?? (toMain ? threadRefusal : null) ?? (starts ? STARTS : running ? COPY.mainBusy : COPY.mainIdle),
     unsendable: refusalOf(destination), // the line under the field when the state it is in can't send
     mainEnabled: mainRefusal === null,
     // decision 9: a screenshot the route can never carry is not drawn, and the ones past its room are said before the send
