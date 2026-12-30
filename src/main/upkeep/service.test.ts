@@ -53,6 +53,22 @@ describe('what is there', () => {
     expect(there.service).toMatchObject({ is: 'runs', release: null, elsewhere: true });
     expect(releaseThere(there)).toBe('elsewhere');
   });
+  it('a process without the system’s own name for it, or a system that doesn’t say, is not told as stopped', async () => {
+    host = fakeService();
+    host.runs();
+    host.set('invocation', '');
+    expect((await readThere(host.session())).service).toEqual({ is: 'untold' });
+    host.set('pid', '');
+    expect((await readThere(host.session())).service).toEqual({ is: 'untold' });
+    host.set('pid', 0);
+    host.set('active', '');
+    expect((await readThere(host.session())).service).toEqual({ is: 'untold' });
+    host.clean();
+    host = fakeService({ os: 'Darwin' });
+    host.runs();
+    host.set('no-ps', '');
+    expect((await readThere(host.session())).service).toEqual({ is: 'untold' });
+  });
   it('reads a Mac by its own service manager', async () => {
     host = fakeService({ os: 'Darwin' });
     expect(await readThere(host.session())).toMatchObject({ key: KEY, facts: { ref: REF, unitProfile: host.profile }, service: { is: 'stopped', failing: false } });
@@ -70,9 +86,25 @@ describe('whether it answers', () => {
     let at = 0;
     return { now: () => at, sleep: async (ms: number) => void (at += ms) };
   };
-  it.each([[0, true], [2, true], [3, false], [1, false]])('exit %i of its own command for its keys: %s, and nothing else is asked', async (exit, is) => {
+  it.each<[number, string, 'answers' | 'silent' | 'untold']>([
+    [0, '', 'answers'],
+    [1, 'mawsd refused the hello (protocol; it speaks protocol 4, this command 3)', 'answers'],
+    [2, 'this daemon has no endpoint module yet (P5 O10)', 'answers'],
+    [3, 'the endpoint has not started', 'answers'],
+    [1, 'keys failed: EIO', 'answers'],
+    [1, 'daemon.endpoint failed: mawsd serves no daemon.endpoint', 'answers'],
+    [3, 'mawsd is not running (no answer to the hello within 5 s)', 'silent'],
+    [1, 'mawsd did not answer daemon.endpoint within 10 s', 'silent'],
+    [1, 'mawsd closed the connection before it answered', 'silent'],
+    [126, 'sh: mawsd: Permission denied', 'untold'],
+    [127, 'exec: /home/dev/.local/share/maws/mawsd/current/runtime/bin/node: not found', 'untold'],
+    [1, "Error: Cannot find module './cli.js'", 'untold'],
+    [3, '', 'untold'],
+    [139, '', 'untold'],
+  ])('exit %i of its own command for its keys, “%s”: %s, and nothing else is asked', async (exit, says, is) => {
     host = fakeService();
-    host.runs(41, OLD, exit);
+    if (exit === 0) host.runs();
+    else host.runs(41, OLD, exit, says);
     expect(await answers(host.session(), join(host.profile, 'mawsd', 'bin', 'mawsd'), clock())).toBe(is);
     expect(new Set(host.asked())).toEqual(new Set(['keys --json']));
   });
@@ -85,7 +117,7 @@ describe('whether it answers', () => {
       await sleep(ms);
       if (++slept === 3) rmSync(join(host.root, 'state', 'hangs'));
     };
-    expect(await answers(host.session(), join(host.profile, 'mawsd', 'bin', 'mawsd'), { now, sleep: later })).toBe(true);
+    expect(await answers(host.session(), join(host.profile, 'mawsd', 'bin', 'mawsd'), { now, sleep: later })).toBe('answers');
   });
 });
 
@@ -154,6 +186,43 @@ describe('the restart', () => {
     expect(await act(seen, of, 'darwin')).toBe('started');
     expect(await act(seen, of, 'darwin')).toBe('another');
     expect(host.did()).toEqual([expect.stringMatching(/^kickstart -k gui\/\d+\/dev\.maws\.mawsd$/)]);
+  });
+});
+
+describe('what is another by the time the lock is held', () => {
+  const both = (['Linux', 'Darwin'] as const).flatMap((os) => (['start', 'restart'] as const).map((what) => [os, what] as const));
+  const press = (os: 'Linux' | 'Darwin', what: 'start' | 'restart') => act(what === 'start' ? { act: 'start' } : { act: 'restart', process: host.process(41) }, undefined, os === 'Linux' ? 'linux' : 'darwin');
+  it.each(both)('%s, a %s: another machine, or another key', async (os, what) => {
+    for (const [then, said] of [[(h: FakeService) => `printf '{"ref":"AnotherMachine00000000"}' >'${h.profile}/machine.json'`, 'another-ref'], [(h: FakeService) => `printf '{"keyId":"key-of-later"}' >'${h.profile}/mawsd/endpoint/machine-key.json'`, 'another-key']] as const) {
+      host = fakeService({ os });
+      if (what === 'restart') host.runs();
+      host.set('meanwhile', then(host));
+      expect(await press(os, what)).toBe(said);
+      expect(host.did()).toEqual([]);
+      if (said === 'another-ref') host.clean();
+    }
+  });
+  it.each([['Linux'], ['Darwin']] as const)('%s: the process that another press restarted meanwhile is left alone', async (os) => {
+    host = fakeService({ os });
+    host.runs();
+    host.set('meanwhile', `echo 42 >"$S/pid"; printf '%032x' 42 >"$S/invocation"; mkdir -p "$S/proc/42"; cp "$S/environ" "$S/proc/42/environ"`);
+    expect(await press(os, 'restart')).toBe('another');
+    expect(host.did()).toEqual([]);
+  });
+  it.each([['Linux'], ['Darwin']] as const)('%s: of two presses at once one restarts it', async (os) => {
+    host = fakeService({ os });
+    host.runs();
+    expect((await Promise.all([press(os, 'restart'), press(os, 'restart')])).sort()).toEqual(['another', 'started']);
+    expect(host.did()).toHaveLength(1);
+  });
+  it('a Mac whose service another holds is busy, and one with another profile by then is left alone', async () => {
+    host = fakeService({ os: 'Darwin' });
+    host.set('taken', '');
+    expect(await press('Darwin', 'start')).toBe('busy');
+    rmSync(join(host.root, 'state', 'taken'));
+    host.set('meanwhile', 'echo /Users/other >"$S/environment"');
+    expect(await press('Darwin', 'start')).toBe('other-profile');
+    expect(host.did()).toEqual([]);
   });
 });
 

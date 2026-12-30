@@ -78,6 +78,7 @@ export const UNTOLD = [
   'not-loaded', // a Mac: the person isn't signed in at it, or MAWS wasn't opened since
   'no-key', // the ref lies there, and the machine's own key can't be read
   'unsupported', 'unusual-home', 'no-user-manager', 'other-profile', 'no-answer', // `no-answer`: the check itself didn't finish
+  'unread', // it is MAWS there, and neither the system nor MAWS's own command said whether it runs and answers
 ] as const;
 export const FoundSchema = z.discriminatedUnion('is', [
   z.strictObject({ is: z.literal('ssh-silent'), why: z.enum(['no-such-host', 'unreachable', 'refused-port', 'connection-lost']) }),
@@ -90,7 +91,8 @@ export const FoundSchema = z.discriminatedUnion('is', [
 export type Found = z.infer<typeof FoundSchema>;
 /**
  * `build`: what is there, where it could be read. `press`: the one press that can help, by its question; `facts` are an
- * update's, which then takes the place of the start or the restart. `barred`: there would be one, and it isn't this person's.
+ * update's: of an older one, stopped, silent or answering, in place of the start or the restart. It mends the build and says
+ * nothing of what is in the way of one that `runs`. `barred`: there would be one, and it isn't this person's.
  */
 export const FindingSchema = z.strictObject({
   found: FoundSchema,

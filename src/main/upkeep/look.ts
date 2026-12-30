@@ -24,6 +24,7 @@ function barring({ facts, key, service }: MachineThere, { ref, keys }: LookFor):
   if (key === null) return untold('no-key');
   if (!keys.includes(key)) return { is: 'another', what: 'key' };
   if (target.platform === 'linux' && facts.userManager !== true) return untold('no-user-manager');
+  if (service.is === 'untold') return untold('unread');
   if (service.is === 'none' && (target.platform === 'darwin' || facts.unitUnreadable === null)) return untold(service.why);
   const unit = unitProfileRefusal(onlyUnread(facts) ? { ...facts, unitUnreadable: null } : facts, facts.profile);
   return unit === null ? null : untold('other-profile', unit.profile === null ? {} : { profile: unit.profile });
@@ -41,9 +42,11 @@ export async function lookAt(session: SshSession, asked: LookFor, clock: { now()
   const seen: Seen = { ...nothing, build: buildOfRelease(ran), ran, process: service.is === 'runs' ? service.process : null, platform };
   const older = platform === 'linux' && there.identity !== null && orderBuilds(asked.app, { state: 'identified', identity: there.identity }) === 'older';
   if (service.is !== 'runs') return { ...seen, found: { is: 'stopped', failing: service.is === 'stopped' && service.failing }, press: older ? 'update' : 'start' };
-  if (facts.wrapper === null) return seen;
-  if (await answers(session, facts.wrapper, clock)) return { ...seen, found: { is: 'runs' } };
-  return { ...seen, found: { is: 'no-answer' }, press: older ? 'update' : 'restart' };
+  if (facts.wrapper === null) return { ...seen, found: untold('unread') };
+  const says = await answers(session, facts.wrapper, clock);
+  if (says === 'untold') return { ...seen, found: untold('unread') };
+  // an older one that answers is updated from here too: where the app can't reach it, nothing else could
+  return { ...seen, found: { is: says === 'answers' ? 'runs' : 'no-answer' }, press: older ? 'update' : says === 'answers' ? null : 'restart' };
 }
 
 const SILENT = ['no-such-host', 'unreachable', 'refused-port', 'connection-lost'] as const;

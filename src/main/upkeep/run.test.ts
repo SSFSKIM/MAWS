@@ -51,6 +51,8 @@ describe('the question of an update', () => {
     ['a machine that takes nothing', { state: { said: { heard: { at: '', live: true, may: { ...MANAGES, manage: false, closed: 'read-only' } } }, capabilities: [] } }, 'read-only'],
     ['one who doesn’t own an older machine', { owners: false, state: { said: undefined, capabilities: [], owner: false } }, 'no-right'],
     ['one whom an older list still calls an owner', { owners: false, state: { said: undefined, capabilities: [], owner: true } }, 'no-right'],
+    ['one whose channel has no such right any more, though the machine hasn’t said so', { state: { rights: ['spawn'] } }, 'no-right'],
+    ['the same of an older one that calls them its owner', { state: { rights: [], said: undefined, capabilities: [], owner: true } }, 'no-right'],
     ['a machine of this build', { state: NOW }, 'not-older'],
     ['a silent machine', { state: SILENT }, 'not-older'],
   ])('isn’t asked by %s', async (_who, make, why) => {
@@ -125,6 +127,7 @@ describe('an update', () => {
   it.each<[string, (w: World) => unknown, string]>([
     ['the machine was enrolled anew', (w) => w.org(async (s) => void (s.machines[0]!.pub = (await generateSigningKey()).pub)), 'rebound'],
     ['the right went', (w) => w.says({ said: { heard: { at: '', live: true, may: { ...MANAGES, manage: false } } } }), 'no-right'],
+    ['the channel’s right went, before the machine said so', (w) => w.says({ rights: ['spawn', 'shell'] }), 'no-right'],
     ['this Mac’s disk is full', (w) => (rmSync(w.file), mkdirSync(w.file)), 'unwritten'],
     ['the person stopped it', (w) => expect(w.runs.cancel(1)).toBe(true), 'stopped'],
   ])('lets the last piece never go where %s while it was copied', async (_name, meanwhile, why) => {
@@ -148,7 +151,7 @@ describe('an update', () => {
   it.each<[string, (w: World) => unknown, object]>([
     ['another machine is at the address', (w) => writeFileSync(join(w.host.profile, 'machine.json'), JSON.stringify({ ref: 'AnotherMachine00000000' })), { why: 'another-ref' }],
     ['the machine has another key', (w) => w.host.key('key-of-later'), { why: 'another-key' }],
-    ['the same while MAWS is stopped there', (w) => (w.host.set('pid', 0), w.host.key('key-of-later')), { why: 'another-key' }],
+    ['the same while MAWS is stopped there', (w) => (w.host.stops(), w.host.key('key-of-later')), { why: 'another-key' }],
     ['another build runs than the one confirmed', (w) => (w.host.release('0.25.5-cccccccccccc-content', 'c'.repeat(40), 150), w.host.runs(42, '0.25.5-cccccccccccc-content')), { why: 'changed', values: { version: '0.25.5', commit: 'cccccccccccc' } }],
     ['something else runs', (w) => rmSync(join(w.host.root, 'state/proc/41/exe')), { why: 'changed', values: {} }],
     ['the unit is another profile’s', (w) => w.host.set('environment', 'MAWS_USER_DATA=/srv/other'), { why: 'other-profile', values: { profile: '/srv/other' } }],
@@ -330,7 +333,7 @@ describe('a look', () => {
     w = await world({ state: SILENT });
     w.host.release(NEW, APP.sha!, APP.order);
     w.host.makeCurrent(NEW);
-    w.host.set('pid', 0);
+    w.host.stops();
     w.start = { start: 'start-1', live: false };
     w.app();
     expect(w.runs.status().offers).toEqual([{ machine: M, update: null, look: { host: 'mini' } }]);
@@ -349,7 +352,7 @@ describe('a look', () => {
     w = await world({ state: SILENT });
     w.host.release(NEW, APP.sha!, APP.order);
     w.host.makeCurrent(NEW);
-    w.host.set('pid', 0);
+    w.host.stops();
     w.app();
     const { press } = await finding();
     w.host.runs(60, NEW);
@@ -374,7 +377,7 @@ describe('a look', () => {
   });
   it('of an older one offers the update, which names the release it read', async () => {
     w = await world({ state: SILENT });
-    w.host.set('pid', 0);
+    w.host.stops();
     w.app();
     const { press } = await finding();
     expect(press).toMatchObject({ act: 'update', facts: { from: { version: '0.25.0', commit: OLD_SHA.slice(0, 12) }, to: TO, ends: null, way: { by: 'ssh' } } });
@@ -384,7 +387,7 @@ describe('a look', () => {
   });
   it('offers no press to one who doesn’t own it, and says why', async () => {
     w = await world({ state: { ...SILENT, owner: false }, owners: false });
-    w.host.set('pid', 0);
+    w.host.stops();
     w.app();
     expect(await finding()).toMatchObject({ found: { is: 'stopped' }, press: null, barred: 'no-right' });
   });
@@ -406,7 +409,7 @@ describe('a look', () => {
   });
   it('what was found for one person isn’t shown to the next', async () => {
     w = await world({ state: SILENT });
-    w.host.set('pid', 0);
+    w.host.stops();
     w.app();
     const { press } = await finding();
     w.signOut();
@@ -418,7 +421,7 @@ describe('a look', () => {
     w = await world({ state: SILENT });
     w.host.release(NEW, APP.sha!, APP.order);
     w.host.makeCurrent(NEW);
-    w.host.set('pid', 0);
+    w.host.stops();
     w.app();
     const { press } = await finding();
     w.over = through(async (command, run) => {

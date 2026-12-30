@@ -10,13 +10,18 @@ import type { OrgSession, SignedIn } from '../org/session';
 /** How long a machine that can say what this person may do there is waited for, before it counts as one that can't. */
 const SAYS_WITHIN_MS = 10_000;
 
+/** The channel there is came with rights, and managing isn't among them: known before the machine's own word says it. */
+const lacks = (machine: MachineState | undefined): boolean => machine?.rights?.includes('machine-admin') === false;
+
 /**
  * What the machine says of this person now, or, where it can't say (silent, or older than that), whether they are one of
- * its owners. `unsaid`: it can, and hasn't yet on the channel there is.
+ * its owners; either way with the channel's own right where there is one. `unsaid`: it can say, and hasn't yet on that channel.
  */
 export function barredBy(machine: MachineState | undefined): Barred | 'unsaid' | null {
   const heard = machine?.said?.heard;
-  if (heard?.live === true && heard.may !== undefined) return heard.may.closed ?? (heard.may.manage ? null : 'no-right');
+  if (heard?.live === true && heard.may?.closed !== undefined) return heard.may.closed;
+  if (lacks(machine)) return 'no-right';
+  if (heard?.live === true && heard.may !== undefined) return heard.may.manage ? null : 'no-right';
   if (machine?.state === 'up' && machine.capabilities?.includes(MACHINE_SAYS_CAPABILITY) !== false) return 'unsaid'; // also before its list is known
   return machine?.owner === true ? null : 'no-right';
 }
@@ -39,6 +44,7 @@ export async function mayPress(machine: MachineRef, { states, onStates, session,
       const off = onStates(() => void (read() === 'unsaid' || end(read())));
     });
   const entry = states().find(({ ref }) => ref === machine);
+  if (lacks(entry)) return barred === 'unsaid' || barred === null ? 'no-right' : barred;
   if (entry?.said?.heard?.live === true) return barred === 'unsaid' ? 'no-right' : barred;
   const signedIn = session.current();
   if (signedIn === null) return 'no-right';

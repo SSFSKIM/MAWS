@@ -57,6 +57,7 @@ describe('an offer', () => {
     expect(offerOf(machine({ local: true }), given)).toBeNull();
     expect(offerOf(machine({ state: 'down', refusal: 'removed' }), given)).toBeNull();
     expect(offerOf(machine({ said: { heard: { at: '', live: true, may: { chat: true, terminal: true, folder: true, manage: false }, facts: facts('2026-12-01T00:00:00.000Z') } } }), given)).toBeNull();
+    expect(offerOf(machine({ rights: ['spawn'] }), given)).toBeNull(); // the channel knows it before the machine says it
     expect(offerOf(machine(), { ...given, certified: true })).toBeNull();
     expect(offerOf(machine({ capabilities: [], said: undefined, owner: false }), given)).toBeNull();
   });

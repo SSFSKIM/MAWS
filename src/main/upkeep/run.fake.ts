@@ -168,7 +168,7 @@ export async function world({ os = 'Linux' as 'Linux' | 'Darwin', state = {} as 
   const pack = { file: 'x', sha256: '0'.repeat(64), bytes, unpackedBytes: 10_000, release: NEW, glibc: '2.28' };
   signIn();
   w.states = [{
-    ref: M, name: 'mini', local: false, state: 'up', since: new Date().toISOString(), generation: 1, capabilities: CAN, rights: ['spawn'], owner: owners, build: `0.25.0+${OLD_SHA.slice(0, 12)}`,
+    ref: M, name: 'mini', local: false, state: 'up', since: new Date().toISOString(), generation: 1, capabilities: CAN, rights: ['spawn', 'shell', 'machine-admin'], owner: owners, build: `0.25.0+${OLD_SHA.slice(0, 12)}`,
     said: { heard: { at: '', live: true, may: MANAGES, facts: { platform: os === 'Linux' ? 'linux' : 'darwin', parts: { maws: { is: 'ok', version: '0.25.0', built: '2026-12-01T00:00:00.000Z' } }, needs: {} } } }, ...state,
   }];
   w.links.record({ ref: M, host: { alias: 'mini' }, platform: os === 'Linux' ? 'linux' : 'darwin', arch: 'x64', mawsd: null });

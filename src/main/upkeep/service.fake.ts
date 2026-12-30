@@ -36,9 +36,13 @@ export function fakeService({ os = 'Linux', home: name = 'home dir' }: { os?: 'L
   stub('getconf', 'case "$1" in GNU_LIBC_VERSION) echo "glibc 2.31" ;; LONG_BIT) echo 64 ;; *) exit 1 ;; esac');
   stub('loginctl', 'cat >/dev/null; echo yes');
   stub('systemd-analyze', 'cat >/dev/null');
-  // `taken`: another holds the lock
-  stub('flock', '[ ! -e "$S/taken" ]');
-  stub('ps', 'echo "Wed Dec 30 16:51:$(cat "$S/pid") 2026"');
+  // the lock is a real one, on the script's own descriptor. `taken`: another holds it; `meanwhile`: what happens while it is waited for
+  const lock = (perl: string) => `[ ! -e "$S/taken" ] || exit 1
+[ ! -e "$S/meanwhile" ] || { mv "$S/meanwhile" "$S/then"; . "$S/then"; }
+exec /usr/bin/perl ${perl}`;
+  stub('flock', lock(`-MFcntl=:flock -e 'open(my $f, ">>&=", 9) or exit 1; exit(flock($f, LOCK_EX) ? 0 : 1)'`));
+  stub('perl', lock('"$@"'));
+  stub('ps', '[ ! -e "$S/no-ps" ] || exit 1; echo "Wed Dec 30 16:51:$(cat "$S/pid") 2026"');
   const next = `n=$(($(cat "$S/pid") + 1)); [ "$n" -gt 1 ] || n=$(cat "$S/next"); echo $((n + 1)) >"$S/next"; echo "$n" >"$S/pid"; printf '%032x' "$n" >"$S/invocation"; echo active >"$S/active"; echo running >"$S/sub"; mkdir "$S/proc/$n"; cp -P "$S/exe" "$S/proc/$n/exe"; cp "$S/environ" "$S/proc/$n/environ"; rm -f "$S/hangs"`;
   stub('systemctl', `cat >/dev/null
 [ ! -e "$S/no-manager" ] || exit 1
@@ -69,7 +73,7 @@ esac`);
   writeFileSync(join(profile, 'machine.json'), JSON.stringify({ version: 1, ref: REF, mintedAt: '2026-12-01T00:00:00.000Z' }, null, 2));
   const key = (id: string) => writeFileSync(join(profile, 'mawsd', 'endpoint', 'machine-key.json'), JSON.stringify({ v: 1, keyId: id, jwk: { kty: 'EC', d: 'THE-SECRET' } }));
   key(KEY);
-  writeFileSync(join(profile, 'mawsd', 'bin', 'mawsd'), `#!/bin/sh\nS='${state}'\necho "$*" >>"$S/asked"\n[ ! -e "$S/hangs" ] || exit "$(cat "$S/hangs")"\necho '{}'\n`, { mode: 0o755 });
+  writeFileSync(join(profile, 'mawsd', 'bin', 'mawsd'), `#!/bin/sh\nS='${state}'\necho "$*" >>"$S/asked"\n[ ! -e "$S/hangs" ] || { cat "$S/says" >&2; exit "$(cat "$S/hangs")"; }\necho '{}'\n`, { mode: 0o755 });
   if (os === 'Darwin') {
     mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true });
     writeFileSync(join(home, 'Library', 'LaunchAgents', 'dev.maws.mawsd.plist'), '');
@@ -96,8 +100,8 @@ esac`);
       const real = localSession({ HOME: at, PATH: `${bin}:/usr/bin:/bin`, SHELL: '/bin/sh' });
       return { ...real, run: (command, options) => real.run('script' in command ? { script: command.script.replaceAll('/proc/', `${state}/proc/`) } : command, options) };
     },
-    /** Its service runs `name`; `hangs`: its mawsd answers its own command with this exit. */
-    runs(pid = 41, name: string | null = OLD, hangs: number | null = null): void {
+    /** Its service runs `name`; `hangs`: its mawsd's own command ends with this exit, and says `says`. */
+    runs(pid = 41, name: string | null = OLD, hangs: number | null = null, says = 'mawsd is not running (no answer to the hello within 5 s)'): void {
       set('pid', pid);
       set('invocation', hex(pid));
       set('active', 'active');
@@ -106,8 +110,9 @@ esac`);
       mkdirSync(join(state, 'proc', String(pid)), { recursive: true });
       exe(`proc/${pid}/exe`, readlinkSync(join(state, 'exe')));
       set(`proc/${pid}/environ`, get('environ'));
-      if (hangs !== null) set('hangs', hangs);
+      if (hangs !== null) (set('says', `${says}\n`), set('hangs', hangs));
     },
+    stops: () => (set('pid', 0), set('active', 'inactive'), set('sub', 'dead')),
     process: (pid: number) => (os === 'Linux' ? hex(pid) : `${pid}@Wed_Dec_30_16_51_${pid}_2026`),
     /** Every line that would change something, as the service manager got it. */
     did: () => get('did').split('\n').filter(Boolean),

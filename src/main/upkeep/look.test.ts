@@ -30,6 +30,8 @@ describe('the look', () => {
     ['one that runs and answers', (h) => h.runs(), { is: 'runs' }, null],
     ['no service', (h) => h.set('load', 'not-found'), { is: 'untold', why: 'no-service', values: {} }, null],
     ['another profile’s service', (h) => h.set('environment', 'MAWS_USER_DATA=/srv/other'), { is: 'untold', why: 'other-profile', values: { profile: '/srv/other' } }, null],
+    ['one whose own command didn’t run', (h) => h.runs(41, OLD, 127, 'node: not found'), { is: 'untold', why: 'unread', values: {} }, null],
+    ['one whose process has no name', (h) => (h.runs(), h.set('invocation', '')), { is: 'untold', why: 'unread', values: {} }, null],
     ['no service manager to ask', (h) => h.set('no-manager', ''), { is: 'untold', why: 'no-user-manager', values: {} }, null],
     ['a system MAWS doesn’t run on', (h) => h.stub('uname', 'case "$1" in -s) echo FreeBSD ;; -m) echo amd64 ;; esac'), { is: 'untold', why: 'unsupported', values: { os: 'FreeBSD', arch: 'amd64' } }, null],
   ])('of %s', async (_name, make, found, press) => {
@@ -43,8 +45,8 @@ describe('the look', () => {
   it.each<[string, (h: FakeService) => void, object, string | null]>([
     ['stopped', () => {}, { is: 'stopped', failing: false }, 'update'],
     ['running and silent', (h) => h.runs(41, OLD, 3), { is: 'no-answer' }, 'update'],
-    ['running and answering', (h) => h.runs(), { is: 'runs' }, null],
-  ])('of an older one, %s: the update takes the place of the start and the restart', async (_name, make, found, press) => {
+    ['running and answering', (h) => h.runs(), { is: 'runs' }, 'update'],
+  ])('of an older one, %s: the state as it is, and the update for its press', async (_name, make, found, press) => {
     host = fakeService();
     make(host);
     expect(await look(APP)).toMatchObject({ found, press, build: BUILD, ran: OLD });
@@ -60,6 +62,11 @@ describe('the look', () => {
   it.each<[string, Identity | null]>([['a newer', { sha: 'b'.repeat(40), order: 50 }], ['an equal', SAME], ['one that names no order', { sha: 'b'.repeat(40), order: null }], ['an app that names no build', null]])('offers no update to %s one', async (_name, app) => {
     host = fakeService();
     expect(await look(app)).toMatchObject({ press: 'start' });
+  });
+  it('offers no update of an older one that couldn’t be told', async () => {
+    host = fakeService();
+    host.runs(41, OLD, 127, 'node: not found');
+    expect(await look(APP)).toMatchObject({ found: { is: 'untold', why: 'unread' }, press: null });
   });
   it('restarts what runs from no release of ours, and never updates it', async () => {
     host = fakeService();

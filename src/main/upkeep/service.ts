@@ -6,8 +6,9 @@
 //   the id is read (its file holds the key). `mawsd status` is never asked: its answer wakes the engine host.
 // - A process is named by what the system calls it: systemd's invocation of the unit, or a pid with its start on a Mac.
 //   Another one is another process, whatever its number.
-// - An act is one script over one channel: it reads the ref, the key and the unit's profile again, compares, and runs the one
-//   line, holding the installs' own lock, so that two people's presses and an update there take turns. The only words in it
+// - An act is one script over one channel. It holds a lock there, so that two people's presses take turns, and on Linux the
+//   installs' own, so that an update does too. What it goes by is read while it holds it: the unit's profile, the process, and
+//   last the ref and the key, directly before the one line. The only words in it
 //   that are not this file's are the ref and the keys of the org's state and the process a look named, each held to its
 //   grammar before the script is made. It has no line that ends a process: a restart is the service manager's.
 import { UNIT_FACTS_SH } from '@shared/daemon/unit-profile';
@@ -18,11 +19,15 @@ import { remoteCommand } from '../ssh-add/commands';
 import { IDENTITY_JS, identityOf, probeScript, readProbe, PROBE_MS } from '../ssh-add/probe';
 import type { Identity, MachineFacts } from '../ssh-add/types';
 
-/** `failing`: the system would start it again by itself, and it ends each time. `elsewhere`: it runs from no release of ours. */
+/**
+ * `failing`: the system would start it again by itself, and it ends each time. `elsewhere`: it runs from no release of ours.
+ * `untold`: the system names no process and doesn't say that there is none, or can't say which one it is.
+ */
 export type Service =
   | { is: 'runs'; process: string; release: string | null; elsewhere: boolean }
   | { is: 'stopped'; failing: boolean }
-  | { is: 'none'; why: 'no-service' | 'not-loaded' };
+  | { is: 'none'; why: 'no-service' | 'not-loaded' }
+  | { is: 'untold' };
 /** `current`: the release that is current. `identity`: of the one that runs, else of that one; null: it can't be read. */
 export interface MachineThere { facts: MachineFacts; key: string | null; service: Service; current: string | null; identity: Identity | null }
 
@@ -30,6 +35,8 @@ const RELEASE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}$/;
 const INVOCATION = /^[0-9a-f]{32}$/;
 const MAC_PROCESS = /^\d{1,10}@[A-Za-z0-9_]{1,64}$/;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** What systemd calls a unit that has no process now. */
+const AT_REST = ['inactive', 'failed', 'activating', 'deactivating'];
 
 // Its id alone leaves the file.
 const KEY_SH = String.raw`  key=
@@ -97,14 +104,16 @@ export function readService(stdout: string): MachineThere {
     if (profile === '') facts.unitUnreadable = 'launchd names no profile for it';
     const process = values.get('mac_process') ?? '';
     if (MAC_PROCESS.test(process)) return there({ is: 'runs', process, release: null, elsewhere: false });
+    if (process !== '') return there({ is: 'untold' });
     return there({ is: 'stopped', failing: !['', '0'].includes(values.get('mac_exit') ?? '') }); // launchd starts one again that ended with a fault
   }
   const state = values.get('service_state') ?? '';
-  const pid = Number(values.get('service_pid'));
+  const pid = values.get('service_pid') ?? '';
   const invocation = values.get('service_invocation') ?? '';
   const runs = release(values.get('service_release'));
-  if (pid > 0 && INVOCATION.test(invocation)) return there({ is: 'runs', process: invocation, release: runs, elsewhere: runs === null });
+  if (Number(pid) > 0) return there(INVOCATION.test(invocation) ? { is: 'runs', process: invocation, release: runs, elsewhere: runs === null } : { is: 'untold' });
   if (facts.unitProfile === null && facts.unitUnreadable === null) return there({ is: 'none', why: 'no-service' });
+  if (pid !== '0' || !AT_REST.includes(state)) return there({ is: 'untold' });
   return there({ is: 'stopped', failing: state === 'failed' || values.get('service_sub') === 'auto-restart' });
 }
 
@@ -130,23 +139,26 @@ export async function readThere(session: SshSession): Promise<MachineThere & { f
 /** One that just started opens its socket after a moment; one that hangs never says a word. */
 const ANSWERS_WITHIN_MS = 15_000;
 const ASK_EVERY_MS = 1_000;
+/** Its command gives up on a mawsd by itself before that (src/mawsd/machine-client.ts), and says so. */
+const COMMAND_MS = 30_000;
+// The words of the command itself (src/mawsd/cli.ts, machine-client.ts) for a mawsd that said nothing, and those that only a
+// mawsd's answer makes it print. An exit alone is anybody's: a shell's for a program that isn't there, a Node's that fell.
+const SILENCE = /^mawsd (is not running \(|did not answer |closed the connection)/m;
+const ANSWER = /^(mawsd (refused|answered) the hello|daemon\.endpoint failed: |the endpoint has not started|keys failed: |this daemon has no endpoint module|usage: mawsd endpoint )/m;
 
-/**
- * Whether the mawsd that runs answers in time: by its own command for its keys, which wakes no other part. Exit 3 is its
- * word for a mawsd that said nothing to a hello, and 1 for a question that was never answered, but for a refusal in
- * another protocol, which is an answer.
- */
-export async function answers(session: SshSession, wrapper: string, { now, sleep }: { now(): number; sleep(ms: number): Promise<void> }): Promise<boolean> {
+/** Whether the mawsd that runs answers in time: by its own command for its keys, which wakes no other part. `untold`: the command didn't say. */
+export async function answers(session: SshSession, wrapper: string, { now, sleep }: { now(): number; sleep(ms: number): Promise<void> }): Promise<'answers' | 'silent' | 'untold'> {
   const until = now() + ANSWERS_WITHIN_MS;
   for (;;) {
     let ran: { code: number; stderr: string } | null = null;
     try {
-      ran = await session.run(remoteCommand({ program: wrapper, args: ['keys', '--json'] }), { timeoutMs: ANSWERS_WITHIN_MS });
+      ran = await session.run(remoteCommand({ program: wrapper, args: ['keys', '--json'] }), { timeoutMs: COMMAND_MS });
     } catch (error) {
       if (!(error instanceof SshTimeout)) throw error;
     }
-    if (ran !== null && ran.code !== 3 && (ran.code !== 1 || ran.stderr.includes('refused the hello'))) return true;
-    if (now() + ASK_EVERY_MS >= until) return false;
+    if (ran !== null && (ran.code === 0 || ANSWER.test(ran.stderr))) return 'answers';
+    if (ran === null || !SILENCE.test(ran.stderr)) return 'untold';
+    if (now() + ASK_EVERY_MS >= until) return 'silent';
     await sleep(ASK_EVERY_MS);
   }
 }
@@ -178,27 +190,44 @@ const LINUX_ACT_SH = String.raw`    ${UNIT_FACTS_SH}
       case "$pid" in ''|*[!0-9]*) pid=0 ;; esac
       if [ "$act" = start ]; then
         [ "$pid" = 0 ] || { did runs; return 0; }
+        same || return 0
         [ "$(show ActiveState)" != failed ] || systemctl --user reset-failed mawsd.service
         systemctl --user start mawsd.service 9>&- && did started || did failed
       else
         [ "$pid" != 0 ] && [ "$(show InvocationID)" = "$process" ] || { did another; return 0; }
+        same || return 0
         systemctl --user restart mawsd.service 9>&- && did started || did failed
       fi
       return 0
     }
     command -v flock >/dev/null 2>&1 || { echo "this machine has no flock" >&2; did failed; return 0; }
     locked 9>>"$HOME/.local/share/maws/mawsd/install.lock" || did failed`;
+// A Mac has no flock(1); its perl, or its lockf where it has none, takes the same lock. The process is read once more after a
+// restart, before the lock goes: the next one in line must see that this one is gone.
 const MAC_ACT_SH = String.raw`${MAC_SH}
-    printed=$(launchctl print "$target" 2>/dev/null) || { did other-profile; return 0; }
-    [ "$(printf '%s\n' "$printed" | sed -n 's/^[[:space:]]*MAWS_USER_DATA => //p' | head -n 1)" = "$profile" ] || { did other-profile; return 0; }
-    runs=$(mac_process "$printed")
-    if [ "$act" = start ]; then
-      [ -z "$runs" ] || { did runs; return 0; }
-      launchctl kickstart "$target" && did started || did failed
-    else
-      [ "$runs" = "$process" ] || { did another; return 0; }
-      launchctl kickstart -k "$target" && did started || did failed
-    fi`;
+    lock() {
+      if command -v perl >/dev/null 2>&1; then perl -MFcntl=:flock -e 'open(my $f, ">>&=", 9) or exit 1; $SIG{ALRM} = sub { exit 1 }; alarm 20; exit(flock($f, LOCK_EX) ? 0 : 1)'
+      else lockf -s -t 20 9; fi
+    }
+    locked() {
+      lock || { did busy; return 0; }
+      printed=$(launchctl print "$target" 2>/dev/null) || { did other-profile; return 0; }
+      [ "$(printf '%s\n' "$printed" | sed -n 's/^[[:space:]]*MAWS_USER_DATA => //p' | head -n 1)" = "$profile" ] || { did other-profile; return 0; }
+      runs=$(mac_process "$printed")
+      if [ "$act" = start ]; then
+        [ -z "$runs" ] || { did runs; return 0; }
+        same || return 0
+        launchctl kickstart "$target" 9>&- && did started || did failed
+      else
+        [ "$runs" = "$process" ] || { did another; return 0; }
+        same || return 0
+        launchctl kickstart -k "$target" 9>&- || { did failed; return 0; }
+        did started
+        waited=0
+        while [ "$waited" -lt 30 ] && [ "$(mac_process "$(launchctl print "$target" 2>/dev/null)")" = "$process" ]; do waited=$((waited + 1)); sleep 1; done
+      fi
+    }
+    locked 9>>"$profile/mawsd/service.lock" || did failed`;
 
 /** `keys`: the ids of the keys the org has for the machine, one of which must be the one on its disk. */
 export function serviceScript(platform: 'linux' | 'darwin', { ref, keys }: { ref: string; keys: readonly string[] }, act: ServiceAct): string {
@@ -211,10 +240,13 @@ export function serviceScript(platform: 'linux' | 'darwin', { ref, keys }: { ref
   process=${process}
   case "$XDG_CONFIG_HOME" in /*) config=$(printf '%s' "$XDG_CONFIG_HOME" | tr -s /); config=\${config%/} ;; *) config=$HOME/.config ;; esac
   profile="${platform === 'darwin' ? '$HOME/Library/Application Support/MAWS' : '$config/MAWS'}"
+  same() {
   ref=$(sed -n 's/.*"ref"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9_-]*\\)".*/\\1/p' "$profile/machine.json" 2>/dev/null | head -n 1)
 ${KEY_SH}
-  [ "$ref" = ${ref} ] || { did another-ref; return 0; }
-  case "$key" in ${keys.join('|')}) ;; *) did another-key; return 0 ;; esac
+  [ "$ref" = ${ref} ] || { did another-ref; return 1; }
+  case "$key" in ${keys.join('|')}) ;; *) did another-key; return 1 ;; esac
+  }
+  same || return 0
 ${platform === 'linux' ? LINUX_ACT_SH : MAC_ACT_SH}
 }
 act </dev/null
