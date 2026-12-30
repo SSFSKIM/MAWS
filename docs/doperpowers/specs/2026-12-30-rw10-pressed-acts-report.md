@@ -10,7 +10,7 @@ G2 of [RW10](2026-12-30-rw10-supervision-depth-peers-design.md), as built. It ex
 4. **Five seconds.** A press that couldn't reach X in that time starts nothing later, one that waited behind another message included: "the session isn't running on X. Send it again to start it". A session that runs still takes it.
 5. **A rewind also names the point it was pressed on.** If the conversation went on since, or the window doesn't show its end, it is refused and starts nothing. An edit of a message, which starts the session to rewind there, is held to the same.
 
-The lists are in [`src/shared/sessions/waking.ts`](../../../src/shared/sessions/waking.ts), with every code and its words.
+The lists are in [`src/shared/sessions/waking.ts`](../../../src/shared/sessions/waking.ts), with every code; the words of a code are X11's, in [`src/shared/sessions/fate.ts`](../../../src/shared/sessions/fate.ts).
 
 ## How a press says what it was made on
 
@@ -25,7 +25,7 @@ The window adds `shown {launch, conversation, rows?}` beside the machine a comma
 - **The answer** is what `session.send` answers, or `{step: 'undelivered', why, said?}` in X11's words. `why`: `stopped`, `moved` (another conversation is there now), `archived`, `elsewhere` (a terminal or a job has it), `cwd`, `trust`, `relay`, `start-failed` (with the machine's sentence), `busy`, `older`, `no-wake`.
 - **"Resume & send"** is the same message pressed again with `resume`. It travels on the message's record (`intent.send`), so a crash between the press and the start is found again like any other.
 
-The tab and Peers read one answer. A terminal session's answer is `no-wake` ("the session isn't running on X, and a terminal's session can't be started from here yet") until G8 gives sminos the same operation.
+The tab and Peers read one answer. A terminal session's answer is `no-wake` ("the session was started in a terminal, and can't be started from here; start it on X") until G8 gives sminos the same operation.
 
 ## Every act, before and now
 

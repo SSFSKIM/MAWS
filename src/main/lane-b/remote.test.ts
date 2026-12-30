@@ -2230,7 +2230,7 @@ describe('an act pressed on what has ended', () => {
   // `/clear` gives the process another conversation
   it.each([...LAUNCH, ...SETTING])('%s pressed on a conversation does nothing to the next one in the same process', async (name, args) => {
     const l = await opened(WAKES);
-    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L1', conversation: 'eng-before' })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/: the conversation on .+ is another one now$/), issues: { refusal: 'moved' } } });
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L1', conversation: 'eng-before' })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/: the conversation on .+ has moved on$/), issues: { refusal: 'moved' } } });
     expect(l.link.acts).toEqual([]);
   });
 

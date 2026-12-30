@@ -7,10 +7,11 @@
 // something that ended can be behind the request (src/services/sessions/waking.ts).
 //
 // The tab and Peers read one answer. A terminal session's is its own sminos's to give (G8); until then its press is refused
-// `no-wake`. The words are RW10's X11's: `undelivered`, and why.
+// `no-wake`. The words are RW10's X11's (./fate.ts): `undelivered`, and why.
 import * as z from 'zod';
 import type { AcquireOutcome } from './setup';
 import { ConversationPointSchema } from './conversation';
+import { fateWords, type FateWhy } from './fate';
 
 /** An endpoint lists it that takes `session.send.waking`, and `pressed` on `session.acquire`. */
 export const PRESSED_WAKES_CAPABILITY = 'rl2.pressed-wakes';
@@ -28,7 +29,7 @@ export const WAKES_FIRST: ReadonlySet<string> = new Set(['session.send.waited', 
  * - `older`: the app that asked is from before `pressed`, and what it asked for can't be told from an act on what has ended;
  * - `no-wake`: that session is not this app's to start.
  */
-export const WAKING_WHY = ['stopped', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake'] as const;
+export const WAKING_WHY = ['stopped', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake'] as const satisfies readonly FateWhy[];
 export type WakingWhy = (typeof WAKING_WHY)[number];
 export const isWakingWhy = (value: unknown): value is WakingWhy => (WAKING_WHY as readonly unknown[]).includes(value);
 
@@ -41,35 +42,9 @@ export const isUndelivered = (value: unknown): value is z.infer<typeof Undeliver
 export const PressedOnSchema = z.strictObject({ conversation: z.string().min(1), point: ConversationPointSchema.optional() });
 export type PressedOn = z.infer<typeof PressedOnSchema>;
 
-/** The person's sentence for `why`, after "Not sent: " and its like. `machine`, the session's. */
-export function wakingWords(why: string, machine: string, said?: string): string {
-  switch (why) {
-    case 'stopped':
-      return `the session was stopped on ${machine}`;
-    case 'moved':
-      return `the conversation on ${machine} is another one now`;
-    case 'archived':
-      return `the session is archived on ${machine}`;
-    case 'elsewhere':
-      return `a terminal or a background job on ${machine} has the session`;
-    case 'cwd':
-      return `the session’s folder is gone on ${machine}`;
-    case 'trust':
-      return `${machine} asks whether to trust the session’s folder. Open the session there`;
-    case 'relay':
-      return `${machine} can’t reach the session’s model`;
-    case 'busy':
-      return `${machine} is busy; try again in a moment`;
-    case 'older':
-      return `MAWS on this Mac is older than on ${machine}, and can’t start this session there. Update MAWS here`;
-    case 'no-wake':
-      return `the session isn’t running on ${machine}, and a terminal’s session can’t be started from here yet`;
-    case 'start-failed':
-      return said === undefined ? `${machine} couldn’t start the session` : `${machine} couldn’t start the session: ${said}`;
-    default:
-      return `${machine} didn’t take it`;
-  }
-}
+/** The person's sentence for `why`, after "Not sent: " and its like: X11's (./fate.ts). `machine`, the session's. */
+export const wakingWords = (why: string, machine: string, said?: string): string =>
+  (!isWakingWhy(why) ? null : fateWords({ step: 'undelivered', why }, machine, said).why) ?? `${machine} didn’t take it`;
 
 const WHY_OF: Readonly<Record<Exclude<AcquireOutcome['status'], 'ready'>, WakingWhy>> = {
   needs_trust: 'trust', relay_unreachable: 'relay', held: 'elsewhere', archived: 'archived', missing_directory: 'cwd', refused: 'start-failed', invalid: 'start-failed', failed: 'start-failed',
