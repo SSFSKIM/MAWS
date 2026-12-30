@@ -171,6 +171,7 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
   // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
   // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
+  'rl2.terminal-media',
   'rl2.save-parts', // X10
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
 ] as const;

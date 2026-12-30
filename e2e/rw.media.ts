@@ -1,0 +1,90 @@
+// X10. The real composer and endpoint, with only the terminal's local sminos socket played.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { addressOf } from '../src/shared/machine/address';
+import { FULL_CAPABILITIES } from '../test/support/fake-bridge';
+import { NativeRoute } from '../test/support/rw/route';
+import { launchMaws, type MawsLaunch } from './support/launch';
+import { cleanupAll, linkOf, trust } from './support/remote-latency-page';
+import { startRemoteScene, type RemoteScene } from './support/remote-scene';
+import { openFolds, showProjectList, sidebarOf } from './support/sidebar';
+import { seedTranscript } from './support/side-replay';
+
+for (const carrier of ['direct', 'relay']) {
+  test(`a remote terminal takes four attachments and their caption, ${carrier}`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-media-')));
+    const aUserData = join(root, 'a');
+    const cwd = join(root, 'checkout');
+    mkdirSync(aUserData);
+    mkdirSync(cwd);
+    const engine = 'ab12cd34-0000-4000-8000-000000000001';
+    const launch = 'terminal-one';
+    const row = { parentUuid: null, isSidechain: false, type: 'user', uuid: 'ab12cd34-0000-4000-8000-000000000002', timestamp: new Date().toISOString(), sessionId: engine, cwd, version: '2.1.312', message: { role: 'user', content: 'Check the drawings.' } };
+    const route = new NativeRoute(`macos/${carrier}/impaired`);
+    const received: { name: string; args: Record<string, unknown> }[] = [];
+    let scene: RemoteScene | undefined;
+    let client: MawsLaunch | undefined;
+    try {
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { prepare: (paths) => {
+        trust(cwd)(paths);
+        seedTranscript(paths.claudeConfigDir, cwd, engine, [row]);
+      } } });
+      const ref = scene.b.ref;
+      route.bindTarget(ref);
+      scene.sminos.laneA('drawings', {
+        engine, title: 'Check the drawings', cwd, owners: [scene.member], launch, main: [row], agents: {}, subagents: [],
+        bridge: { capabilities: FULL_CAPABILITIES, rpc(name, args) {
+          received.push({ name, args });
+          return name === 'media' ? { queued: true, upload: 'upload-1' } : { entered: true, uuid: 'row-2' };
+        } },
+      });
+      client = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(route.direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+      const { page } = client;
+      await expect.poll(async () => (await linkOf(page, ref))?.carrier, { timeout: 60_000 }).toBe(carrier);
+      await showProjectList(page);
+      const project = sidebarOf(page).locator(`[data-kind="project"][data-tree-id="p:machine:${ref}"]`);
+      await expect(project).toBeVisible({ timeout: 60_000 });
+      if ((await project.getAttribute('aria-expanded')) !== 'true') await project.locator('[data-project-line]').click();
+      await openFolds(page, project);
+      await sidebarOf(page).locator(`[role="treeitem"][data-tree-id="s:${addressOf(ref, engine)}"]`).click({ timeout: 60_000 });
+      const main = page.locator('[data-region="main"]');
+      const editor = main.getByRole('textbox', { name: 'Message' });
+      await expect(editor).toBeEditable({ timeout: 60_000 });
+      const theme = carrier === 'relay' ? 'dark' : 'light';
+      await page.evaluate((t) => window.maws.invoke('settings.set', { theme: t }), theme);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await main.getByRole('button', { name: 'Add files, photos or commands' }).click();
+      await expect(page.getByRole('menuitem', { name: 'Images and PDFs…' })).toBeEnabled({ timeout: 30_000 });
+      const picture = (what: string) => page.screenshot({ path: join(process.cwd(), 'test-results', 'rw10-g6', `${what}-${theme}.png`) });
+      await picture('picker');
+      await page.keyboard.press('Escape');
+      await editor.evaluate((target) => {
+        const data = new DataTransfer();
+        const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (ch) => ch.charCodeAt(0));
+        data.items.add(new File([png], 'detail.png', { type: 'image/png' }));
+        for (const name of ['plans', 'inset', 'notes']) data.items.add(new File(['%PDF-1.4\n1 0 obj << >> endobj\n', new Uint8Array(name === 'plans' ? 4 * 1024 ** 2 : 0), '\n%%EOF\n'], name + '.pdf', { type: 'application/pdf' }));
+        const box = target.getBoundingClientRect();
+        target.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: box.left + 5, clientY: box.top + 5, bubbles: true, cancelable: true }));
+      });
+      const attached = main.getByRole('list', { name: 'attachments' });
+      for (const name of ['detail.png', 'plans.pdf', 'inset.pdf', 'notes.pdf']) await expect(attached.getByText(name)).toBeVisible();
+      await editor.click();
+      await editor.pressSequentially('Compare these drawings.');
+      await picture('attachments');
+      const start = performance.now();
+      await editor.press('Enter');
+      await expect.poll(() => received.map((item) => item.name), { timeout: 60_000 }).toEqual(['media', 'send']);
+      const files = received[0]!.args.attachments as { name: string; data: string }[];
+      expect(files.map((f) => f.name)).toEqual(['detail.png', 'plans.pdf', 'inset.pdf', 'notes.pdf']);
+      expect(Buffer.from(files[1]!.data, 'base64').length).toBeGreaterThan(4 * 1024 ** 2);
+      expect(received[1]!.args.text).toBe('Compare these drawings.');
+      await expect(attached).toHaveCount(0);
+      console.log('X10 media', JSON.stringify({ carrier, elapsed: performance.now() - start, traffic: route.traffic }));
+      await picture('after-send');
+    } finally {
+      await cleanupAll([() => client?.cleanup(), () => scene?.stop(), () => rmSync(root, { recursive: true, force: true })]);
+    }
+  });
+}

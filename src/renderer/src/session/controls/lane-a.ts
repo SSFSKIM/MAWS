@@ -121,7 +121,7 @@ export const LANE_A_WORDS = {
   remoteTakeOver: 'A session on another machine is taken over on that machine',
   remoteReopen: 'Reopening a session on another machine isn’t offered yet',
   remoteMedia: (machine: string) => `Update MAWS on ${machine} to attach images or PDFs`,
-  checkingMedia: (machine: string) => `Waiting for ${machine} to say whether it takes attachments`,
+  checkingMedia: (machine: string) => `Checking whether ${machine} takes attachments…`,
   // a control's act on its way to the session's machine (`state.acts`), by its progress; RW6: its endpoint's `accepted`
   // says nothing of the terminal, and `unknown` is the machine being asked
   progress: (progress: LaneAAct['progress'], machine: string): string =>
@@ -511,7 +511,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         if (remote && stateNow().launch !== state.launch) return refuse(LANE_A_WORDS.wordsAfterFiles('the terminal session changed'));
       }
       if (text.trimStart().startsWith('/')) return slashSend(text, options.press);
-      const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text });
+      const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text, ...(files.length > 0 && remote && state.launch && { shown: state.launch }) });
       if (!result.ok && files.length > 0) return refuse(mayHaveArrivedHere(result.error) ? LANE_A_WORDS.wordsAfterFilesUnknown : LANE_A_WORDS.wordsAfterFiles(result.error.message));
       if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error });
       const out = result.value;

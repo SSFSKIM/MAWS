@@ -45,6 +45,8 @@ export interface LaneASession {
   /** UX wave U8b M9: the main snapshot's jobs (DX4 `Job`s), the loop's background tasks sminos derives from its rows
    * (sminos_jobs.py's `derive`, whose body the plane spreads into a snapshot); none when absent. */
   jobs?: Array<Record<string, unknown>>;
+  /** A bridge-equipped session. A replayed transcript alone still has no controls or reply handler. */
+  bridge?: { capabilities: unknown; rpc(name: string, args: Record<string, unknown>): unknown };
 }
 export interface LaneAPlane {
   /** UX wave U8b M9 (X-168): the session's presence changed, as sminos's plane says one (sminos_plane.py's `presence`):
@@ -101,7 +103,15 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
     for (; read < s.received.length; read++) {
       const f = s.received[read];
       const sub = typeof f.sub === 'string' ? f.sub : '';
-      if (f.t === 'subscribe') {
+      if (f.t === 'query' && [...sessions.values()].some(({ spec }) => spec.bridge)) {
+        s.send({ t: 'queried', opId: f.opId, state: 'not-received' });
+      } else if (f.t === 'rpc') {
+        const rpc = f.rpc as { rpc: string; opId: string; nonce: string; args: Record<string, unknown> };
+        const held = sessions.get(String(rpc.args.session));
+        if (!held?.spec.bridge) continue;
+        const result = held.spec.bridge.rpc(rpc.rpc, rpc.args);
+        s.send({ t: 'rpc-result', project: held.project, opId: rpc.opId, nonce: rpc.nonce, outcome: { state: 'done', result } });
+      } else if (f.t === 'subscribe') {
         const held = sessions.get(String(f.session));
         if (held === undefined) continue;
         const agentId = typeof f.agentId === 'string' ? f.agentId : null;
@@ -137,7 +147,7 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
     member: (project, m) => s.send(memberFrame(project, m)),
     gone: (engine) => s.send(goneFrame(engine)),
     laneA(project, spec) {
-      const held = { project, spec, presence: { record: { status: 'busy' }, bridge: true, launch: spec.launch } as Record<string, unknown> };
+      const held = { project, spec, presence: { record: { status: 'busy' }, bridge: true, launch: spec.launch, ...(spec.bridge && { capabilities: spec.bridge.capabilities }) } as Record<string, unknown> };
       sessions.set(spec.engine, held);
       s.send({ t: 'member', session: spec.engine, alias: spec.engine.slice(0, 8), project, lane: 'A', state: 'busy', title: spec.title, cwd: spec.cwd, launch: spec.launch, owners: spec.owners, ownersProof: [], origin: { kind: 'terminal' }, access: 'listed', shares: [], policyRev: 1 });
       return {
