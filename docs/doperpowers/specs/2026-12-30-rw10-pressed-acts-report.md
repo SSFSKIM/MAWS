@@ -89,6 +89,15 @@ Archive, unarchive, rename, dismiss, acknowledge, fork, a session's draft, deliv
 
 RW6 read the request again before each answer, to give X its digest. The event's own id names the request exactly: X compares it with the event its broker holds, and the engine's changed or repeated request under one id is refused by it alone ([`src/engine-host/ops-bound-answer.test.ts`](../../../src/engine-host/ops-bound-answer.test.ts), each case with and without the digest).
 
+In milliseconds from the press to the other machine, three rounds of each build in turn on one hosted Mac, over the relay ([run 52684875552](https://github.com/SSFSKIM/MAWS/actions/runs/52684875552)); that step holds replies back by 400 ms, to lose one on its way:
+
+| | Master | This |
+|---|---|---|
+| An answer, a session MAWS runs | 569, 597, 717 | 104, 122, 190 |
+| An answer, a terminal session | 151, 169, 204 | 115, 134, 215 |
+| Stop, a terminal's button changes | 49, 54, 56 | 45, 52, 54 |
+| Stop, an app session's button changes | 52, 59, 175 | 70, 74, 168 |
+
 ## Limits
 
 - **The five seconds are kept here, not at X.** An act that left in time and crawled over a slow link still starts the session when it lands; the message reads as on its way until then. X can't tell a late one from a Mac whose clock is behind.
