@@ -175,6 +175,7 @@ export class ProcessTable {
   private readonly exitedRowsMax: number;
   private readonly dropListeners = new Set<(appSessionId: AppSessionId) => void>();
   private readonly exitsSeen = new WeakSet<EngineSession>();
+  private readonly settlingExits = new Set<EngineSession['exited']>();
   // C12 end
   // E10 start: the idle-row release (P5 O2 M2: its rule in idle-release.ts) and the row set's listeners
   private readonly idle: IdleRelease;
@@ -330,6 +331,11 @@ export class ProcessTable {
     // P5 O17 M7: before its start; M2's review (finding 10): a hidden row is told at its reveal, so it never holds a browser
     if (opts.hidden !== true) for (const listener of this.reservedListeners) this.safely('reserved', () => listener(session));
     session.on('status', (status) => {
+      // The exit row frees the id before its queue and state writes land. Keep their completion even if the row goes.
+      if (status.process === 'exited' && !this.settlingExits.has(session.exited)) {
+        this.settlingExits.add(session.exited);
+        void session.exited.then(() => this.settlingExits.delete(session.exited));
+      }
       if (status.process === 'exited' && this.endingHidden.delete(session)) this.writeLiveLedger(); // ticket 851, M2
       if (status.process === 'exited' && this.isHiddenRow(session)) this.hiddenDue(session, 'exited'); // ticket 851, M2: its owner ends it
       else if (status.process === 'exited') this.exitedRow(session, status); // C12
@@ -1229,6 +1235,7 @@ export class ProcessTable {
       Promise.all(held),
       Promise.all(detaching.map((session) => session.detach('exit'))),
     ]);
+    await Promise.all(this.settlingExits);
     let stopped = 0;
     let forced = 0;
     for (const { session } of results) {

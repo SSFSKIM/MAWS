@@ -49,6 +49,11 @@ class Machine {
     for (; this.#read < this.sminos.received.length; this.#read++) {
       const frame = this.sminos.received[this.#read];
       if (frame.t === 'events') for (const { event } of frame.events as Array<{ event: Event }>) this.log.set(`${event.writer}:${event.seq}`, event);
+      // The hub link can drop between a write and its upload. Replay our log from the position the endpoint asks for.
+      if (frame.t === 'resend' && frame.project === PROJECT && this.#seqs.has(frame.writer as string)) {
+        const events = [...this.log.values()].filter((e) => e.writer === frame.writer && e.seq >= (frame.from as number));
+        this.sminos.send({ t: 'events', project: PROJECT, events });
+      }
       if (frame.t === 'snapshots?') {
         const events = [...this.log.values()].filter((e) => (e.writer.startsWith(`${this.name}/`) ? e.kind === 'moved' : ['joined', 'state', 'moved'].includes(e.kind as string)));
         this.sminos.send({ t: 'snapshots', id: frame.id, project: PROJECT, events, next: null, done: true });
