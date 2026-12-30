@@ -3843,6 +3843,7 @@ for (const away of [false, true]) {
       if (away) {
         await held.a!.cleanup();
         await scene.org.drop(b.ref);
+        await scene.orgMoved();
         scene.aHub.restore();
         const a = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
         keepMainLines(a);
@@ -3857,6 +3858,7 @@ for (const away of [false, true]) {
         await expect(viewer).toHaveAttribute('data-dirty', 'true');
         await page.waitForTimeout(1_000); // the draft's debounce
         await scene.org.drop(b.ref);
+        await scene.orgMoved();
         scene.aHub.restore();
       }
 
@@ -3881,6 +3883,7 @@ for (const away of [false, true]) {
       await test.step('B enrolled again, without --replace: a machine of A’s again, to which nothing of before goes', async () => {
         await expect.poll(async () => (JSON.parse((await b.cli(['endpoint', 'keys', '--json'])).stdout) as { enrollment: string }).enrollment, { timeout: 60_000, message: said() }).toBe('none');
         await scene.org.enroll(B_NAME, (code) => b.cli(['enroll', '--name', B_NAME, '--wait', '60', '--json'], `${code}\n`));
+        await scene.orgMoved();
         await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 120_000, message: said() }).toBe('up');
         await page.waitForTimeout(5_000);
         expect(await b.request<{ process: string; turn: unknown }>('session.status', { appSessionId: app }).then(({ turn }) => turn), 'no message went').toBeNull();

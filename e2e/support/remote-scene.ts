@@ -93,6 +93,8 @@ export interface RemoteScene {
   /** A's MAWS_DEV_ORG directory; `directMap` says whether the link may reach B's listener directly. P5 O7 M8: `client`
    * 'second' is the second device's (the scene started with `secondUserData`), the same member's, on the same hub pipe. */
   devOrgDir(directMap: boolean, client?: 'first' | 'second'): string;
+  /** RW11 H3: A reads the org's state as the hub has it now, running or at its next start: its development session asks no hub. */
+  orgMoved(): Promise<void>;
   /** A's way to the hub (the pipe `devOrgDir` names): `cut` ends every connection through it and refuses new ones until
    * `restore`; P5 O15 M2b: `stall`, `hold` and `requests` as test/support/loopback-pipe.ts gives them. */
   aHub: PipeControl;
@@ -270,7 +272,9 @@ export async function startRemoteScene(opts: {
 
     // Read once every amendment is made (A listed, B enrolled): what A's dev session pins and holds.
     const silent = await opts.silent?.(org,scratch,opts.b?.buildRoot);
-    const chain = await org.chain();
+    let chain = await org.chain();
+    const devDirs = new Set<string>();
+    const writeChain = (dir: string) => writeFileSync(join(dir, 'chain.json'), JSON.stringify({ chain: chain.chain, transitions: chain.transitions, certificates: chain.certificates }));
     const advertised = `ws://${elsewhere?.address ?? TAILNET}:${directPort}`;
     const devOrgDir = (directMap: boolean, client: 'first' | 'second' = 'first'): string => {
       if (client === 'second' && secondDevice === null) throw new Error('the scene was started with no second device (secondUserData)');
@@ -286,7 +290,8 @@ export async function startRemoteScene(opts: {
         directMap: { [advertised]: `ws://127.0.0.1:${directMap ? directTarget : deadPort}` },
       };
       writeFileSync(join(dir, 'session.json'), JSON.stringify(session, null, 2));
-      writeFileSync(join(dir, 'chain.json'), JSON.stringify({ chain: chain.chain, transitions: chain.transitions, certificates: chain.certificates }));
+      writeChain(dir);
+      devDirs.add(dir);
       return dir;
     };
 
@@ -396,6 +401,10 @@ export async function startRemoteScene(opts: {
         said: () => producer ? 'X2' : plane().said(),
       },
       devOrgDir,
+      async orgMoved() {
+        chain = await org.chain();
+        devDirs.forEach(writeChain);
+      },
       aHub: controlOf(aHub),
       aDirect: aDirect === null ? null : controlOf(aDirect),
       stop: unwind,
