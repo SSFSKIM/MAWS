@@ -220,6 +220,6 @@ describe('the open', () => {
     expect(ledger.query(OP, iso(now), true)).toEqual({ state: 'unavailable' });
     expect(ledger.readable).toBe(false);
     expect(ledger.closed).toBe('unsynced');
-    expect(open().query(OP, iso(now), false)).toEqual({ state: 'not-received' });
+    expect(open().query(OP, iso(now), false)).toEqual({ state: 'not-received', tombstoned: true }); // RW10 G2
   });
 });

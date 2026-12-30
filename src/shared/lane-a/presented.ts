@@ -18,6 +18,8 @@ export const relaysDismiss = (controls: LaneAState['controls'], capabilities: re
 const there = (machine?: string): string => (machine === undefined ? '' : ` on ${machine}`);
 export const TURN_ENDED = (machine?: string): string => `the turn you stopped had already ended${there(machine)}`;
 export const NO_TURN = (machine?: string): string => `no turn was running${there(machine)} when you pressed Stop`;
+/** RW10 G2: an sminos that can't be told which turn to stop: its Stop would take whichever runs as it lands. */
+export const STOPS_ANY = (machine: string): string => `update sminos on ${machine} to stop a turn from here`;
 export const REQUEST_CHANGED_WORDS = (machine?: string): string => `Not answered: the request changed${there(machine)}. Review the current request.`;
 
 /** Why a Stop pressed on `presented` stops nothing, or null while its launch and turn stand as far as this side heard. */

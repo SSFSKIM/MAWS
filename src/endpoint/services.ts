@@ -80,6 +80,7 @@ export interface EndpointServices {
    * The endpoint sends a remote device a command whose meaning a newer host changed only to a host that lists it.
    */
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
+  wakePressed?: import('@shared/host/op-waited').WakePressed; // RW10 G2
   engineHostLists(capability: string): boolean;
   engineParked?(): boolean; // Search must not wake a resting host to ask if it runs a process.
   /**

@@ -45,6 +45,7 @@ export interface HarnessOptions {
   // ticket 851, M3: the spine root's owner of its prestarts (absent: none); the link is the fake host's and the cua
   // socket's lookup `browserBackend` unless given
   prestart?: Pick<NonNullable<SessionServiceDeps['prestart']>, 'owner'> & Partial<NonNullable<SessionServiceDeps['prestart']>>;
+  released?: SessionServiceDeps['released']; // RW10 G2
   sheet?: SessionServiceDeps['sheet']; // the question sheet's C5: the sheet's home and a read of a record with what it found (absent: no sheet service)
 }
 
@@ -135,6 +136,7 @@ export class SessionHarness {
       ...(this.opts.aboveCeiling === undefined ? {} : { aboveCeiling: this.opts.aboveCeiling }), // U9 (M2)
       // ticket 851, M3 (and its fix wave: the link the generations are scoped to, and the cua socket's pure lookup)
       ...(this.opts.prestart === undefined ? {} : { prestart: { link: this.host.link, browserSocketPath: this.opts.browserBackend ?? (() => null), ...this.opts.prestart } }),
+      ...(this.opts.released === undefined ? {} : { released: this.opts.released }), // RW10 G2
       ...(this.opts.sheet === undefined ? {} : { sheet: this.opts.sheet }), // the question sheet's C5
     });
   }

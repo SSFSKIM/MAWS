@@ -37,6 +37,8 @@ export interface Attempt {
   readonly pressedAt: number;
   /** The engine session it was pressed in; null where the press knew none. */
   readonly conversation: string | null;
+  /** RW10 G2: the person said to start its session, which a person had stopped there. */
+  readonly resume?: true | undefined;
   /** Whether it may still go: asked in the step in which something of it would leave. One that may not is ended by the asking. */
   open(): boolean;
   /** To another machine: the act's hooks, which write its operation down before a copy goes; and the act, which Cancel then takes back. */
@@ -334,7 +336,7 @@ export class IntentBook {
     return open() && out({ plain: true, name: 'laneA.media' });
   }
 
-  async send(id: string, press: number, name: IntentSend, input: unknown, client: ClientRef, remaining?: Remaining | null): Promise<CommandResult<CommandName>> {
+  async send(id: string, press: number, name: IntentSend, input: unknown, client: ClientRef, { remaining, resume }: { remaining?: Remaining | null | undefined; resume?: true | undefined } = {}): Promise<CommandResult<CommandName>> {
     const rec = this.#pressed(id, press, client);
     if (rec === null) return TAKEN_BACK();
     const way = this.deps.way(rec.to);
@@ -350,7 +352,7 @@ export class IntentBook {
     run.uploading = name === 'laneA.media';
     let answer: Awaited<ReturnType<Way['send']>>;
     try {
-      answer = await way.send(name, input, attempt, client);
+      answer = await way.send(name, input, { ...attempt, resume }, client);
     } catch (error) {
       const why = (error as Error).message;
       this.deps.log(`${name} to ${rec.to} failed: ${why}`);

@@ -68,6 +68,7 @@ import { MessageFatesSchema } from '../../sessions/fates'; // RW10 G7
 import { ObservedFactsAnswerSchema } from '../../engine/observed-facts'; // P2-A
 import { TELL_TEXT_MAX } from '../../maws/tell'; // the direct tell
 import { WaitedOutcomeSchema, WaitedSchema } from '../../sessions/waited'; // RW6
+import { PressedOnSchema, UndeliveredSchema } from '../../sessions/waking'; // RW10 G2
 // R2 start
 import {
   ClientAddressSchema, ClientModuleSchema, PaneRosterSchema, PlacedRowSchema, RenderAnswerSchema, ScrollSiteSchema, SURFACE_SITES, SurfaceAnswerSchema, SurfaceElementSchema,
@@ -158,6 +159,7 @@ export const CatalogSchema = z.strictObject({
 const EngineRefused = z.strictObject({ ok: z.literal(false), message: z.string() }); // P4-AGG M4: the engine's error, in its words
 const MemoryTargetSchema = z.strictObject({ kind: z.enum(['user', 'project', 'path']), path: z.string().nullable() });
 const MessageUuidOutput = z.strictObject({ messageUuid: MessageUuidSchema });
+const SendOutputSchema = z.strictObject({ messageUuid: MessageUuidSchema.nullable(), disposition: z.enum(['sent', 'queued']), queueId: z.string() });
 // Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8, §9): whether a send or a steer may resume a session
 // with no live launch, judged where the resume is decided (main's remote lane B adapter; this Mac's host resumes nothing
 // on a send, so it reads nothing of it, and it never crosses to another machine). Waiting for a launch already on its way
@@ -217,7 +219,7 @@ const c3Commands = {
   // machine's endpoint reads into `content` as document blocks before the act reaches the engine host (behind the
   // endpoint capability `rl2.upload-blocks`); the engine host takes a send only once they are read, and refuses one
   // that still carries them. Peers: `resume` (`ResumeSchema`)
-  'session.send': host(input({ content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: ResumeSchema.optional() }), z.strictObject({ messageUuid: MessageUuidSchema.nullable(), disposition: z.enum(['sent', 'queued']), queueId: z.string() })),
+  'session.send': host(input({ content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: ResumeSchema.optional() }), SendOutputSchema),
   // priority on 2.1.283: 'now' (the default; "Send now") preempts the running turn; 'next' (Enter while a turn runs, W1) folds into it at its next tool boundary (pass3/steer-next)
   'session.steer': host(input({ content: SendContentSchema, priority: z.enum(['now', 'next']).optional(), resume: ResumeSchema.optional() }), MessageUuidOutput),
   // W1: "Hold until the turn ends" on a pending `next` steer: withdrawn from the engine (`cancel_async_message`) into the app queue's end; refused once the engine started it (pass3/steer-next-cancelled)
@@ -248,7 +250,8 @@ const c3Commands = {
   'session.applyFlagSettings': host(input({ settings: z.record(z.string(), z.unknown()) }), z.void()),
   'session.stopTask': host(input({ taskId: TaskIdSchema }), z.void()),
   'session.rewind': host(input({ targetMessageUuid: MessageUuidSchema, lastSeenMessageUuid: MessageUuidSchema, files: z.boolean() }), RewindOutcomeSchema),
-  'session.rewindFiles': host(input({ userMessageUuid: MessageUuidSchema, dryRun: z.boolean() }), RewindFilesOutcomeSchema),
+  // RW10 G2: `point`, where the conversation stood as it was pressed on another machine: nothing is restored once it went on
+  'session.rewindFiles': host(input({ userMessageUuid: MessageUuidSchema, dryRun: z.boolean(), point: z.strictObject({ name: z.string().min(1), mark: z.string().min(1) }).optional() }), RewindFilesOutcomeSchema),
   'session.setCwd': host(input({ path: z.string(), trust: z.strictObject({ accepted: z.literal(true), directory: z.string() }).nullable() }), SetCwdResponseSchema),
   'session.renameSession': host(input({ title: z.string() }), z.void()),
   // operations: a receipt at the flushed write, completion through session.operation
@@ -945,7 +948,8 @@ const p2aCommands = {
   // flight, or runs the guarded resume, and answers when the engine is ready or the attempt failed (service.ts
   // `acquire`). `reason` is logged; nothing branches on it. `options`: a card's trust decision or route.
   'session.acquire': {
-    input: z.strictObject({ appSessionId: AppSessionIdSchema, reason: z.enum(ACQUIRE_REASONS), options: StartOptionsSchema.optional() }),
+    // RW10 G2: `pressed`, from another machine: the conversation the person pressed on, shown at rest
+    input: z.strictObject({ appSessionId: AppSessionIdSchema, reason: z.enum(ACQUIRE_REASONS), options: StartOptionsSchema.optional(), pressed: PressedOnSchema.optional() }),
     output: AcquireOutcomeSchema,
     owner: 'machine',
   },
@@ -1119,6 +1123,13 @@ export const U4A_SESSION_COMMANDS = Object.keys(u4aCommands) as (keyof typeof u4
 // its word, is how long that comparison holds (ms, this machine's clock), and without it nothing goes.
 const rw6Commands = {
   'session.send.waited': host(input({ ...WaitedSchema.shape, by: z.number().int().optional() }), WaitedOutcomeSchema),
+  // RW10 G2 (src/shared/sessions/waking.ts): a person's Send to an app session with no process, on another machine. The
+  // endpoint wakes it and hands the words to the engine host as `session.send` (`steer`, a steer's priority: as `session.steer`), under this operation's id. `conversation`,
+  // the engine session it was pressed in; `resume`, they said to start one that was stopped.
+  'session.send.waking': host(
+    input({ conversation: z.string().min(1), content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: z.literal(true).optional(), steer: z.enum(['now', 'next']).optional() }),
+    z.union([UndeliveredSchema, SendOutputSchema, MessageUuidOutput]),
+  ),
 } as const;
 export const RW6_SESSION_COMMANDS = Object.keys(rw6Commands) as (keyof typeof rw6Commands)[];
 // RW6 end ---------------------------------------------------------------------------------------------------------------
