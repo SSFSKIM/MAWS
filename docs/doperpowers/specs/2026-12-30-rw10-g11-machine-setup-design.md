@@ -146,7 +146,7 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
 | P1 | `97bffafe23` | #1469 | built; IPC 149, RL2 1.61 |
-| P2 | `4610756aee` | — | built, reviewed; IPC 150, RL2 1.62 |
+| P2 | `4610756aee` | #1484 | built, reviewed; IPC 150, RL2 1.62 |
 | P3 | `45e076dbff` | — | built; IPC 151, RL2 1.63 |
 | P4 | — | — | not begun |
 | P5 | — | — | not begun |
@@ -192,3 +192,5 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *A sign-in is an item of the same list*, outside the runner's queue since it waits for a person, with five minutes. Claude Code's own `mcp login --no-browser` (tried with 2.1.337 and 2.1.358) gives its address on a terminal alone and listens on X's own loopback. The address comes here with the answer to "how far is it"; this Mac listens on the same port meanwhile, opens the page once, and hands over what comes back, as often as it takes, so a link that is gone in that moment costs nothing. Only a request with that sign-in's own path and state is taken. Where another program here has the port, the page says so and opens it on a press.
 - *What Claude Code has nothing to say of:* whether a server wants a sign-in. One that was added without a header of its own is "Sign in to it if it asks for that", with its button.
 - *Kinds of items* have a command of their own between `mawsd` and the engine host (`customization.applyConnector`), since a closed list of an existing one can't grow there; for the machine that asks they are one list.
+- *What is given for a key.* A command's word after an option called `--key`, `--token` and the like is taken for one, however plain it looks, and so is the value of a variable called so. The command is then told by its program alone, in the list and in the confirmation of macOS.
+- *The first sending to Notion or Drive* from a document of X is done from here: *Connect* in the Send to sheet asks for `machine-admin` and one Touch ID, the consent opens in this Mac's browser and is kept on X. Notion takes this Mac's port, as a connector's consent did. Google's program there (`gws`) picks its own port, so this Mac listens on the same one, as for a sign-in; where its address has no `state`, X adds one, and only what comes with it is handed on. Both hold to the channel they began on: a lost link ends them and the sheet says so. The sign-in never sends the document by itself. Where `gws` isn't installed or set up there, its command is typed into a terminal there, in the sheet, and the person presses Return; setting it up may need a browser at X (Google's own program asks for one). `rl2.delivery-connect` names it, so an older X says "Connect Drive on studio" as before.
