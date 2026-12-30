@@ -357,7 +357,7 @@ test('RW8: the journey', async () => {
           await expect(approve(stage.page)).toBeVisible();
           await sleep(500);
           const answers = lane === 'app' ? stage.reached(one, 'settled') : 0;
-          route.slowReplies(400); // an app session's answer reads the request first, and only the answer's own reply is to be lost
+          route.slowReplies(400); // so that the reply is still on its way when the link goes; an older machine's answer reads the request first
           s.did();
           await approve(stage.page).click();
           await lose(2_000, () => expect.poll(() => stage.waits(one), { timeout: 30_000, intervals: [20], message: 'the request settled on B' }).toBe(0));
