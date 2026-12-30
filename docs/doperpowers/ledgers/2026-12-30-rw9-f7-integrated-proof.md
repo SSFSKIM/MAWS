@@ -22,10 +22,10 @@
 
 | | Where it is played | Seen on |
 |---|---|---|
-| 1. The files, an edit and a save, the diff, a commit made in the terminal in the log, a server's page; no session there | the kept journey, its first two steps | Mac–Mac, Linux–Linux, Mac–Linux@@PAIR, both routes |
-| 2. MAWS quit and started again, the machine away and back; what can't come back is said | the journey (link cut, B started again, the app started again); the unsaved text at a quit and the ended shell in F3's and F5's scenes | Mac–Mac, Linux–Linux, Mac–Linux@@PAIR, both routes |
-| 3. Send: the chat runs in exactly that folder, and what was open stays | the journey's last step, in a linked worktree; a folder that is no project in F6's scene | Mac–Mac, Linux–Linux, Mac–Linux@@PAIR, both routes |
-| 4. Another checkout of the same path and bytes: no save, key or first message lands there | the journey's third step: every byte and commit of the planted folder compared before and after each act | Mac–Mac, Linux–Linux, Mac–Linux@@PAIR, both routes |
+| 1. The files, an edit and a save, the diff, a commit made in the terminal in the log, a server's page; no session there | the kept journey, its first two steps | Mac–Mac, Linux–Linux, Mac–Linux, both routes |
+| 2. MAWS quit and started again, the machine away and back; what can't come back is said | the journey (link cut, B started again, the app started again); the unsaved text at a quit and the ended shell in F3's and F5's scenes | Mac–Mac, Linux–Linux, Mac–Linux, both routes |
+| 3. Send: the chat runs in exactly that folder, and what was open stays | the journey's last step, in a linked worktree; a folder that is no project in F6's scene | Mac–Mac, Linux–Linux, Mac–Linux, both routes |
+| 4. Another checkout of the same path and bytes: no save, key or first message lands there | the journey's third step: every byte and commit of the planted folder compared before and after each act | Mac–Mac, Linux–Linux, Mac–Linux, both routes |
 | 5. Who isn't an owner can't open a folder there | by hand: the right taken away with everything open, and a new chat after it | Linux–Linux, both routes |
 | 6. No slower than in a session, and a large transfer changes that no more | by hand, [below](#times) | Mac–Mac and Linux–Linux, both routes |
 
@@ -33,7 +33,7 @@
 
 | | What was played | On what, and what came of it |
 |---|---|---|
-| 1. A real Linux host | The kept journey, F4's scenes (another repository, another folder in its place) and all of F6's | Linux–Linux: all green, both routes. Mac–Linux: @@PAIR |
+| 1. A real Linux host | The kept journey, F4's scenes (another repository, another folder in its place) and all of F6's | Linux–Linux: all green, both routes. Mac–Linux: the journey, another folder in its place among it, green on both routes |
 | 2. The real engine | The journey's Send with engine 2.1.309 started through `enter`, nobody signed in, no model asked: it says it is ready, and its own process stands in the folder | Linux–Linux, Mac–Mac and Mac–Linux: green, by relay |
 | 3. A packaged app | The whole journey with the app `pnpm build:app` makes, unsigned, as A's app; B's daemon is the checkout's. One thing was taken out of that build for the run: its refusal of a test org, without which it would want a real one | Mac–Mac: green, both routes |
 | 4. Older with newer | An app of today with hosts from before RW9, with F1 alone, from before F6 and from before the pages; today's host with apps of the same four ages, by their own scenes | Linux–Linux. Each tool names what can't be shown and what to update; a chat starts as it did, its message once; a page works with every one. An app from before the pages goes through its old way |
@@ -46,7 +46,7 @@
 
 Pages at their own address (`http://localhost:<port>`), in the journey: an API and a socket on a second port of B, a sign-in that outlives a reload and a restart of the app, both of B's ports held by other servers on this Mac which are never asked. By hand: a right withdrawn while the page is open (it says that this Mac isn't allowed to); what the pages stored deleted when B becomes another's and made new when it is this person's again; the same when B leaves the org and is enrolled again with a new key.
 
-**What stays behind.** [`e2e/remote-folder.spec.ts`](../../../e2e/remote-folder.spec.ts) runs with `e2e:remote`, once a route, 2.0 and 1.7 min on a hosted Mac. [`e2e/remote-folder-more.spec.ts`](../../../e2e/remote-folder-more.spec.ts) is run by hand: the right taken away, the storage, the times. The rest was played once. `MAWS_FAR` gives the journey a host on another computer, `MAWS_E2E_REAL_ENGINE` the real engine.
+**What stays behind.** [`e2e/remote-folder.spec.ts`](../../../e2e/remote-folder.spec.ts) runs with `e2e:remote`, once a route, 2.2 and 2.1 min on a hosted Mac. [`e2e/remote-folder-more.spec.ts`](../../../e2e/remote-folder-more.spec.ts) is run by hand: the right taken away, the storage, the times. The rest was played once. `MAWS_FAR` gives the journey a host on another computer, `MAWS_E2E_REAL_ENGINE` the real engine.
 
 ## Times
 
@@ -74,10 +74,11 @@ In neither table is a median in the folder more than 22 ms over the session’s 
 
 ## Checked
 
-- `static`, `unit` and `e2e:remote` on a hosted Mac: green at 57a94ab045, [run 52670219590](https://github.com/SSFSKIM/MAWS/actions/runs/52670219590), 25 scenes. @@FINAL
+- `static`, `unit` and `e2e:remote` on a hosted Mac: green at 8273e925f7, [run 52680881765](https://github.com/SSFSKIM/MAWS/actions/runs/52680881765), 25 scenes, and at 57a94ab045 before it. The last merge with master has its own run, in the pull request.
 - The packaged app, the real engine on a Mac and the Mac's times: [run 52670823498](https://github.com/SSFSKIM/MAWS/actions/runs/52670823498), a throwaway branch of the same code. Its two red cases are the hand-run right and storage ones, whose own faults (a button looked for in the wrong half of the window, a machine enrolled again as a new one) were mended after; both pass on Linux since.
-- The Mac app with a Linux host: @@PAIR
+- The Mac app with a Linux host: [run 52680704613](https://github.com/SSFSKIM/MAWS/actions/runs/52680704613), both routes with the recorded engine and by relay with the real one.
 - One review of the branch at medium: seven findings, all in the tests or how repeatable they were, all mended; none in the product.
+- Pictures, light and dark: everything open, away, another folder in its place, the chat, and the page's tab without the chip, in the gate's `e2e-remote` artifact under `rw9-f7/`. The page itself is a view of its own that a picture of the window leaves blank; what it shows is read from it.
 
 ## Left
 
@@ -90,6 +91,7 @@ In neither table is a median in the folder more than 22 ms over the session’s 
 
 - **A signed app from a disk image, and an installed MAWS on either side.** The packaged build was unsigned, with its refusal of a test org taken out.
 - **A sleep of a real machine.** Played as a link that is silent for 40 s and then goes on.
+- **F4's and F6's own scenes with a Mac's app against a Linux host.** They passed with both on Linux; between a Mac and Linux the journey stands for them.
 - **A turn by a real model.** The real engine is started until it says it is ready, with nobody signed in, as asked.
 - **Two real Macs, or two people's.** Two apps on one Linux machine stood in for them.
 - **The two hand-run cases on a Mac** since their own faults were mended; they pass on Linux, and nothing in them is of one system.
