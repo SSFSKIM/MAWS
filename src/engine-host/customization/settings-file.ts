@@ -38,6 +38,16 @@ export async function location(l: Looking, path: string): Promise<string> {
   }
   return at?.real ?? name;
 }
+/** Before reading or starting a swap, not during our own swap. */
+export async function available(l: Looking, path: string): Promise<string> {
+  const pending = await recover(l.root, l.where).catch((error: unknown) => {
+    if (absent(error)) return new Set<string>();
+    throw error;
+  });
+  const file = await location(l, path);
+  if (pending.has(file) || pending.has(join(l.root, path))) throw new Halt({ is: 'refused', why: 'disk' });
+  return file;
+}
 async function prepare(l: Looking, path: string) {
   const root = l.root;
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -60,8 +70,7 @@ export async function readAt(path: string, limit = MAX_SETTINGS): Promise<Readin
 export async function put(place: Place, path: string, limit: number, edit: (read: Reading, l: Looking) => { bytes: Buffer; program?: boolean }, before?: () => Promise<void>): Promise<SettingsEnd> {
   const first = await current(place);
   await prepare(first, path);
-  await recover(first.root, first.where);
-  const file = await location(first, path);
+  const file = await available(first, path);
   const dir = dirname(file);
   const held = await lstat(dir);
   if (!held.isDirectory()) throw outside();

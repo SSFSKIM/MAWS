@@ -18,6 +18,7 @@ import { lookOverSsh, openUpdate, updateOffered } from './update';
 
 export interface PressAct {
   label: string;
+  terminal?: true;
   /** While it is out. */
   going?: string;
   offered?(machine: MachineRef): boolean;
@@ -40,6 +41,7 @@ export async function checkMachine(machine: MachineRef): Promise<boolean> {
 /** RW11 H2: done in a terminal there, with the line typed: the add sheet's last step, opened at that row. */
 const inTerminal = (press: Press, label: string): PressAct => ({
   label,
+  terminal: true,
   offered: (machine) => {
     const entry = useMachines.getState().machines.get(machine);
     return entry !== undefined && canTypeOn(entry);

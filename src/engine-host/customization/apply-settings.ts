@@ -13,7 +13,7 @@ import { GLOBAL_SETTINGS, PLAIN_SETTINGS, scriptOf } from '@shared/customized/pl
 import type { Asked } from './apply-files';
 import type { Looking } from './look';
 import { commandOf, fieldMark, fields, foldersOf, keyPath, object, withScript, type Path } from './settings';
-import { current, Halt, invalid, location, MAX_SETTINGS, put, readAt, type Place, type Reading } from './settings-file';
+import { available, current, Halt, invalid, location, MAX_SETTINGS, put, readAt, type Place, type Reading } from './settings-file';
 import { settingsText, type Edit } from './settings-text';
 import { configure, type Config } from './settings-config';
 
@@ -145,7 +145,7 @@ export async function applySettings(asked: Asked, item: SettingsItem, bundle: st
     const place = { key: asked.key, where: { home, folder, platform: deps.platform ?? process.platform }, stopped };
     const check = async () => {
       const l = await current(place);
-      const read = await readAt(await location(l, 'settings.json'));
+      const read = await readAt(await available(l, 'settings.json'));
       if (!GLOBAL_SETTINGS.has(item.id) || !item.do.startsWith('setting-')) edit(read, l, item);
       else document(read);
     };
@@ -169,7 +169,7 @@ export async function applySettings(asked: Asked, item: SettingsItem, bundle: st
     const stillUses = async () => {
       if (!uses) return;
       const l = await current(place);
-      const path = await location(l, uses.path);
+      const path = await available(l, uses.path);
       if (path === await location(l, 'settings.json')) throw new Halt(refused('alias'));
       const file = await readAt(path, SKILL_MAX);
       if ((file ? l.mark(['script', uses.path], [file.sha256, file.program]) : 'absent') !== uses.was) throw changed();

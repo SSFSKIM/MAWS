@@ -234,7 +234,7 @@ Full session control and review from mobile or web is later, not this delivery; 
 | RW9 | decomposing | — | [spec](2026-12-30-rw9-folder-before-a-chat-design.md) | landed | A folder on another machine is worked in before any chat: files, Git, terminal, pages, then the first message, on both routes, with Mac and Linux hosts. F1 to F7, then F8 to F10 for what its two recompositions found. No tool is more than 22 ms slower there than in a session. [Outcomes](2026-12-30-rw9-folder-before-a-chat-design.md#outcomes--retrospective) |
 | RW10 | decomposing | — | [spec](2026-12-30-rw10-supervision-depth-peers-design.md) | in progress | Cut into G1 to G13 on [four surveys](../ledgers/2026-12-30-rw10-surveys.md) |
 | RW11 | decomposing | — | [spec](2026-12-30-rw11-hosts-design.md) | in progress | The survey and the spec's review found four parts with rights and failures of their own: the machine's page and its diagnosis, adding up to first work, restart and update, safe replacement and removal. Before it was `direct` |
-| RW12 | direct | — | — | not-dispatched | RW9–11; real use |
+| RW12 | direct | `24a9df3d05` | #1493 | in progress | The swap forward and back over lived-in state comes first; then RW9–11 together on the final master, and real use |
 
 ## Outcomes & Retrospective
 

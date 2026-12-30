@@ -260,3 +260,43 @@ it('races an editor repeatedly and folds in or keeps its edit', async () => {
     } finally { await editor.close(); }
   }
 });
+
+it('withholds a pending settings file through its link, not the rest of the look', async () => {
+  const place = join(home, 'personal.json');
+  await writeFile(place, '{"env":{"A":"one"}}');
+  await symlink(place, file);
+  const was = (await look()).variables[0]!.mark;
+  await writeFile(join(folder, 'CLAUDE.md'), 'keep');
+  await swap({
+    root: folder, where: { home, platform: 'linux' }, place, old: true, kind: 'file',
+    prepare: async (made) => writeFile(made, '{}'), halt: () => {},
+    again: async () => {
+      const view = await lookAt({ key, programs: [] }, { captureEnv, plugins: async () => [], manifests: async () => [], marketplaces: async () => [] });
+      expect(view.settings).toMatchObject({ read: false, variables: [] });
+      expect(view.instructions.rows).toMatchObject([{ id: 'CLAUDE.md' }]);
+      expect(await act({ do: 'variable-remove', id: 'A', was })).toEqual({ is: 'refused', why: 'disk' });
+    },
+  });
+});
+
+it.each([false, true])('withholds only a pending script, even before publication (old: %s)', async (old) => {
+  const path = 'notify.sh';
+  const place = join(folder, path);
+  if (old) await writeFile(place, 'old');
+  const command = 'sh ~/.claude/' + path;
+  await writeFile(file, JSON.stringify({ statusLine: { command } }));
+  const was = (await look()).runs[0]!.file?.mark ?? 'absent';
+  await swap({
+    root: folder, where: { home, platform: 'linux' }, place, old, kind: 'file',
+    prepare: async (made) => writeFile(made, 'new'), halt: () => {},
+    again: async () => {
+      const view = await lookAt({ key, programs: [], scripts: [path] }, { captureEnv, plugins: async () => [], manifests: async () => [], marketplaces: async () => [] });
+      expect(view.settings).toMatchObject({ read: true, runs: [{ why: 'unread', file: null }] });
+      expect(view.scripts).toEqual([{ path, file: null, unread: true }]);
+      const item = { do: 'run-put', id: 'fileSuggestion', on: null, was: 'absent', json: JSON.stringify({ command }) } as const;
+      expect(await act({ ...item, uses: { path, was } })).toEqual({ is: 'refused', why: 'disk' });
+      expect(await act({ ...item, script: { path, was, size: 0, program: false } })).toEqual({ is: 'refused', why: 'disk' });
+      expect(await act({ do: 'variable-put', id: 'A', json: '"one"', was: 'absent' })).toMatchObject({ is: 'done' });
+    },
+  });
+});

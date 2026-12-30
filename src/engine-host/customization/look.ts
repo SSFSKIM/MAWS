@@ -13,8 +13,9 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, readlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, relative } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { marketplaceMark } from '@shared/customized/act';
+import { TextIdSchema } from '@shared/customized/act-files';
 import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
@@ -78,14 +79,21 @@ export class Looking {
     try { await lstat(path); return 'unread'; } catch (error) { return absent(error) ? null : 'unread'; } // a link that leads nowhere, or not what it was taken for
   }
 
-  /** A file's words, or why not; null: there is none. */
-  async words(path: string): Promise<{ text: string } | Exclude<Why, 'too-large'> | null> {
+  /** An unsettled swap can leave the destination missing or visible under a link. */
+  async settled(path: string, pending: ReadonlySet<string> | null) {
+    if (!pending || pending.has(path)) return 'unread' as const;
     const at = await this.place(path, true);
+    return at && typeof at !== 'string' && pending.has(at.real) ? 'unread' as const : at;
+  }
+
+  /** A file's words, or why not; null: there is none. */
+  async words(path: string, pending: ReadonlySet<string> | null = new Set()): Promise<{ text: string } | Exclude<Why, 'too-large'> | null> {
+    const at = await this.settled(path, pending);
     if (at === null || typeof at === 'string') return at;
     try { const text = await nodeSourceFiles.read(at.real, JSON_MAX); return text === null ? null : { text }; } catch { return 'unread'; }
   }
-  async json(path: string): Promise<{ value: Record<string, unknown> | null } | null> {
-    const words = await this.words(path);
+  async json(path: string, pending?: ReadonlySet<string> | null): Promise<{ value: Record<string, unknown> | null } | null> {
+    const words = await this.words(path, pending);
     if (words === null) return { value: null };
     if (typeof words === 'string') return null;
     try { const value = record(JSON.parse(words.text)); return value === null ? null : { value }; } catch { return null; }
@@ -120,7 +128,7 @@ export class Looking {
   }
 
   /** Everything below a folder, in the order of its paths, with what a link in it leads to; one that can't be followed leaves the whole of it untold. */
-  async files(real: string, place: readonly string[]): Promise<LookFile[] | Why> {
+  async files(real: string, place: readonly string[], destination = real): Promise<LookFile[] | Why> {
     const found: LookFile[] = [];
     let size = 0;
     const below = async (folder: string, named: string, depth: number, inside: readonly string[]): Promise<Why | null> => {
@@ -137,15 +145,17 @@ export class Looking {
         let to = at;
         let folderToo = entry.isDirectory();
         if (entry.isSymbolicLink()) {
-          const leads = await this.place(at, true);
+          // Links in a staged skill came from the original. Resolve there: the copy is one folder deeper.
+          const original = real !== destination && within(at, real) ? join(destination, relative(real, at)) : at;
+          const leads = await this.place(original, true);
           if (leads === null) continue; // gone meanwhile
           if (typeof leads === 'string') return leads;
-          if (inside.includes(leads.real)) { // into itself
+          to = real !== destination && within(leads.real, destination) ? join(real, relative(destination, leads.real)) : leads.real;
+          if (inside.includes(to)) { // into itself
             const [says, info] = await Promise.all([readlink(at), lstat(at)]);
             found.push({ path, size: 0, at: Math.trunc(info.mtimeMs), mark: this.mark([...place, path], ['link', this.tilde(says)]) });
             continue;
           }
-          to = leads.real;
           folderToo = (await lstat(to)).isDirectory();
         } else if (!folderToo && !entry.isFile()) continue;
         if (folderToo) { const why = await below(to, path, depth + 1, [...inside, to]); if (why !== null) return why; continue; }
@@ -182,33 +192,51 @@ function aboutOf(text: string): string | null {
   return said === undefined || /^[>|]/.test(said) ? null : plainWords(said, 400);
 }
 
-async function skills(l: Looking): Promise<Kind<'skills'>> {
+// A missing destination can mean the first half of a swap, not permission to install a fresh copy.
+const heldIn = (pending: ReadonlySet<string>, folder: string): string[] => [...pending].filter((path) => dirname(path) === folder).map((path) => basename(path));
+
+async function skills(l: Looking, pending: ReadonlySet<string>): Promise<Kind<'skills'>> {
   const folder = await l.place(join(l.root, 'skills'));
-  if (folder === null) return { read: true, rows: [] };
   if (typeof folder === 'string') return NONE;
+  const real = folder?.real ?? join(l.root, 'skills');
   const rows: Kind<'skills'>['rows'] = [];
-  for (const entry of await readdir(folder.real, { withFileTypes: true })) {
-    if ((!entry.isDirectory() && !entry.isSymbolicLink()) || entry.name === 'synced' || NOT_THE_PERSONS.has(entry.name) || !named(entry.name)) continue; // `synced`: the account's
-    const at = await l.place(join(folder.real, entry.name));
+  const names = new Set(heldIn(pending, real));
+  if (folder) for (const entry of await readdir(real, { withFileTypes: true })) if (entry.isDirectory() || entry.isSymbolicLink()) names.add(entry.name);
+  for (const id of names) {
+    if (id === 'synced' || NOT_THE_PERSONS.has(id) || !named(id)) continue;
+    const path = join(real, id);
+    const at = await l.place(path);
+    if (pending.has(path) || (at && typeof at !== 'string' && pending.has(at.real))) { rows.push({ id, files: null, why: 'unread' }); continue; }
     if (at === null) continue;
-    if (typeof at === 'string') { rows.push({ id: entry.name, files: null, why: at }); continue; }
+    if (typeof at === 'string') { rows.push({ id, files: null, why: at }); continue; }
     const words = await l.words(join(at.real, 'SKILL.md'));
     if (words === null) continue; // a folder of something else
-    const files = typeof words === 'string' ? words : await l.files(at.real, ['skill', entry.name]);
+    const files = typeof words === 'string' ? words : await l.files(at.real, ['skill', id]);
     const about = typeof words === 'string' ? null : aboutOf(words.text);
-    rows.push({ id: entry.name, ...(about !== null && { about }), ...(typeof files === 'string' ? { files: null, why: files } : { files }) });
+    rows.push({ id, ...(about !== null && { about }), ...(typeof files === 'string' ? { files: null, why: files } : { files }) });
   }
   return { read: rows.length <= LOOK_BOUNDS.rows, rows: byId(rows) };
 }
 
 const FOLDERS: readonly [string, InstructionKind][] = [['rules', 'rule'], ['agents', 'agent'], ['commands', 'command'], ['output-styles', 'style']];
-async function instructions(l: Looking): Promise<Kind<'instructions'>> {
+async function instructions(l: Looking, pending: ReadonlySet<string>): Promise<Kind<'instructions'>> {
   const rows: Kind<'instructions'>['rows'] = [];
   let read = true;
+  const held = new Set<string>();
+  const withhold = (id: string, is: InstructionKind) => {
+    if (!held.has(id)) rows.push({ id, is, file: null, why: 'unread' });
+    held.add(id);
+  };
+  for (const path of pending) {
+    const id = relative(l.root, path);
+    if (TextIdSchema.safeParse(id).success) withhold(id, FOLDERS.find(([folder]) => id.startsWith(folder + '/'))?.[1] ?? 'memory');
+  }
   const one = async (path: string, is: InstructionKind) => {
+    const id = relative(l.root, path);
+    if (held.has(id)) return;
     const at = await l.place(path, true);
     if (at === null) return;
-    const id = relative(l.root, path);
+    if (typeof at !== 'string' && pending.has(at.real)) return withhold(id, is);
     const file = typeof at === 'string' ? at : await l.file(at.real, id, ['instruction']);
     rows.push(typeof file === 'string' ? { id, is, file: null, why: file } : { id, is, file });
   };
@@ -220,6 +248,10 @@ async function instructions(l: Looking): Promise<Kind<'instructions'>> {
       if (at === null || (typeof at !== 'string' && inside.includes(at.real))) return; // or it leads into itself
       if (typeof at === 'string' || inside.length > FILES_BOUND.depth || rows.length > LOOK_BOUNDS.rows) return void (read = false);
       let entries;
+      for (const name of heldIn(pending, at.real)) {
+        const id = relative(l.root, join(path, name));
+        if (TextIdSchema.safeParse(id).success) withhold(id, is);
+      }
       try { entries = await readdir(at.real, { withFileTypes: true }); } catch { return void (read = false); }
       for (const entry of entries) {
         if (NOT_THE_PERSONS.has(entry.name)) continue;
@@ -250,7 +282,7 @@ async function connectors(l: Looking, global: Record<string, unknown> | null): P
 }
 
 /** `read` false: there are more than are told. */
-async function settings(l: Looking, own: Record<string, unknown>, global: Record<string, unknown>): Promise<Look['settings']> {
+async function settings(l: Looking, pending: ReadonlySet<string>, own: Record<string, unknown>, global: Record<string, unknown>): Promise<Look['settings']> {
   const values: Look['settings']['values'] = [];
   const entries: Look['settings']['entries'] = [];
   const runs: Look['settings']['runs'] = [];
@@ -268,7 +300,7 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
       const command = commandOf(value);
       const program = command === null ? null : programOf(command);
       const script = command === null ? null : scriptOf(command, foldersOf(l));
-      const at = script === null ? null : await l.place(script.path.replace(/^~/, l.home), true);
+      const at = script === null ? null : await l.settled(script.path.replace(/^~/, l.home), pending);
       const file = script === null || at === null || typeof at === 'string' ? null : await l.file(at.real, script.below, ['script']);
       runs.push({
         key, on, program, ...(program !== null && namesPath(command!) && { byPath: true as const }), found: program === null ? null : await l.has(firstWord(command!)!),
@@ -376,12 +408,12 @@ export async function lookAt({ key, programs, scripts }: LookInput, deps: LookDe
   for (const program of programs) has[program] = (await l.has(program)) === true;
   if (root === null) return { folder: written, ...nothing, has };
 
-  const ready = !whole.ok || await recover(root, l.where).then(() => true, () => false);
+  const pending = whole.ok ? await recover(root, l.where).catch(() => null) : new Set<string>();
   const configured = { ...env, HOME: home };
   const globalFile = configFileOf(configured);
   const legacy = legacyConfigFileOf(configured);
   const alone = legacy !== null && !(await nodeSourceFiles.exists(legacy).catch(() => true)); // with the older file beside it, which one counts isn't known
-  const [own, global] = await Promise.all([l.json(join(root, 'settings.json')), globalFile !== null && alone ? l.json(globalFile) : null]);
+  const [own, global] = await Promise.all([l.json(join(root, 'settings.json'), pending), globalFile !== null && alone ? l.json(globalFile) : null]);
   const over = new Promise<void>((resolve) => late.signal.addEventListener('abort', () => resolve(), { once: true }));
   const timer = setTimeout(() => late.abort(), deps.kindMs ?? KIND_MS); // for them all: they begin together
   const kind = <T, N>(reading: Promise<T>, none: N): Promise<T | N> => Promise.race([reading.catch(() => none), over.then(() => none)]);
@@ -390,17 +422,17 @@ export async function lookAt({ key, programs, scripts }: LookInput, deps: LookDe
     // Also look for a script that none of this machine's own hooks names yet.
     const probed: NonNullable<Look['scripts']> = [];
     for (const path of scripts ?? []) {
-      const at = await l.place(join(l.root, path), true);
+      const at = await l.settled(join(l.root, path), pending);
       const file = at === null ? null : typeof at === 'string' || at.real !== join(l.root, path) ? 'elsewhere' : await l.file(at.real, path, ['script']);
       probed.push({ path, file: typeof file === 'string' ? null : file, unread: typeof file === 'string' });
     }
     return probed;
   };
   const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows, probed] = await Promise.all([
-    ready ? kind(skills(l), NONE) : NONE,
-    ready ? kind(instructions(l), NONE) : NONE,
+    pending ? kind(skills(l, pending), NONE) : NONE,
+    pending ? kind(instructions(l, pending), NONE) : NONE,
     global === null ? NONE : kind(connectors(l, global.value), NONE),
-    !ready || own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
+    !pending || own === null ? null : kind(settings(l, pending, own.value ?? {}, global?.value ?? {}), null),
     kind(plugins(l, deps, cwd, own === null ? null : (own.value ?? {})), NONE),
     kind(marketplaces(l, deps, cwd), NONE),
     kind(probe(), scripts?.map((path) => ({ path, file: null, unread: true })) ?? []),

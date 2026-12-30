@@ -1,6 +1,6 @@
 // A skill or an instruction from another machine, put into a real folder (RW10 G11, P4): what is there after it, what of
 // before is kept and where, and what is left alone.
-import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -10,13 +10,14 @@ import { REPLACED_FOLDER, skillWord, textWord, type FileItem } from '@shared/cus
 import { marksUnder } from '@shared/customized/marks';
 import { ApplyingFiles, sweepReplaced, type ApplyFilesDeps } from './apply-files';
 import { lookingAt, sentBytes, textOf } from './files';
-import { Looking, lookAt } from './look';
+import { FILES_BOUND, Looking, lookAt } from './look';
+import { procStartOf } from '../supervisor-files';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...fs, rename: vi.fn(fs.rename), cp: vi.fn(fs.cp), rm: vi.fn(fs.rm) };
+  return { ...fs, lstat: vi.fn(fs.lstat), rename: vi.fn(fs.rename), cp: vi.fn(fs.cp), rm: vi.fn(fs.rm) };
 });
-afterEach(() => { vi.restoreAllMocks(); vi.mocked(rename).mockReset(); vi.mocked(cp).mockReset(); vi.mocked(rm).mockReset(); });
+afterEach(() => { vi.restoreAllMocks(); vi.mocked(lstat).mockReset(); vi.mocked(rename).mockReset(); vi.mocked(cp).mockReset(); vi.mocked(rm).mockReset(); });
 
 const KEY = 'a'.repeat(64);
 const mark = marksUnder(KEY);
@@ -40,7 +41,7 @@ const env = () => Promise.resolve({ HOME: home });
 /** The words of what is there now, as a look would have them. */
 const shown = async () => {
   const now = await lookAt({ key: KEY, programs: [] }, { captureEnv: env, plugins: async () => [], marketplaces: async () => [], manifests: async () => [], platform: 'linux' });
-  return { skill: (id: string) => skillWord(mark, now.skills.rows.find((row) => row.id === id))!, text: (id: string) => textWord(mark, now.instructions.rows.find((row) => row.id === id))! };
+  return { now, skill: (id: string) => skillWord(mark, now.skills.rows.find((row) => row.id === id))!, text: (id: string) => textWord(mark, now.instructions.rows.find((row) => row.id === id))! };
 };
 type Sent = [path: string, text: string, program?: true][];
 /** The item with its bytes in a bundle that begins with somebody else's. */
@@ -282,7 +283,7 @@ it('reads a removal back instead of claiming success if another copy is already 
     await rename(path, join(home, 'saved'));
     await file(at('CLAUDE.md'), 'other');
     return 'trash';
-  } })).toMatchObject({ is: 'unknown' });
+  } })).toMatchObject({ is: 'unknown', kept: 'trash' });
   expect(await text(at('CLAUDE.md'))).toBe('other');
 });
 
@@ -400,7 +401,7 @@ it('looks while a swap is preparing without reclaiming its workspace', async () 
   await file(at('skills/labels/SKILL.md'), 'old');
   const was = (await shown()).skill('labels');
   const before = async () => {
-    expect((await shown()).skill('labels')).toBe(was);
+    expect((await shown()).skill('labels')).toBeNull();
     expect(await litter(at('skills'))).toHaveLength(1);
   };
   expect(await act(await skill('labels', was, [['SKILL.md', 'new']]), { before })).toEqual({ is: 'done', kept: 'folder' });
@@ -479,4 +480,175 @@ it('commits nothing if the record vanished while staging, and leaves a different
   expect(result.is).not.toBe('done');
   expect(await text(at('CLAUDE.md'))).toBe('old');
   expect(await text(other)).toBe('unrelated');
+});
+
+const swapFile = async () => at((await names(at('.'))).find((name) => name.startsWith('.maws-swap-'))!);
+
+it('withholds only an unsettled skill, both in the look and on an attempt to add it', async () => {
+  const { place } = await interrupted(false);
+  const box = join(dirname(place), (await litter(dirname(place)))[0]!);
+  await file(join(box, 'unexpected'), 'mine');
+  await file(at('skills/other/SKILL.md'), 'other');
+  await file(at('CLAUDE.md'), 'ordinary');
+  const { now } = await shown();
+  expect(now.skills).toMatchObject({ read: true, rows: [{ id: 'labels', files: null, why: 'unread' }, { id: 'other', files: [{ path: 'SKILL.md' }] }] });
+  expect(now.instructions).toMatchObject({ read: true, rows: [{ id: 'CLAUDE.md', file: { size: 8 } }] });
+  expect(await act(await skill('labels', 'absent', [['SKILL.md', 'new']]))).toEqual({ is: 'refused', why: 'disk' });
+  expect(await act(await instruction('rules/more.md', 'absent', 'more'))).toEqual({ is: 'done' });
+  expect(await text(join(box, 'was/mine'))).toBe('only here');
+});
+
+it('withholds a missing instruction under a linked parent while its swap is still held', async () => {
+  const dir = join(home, 'dots');
+  await file(join(dir, 'one.md'), 'old');
+  await file(join(dir, 'two.md'), 'other');
+  await symlink(dir, at('rules'));
+  const id = 'rules/one.md';
+  const item = ItemSchema.parse({ do: 'text-remove', id, was: (await shown()).text(id) });
+  const keep = async (): Promise<never> => {
+    vi.mocked(rename).mockRejectedValueOnce(new Error('cannot restore'));
+    throw new Error('cannot retain');
+  };
+  expect((await act({ item }, { keep })).is).toBe('refused');
+  const box = join(dir, (await litter(dir))[0]!);
+  await file(join(box, 'unexpected'), 'mine');
+  expect((await shown()).now.instructions).toMatchObject({ read: true, rows: [
+    { id, is: 'rule', file: null, why: 'unread' }, { id: 'rules/two.md', file: { size: 5 } },
+  ] });
+  expect(await act(await instruction(id, 'absent', 'new'))).toEqual({ is: 'refused', why: 'disk' });
+});
+
+it('clears a failed preparation with a read-only subfolder, without chmod on its links or original', async () => {
+  const place = at('skills/labels');
+  await file(join(place, 'SKILL.md'), 'old');
+  await file(join(place, 'locked/first'), 'mine');
+  await file(join(home, 'other/body'), 'other');
+  await symlink(join(home, 'other'), join(place, 'locked/other'));
+  for (const path of [join(home, 'other'), join(place, 'locked')]) await chmod(path, 0o555);
+  try {
+    const result = await act(await skill('labels', (await shown()).skill('labels'), [['locked/second', 'new']]));
+    if (process.getuid?.() !== 0) expect(result).toEqual({ is: 'refused', why: 'disk' });
+    expect(await litter(at('.'), at('skills'))).toEqual([]);
+    for (const path of [join(home, 'other'), join(place, 'locked')]) expect((await stat(path)).mode & 0o777).toBe(0o555);
+  } finally {
+    for (const path of [join(home, 'other'), join(place, 'locked')]) await chmod(path, 0o755);
+    for (const name of await litter(at('skills'))) await chmod(at('skills/' + name + '/new/locked'), 0o755).catch(() => {});
+  }
+});
+
+it('forgets a record when cleanup already removed its workspace', async () => {
+  const { place } = await interrupted(false);
+  const box = join(dirname(place), (await litter(dirname(place)))[0]!);
+  await rename(join(box, 'was'), place);
+  await rm(box, { recursive: true });
+  await shown();
+  expect(await litter(at('.'))).toEqual([]);
+});
+
+it('recovers after another process got the old pid, but not while the actual writer lives', async () => {
+  const { was } = await interrupted(false);
+  const path = await swapFile();
+  const original = JSON.parse(await text(path)) as Record<string, unknown>;
+  const procStart = procStartOf(process.ppid);
+  expect(procStart).toBeTruthy();
+  await writeFile(path, JSON.stringify({ ...original, pid: process.ppid, procStart }));
+  expect((await shown()).skill('labels')).toBeNull();
+  await writeFile(path, JSON.stringify({ ...original, pid: process.ppid, procStart: 'an earlier start' }));
+  expect((await shown()).skill('labels')).toBe(was);
+});
+
+it('recovers and expires receipts across remounts, but never through an entry on another device', async () => {
+  const { place, was } = await interrupted(false);
+  const box = join(dirname(place), (await litter(dirname(place)))[0]!);
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  let split = true;
+  vi.mocked(lstat).mockImplementation(async (path, options) => {
+    const info = await fs.lstat(path, options);
+    if (options?.bigint) info.dev = BigInt(info.dev) + (split && path === box ? 2n : 1n);
+    return info;
+  });
+  expect((await shown()).skill('labels')).toBeNull();
+  split = false;
+  expect((await shown()).skill('labels')).toBe(was);
+  expect(await act(await skill('labels', was, [['SKILL.md', 'new']]))).toEqual({ is: 'done', kept: 'folder' });
+  vi.mocked(lstat).mockReset();
+  await sweepReplaced(home, Date.now() + 32 * 86_400_000);
+  expect(await kept()).toEqual({});
+});
+
+it.each(['bytes', 'count'])('leaves the old skill readable when the merged folder exceeds its limit on %s', async (kind) => {
+  await file(at('skills/labels/SKILL.md'), 'old');
+  if (kind === 'bytes') {
+    await file(at('skills/labels/data'), '');
+    await truncate(at('skills/labels/data'), FILES_BOUND.skill - 3);
+  }
+  else for (let n = 0; n < 499; ++n) await file(at('skills/labels/' + n), 'x');
+  const was = (await shown()).skill('labels');
+  expect(await act(await skill('labels', was, [['more', 'extra']]))).toEqual({ is: 'refused', why: 'too-large' });
+  expect((await shown()).skill('labels')).toBe(was);
+  expect(await kept()).toEqual({});
+});
+
+it('reports the retained copy even when the read after installation throws', async () => {
+  await file(at('CLAUDE.md'), 'old');
+  const asked = await instruction('CLAUDE.md', (await shown()).text('CLAUDE.md'), 'new');
+  const result = await act(asked, { keep: async (path) => {
+    await rename(path, join(home, 'saved'));
+    vi.spyOn(Looking.prototype, 'file').mockRejectedValueOnce(new Error('unreadable'));
+    return 'trash';
+  } });
+  expect(result).toEqual({ is: 'unknown', kept: 'trash' });
+  expect(await text(at('CLAUDE.md'))).toBe('new');
+  expect(await text(join(home, 'saved'))).toBe('old');
+});
+
+it.each(['.local', '.local/share', '.local/share/maws', '.local/share/maws/replaced'])('keeps and expires through links down to share, never in its own folders: %s', async (name) => {
+  await mkdir(join(root, 'data'));
+  await mkdir(dirname(join(home, name)), { recursive: true });
+  await symlink(join(root, 'data'), join(home, name));
+  await file(at('CLAUDE.md'), 'old');
+  const result = await act(await instruction('CLAUDE.md', (await shown()).text('CLAUDE.md'), 'new'));
+  if (name.includes('maws')) {
+    expect(result).toEqual({ is: 'refused', why: 'disk' });
+    expect(await names(join(root, 'data'))).toEqual([]);
+    expect(await text(at('CLAUDE.md'))).toBe('old');
+  } else {
+    expect(result).toEqual({ is: 'done', kept: 'folder' });
+    expect(await text((await kept())['CLAUDE.md']!)).toBe('old');
+    await sweepReplaced(home, Date.now() + 32 * 86_400_000);
+    expect(await kept()).toEqual({});
+  }
+});
+
+it('never takes the same inode on another volume for a second link to the old instruction', async () => {
+  const place = at('CLAUDE.md');
+  await file(place, 'old');
+  const item = ItemSchema.parse({ do: 'text-remove', id: 'CLAUDE.md', was: (await shown()).text('CLAUDE.md') });
+  let saved = '';
+  await act({ item }, { keep: async (path) => {
+    saved = path;
+    vi.mocked(rename).mockRejectedValueOnce(new Error('cannot restore'));
+    throw new Error('cannot retain');
+  } });
+  const original = await lstat(saved, { bigint: true });
+  await file(place, 'on another mount');
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(lstat).mockImplementation(async (path, options) => {
+    const info = await fs.lstat(path, options);
+    if (path === place && options?.bigint) {
+      info.dev = original.dev + 1n;
+      info.ino = original.ino;
+    }
+    return info;
+  });
+  expect((await shown()).text('CLAUDE.md')).toBeNull();
+  expect(await text(saved)).toBe('old');
+});
+
+it('judges the merged skill’s links where they will stand, including one to a sibling', async () => {
+  await file(at('skills/labels/SKILL.md'), 'old');
+  await file(at('skills/notes'), 'on X');
+  await symlink('../notes', at('skills/labels/other'));
+  expect(await act(await skill('labels', (await shown()).skill('labels'), [['SKILL.md', 'new']]))).toMatchObject({ is: 'done' });
+  expect(await text(at('skills/labels/other'))).toBe('on X');
 });

@@ -171,7 +171,18 @@ test('the terminal service stops; a chat goes on, and one press starts terminals
     await picture(page, 'fault-terminals-stopped');
     await exchange(s, chat);
     expect(s.terminalsPart()).toBeNull();
+    // The setup line needs terminals. Keep the sign-in fault visible, but repair what it depends on first.
+    const bin = join(s.home, '.local', 'bin', 'claude');
+    const signedIn = readFileSync(bin, 'utf8');
+    writeFileSync(bin, signedIn.replace('"loggedIn": true', '"loggedIn": false'));
+    await again(page);
+    await expect(head(page)).toContainText('isn’t signed in', { timeout: 30_000 });
+    await expect(acts(page).getByRole('button', { name: 'Sign in…' })).toHaveCount(0);
+    await picture(page, 'fault-terminals-before-sign-in');
     await acts(page).getByRole('button', { name: 'Restart terminals', exact: true }).click();
+    await expect(acts(page).getByRole('button', { name: 'Sign in…' })).toBeVisible({ timeout: 30_000 });
+    writeFileSync(bin, signedIn);
+    await again(page);
     await well(page);
     await expect(row(page)).toHaveText(NAME);
     expect(s.arrived(), 'one restart reached studio').toBe(1);
