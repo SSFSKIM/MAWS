@@ -603,9 +603,10 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
   type Held = { name: string; scope: string; transport: string; config: { type: string; url: string } };
   const dynamic = (name: string, url = OWN_URL): Held => ({ name, scope: 'dynamic', transport: 'http', config: { type: 'http', url } });
   const entry = (revision: string | null, url = OWN_URL) => ({ name: OWN, scope: 'app', path: '/maws/machine-settings.json', transport: 'http', url, revision });
-  type Status = { appSessionId: string; status: { process: string; cwd: string } };
+  const pressed = { launchId: 'launch', engineSessionId: 'conversation' };
+  type Status = { appSessionId: string; status: { process: string; cwd: string } & typeof pressed };
 
-  function serve(setup: { held?: Held[]; own?: unknown[] } = {}) {
+  function serve(setup: { held?: Held[]; own?: unknown[]; older?: boolean } = {}) {
     const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
     const events: ConnectorSignInChanged[] = [];
     const statuses = new Set<(payload: Status) => void>();
@@ -641,9 +642,11 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
       listen: listenLoopback,
       relayed: createRelayedCallbacks(),
       machine: 'this-mac',
+      hostPinsSignIn: () => !setup.older,
     });
     stop = () => service.stop();
-    statuses.forEach((listener) => listener({ appSessionId: SESSION, status: { process: 'ready', cwd: '/p' } }));
+    const report = (context: typeof pressed) => statuses.forEach((listener) => listener({ appSessionId: SESSION, status: { process: 'ready', cwd: '/p', ...context } }));
+    report(pressed);
     const signIn = (input: Record<string, unknown>, appSessionId = SESSION) => (handlers.get('connectors.signInDynamicServer')!({ appSessionId, ...input }, { client: null }) as { opId: string }).opId;
     const cancel = (opId: string) => handlers.get('connectors.signInCancel')!({ opId }, { client: null });
     const of = (opId: string) => events.filter((e) => e.opId === opId);
@@ -661,7 +664,7 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
       const asked = new Promise<void>((noticed) => (t.endpoints = () => (noticed(), new Promise((resolve) => (answer = resolve)))));
       return { asked, answer: (servers: unknown[]) => answer(servers) };
     };
-    return { t, host, events, opened, signIn, cancel, states: (opId: string) => of(opId).map((e) => e.state), last, until, ended, authenticated, reads, redirect, holdEndpoints };
+    return { t, host, events, opened, signIn, cancel, report, states: (opId: string) => of(opId).map((e) => e.state), last, until, ended, authenticated, reads, redirect, holdEndpoints };
   }
 
   it('takes the name as the session’s status reports it, up to 128 characters, and an entry’s revision for a press from MAWS’s own list', () => {
@@ -693,6 +696,37 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
       expect(s.host.asked.filter((a) => a.name === 'session.mcpReconnect').at(-1)!.input).toEqual({ appSessionId: SESSION, serverName: name });
     }
     expect(s.reads()).toEqual([]); // a press from the dialog names no entry: MAWS's list is not read
+  });
+
+  it('a host that would drop the sign-in pin is not asked', async () => {
+    const s = serve({ older: true });
+    const opId = s.signIn({ name: PLUGIN, pressed });
+    await s.until(() => s.last(opId)?.state === 'failed' || s.authenticated().length > 0, 'the sign-in decision');
+    expect(s.authenticated()).toEqual([]);
+    expect(s.last(opId)?.message).toContain('finishing an update');
+  });
+
+  it('a stale press cannot replace the sign-in of a new launch', async () => {
+    const s = serve();
+    const current = s.signIn({ name: PLUGIN, pressed });
+    await s.until(() => s.last(current)?.state === 'waiting_callback', 'the first sign-in');
+    const stale = s.signIn({ name: PLUGIN, pressed: { ...pressed, launchId: 'old' } });
+    await s.until(() => s.last(stale)?.state === 'failed' || s.last(current)?.state === 'cancelled', 'the stale press');
+    expect(s.last(current)?.state).toBe('waiting_callback');
+    expect(s.authenticated()).toHaveLength(1);
+  });
+
+  it('a change of conversation during the entry check ends a pinned press before authentication', async () => {
+    const s = serve();
+    const read = s.holdEndpoints();
+    const opId = s.signIn({ name: OWN, entry: { revision: 'rev-1' }, pressed });
+    await read.asked;
+    s.report({ ...pressed, engineSessionId: 'after-clear' });
+    read.answer([entry('rev-1')]);
+    await s.until(() => s.last(opId)?.state === 'failed' || s.authenticated().length > 0, 'the sign-in decision');
+    expect(s.authenticated()).toEqual([]);
+    expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'session_exited' });
+    expect(s.opened).toEqual([]);
   });
 
   it('a press from MAWS’s own list whose revision is the entry’s passes and authenticates, on one read of the list', async () => {

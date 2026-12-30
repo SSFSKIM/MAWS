@@ -13,11 +13,15 @@ const SAYS_WITHIN_MS = 10_000;
 /** The channel there is came with rights, and managing isn't among them: known before the machine's own word says it. */
 const lacks = (machine: MachineState | undefined): boolean => machine?.rights?.includes('machine-admin') === false;
 
+/** The machine's own sealed word that this device is none of its any more. It stands however this Mac's copy of the org's state still has it. */
+const removed = (machine: MachineState | undefined): boolean => machine?.refusal === 'removed';
+
 /**
  * What the machine says of this person now, or, where it can't say (silent, or older than that), whether they are one of
  * its owners; either way with the channel's own right where there is one. `unsaid`: it can say, and hasn't yet on that channel.
  */
 export function barredBy(machine: MachineState | undefined): Barred | 'unsaid' | null {
+  if (removed(machine)) return 'no-right';
   const heard = machine?.said?.heard;
   if (heard?.live === true && heard.may?.closed !== undefined) return heard.may.closed;
   if (lacks(machine)) return 'no-right';
@@ -44,6 +48,7 @@ export async function mayPress(machine: MachineRef, { states, onStates, session,
       const off = onStates(() => void (read() === 'unsaid' || end(read())));
     });
   const entry = states().find(({ ref }) => ref === machine);
+  if (removed(entry)) return 'no-right';
   if (lacks(entry)) return barred === 'unsaid' || barred === null ? 'no-right' : barred;
   if (entry?.said?.heard?.live === true) return barred === 'unsaid' ? 'no-right' : barred;
   const signedIn = session.current();

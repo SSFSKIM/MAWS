@@ -133,14 +133,16 @@
         *'"reason":"no-user-manager"'*) fail "$manager" ;;
         *'"reason":"linger"'*) fail "Ask an admin to run loginctl enable-linger $(id -un) so MAWS can keep running after logout." ;;
         *'"reason":"other-profile"'*) fail 'Another MAWS profile may be in use; check your systemd user service before trying again.' ;;
+        *'"reason":"under-way"'*) fail 'MAWS may still be restarting here. Wait a few minutes, then run this line again.' ;;
+        *'"reason":"not-running"'*) fail 'MAWS couldn’t start, so it doesn’t run here now; check systemctl --user status mawsd.service and try again.' ;;
         *'"reason":"busy"'*) fail 'Another installation is in progress; wait for it to finish and try again.' ;;
         *) fail "MAWS couldn’t finish installing; check your home directory and try again." ;;
       esac
     fi
   }
 
-  # A second run must not restart an already running service (install --if-newer deliberately
-  # restarts even a matching release to repair an interrupted activation).
+  # A second run needs no second download. Whoever comes to an install of this build that ended since restarts nothing
+  # either: install --if-newer looks again under its lock, and leaves alone a service that runs this very release.
   current=$HOME/.local/share/maws/mawsd/current
   node=$current/runtime/bin/node
   if [ ! -L "$current" ] || [ ! -x "$node" ] ||
@@ -151,7 +153,7 @@
     tries=30
     until running; do
       tries=$((tries - 1))
-      [ "$tries" -gt 0 ] || fail "MAWS didn’t start this build; check systemctl --user status mawsd.service and try again."
+      [ "$tries" -gt 0 ] || fail 'MAWS doesn’t answer with this build. Check systemctl --user status mawsd.service; if it runs, restart it with systemctl --user restart mawsd.service, then run this line again.'
       sleep 1
     done
   fi

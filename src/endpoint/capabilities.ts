@@ -1,11 +1,15 @@
 // The endpoint's RL2 capabilities (P5 O7, docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §M): every
 // addition to RL2's vocabulary this build reads and sends, listed in its `h2`. A device sends a new message kind, a new
 // `executor`, a new optional field an older endpoint would find malformed, or a stream, only to an endpoint whose `h2`
-// listed it, since an older one would close the channel; each milestone that adds one appends it here and moves
-// `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
+// listed it, since an older one would close the channel; each milestone that adds one appends it to LATER_CAPABILITIES and
+// moves `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
 import { PLACES_CAPABILITY, PLACES_ENDED_CAPABILITY, PLACES_FIND_CAPABILITY } from '@shared/graph/history-place';
 
-export const ENDPOINT_CAPABILITIES = [
+/**
+ * Closed: no name is added here. A build from before the handshake's `moreCapabilities` (apps/org-protocol/src/channel.ts)
+ * reads the first 64 names of the list and no other, so those it knows stay ahead of every later one.
+ */
+export const FIRST_CAPABILITIES = [
   'rl2.results', // X10
   PLACES_ENDED_CAPABILITY,
   PLACES_FIND_CAPABILITY,
@@ -213,3 +217,16 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.machine-restart', // MACHINE_RESTART_CAPABILITY
   'rl2.run-acts', // RUN_ACTS_CAPABILITY (RW10 G10): session.tellAgent, Fast, Reload skills, a plan's answer with a mode
 ] as const;
+
+/** Every name since: a new one goes at the end of these. */
+export const LATER_CAPABILITIES = [
+  'rl2.sheet-pictures', // RW10 G10: sheet.picture and sheet.uploadPart
+  'rl2.terminal-wakes', // RW10 G8
+  'rl2.prompt-history', // RW10 G10: a prompt sent from another Mac, filed under its conversation
+  'rl2.folds', 'rl2.dynamic-sign-in', // RW10 G10: conversation summaries and consent through the asking Mac
+  'rl2.composer-acts', // at dispatch the engine host must list engine.composerActs (actions.ts)
+  'rl2.add-directory',
+  'rl2.worktree-fork',
+] as const;
+
+export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

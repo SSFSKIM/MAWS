@@ -40,6 +40,7 @@ export type { DraftPort, EditorHandle };
 export interface EditorProps {
   appSessionId: AppSessionId;
   cwd: string;
+  bashCwd?: string;
   additionalDirectories?: readonly string[];
   sessionId: string | null; // the engine session id, for the pasted tags' id
   disabled?: string | null; // read-only, for this reason
@@ -196,7 +197,7 @@ export function Editor(props: EditorProps) {
           void controller.addFiles([...event.dataTransfer.files]);
         }}
       >
-        <ModeChrome appSessionId={appSessionId} mode={mode} />
+        <ModeChrome appSessionId={appSessionId} mode={mode} cwd={props.bashCwd ?? cwd} />
         {/* W2 (C1, Codex's): the prose's size on a 20px line, growing to a quarter of the window before it scrolls */}
         {leaving !== null && <Leaving words={leaving} mode={mode} />}
         <EditorContent editor={editor} className={`${PROSE} ${leaving !== null && !leaving.typing ? 'absolute inset-x-0 bottom-0 opacity-0' : ''} text-fg ${mode === 'bash' ? 'font-mono' : ''} ${PLACEHOLDER}`} />

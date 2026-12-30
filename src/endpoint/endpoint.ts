@@ -117,7 +117,7 @@ import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -763,6 +763,7 @@ export class Endpoint implements EndpointModule {
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
       ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, news: boolean) => this.#message?.take(m, news) } }),
       // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where a kind whose presses reach the words door is on
+      wake: (frame) => this.actions.wake(frame),
       ...(message?.on === true || inbox?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
       log,
@@ -1078,6 +1079,7 @@ export class Endpoint implements EndpointModule {
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
     this.planeA = new PlaneA({
+      wakes: () => this.rl10.sminosCapabilities()?.includes('send.waking') === true,
       send: (frame) => this.rl10.send(frame),
       connected: () => this.rl10.connected,
       member: (session) => {
@@ -1344,7 +1346,7 @@ export class Endpoint implements EndpointModule {
         const record = records.record(target);
         return owners.some((owner) => owns(record, owner, owners));
       };
-      return { ok: true, output: { supported: true, policies: policies(this.#heldSessions(), placed, owned, named) } };
+      return { ok: true, output: { supported: true, policies: policies(this.#heldSessions(), placed, owned, named, (input as { coOwners?: true } | null)?.coOwners ? owners : undefined) } };
     }
     this.#services?.log(`endpoint: a local record.policy found the machine's owners moved under each of ${LOCAL_POLICY_READS} reads; answered unavailable`);
     return { ok: false, code: 'unavailable' };
@@ -1834,10 +1836,12 @@ export class Endpoint implements EndpointModule {
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
     if (capability === 'rl2.run-acts') return this.#services?.engineHostOffers(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY) === true; // RW10 G10: an earlier host would drop a plan's mode
+    if (capability === 'rl2.dynamic-sign-in') return this.#services?.engineHostOffers(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true;
     if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;
     if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;
     if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
+    if (capability === 'rl2.sheet-pictures') return !this.#withheld.has('rl2.sheet') && !this.#withheld.has('rl2.paced');
     if (capability === FIRST_ANSWER_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_FIRST_ANSWER_CAPABILITY) === true; // RW10 G13: as `rl2.places`; what an older host met there can't give, the stream asks as before
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends

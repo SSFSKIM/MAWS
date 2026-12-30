@@ -36,16 +36,15 @@ const deps = (over: Partial<InstallDeps> = {}): InstallDeps => ({
   exeOf: () => (runs === null ? null : join(root(), 'releases', runs, 'runtime/bin/node')),
   run: (command, args, options) => {
     const ran = managers.run(command, args, options);
-    if (command === 'systemctl' && ran.status === 0 && (args[1] === 'restart' || args[1] === 'enable')) start(current());
+    if (command === 'systemctl' && ran.status === 0 && (args[1] === 'restart' || args[1] === 'enable' || args[1] === 'start')) start(current());
     return ran;
   },
   ...over,
 });
 function start(release: string | null): void {
   runs = release;
-  if (release === null) managers.pids.delete(UNIT);
-  else managers.pids.set(UNIT, 4242);
   if (release === null) managers.active.delete(UNIT);
+  else managers.begin(UNIT);
 }
 const identity = (ref = REF, key = KEY) => {
   mkdirSync(join(profile(), 'mawsd', 'endpoint'), { recursive: true, mode: 0o700 });
@@ -163,6 +162,18 @@ describe('broken off, and completed by the next', () => {
     await expect(update()).resolves.toMatchObject({ change: 'updated', release: { release: name(NEW), flipped: false } });
     expect(managers.changes()).toEqual([`systemctl --user restart ${UNIT}`]);
   });
+  it('its restart fails with the old one stopped: what is started then is the new one, so it is done', async () => {
+    pack(NEW);
+    await flipped();
+    const run: InstallDeps['run'] = (command, args, options) => {
+      if (args[1] !== 'restart') return deps().run(command, args, options);
+      start(null);
+      return { status: 1, stdout: '', stderr: 'Job for mawsd.service failed' };
+    };
+    await expect(update({}, NEW, { run })).resolves.toMatchObject({ change: 'updated', release: { release: name(NEW), flipped: false } });
+    expect(runs).toBe(name(NEW));
+    expect(managers.changes()).toEqual([`systemctl --user start ${UNIT}`]);
+  });
   it('it lies there and nothing runs: started', async () => {
     pack(NEW);
     await flipped();
@@ -227,13 +238,23 @@ describe('it ends or it never will', () => {
       installDaemon({ profileDir: profile(), label: 'dev.maws.mawsd', program: pack(NEW), ifNewer: true, unprivileged: true, confirmed: confirmed(), since: up - s }, deps({ uptime: () => up, ...over }));
     await expect(spent(UPDATE_LASTS_MS / 1_000 + 1)).rejects.toEqual(refused('late'));
     untouched();
-    const waits: FileLock = async () => ((clock += 200_000), () => {});
+    const waits: FileLock = async () => ((up += 200), () => {});
     await expect(spent(UPDATE_LASTS_MS / 1_000 - 100, { lock: waits })).rejects.toEqual(refused('late'));
     untouched();
+    // its own running alone counts, read anew at each look: neither a clock that is set, nor a word that is gone by the second
+    await expect(spent(UPDATE_LASTS_MS / 1_000 - 100, { free: () => ((up += 60), free) })).rejects.toEqual(refused('late'));
+    untouched();
+    for (const lost of [null, Number.NaN, 3]) {
+      let told: number | null = 5_000;
+      await expect(spent(100, { uptime: () => told, free: () => ((told = lost), free) })).rejects.toEqual(refused('late'));
+      untouched();
+      up = 5_000;
+    }
     up = 100; // the machine was started anew: what it waited then is nothing to go by
     await expect(spent(-50)).rejects.toEqual(refused('late'));
     up = 5_000;
-    await expect(spent(100)).resolves.toMatchObject({ change: 'updated' });
+    const set: FileLock = async () => ((clock += 2 * UPDATE_LASTS_MS), () => {}); // the clock is set forward meanwhile
+    await expect(spent(100, { lock: set })).resolves.toMatchObject({ change: 'updated' });
   });
   it('nothing is flipped once ten minutes have passed since it began, the wait for the lock and the copy included', async () => {
     const waits: FileLock = async () => ((clock += UPDATE_LASTS_MS + 1), () => {});
@@ -263,10 +284,64 @@ describe('a restart that takes the service manager long', () => {
     expect(current()).toBe(name(NEW));
     expect(managers.changes()).toEqual([RESTART]);
   });
-  it('and ended as the wait for it did: it is done', async () => {
-    managers.script(RESTART, { status: null });
-    await expect(update()).resolves.toMatchObject({ change: 'updated' });
+  // the client of the service manager ends with `status`, and `meanwhile` is what became of the service by then
+  const ends = (status: number | null, meanwhile: () => void): Partial<InstallDeps> => ({
+    run: (command, args, options) => {
+      if ([command, ...args].join(' ') !== RESTART) return deps().run(command, args, options);
+      managers.run(command, args, options); // recorded
+      meanwhile();
+      return { status, stdout: '', stderr: 'Job for mawsd.service failed' };
+    },
+  });
+  it('and ended as the wait for it did: it is done, by another process that runs', async () => {
+    await expect(update({}, NEW, ends(null, () => start(current())))).resolves.toMatchObject({ change: 'updated' });
     expect(current()).toBe(name(NEW));
+  });
+  it('and whose client was ended before it asked: the process of before runs on, so nothing was restarted', async () => {
+    const [pid, release] = [managers.pids.get(UNIT)!, runs];
+    const undone = () => (managers.pids.set(UNIT, pid), void (runs = release));
+    await expect(update({}, NEW, ends(null, undone))).rejects.toMatchObject({ name: 'UnitError' });
+    expect(current()).toBe(name(OLD));
+    expect(managers.changes()).toEqual([RESTART]);
+  });
+
+  describe('that failed with the old one stopped already', () => {
+    const START = `systemctl --user start ${UNIT}`;
+    const stopped = () => start(null);
+    it('the old one is started again, on its own release, and that it runs is looked at after a while', async () => {
+      const slept: number[] = [];
+      await expect(update({}, NEW, { ...ends(1, stopped), sleep: async (ms) => void slept.push(ms) })).rejects.toMatchObject({ name: 'UnitError', message: expect.stringContaining('Job for mawsd.service failed') });
+      expect([current(), runs]).toEqual([name(OLD), name(OLD)]);
+      expect(managers.changes()).toEqual([RESTART, START]);
+      expect(slept.reduce((all, ms) => all + ms, 0)).toBeGreaterThanOrEqual(1_000);
+    });
+    it('and doesn’t start: MAWS doesn’t run there', async () => {
+      managers.script(START, { status: 1, stderr: 'no' });
+      await expect(update({}, NEW, ends(1, stopped))).rejects.toMatchObject({ name: 'NotRunningError' });
+      expect(current()).toBe(name(OLD));
+    });
+    it.each([['ends', () => start(null)], ['ends and is tried again', () => start(name(OLD))]])('and starts and %s: MAWS doesn’t run there', async (_, meanwhile) => {
+      await expect(update({}, NEW, { ...ends(1, stopped), sleep: async () => meanwhile() })).rejects.toMatchObject({ name: 'NotRunningError' });
+    });
+    it('and whose start takes long too: nobody can say yet', async () => {
+      managers.script(START, { status: null });
+      const run: InstallDeps['run'] = (command, args, options) => (args[1] === 'start' && managers.jobs.set(UNIT, 78), ends(1, stopped).run!(command, args, options));
+      await expect(update({}, NEW, { run })).rejects.toMatchObject({ name: 'UnderWayError' });
+    });
+    it('and what runs can’t be told: it isn’t said', async () => {
+      const run: InstallDeps['run'] = (command, args, options) => {
+        if (args.includes('MainPID') && managers.calls.includes(RESTART)) return { status: 1, stdout: '', stderr: 'Failed to connect to bus' };
+        return ends(1, stopped).run!(command, args, options);
+      };
+      await expect(update({}, NEW, { run })).rejects.toMatchObject({ name: 'UnderWayError' });
+    });
+  });
+  it('one that didn’t run before and doesn’t start: MAWS doesn’t run there, and nobody starts the old one', async () => {
+    start(null);
+    managers.script(`systemctl --user enable --now ${UNIT}`, { status: 1, stderr: 'Job for mawsd.service failed' });
+    await expect(update()).rejects.toMatchObject({ name: 'NotRunningError' });
+    expect(current()).toBe(name(OLD));
+    expect(managers.changes()).toEqual([`systemctl --user enable --now ${UNIT}`]);
   });
   it('that the manager refused is put back, as ever', async () => {
     managers.script(RESTART, { status: 1, stderr: 'Job for mawsd.service failed' });
@@ -312,6 +387,10 @@ describe('the command', () => {
     managers.jobs.set(UNIT, 77);
     expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 1, said: { ok: false, reason: 'under-way' } });
     managers.jobs.clear();
+    start(null);
+    managers.script(`systemctl --user enable --now ${UNIT}`, { status: 1 });
+    expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 1, said: { ok: false, reason: 'not-running' } });
+    start(name(OLD));
     expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'same', unit: { change: 'updated' } } });
     expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'same', unit: { change: 'unchanged' } } });
   });

@@ -14,6 +14,8 @@ import { forgetReplies } from '../projects/reply';
 import { useRemoteSpawn } from '../sessions/spawn-target';
 import { forgetSideQuestions } from '../side/store';
 import { useAttention } from '../stores/attention';
+import { useComposerStore } from '../stores/composer';
+import { useNotices } from '../stores/notices';
 import { useCatalogStore } from '../stores/catalog';
 import { useHubAccess } from '../stores/hub-access';
 import { forgetLaneAContent } from '../stores/lane-a';
@@ -93,6 +95,8 @@ export function forgetMoved(before: ReadonlyMap<AppSessionId, ListedSession>, af
 /** Another member signed in on this Mac: what the one before wrote for sessions of other machines, and never sent, is not theirs to find. */
 export function forgetUnsent(): void {
   resetRemoteDrafts();
+  useComposerStore.setState({ uncertain: new Map() });
+  useNotices.setState(({ notices }) => ({ notices: notices.filter((notice) => !notice.id.startsWith('composer-act:')) }));
   const elsewhere = (id: string) => isAddress(id) && machineOf(id) !== ipc.localMachine;
   forgetGivenBack(elsewhere);
   forgetReplies(elsewhere); // RW10 G3

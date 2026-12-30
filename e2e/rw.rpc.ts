@@ -1,10 +1,9 @@
-// Opt-in functional controls, never load or latency evidence. A fresh profile
-// has no explicit auto ceiling: ordinary halt belongs on an eligible fixture.
+// Opt-in functional controls, never load or latency evidence.
 import { test } from '@playwright/test';
 import { check } from '../test/support/rw/paired';
 import { exerciseRpc, type Phase } from './support/rw/rpc-loopback';
 
-for (const action of ['retire', 'busy-query', 'spawn'] as const) {
+for (const action of ['retire', 'stop', 'busy-query', 'busy-stop', 'spawn'] as const) {
   test('X2: loopback RPC ' + action, async () => {
     test.setTimeout(600_000);
     let phase: Phase = 'pins';

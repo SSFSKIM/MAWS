@@ -118,7 +118,7 @@ it('a newer service that runs is left as it is and goes on to the code', async (
   expect(ran.text).toContain('mawsd enroll');
   expect(ran.status).toBe(0);
 });
-it.each([['newer', /newer/], ['incomparable', /compare/], ['linger', /enable-linger/], ['no-user-manager', /systemd/]])('explains an install refusal: %s', async (why, words) => {
+it.each([['newer', /newer/], ['incomparable', /compare/], ['linger', /enable-linger/], ['no-user-manager', /systemd/], ['under-way', /may still be restarting/], ['not-running', /doesn’t run here now/]])('explains an install refusal: %s', async (why, words) => {
   const ran = await run(undefined, why);
   expect(ran.status).toBe(1);
   expect(ran.text).toMatch(words);
@@ -147,6 +147,15 @@ describe('as an update', () => {
     expect(ran.status).toBe(1);
   });
   it('says why it failed as ever', async () => expect((await run(update, 'busy')).text).toContain('Another installation is in progress'));
+  it('claims nothing of a build that is there and doesn’t answer, and says what helps', async () => {
+    older(); // as a service that hangs and is left alone: it never names the build
+    stub('sleep', 'exit 0');
+    writeFileSync(join(home, 'wrapper'), readFileSync(join(home, '.config/MAWS/mawsd/bin/mawsd')));
+    const ran = await run(update);
+    expect(ran.text).toContain('systemctl --user restart mawsd.service');
+    expect(ran.text).not.toContain('runs the new MAWS now');
+    expect(ran.status).toBe(1);
+  });
   it('takes no other word', async () => {
     const other = await run([sha, day, 'enroll']);
     expect([other.status, other.executed]).toEqual([1, false]);

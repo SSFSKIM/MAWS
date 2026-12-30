@@ -246,6 +246,20 @@ describe('dialogs', () => {
       { appSessionId: BARE_IDLE1, target: { kind: 'newWorktree', name: 'accept-fork', branch: { kind: 'new', name: 'worktree-accept-fork', base: 'HEAD' } }, message: null, rewindTo: null },
     ]));
     expect(await within(dialog).findByText('worktree path exists')).toBeTruthy();
+    await userEvent.type(name, '-edited');
+    expect(within(dialog).queryByText('worktree path exists')).toBeNull();
+  });
+
+  it('a late fork refusal is said apart from a different sheet', async () => {
+    withMain({ 'git.branches': () => ({ current: 'main', branches: [] }) });
+    render(<SessionDialogs />);
+    act(() => openDialog({ kind: 'fork', appSessionId: IDLE1 }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Fork' }));
+    await waitFor(() => expect(fake.pending('session.fork')).toBe(1));
+    act(() => openDialog({ kind: 'rename', appSessionId: IDLE2 }));
+    await act(() => fake.fail('session.fork', 'The worktree already exists.'));
+    expect(screen.getByRole('dialog', { name: 'Rename' })).toBeTruthy();
+    expect(useNotices.getState().notices.at(-1)?.text).toBe('The worktree already exists.');
   });
 
   it('delete names what moves and needs its acknowledgement before Enter acts; a partial delete is said with its next step', async () => {

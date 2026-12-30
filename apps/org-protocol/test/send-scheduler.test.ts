@@ -121,6 +121,19 @@ describe('the send scheduler', () => {
     expect(scheduler.held).toBe(0);
   });
 
+  it('checks each message at its first piece, dropping just the one whose permission expired in the queue', async () => {
+    const { ends: [scheduler], arrived: [arrived], until } = joined(1_250, 20);
+    let allowed = true;
+    const push = (n: number, size: number, guard?: () => boolean) => scheduler.push(new Uint8Array(size).fill(n), 'answers', 'bulk', guard).then(() => 'went', (error: Error) => error.message);
+    const ends = [push(1, 300_000, () => allowed), push(2, 100_000, () => allowed), push(3, 20)];
+    allowed = false;
+    await until(5_000);
+    expect(await Promise.all(ends)).toEqual(['went', 'dropped', 'went']);
+    expect(arrived.some((p) => p.bytes[0] === 2)).toBe(false);
+    expect(scheduler.held).toBe(0);
+    expect(scheduler.waits('answers')).toBe(false);
+  });
+
   it('keeps a flow’s order whatever the classes in it, each message’s parts in place', async () => {
     const { ends: [scheduler], arrived: [arrived], until } = joined(1_250, 20);
     const message = (n: number, size: number) => new Uint8Array(size).fill(n);

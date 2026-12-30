@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import * as z from 'zod';
+import type { ByteDuplex } from 'org-protocol';
+import { dialDirect } from './carriers';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
 import { OFFERS } from '../../src/endpoint/offers';
@@ -164,6 +166,152 @@ const changes = (r: Remote, sub: string) =>
     .map((e) => e.body as { name: string; payload: { record: Record<string, unknown>; cause: string; revision: number } })
     .filter((body) => body.name === 'session.changed')
     .map((body) => body.payload);
+
+describe('prompt recall on another machine', () => {
+  const rows = (sessionId: string) => [
+    { sessionId, display: 'this one' },
+    { sessionId: 'terminal', display: 'private', pastedContents: { '1': { content: 'another paste' } } },
+    { sessionId: null, display: 'unplaced' },
+  ];
+
+  it('keeps folder history for machine owners only, also for an app asking with the old input', async () => {
+    const { f, index, app } = await machine();
+    const entries = rows(index.sessions.get(app)!.engineSessionId!);
+    f.spine.handle('session.history.list', () => ({ entries }));
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    const ask = (r: Remote) => call(r, 'session.history.list', { appSessionId: app, limit: 10 });
+    expect(output(await ask(a)).entries).toEqual(entries);
+    expect(output(await ask(b)).entries).toEqual(entries.slice(0, 1));
+  });
+
+  it('drops the folder’s prompts if ownership changed while the answer was being read', async () => {
+    const { f, index, app } = await machine('view', [{ member: org.A, grade: 'view' }]);
+    const entries = rows(index.sessions.get(app)!.engineSessionId!);
+    const a = await openRemote(f, org.a1, org.A);
+    let moved = false;
+    f.spine.handle('session.history.list', async () => {
+      if (!moved) {
+        moved = true;
+        await giveMachine(f, [org.B]);
+      }
+      return { entries };
+    });
+    const answer = await call(a, 'session.history.list', { appSessionId: app, limit: 10 });
+    expect(moved).toBe(true);
+    expect(output(answer).entries).toEqual(entries.slice(0, 1));
+  });
+
+  it.each(['linked', 'knows'])('withholds a retained record’s prompts while sminos cannot confirm the session (%s)', async (check) => {
+    const { f, index, app } = await machine();
+    const session = index.sessions.get(app)!.engineSessionId!;
+    const b = await openRemote(f, org.b1, org.B);
+    let reading = false;
+    Object.assign(f.records, { [check]: (id?: string) => !reading || (id !== undefined && id !== session) });
+    f.spine.handle('session.history.list', () => {
+      reading = true;
+      return { entries: rows(session) };
+    });
+    const answer = await call(b, 'session.history.list', { appSessionId: app, limit: 10 });
+    expect(reading).toBe(true);
+    expect(code(answer)).toBe('unavailable');
+  });
+
+  it.each(['session.history.list', 'ownerChannel.folds'])('does not start a queued %s answer after the reader lost view, even when the link resumes', async (name) => {
+    const { f, index, app } = await machine();
+    const session = index.sessions.get(app)!.engineSessionId!;
+    let reads = 0;
+    f.spine.handle('session.history.list', () => ({ entries: [{ sessionId: session, display: (++reads === 1 ? 'a' : 'b').repeat(256 * 1024) }] }));
+    f.spine.handle('ownerChannel.folds', () => {
+      reads++;
+      return { runs: Array.from({ length: 3000 }, (_, i) => ({ first: String(i), last: String(i), summary: 'Examined a set of files for the release notes and updated the documentation.' })) };
+    });
+    // Let the first answer fill the paced window, withholding all acknowledgements until B's share is gone.
+    const pending: (() => void)[] = [];
+    let hold = false;
+    const dial = async (): Promise<ByteDuplex> => {
+      const io = await dialDirect(`ws://127.0.0.1:${f.port()}`);
+      return {
+        send: (bytes) => io.send(bytes), close: (reason) => io.close(reason), onClose: (gone) => io.onClose?.(gone),
+        onBytes: (read) => io.onBytes((bytes) => hold ? pending.push(() => read(bytes)) : read(bytes)),
+      };
+    };
+    const b = await openRemote(f, org.b1, org.B, { capabilities: ['rl2.paced'], dial });
+    expect(b.channel.paced).toBeTruthy();
+    hold = true;
+    const ask = () => call(b, name, { appSessionId: app, ...(name === 'session.history.list' && { limit: 10 }) });
+    const first = ask();
+    await until(() => pending.length >= 2 && reads === 1, 'first answer under way');
+    const next = ask();
+    await until(() => reads === 2, 'second answer ready');
+    f.records.set({ lane: 'B', session, owners: ['@machine'], shares: [] }, app);
+    hold = false;
+    for (const read of pending) read();
+    expect(code(await first)).toBe('ok');
+    expect(code(await next)).toBe('unavailable');
+  });
+
+  it('fits the newest complete prompts after scoping, with multi-byte paste bodies intact', async () => {
+    const { f, index, app } = await machine();
+    const sessionId = index.sessions.get(app)!.engineSessionId!;
+    const content = '文'.repeat(300 * 1024);
+    const entries = Array.from({ length: 6 }, (_, i) => ({
+      sessionId: i === 5 ? 'other' : sessionId, display: `ask ${i}`, source: 'maws', at: AT,
+      pastedContents: { '1': { id: 1, type: 'text', content, contentHash: null, mediaType: null, filename: null } },
+    }));
+    f.spine.handle('session.history.list', () => ({ entries }));
+    const b = await openRemote(f, org.b1, org.B);
+    const a = await openRemote(f, org.a1, org.A);
+    const ask = async (r: Remote) => output(await call(r, 'session.history.list', { appSessionId: app, limit: 10 })).entries;
+    expect(await ask(b)).toEqual(entries.slice(1, 5));
+    expect(await ask(a)).toEqual(entries.slice(2));
+  });
+
+  it.each(['linked', 'knows'])('a retained grant cannot write history before or after handoff if sminos loses confirmation (%s)', async (check) => {
+    const { f, index, app } = await machine('converse');
+    const conversation = index.sessions.get(app)!.engineSessionId!;
+    const b = await openRemote(f, org.b1, org.B);
+    const name = 'session.history.append';
+    const input = { appSessionId: app, conversation, display: 'from here', pastedContents: {} };
+    let current = true;
+    Object.assign(f.records, {
+      linked: () => check !== 'linked' || current,
+      knows: (id: string) => check !== 'knows' || id !== conversation || current,
+    });
+    const auth = f.endpoint.authorizer;
+    const authorize = auth.authorize.bind(auth);
+    // Lose the link (or begin restating this session) between the gate's decision and machine.op.
+    auth.authorize = async (request, who, now) => {
+      const decision = await authorize(request, who, now);
+      if (request.name === name && decision.ok) current = false;
+      return decision;
+    };
+    expect((await machineAct(f, b, name, input)).ack).toBe('unavailable');
+    expect(current).toBe(false);
+    const action = b.device.action({ machine: f.ref, action: name, args: input });
+    expect(await authorize({ kind: 'act', name, input, action }, { member: org.B, device: action.device, clientClass: 'native-mac' }, Date.now())).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(f.host.calls.filter((c) => c.name === 'machine.op')).toEqual([]);
+  });
+
+  it('records a prompt only for converse, on the conversation the sender saw, never under a supplied folder', async () => {
+    const { f, index, app } = await machine('converse', [{ member: D, grade: 'view' }]);
+    const conversation = index.sessions.get(app)!.engineSessionId!;
+    Object.assign(f.records, { linked: () => true, knows: (id: string) => id === conversation });
+    const writes: unknown[] = [];
+    f.spine.handle('session.history.append', (input) => void writes.push(input));
+    const b = await openRemote(f, org.b1, org.B);
+    const d = await openRemote(f, d1, D);
+    const input = { appSessionId: app, conversation, display: 'from here', pastedContents: {} };
+    const append = (r: Remote, fields = {}) => machineAct(f, r, 'session.history.append', { ...input, ...fields });
+    expect((await append(d)).ack).toBe('grade');
+    expect((await append(b, { project: '/elsewhere' })).ack).toBe('malformed');
+    expect((await append(b, { conversation: 'moved' })).ack).not.toBe('ok');
+    expect((await append(b)).outcome).toEqual({ state: 'done' });
+    expect(writes).toEqual([input]);
+    const claim = f.host.calls.find((c) => c.name === 'machine.op');
+    expect(claim!.input).not.toHaveProperty('action');
+  });
+});
 
 describe('whose row a reader’s update writes (the architect’s ruling 1)', () => {
   it('writes an owner’s on the session row and no member’s row, a member’s on their own row and nowhere else, each answered as ReaderState', async () => {

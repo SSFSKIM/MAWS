@@ -67,6 +67,7 @@ export interface KeptUpkeep {
   of(machine: MachineRef): Upkeep | undefined;
   /** Throws where it can't be written. */
   begin(machine: MachineRef, under: string, asked: Asked): OpenRecord;
+  /** Puts away what is over: one nobody knows the end of yet stays until the machine says it. */
   dismiss(machine: MachineRef): void;
   /** What the machines say, or who is here, is another. */
   look(): void;
@@ -244,7 +245,8 @@ export function createKeptUpkeep(deps: KeptUpkeepDeps): KeptUpkeep {
     },
     dismiss(machine) {
       const key = here(machine) ?? '';
-      if (recs.get(key)?.going !== false) return;
+      const rec = recs.get(key);
+      if (rec === undefined || rec.going || (letGo(rec) && rec.settled === null)) return;
       recs.delete(key);
       keep();
       look();

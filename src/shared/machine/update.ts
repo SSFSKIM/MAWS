@@ -5,7 +5,10 @@
 // The order of a press, for each of the three acts: a question (`ssh.upkeep.ask` for an update; for the others and for an
 // update of a silent machine, what a look found), which main holds under an id with the person and the machine's keys it was
 // asked under; then `ssh.upkeep.begin` with that id, which asks for the device's step-up itself; then a run, told as it
-// goes; then what became of it, told with the machine's state (`MachineState.upkeep`) until the machine says it.
+// goes; then what became of it, told with the machine's state (`MachineState.upkeep`) until the machine says it. A question
+// is held for as long as that person may manage that machine under those keys: main says `ssh.upkeep.withdrawn` where that
+// ends, and what the question showed is shown no longer. An update whose line is typed in a terminal there is begun the same
+// way before each time it is typed, and begins nothing here.
 //
 // Two things are told apart throughout. A run's end is what this Mac saw. Whether the machine runs the build that was
 // asked for is the machine's own word, and only `Upkeep.stands` says it.
@@ -61,7 +64,7 @@ const FactsSchema = z.strictObject({ from: BuildSchema.nullable(), to: BuildSche
 export type UpdateFacts = z.infer<typeof FactsSchema>;
 
 export const ASK_REFUSALS = [...BARRED, 'not-older', 'busy', 'unread'] as const; // `unread`: who is here, or the machine's keys, can't be told yet
-/** `question`: what `begin` names; null: this way has nothing for this app to begin. */
+/** `question`: what `begin` names; null: a Mac, which is updated at it and is asked nothing. */
 export const UpdateAskedSchema = z.discriminatedUnion('answered', [
   z.strictObject({ answered: z.literal(true), question: z.string().nullable(), facts: FactsSchema }),
   z.strictObject({ answered: z.literal(false), why: z.enum(ASK_REFUSALS) }),
@@ -127,6 +130,7 @@ export const UPKEEP_REFUSALS = [
   'busy', // another install, or another start, holds the machine
   'late', // it took too long there, and gave up
   'install', // it failed there, and what ran before runs
+  'not-running', // it failed there, and MAWS doesn't run there now
   'broken-off', // it was ended there in the middle: the old build runs or the new one does, and the next press completes it
   'service', // the system's service manager refused
 ] as const;
@@ -135,7 +139,7 @@ export type UpkeepRefusal = (typeof UPKEEP_REFUSALS)[number];
 /**
  * `found`: a look's. `in`: the machine did what was asked; whether it answers is for it to say. `current`: nothing had to be
  * done: the build asked for runs there already, or a start found it running. `unknown`: the machine has all it needs, and
- * its answer didn't come. `refused`: nothing was changed there, but for `install` and `broken-off`; `step`: where.
+ * its answer didn't come. `refused`: nothing was changed there, but for `install`, `not-running` and `broken-off`; `step`: where.
  */
 export const RunEndSchema = z.discriminatedUnion('is', [
   z.strictObject({ is: z.literal('found'), finding: FindingSchema }),
@@ -165,8 +169,10 @@ export const UpkeepStatusSchema = z.strictObject({ offers: z.array(UpkeepOfferSc
 export type UpkeepStatus = z.infer<typeof UpkeepStatusSchema>;
 
 export const BEGIN_REFUSALS = [...BARRED, 'rebound', 'changed', 'busy', 'no-link', 'not-confirmed', 'unwritten'] as const; // `changed`: the question isn't held any more; `not-confirmed`: the step-up was cancelled or can't be asked for; `unwritten`: this Mac couldn't write it down, so it wasn't begun
-export const BegunSchema = z.discriminatedUnion('is', [z.strictObject({ is: z.literal('begun'), run: runId }), z.strictObject({ is: z.literal('refused'), why: z.enum(BEGIN_REFUSALS) })]);
+export const BegunSchema = z.discriminatedUnion('is', [z.strictObject({ is: z.literal('begun'), run: runId.nullable() }), z.strictObject({ is: z.literal('refused'), why: z.enum(BEGIN_REFUSALS) })]);
+/** `run` null: the line may be typed there now, which is the window's to do. */
 export type Begun = z.infer<typeof BegunSchema>;
+export const WithdrawnSchema = z.strictObject({ question: z.string() });
 
 // ---- What became of it, with the machine's state ------------------------------------------------------------------------
 

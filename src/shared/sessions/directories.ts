@@ -4,6 +4,11 @@
 // the intents' and the projects' directories; src/services/git/ls-files.ts).
 import type { SessionRecord } from '@shared/graph/session';
 
+// list_permission_rules gives paths, or objects naming them.
+export function workspaceDirectoriesOf(raw: readonly unknown[]): string[] {
+  return raw.flatMap((d) => (typeof d === 'string' ? [d] : typeof d === 'object' && d !== null && typeof (d as { path?: unknown }).path === 'string' ? [(d as { path: string }).path] : []));
+}
+
 export const recordDirectories = (r: SessionRecord): string[] => [r.directory, ...r.additionalDirectories, ...(r.worktree ? [r.worktree.path] : [])];
 
 export function knownSessionDirectories(view: { records(): readonly SessionRecord[] }, opts: { includeArchived?: boolean } = {}): string[] {

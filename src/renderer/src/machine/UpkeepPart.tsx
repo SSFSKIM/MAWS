@@ -43,9 +43,10 @@ export function UpkeepPart({ entry, condition, now }: { entry: MachineState; con
   const again = useAgain(entry, condition);
   const to = upkeep?.to ?? null;
   const going = run !== null && run.end === null;
-  const end = run === null || (run.act === 'look' && condition.phase === 'up') ? null : endWords(run, name, to);
-  // what a later run came to stands in the place of what is over and settled
   const settled = upkeep !== undefined && upkeep.stands !== 'in' && upkeep.stands !== 'unknown';
+  // what a later run came to stands in the place of what is over and settled; one that was broken off is what was settled
+  const answered = settled && run?.act !== 'look' && run?.end?.is === 'refused' && run.end.why === 'broken-off';
+  const end = run === null || answered || (run.act === 'look' && condition.phase === 'up') ? null : endWords(run, name, to);
   const stood = going || (settled && (end !== null || finding !== null)) ? null : standsWords(entry, now);
   const found = finding === null || run === null ? null : foundWords(finding, name, run.host, now, entry.said?.heard?.facts?.platform);
   const running = going ? stepsOf({ ...run, progress: null }, name, to).find(({ state }) => state === 'running')?.words : null;

@@ -28,7 +28,7 @@ export const RecordAccessSchema = z.enum(['private', 'listed', 'org-view', 'org-
  * frame says it (a record sminos can't read; a session not the owners').
  */
 export const RecordPolicyEntrySchema = z.union([
-  z.strictObject({ session: RecordIdSchema, access: RecordAccessSchema, shares: z.array(z.strictObject({ member: RecordIdSchema, grade: z.enum(['list', 'view', 'converse', 'approve']) })), policyRev: z.number().int().nonnegative() }),
+  z.strictObject({ session: RecordIdSchema, coOwners: z.boolean().optional(), access: RecordAccessSchema, shares: z.array(z.strictObject({ member: RecordIdSchema, grade: z.enum(['list', 'view', 'converse', 'approve']) })), policyRev: z.number().int().nonnegative() }),
   z.strictObject({ session: RecordIdSchema, unavailable: z.literal(true) }),
 ]);
 export type RecordPolicyEntry = z.infer<typeof RecordPolicyEntrySchema>;
@@ -72,7 +72,7 @@ const CallFailedSchema = z.strictObject({ ok: z.literal(false), code: z.string()
 export const commands = {
   'endpoint.local.act': { input: z.strictObject({ action: z.record(z.string(), z.unknown()) }), output: LocalOutcomeSchema, owner: 'machine' }, // main-only
   'endpoint.local.call': {
-    input: z.strictObject({ name: z.literal('record.policy'), input: z.strictObject({ session: RecordIdSchema.optional() }).nullable() }),
+    input: z.strictObject({ name: z.literal('record.policy'), input: z.strictObject({ session: RecordIdSchema.optional(), coOwners: z.literal(true).optional() }).nullable() }),
     output: z.union([z.strictObject({ ok: z.literal(true), output: RecordPolicyAnswerSchema }), CallFailedSchema]),
     owner: 'machine',
   }, // main-only

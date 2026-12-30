@@ -225,6 +225,18 @@ describe('the end of a run', () => {
     app.says(up(TO));
     expect(app.stands).toBe('done');
   });
+  it('that isn’t known yet is not put away with what is seen of it', () => {
+    const app = new App();
+    const record = app.kept.begin(M, 'me.keys', UPDATE);
+    record.step('let-go');
+    record.end('unknown');
+    app.kept.dismiss(M);
+    expect([app.stands, JSON.parse(file()).asked]).toEqual(['unknown', [expect.objectContaining({ step: 'let-go' })]]);
+    app.says(up(TO));
+    expect(app.stands).toBe('done');
+    app.kept.dismiss(M);
+    expect(app.stands).toBeUndefined();
+  });
   it('that nobody told: not known, until the machine says it', () => {
     const app = new App();
     const record = app.kept.begin(M, 'me.keys', UPDATE);
@@ -316,6 +328,8 @@ describe('whose it is', () => {
     expect(JSON.parse(file()).asked).toHaveLength(2);
     const next = again(app);
     expect(under(next, other)).toBe('unknown');
+    next.says(up(null, { since: Date.now() + 1, start: 'start-2' }));
+    expect(next.stands).toBe('done');
     next.kept.dismiss(M);
     expect(next.stands).toBeUndefined();
     expect(under(next, mine)).toBe('unknown');
@@ -359,6 +373,7 @@ describe('a machine that was removed, or enrolled again', () => {
     begun(app, 'me.keys');
     void app.kept.departures.tell(new Map([['OtherMachineRef0000000', { is: 'removed' as const, name: 'studio' }]]), mark);
     expect(app.stands).toBe('unknown');
+    app.says(up(TO));
     app.kept.dismiss(M);
     expect(JSON.parse(file())).toEqual({ version: 1, departures: mark, asked: [] });
   });

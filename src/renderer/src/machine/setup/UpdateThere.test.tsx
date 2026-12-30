@@ -30,7 +30,8 @@ const old = (more: Partial<MachineState> = {}) => mini({}, { build: OLD, ...more
 beforeEach(() => {
   begins();
   vi.stubGlobal('__MAWS_SOURCE__', SOURCE);
-  replies.set('ssh.upkeep.ask', { answered: true, question: null, facts: ask });
+  replies.set('ssh.upkeep.ask', { answered: true, question: 'q1', facts: ask });
+  replies.set('ssh.upkeep.begin', { is: 'begun', run: null });
 });
 afterEach(async () => {
   act(() => closeDialog());
@@ -83,6 +84,94 @@ describe('the question', () => {
     await question(old({ owner: false, said: { heard: { at: iso(), live: true, may: { ...MAY, folder: false }, facts: facts({}) } } }));
     expect(dialog()!.querySelector('code')!.textContent).toBe(LINE);
     expect(button('Open a terminal there')).toBeNull();
+  });
+
+  it('nor where the terminals there are down', async () => {
+    await question(mini({ terminals: { is: 'down' } }, { build: OLD }));
+    expect(dialog()!.querySelector('code')!.textContent).toBe(LINE);
+    expect(button('Open a terminal there')).toBeNull();
+  });
+
+  it('whose right has gone by the press types nothing, and says why', async () => {
+    await question();
+    replies.set('ssh.upkeep.begin', { is: 'refused', why: 'no-right' });
+    press('Open a terminal there');
+    await past(50);
+    expect(dialog()!.textContent).toContain('You may not manage mini-linux from here.');
+    expect([pty.alive, written]).toEqual([false, []]);
+  });
+});
+
+it('gives the line to copy where the terminal can’t be opened after all', async () => {
+  await question();
+  replies.set('folder.open', { status: 'refused', reason: 'not-owner' });
+  press('Open a terminal there');
+  await past(50);
+  expect(dialog()!.querySelector('[data-setup-line] code')!.textContent).toBe(LINE);
+  expect(says(), 'it isn’t being opened').toBe('');
+  replies.set('ssh.upkeep.begin', { is: 'refused', why: 'no-right' });
+  replies.delete('folder.open');
+  press(READY.tryAgain);
+  await past(50);
+  expect(dialog()!.textContent, 'the right is asked for before each try').toContain('You may not manage mini-linux from here.');
+  expect(pty.alive).toBe(false);
+});
+
+describe('something else that runs in the machine’s setup terminal', () => {
+  /** A sign-in, begun and running, whose sheet has gone for another. */
+  const signsIn = async () => {
+    roster(old({ said: { heard: { at: iso(), live: true, may: MAY, facts: facts({ claude: { is: 'signed-out', looked: iso() } }) } } }));
+    render(<SessionDialogs />);
+    act(() => openDialog({ kind: 'setUpMachine', machine: OTHER_MACHINE, press: 'sign-in-claude' }));
+    await past(50);
+    prints('$ ');
+    await past(1_000);
+    pty.idle = false;
+    await enter();
+    prints('\r\n');
+    await past(500);
+  };
+
+  it('is named and left to itself; the update waits for its end', async () => {
+    await signsIn();
+    const first = pty.id;
+    await act(() => openUpdate(OTHER_MACHINE, 'mini-linux'));
+    expect(says(), 'no update runs').toBeNull();
+    press('Open a terminal there');
+    await past(50);
+    expect(says()).toBe(READY.otherRuns('mini-linux', 'sign-in-claude'));
+    expect([pty.id, pty.alive, lines()]).toEqual([first, true, 0]);
+    press(READY.showIt);
+    await past(50);
+    expect(document.querySelector('[data-setup-terminal="running"]')).not.toBeNull();
+    expect([pty.id, pty.alive]).toEqual([first, true]);
+    await act(() => openUpdate(OTHER_MACHINE, 'mini-linux'));
+    press('Open a terminal there');
+    await past(50);
+    await over();
+    prints('$ ');
+    await past(1_000);
+    expect([pty.id === first, lines()]).toEqual([false, 1]);
+  });
+
+  it('and closing the update’s sheet doesn’t end it', async () => {
+    await signsIn();
+    await act(() => openUpdate(OTHER_MACHINE, 'mini-linux'));
+    press('Open a terminal there');
+    await past(50);
+    press(READY.close);
+    await past(50);
+    expect([dialog(), pty.alive]).toEqual([null, true]);
+  });
+
+  it('were it the update, is not replaced by a step of the setup', async () => {
+    await question(old({ said: { heard: { at: iso(), live: true, may: MAY, facts: facts({ claude: { is: 'signed-out', looked: iso() } }) } } }));
+    await runs();
+    const first = pty.id;
+    act(() => openDialog({ kind: 'setUpMachine', machine: OTHER_MACHINE, press: 'sign-in-claude' }));
+    await past(50);
+    expect([pty.id, pty.alive]).toEqual([first, true]);
+    expect(dialog()!.textContent).toContain(READY.running('mini-linux'));
   });
 });
 
