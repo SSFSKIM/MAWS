@@ -299,7 +299,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   supervision = new Supervision({
     mode,
     identity: { pid: process.pid, startedAt: new Date().toISOString(), buildId: buildIdOf(entryFile), protocol: SOCKET_PROTOCOL, wire: wireFingerprint(), socketPath: null, logPath: null },
-    table, plugins: ipc.plugins, shutdown: ipc.shutdown,
+    table, plugins: ipc.plugins, setup: ipc.setup, shutdown: ipc.shutdown,
     role: readMachineRole(), // P5 O2 M2: read once, at the start
     emit: (status) => emit('host.supervisorStatus', status),
     log: (line) => console.log(`[supervisor] ${line}`),

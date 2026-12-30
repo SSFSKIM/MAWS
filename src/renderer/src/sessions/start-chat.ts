@@ -126,10 +126,11 @@ export async function openedForStart(tab: AppSessionId, target: SpawnTarget): Pr
   const unknown = `Not started: couldn’t confirm the folder on ${target.name}`;
   const said = folderStandingOf(tab);
   if (said?.at === 'opening') {
+    const until = Date.now() + GRACE_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expired = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), GRACE_MS); });
     const answer = await Promise.race([said.answer, expired]).finally(() => clearTimeout(timer));
-    if (!answer?.ok) return unknown;
+    if (!answer?.ok || Date.now() >= until) return unknown;
     const now = elsewhereFor(tab);
     if (now === null || !samePlace(target, now)) return 'Not started: the project changed';
     // Another window can open the same path in parallel and publish a different folder first.

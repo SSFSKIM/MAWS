@@ -169,6 +169,15 @@ describe('the press', () => {
     expect(main.input).toBeNull();
   });
 
+  it('a folder that answers after sleep, before the timer wakes, starts nothing', async () => {
+    sendWhileOpening();
+    await pass();
+    vi.setSystemTime(Date.now() + 6_000);
+    await reply('folder.open', { ...target.folder, status: 'open', name: 'site', repository: null, tools: true });
+    expect(main.input).toBeNull();
+    expect(startOf(TAB)?.stands).toBe('not-started');
+  });
+
   it('another window opening a replacement at the same path cannot answer the pending Send', async () => {
     sendWhileOpening();
     useRemoteSpawn.setState({ chosen: new Map([[TAB, { ...target, folder: { ...target.folder!, id: 'different', binding: 'f1.different' } }]]) });

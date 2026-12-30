@@ -41,12 +41,14 @@ type Rec = ChatStart & {
   page: ClientRef | null;
   /** The page that moves the words into the chat. */
   taker: ClientRef | null;
+  /** Recheck the wall clock if a timer slept through the loss. */
+  check?: () => number;
   off: () => void;
 };
 
 type End = Pick<Rec, 'stands'> & Partial<Pick<Rec, 'session' | 'why'>>;
 
-const saidOf = ({ op: _op, page: _page, taker: _taker, off: _off, ...said }: Rec): ChatStart => (void [_op, _page, _taker, _off], said);
+const saidOf = ({ op: _op, page: _page, taker: _taker, check: _check, off: _off, ...said }: Rec): ChatStart => (void [_op, _page, _taker, _check, _off], said);
 const keptOf = (rec: Rec): KeptStart[] => {
   if (rec.op === null) return [];
   const { tab, machine, name, message, pressedAt, stands, session, why } = rec;
@@ -87,6 +89,12 @@ export class ChatStarts {
     return [...this.#recs.values()].some((rec) => rec.message === message);
   }
 
+  /** Taking the chat and handing its message to the book are two IPCs. Keep one deadline through both. */
+  sendBy(message: string): number {
+    const rec = [...this.#recs.values()].find((start) => start.message === message);
+    return rec?.cut ? 0 : rec?.check?.() ?? Infinity;
+  }
+
   /** The press. `joined`: the tab has a start already, and nothing is made; one that came to nothing makes way. */
   begin(input: ChatStartInput, page: ClientRef): { joined: boolean } {
     const { spawn, ...asked } = input;
@@ -107,6 +115,7 @@ export class ChatStarts {
   take(tab: string, page: ClientRef): CommandOutput<'intent.startTake'> {
     const rec = this.#recs.get(tab);
     if (rec === undefined || rec.stands !== 'started') return { won: false, sends: false };
+    rec.check?.();
     if (!rec.cut && rec.page !== null && rec.page.id !== page.id) return { won: false, sends: false }; // the words are the presser's
     if (rec.taker !== null && rec.taker.id !== page.id && !hasEnded(rec.taker)) return { won: false, sends: false };
     rec.taker = page;
@@ -157,21 +166,32 @@ export class ChatStarts {
       this.#say(rec);
     };
     let away: ReturnType<typeof setTimeout> | null = null;
+    let until = Infinity;
+    const lost = () => {
+      if (rec.cut || away !== null) return;
+      until = this.deps.now() + GRACE_MS;
+      away = setTimeout(cut, GRACE_MS);
+      away.unref?.();
+    };
+    rec.check = () => {
+      if (this.deps.now() >= until) cut();
+      return until;
+    };
     const look = () => {
       const there = reach.channel();
-      if (there && away !== null) {
+      if (!there) lost();
+      else if (away !== null) {
+        rec.check?.();
         clearTimeout(away);
         away = null;
-      } else if (!there && away === null) {
-        away = setTimeout(cut, GRACE_MS);
-        away.unref?.();
+        until = Infinity;
       }
       const asking = !there && rec.op !== null && rec.stands === 'going';
       if (asking === rec.asking || rec.stands !== 'going') return;
       rec.asking = asking;
       this.#say(rec);
     };
-    const offs = [reach.onChange(look), page.onGone(cut)];
+    const offs = [reach.onChange(look, lost), page.onGone(cut)];
     rec.off = () => {
       if (away !== null) clearTimeout(away);
       offs.forEach((off) => off());

@@ -83,7 +83,7 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; departures:
     return !hasEnded(client);
   };
   const told = (won: Won) => (won === 'unsaved' ? { won: false, why: STILL_WAITS_WORDS } : { won });
-  register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client)));
+  register('intent.begin', async (input, { client }) => (await ready, book.begin({ ...input, doc: input.doc ?? null }, client, starts.sendBy(input.id))));
   register('intent.start', async ({ id, press }, { client }) => ({ started: await book.depart(id, press, client) }));
   register('intent.send', ({ id, press, name, input, remaining, resume }, { client }) => book.send(id, press, name, input, client, { remaining, resume }));
   register('intent.cancel', async ({ id, press }) => (await book.written(id), told(await book.cancel(id, press))));

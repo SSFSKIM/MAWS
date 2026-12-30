@@ -24,8 +24,10 @@ export function reachesFoot(probe: TerminalProbe, height: number, whole: number)
 export function KeysAway({ info, name, lift, see = true }: { info: TerminalInfo; name: string; lift(by: number): void; see?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const words = useLinkWords(info.machine, name) ?? silentWords(name);
-  const text = info.keysAway !== null ? TERMINAL.keysAway(words, info.keysAway === 'let-go')
-    : info.inputRefusal === 'too-large' ? TERMINAL.pasteTooLarge : TERMINAL.inputFull(name);
+  const resumed = info.keysAway === 'resumed';
+  const refusal = info.inputRefusal === 'too-large' ? TERMINAL.pasteTooLarge : info.inputRefusal === 'full' ? TERMINAL.inputFull(name) : '';
+  const text = resumed ? [refusal, TERMINAL.keysLost].filter(Boolean).join(' ')
+    : info.keysAway !== null ? TERMINAL.keysAway(words, info.keysAway === 'let-go') : refusal;
   useLayoutEffect(() => {
     const line = ref.current!;
     const renderer = terminals.get(info.id)?.renderer;
@@ -47,7 +49,7 @@ export function KeysAway({ info, name, lift, see = true }: { info: TerminalInfo;
   }, [info.id, lift, text]);
   return (
     <div ref={ref} role="status" aria-label={TERMINAL.keysAwayLabel} data-keys-away="" className="absolute inset-x-0 bottom-0 border-t border-border bg-bg-raised px-2 py-1 text-ui-sm text-fg-muted">
-      {text}{see && <SeeAway machine={info.machine} />}
+      {text}{see && !resumed && <SeeAway machine={info.machine} />}
     </div>
   );
 }

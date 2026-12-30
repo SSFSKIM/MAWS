@@ -243,6 +243,9 @@ export const LATER_CAPABILITIES = [
   'rl2.machine-customize-files', // MACHINE_CUSTOMIZE_FILES_CAPABILITY
   'rl2.spaces', // RW10 G11: a member owner's library, including its instructions
   'rl2.chat-mod', // the chat manager's To-human override
+  'rl2.pty-input', // RW12: streamOpened.pty.inputKnown
+  'rl2.terminal-coverage', // ready and paused on attention say whether terminals are covered now
+  'rl2.live-offers', // caps restates the engine-dependent offers across handover
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

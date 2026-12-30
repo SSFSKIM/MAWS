@@ -107,12 +107,15 @@ export function questionOf(press: RestartPress, machine: string, { quiet, stops,
 /** Over a question that is asked anew, since what was shown isn't what is there. */
 export const CHANGED = 'What is there has changed since you were asked, so nothing was done. This is what is there now.';
 
+export const setupRunning = (machine: string): string => `A list of setup changes is running on ${machine}. Try again when it ends.`;
 const free = (machine: string): string => `Free some space on ${machine}, then try again.`;
 /** Why nothing was done, or why nothing can be asked. `why`: the machine's word, its endpoint's, the link's or this Mac's. */
 export function refusalWords(why: string, machine: string, press: RestartPress): string {
   switch (why) {
     case 'changed':
       return 'What is there has changed since you were asked, so nothing was done.';
+    case 'setup-running':
+      return setupRunning(machine);
     case 'busy':
       return press === 'end-older-terminals' ? 'They are being ended already.' : 'It is being restarted already.';
     case 'no-room':

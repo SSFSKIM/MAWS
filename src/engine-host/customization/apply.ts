@@ -73,9 +73,26 @@ export class Applying {
   #login: Login | null = null; // a connector's sign-in, which is outside the runner's queue: it waits for a person
   #stopped = false;
   readonly #files: ApplyingFiles;
+  #frozen = false;
+  #finished?: () => void;
+  #changed?: () => void;
 
   constructor(private readonly deps: ApplyDeps) {
     this.#files = new ApplyingFiles(deps);
+  }
+
+  busy(): boolean {
+    return this.#token !== null;
+  }
+
+  onChange(listener: () => void): void {
+    this.#changed = listener;
+  }
+
+  /** The whole item, including undoing a failed replacement, belongs to this host. Take no more after the freeze. */
+  freeze(): Promise<void> | undefined {
+    this.#frozen = true;
+    if (this.busy()) return new Promise((resolve) => { this.#finished = resolve; });
   }
 
   /** Ends the item at work, if it is that one, where Claude Code can be ended. */
@@ -121,13 +138,16 @@ export class Applying {
   }
 
   async #turn<T>(token: string, work: () => Promise<T>): Promise<T | { is: 'not-begun' }> {
-    if (this.#token !== null) return { is: 'not-begun' }; // the endpoint gives one at a time
+    if (this.#frozen || this.busy()) return { is: 'not-begun' }; // the endpoint gives one at a time
     this.#token = token;
     this.#stopped = false;
     try {
+      this.#changed?.();
       return await work();
     } finally {
       this.#token = this.#opId = null;
+      this.#finished?.();
+      this.#changed?.();
     }
   }
 
@@ -274,7 +294,7 @@ export class Applying {
 /** Tells whether two asks are of one item without keeping the asker's word. */
 const tokenOf = (op: string, at: number): string => createHash('sha256').update(`${op} ${at}`).digest('hex');
 
-export function registerApply(on: HostOn, deps: ApplyDeps): void {
+export function registerApply(on: HostOn, deps: ApplyDeps): Applying {
   const applying = new Applying(deps);
   on('customization.apply', async ({ op, at, key, folder, item }) => (await applying.one(tokenOf(op, at), { key, folder }, item)) as z.infer<typeof PluginEndSchema>);
   on('customization.applyConnector', async ({ op, at, key, folder, item }) => (await applying.one(tokenOf(op, at), { key, folder }, item as ConnectorItem)) as z.infer<typeof ConnectorEndSchema>);
@@ -306,4 +326,5 @@ export function registerApply(on: HostOn, deps: ApplyDeps): void {
     const env = await deps.captureEnv();
     deps.reloadAll(env.HOME || '/');
   });
+  return applying;
 }

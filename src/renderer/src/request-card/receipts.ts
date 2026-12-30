@@ -96,7 +96,7 @@ function settlingOf(item: AttentionItem, asked: LaneAAsked | null): Settling | n
 
 // RW12: not_pending names no winner. Trust only a human resolution of
 // this exact appearance in the open transcript, never a reused request id.
-export const latePermission: NonNullable<AnswerPort['latePermission']> = (item, answer, presented) => {
+export const latePermission: NonNullable<AnswerPort['latePermission']> = (item, answer, listed, presented) => {
   const { appSessionId, id, summary, request: { agentId, requestId, toolUseId: call } } = item;
   const state = useTranscriptStore.getState().entries[appSessionId]?.state;
   const turn = requestId && state?.index.requests.get(requestId);
@@ -105,17 +105,22 @@ export const latePermission: NonNullable<AnswerPort['latePermission']> = (item, 
   const winner = events && shown >= 0 && events[shown].id === presented
     ? events.findLast((e, i) => i > shown && e.kind === 'permission.resolved' && e.requestId === requestId && e.toolUseId === call)
     : null;
-  let words = ANSWERED_ELSEWHERE;
-  if (winner?.kind === 'permission.resolved' && winner.resolvedBy === 'user') {
-    if (winner.behavior === answer.decision) return;
-    words += winner.behavior === 'allow' ? ': Allowed' : ': Denied';
+  let words = 'That request is no longer waiting';
+  if (winner?.kind === 'permission.resolved') {
+    if (winner.resolvedBy === 'abort' || winner.resolvedBy === 'exit') words = 'Withdrawn';
+    if (winner.resolvedBy === 'user') {
+      words = ANSWERED_ELSEWHERE + (winner.behavior === 'allow' ? ': Allowed' : ': Denied');
+      if (winner.behavior === answer.decision) return words;
+    }
   }
+  if (listed) return words; // the card itself still shows the result
   const entry = { id, summary, call, agentId: (agentId ?? null) as AgentId | null, words, until: Date.now() + SETTLED_MS };
   useAttention.getState().holdSettling(appSessionId, entry);
   setTimeout(() => {
     const store = useAttention.getState();
     if (store.settling.get(appSessionId)?.includes(entry)) store.releaseSettling(appSessionId, id);
   }, SETTLED_MS);
+  return words;
 };
 
 /** Follows the sessions' waiting lists into the settling receipts: each held SETTLED_MS by its own timer. */

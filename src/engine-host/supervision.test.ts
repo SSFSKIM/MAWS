@@ -1,9 +1,13 @@
 // The supervisor's own life (E10 execution document, §Design 1 "Idle exit, and idle rows", "Stop all"; Task 2.3): the
 // idle exit's clock, exit-when-idle, the idle-row release's policy, the host.* commands and the status event, over a
 // fake process table and plugin runner with the clock faked.
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { connectorWord } from '@shared/customized/act-connectors';
+import { marksUnder } from '@shared/customized/marks';
+import { Applying, type ApplyDeps } from './customization/apply';
+import { lookAtConnectors } from './customization/look';
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { IndexStore } from './store/index-store';
 import { PrefixHasher } from './fs/prefix-digest';
@@ -26,7 +30,7 @@ const IDLE = 60_000;
 const IDENTITY: SupervisorIdentity = { pid: 4321, startedAt: T0.toISOString(), buildId: '0123456789abcdef', protocol: 1, wire: 'fedcba9876543210', socketPath: null, logPath: null };
 const DETACHED: SupervisorIdentity = { ...IDENTITY, socketPath: '/u/supervisor/host.sock', logPath: '/u/supervisor/host.log' };
 
-function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'idleRelease' | 'stopIndexStore'> = {}) {
+function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'idleRelease' | 'stopIndexStore' | 'setup'> = {}) {
   const rows: { lifecycle: 'starting' | 'initializing' | 'ready' | 'exiting' | 'exited'; status: () => { holder: { pid: number; holderId: string; adopted: boolean } | null }; calls: number; tool: string | null; inFlightThroughDelivery(): number; deliveringTool(): string | null }[] = [];
   const statusListeners = new Set<() => void>();
   const deliveryListeners = new Set<() => void>(); // P5 O16 M3c fix wave 2
@@ -665,6 +669,60 @@ describe('the handover', () => {
     h.supervision.exitAsked('now', { refused: false, capabilities: [] });
     expect(h.exits).toEqual(['exit']);
     expect(h.freezes()).toBe(0);
+  });
+
+  it.each(['handover', 'replacement with no chats'])('a %s waits through a setup item giving a connector back', async (how) => {
+    const home = await mkdtemp(join(tmpdir(), 'maws-handover-'));
+    try {
+      const key = 'c'.repeat(64);
+      const folder = join(home, '.claude');
+      await mkdir(folder);
+      const file = join(home, '.claude.json');
+      const old = { type: 'http', url: 'https://old.example/mcp', headers: { Authorization: 'planted' } };
+      const original = JSON.stringify({ mcpServers: { reports: old } });
+      await writeFile(file, original);
+      let removed!: () => void;
+      const absent = new Promise<void>((resolve) => { removed = resolve; });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const deps: Pick<ApplyDeps, 'captureEnv' | 'binary' | 'mcp'> = {
+        captureEnv: async () => ({ HOME: home }),
+        binary: async () => ({ ok: true, path: '/claude', version: '2.1.358', testedVersion: '2.1.358', error: null }),
+        mcp: async (_name, json, _cwd, _binary, check) => {
+          const halted = await check();
+          if (halted) return halted;
+          if (json === null) {
+            await writeFile(file, '{"mcpServers":{}}');
+            removed();
+            await held;
+          } else if (json === JSON.stringify(old)) await writeFile(file, original);
+          else return { ok: false, error: { code: 'cli_failed', failureCode: null, message: '', shownCommand: null } };
+          return { ok: true, result: {} };
+        },
+      };
+      const setup = new Applying(deps as ApplyDeps);
+      const h = harness('detached', 'laptop', { setup });
+      h.start();
+      const was = connectorWord(marksUnder(key), (await lookAtConnectors(key, ['reports'], deps)).get('reports')!.row);
+      const item = setup.one('op 0', { key, folder }, { do: 'connector-put', id: 'reports', was, entry: { type: 'http', url: 'https://new.example/mcp', headers: [] } });
+      await absent;
+      const busy = h.emitted.at(-1)?.holder?.inFlight;
+      const answer = how === 'handover' ? h.call('host.handover', { graceMs: 10 }) : h.supervision.exitAsked('now', { refused: false, capabilities: [] });
+      await vi.advanceTimersByTimeAsync(20);
+      const before = [...h.exits];
+      release();
+      expect(await item).toMatchObject({ is: 'refused', why: 'claude' });
+      expect(await readFile(file, 'utf8')).toBe(original);
+      expect(before).toEqual([]);
+      expect(busy).toBe(1);
+      if (how === 'handover') expect(await answer).toEqual({ state: 'deferred', inFlight: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.exits).toHaveLength(1);
+      expect(h.emitted.at(-1)?.holder?.inFlight).toBe(0);
+      expect(await setup.one('op 1', { key, folder }, { do: 'connector-remove', id: 'reports', was })).toEqual({ is: 'not-begun' });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it('host.handover answers deferred with the calls in flight after its grace, then the exit follows the drain', async () => {

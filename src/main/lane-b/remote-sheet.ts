@@ -7,8 +7,8 @@
 // - Every request is gated on the channel it leaves on (Z3). A call goes only after the current channel's listing was
 //   read and names `rl2.sheet`, and goes `oneChannel`, so the link never carries it to another peer; with no channel, or
 //   a listing without the name, it is answered here and nothing is sent. The put's act carries `requires: 'rl2.sheet'`,
-//   which the link judges at each transmission, so one made with no channel waits under the link's hold for the channel
-//   that judges it. The feed's `sub` is gated in the link's own table (../machines/remote/subs.ts), since the link sends a
+//   and goes on the channel of the press or not at all: an answer never waits for reconnection. The feed's `sub` is
+//   gated in the link's own table (../machines/remote/subs.ts), since the link sends a
 //   kept subscription again on each channel by itself: this part asks nothing before it subscribes.
 // - `sheet.view` and `sheet.lookup` are read with the registry's codec. `sheet.body` is read with `RemoteSheetBodySchema`
 //   (Z6): a local-shaped body is the command's value, and the endpoint's `too-large` the error a too-large call result is
@@ -134,7 +134,7 @@ export function bodyResultOf(machine: string, output: unknown): CommandResult<'s
 
 /** The put as one `machine` act (Z5): its session in its args alone, its lines as the window built them. */
 export function putActOf(input: CommandInput<'sheet.put'>, sendBy: number): ActRequest {
-  return { action: 'sheet.put', ...(input.lines.some(line => line.images?.length) && { atOnce: true }), args: { session: input.session, lines: input.lines }, executor: 'machine', requires: 'rl2.sheet', sendBy };
+  return { action: 'sheet.put', atOnce: true, args: { session: input.session, lines: input.lines }, executor: 'machine', requires: 'rl2.sheet', sendBy };
 }
 
 type Feed = {
@@ -360,7 +360,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   async function put(link: RemoteLink, input: CommandInput<'sheet.put'>): Promise<CommandResult<CommandName>> {
     const answered = (value: SheetPutResult) => ({ ok: true, value }) as CommandResult<CommandName>;
     const peers = link.peerCapabilities();
-    // a channel whose endpoint does not serve the sheet is sent no act; with none current the act waits for the one that judges it
+    // With no channel, the act's atOnce gives a temporary refusal; an older peer's refusal releases the Send.
     if (peers !== null && !sheetOffered(peers)) return answered({ ok: false, why: 'refused', message: refusalReason('sheet.put', link.name, 'not-offered') });
     const deadline = now() + deps.timing.sendPendingMs;
     const handle = link.act(putActOf(input, deadline));

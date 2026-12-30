@@ -62,6 +62,9 @@ export const DEVICE_CAPABILITIES = [
   'rl2.stated',
   // RW10 G7: the same feed says `session.fatesChanged` to the session's owner, on which `session.fates` is read again.
   'rl2.fates', // FATES_CAPABILITY
+  'rl2.pty-input', // RW12: streamOpened.pty.inputKnown
+  'rl2.terminal-coverage', // ready and paused on the attention feed
+  'rl2.live-offers', // caps restates the engine-dependent offers across handover
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
 export const LEDGER_NAMES_CAPABILITY: Capability = 'rl2.ledger-names';

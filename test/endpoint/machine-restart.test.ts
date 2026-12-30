@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { LedgerNames } from '../../src/endpoint/ledger-names';
 import type { Renewed } from '../../src/shared/host/host-supervisor';
 import type { RestartArgs, RestartPart, Stops, StopsInput } from '../../src/shared/machine/restart';
+import { MACHINE_CUSTOMIZE_ACT } from '../../src/shared/customized/act';
 import { StopsSchema } from '../../src/shared/machine/restart';
 import type { MachineParts, PartsNow } from '../../src/mawsd/machine-parts';
 import type { HeldTerminal, MachineRenew, PartStands } from '../../src/mawsd/machine-renew';
@@ -121,6 +122,40 @@ async function comes(check: () => Promise<boolean>, what: string): Promise<void>
 }
 const NOTHING: Stops = { can: 'nothing', stops: [], goesOn: [], known: { stops: true, goesOn: true } };
 const TAKEN = { taken: true };
+
+it('another owner’s setup list holds off update and restart, including a restart already shown, until it ends', async () => {
+  const { f, renew } = await machine({ owners: [org.A, org.B] });
+  renew.chatsStand = STOPPED;
+  const a = await openRemote(f, org.a1, org.A);
+  const b = await openRemote(f, org.b1, org.B);
+  const { start } = await stops(a, 'chats');
+  const { dispatch } = f.services;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let began!: () => void;
+  const working = new Promise<void>((resolve) => { began = resolve; });
+  f.services.dispatch = async (owner, name, input, ...rest) => {
+    if (name !== 'customization.apply') return dispatch(owner, name, input, ...rest);
+    began();
+    await held;
+    return { t: 'res', id: '0', ok: true, value: { is: 'done' } };
+  };
+  const args = { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'plugin-off', id: 'other@market', was: 'd'.repeat(22) }] };
+  const action = await b.device.stepUp(b.device.action({ machine: f.ref, action: MACHINE_CUSTOMIZE_ACT, args }));
+  const from = b.inbox.length;
+  expect(await act(b, action)).toBe('ok');
+  await working;
+  try {
+    for (const of of ['update', 'chats']) expect.soft(await call(a, 'machine.stops', { of })).toMatchObject({ ok: false, error: { code: 'setup-running' } });
+    expect(await press(f, a, { part: 'chats', start: start! })).toBe('setup-running');
+    expect(renew.asked).not.toContain('chats');
+  } finally {
+    release();
+    await done(b, action, from);
+  }
+  expect((await stops(a, 'update')).can).toBe('yes');
+  expect(await press(f, a, { part: 'chats', start: start! })).toEqual(TAKEN);
+});
 
 describe('who is answered', () => {
   it('nobody but who may manage: the rest learn nothing, and nothing is looked at for them', async () => {

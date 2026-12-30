@@ -81,6 +81,8 @@ import { cameOf, earlierOf, goesUnasked, whoseItem } from './whose-session';
 
 export type AttentionFeedsContext = {
   dispatch: EndpointServices['dispatch'];
+  /** null for an older peer: the snapshot alone is its report. */
+  terminalCoverage?(channel: RemoteChannel): boolean | null;
   /** The member's ranks on the machine's sessions as the head now gives them (`Authorizer.ranks`). */
   ranks(member: string, earlier?: boolean): Promise<SessionRanks>;
   /** RW10 X8 (earlier.ts): sminos's statements of the sessions it dropped; absent, it makes none. */
@@ -116,6 +118,7 @@ type Feed = {
   listed: boolean;
   /** RW10 X8: it asked for terminal sessions' items. */
   asked: boolean;
+  reported?: boolean; // ready has gone or is queued; stalled takes that back even ahead of queued items
   seq: number;
   /** Its `subbed` was queued (once: a snapshot taken back is replaced under it). */
   subbed: boolean;
@@ -235,6 +238,19 @@ export class AttentionFeeds {
   stop(): void {
     for (const feed of this.#feeds.values()) feed.deferral.clear();
     this.#feeds.clear();
+  }
+
+  /** A restatement covers even sessions that have no item. Take back a ready mark at once on loss,
+   * and put it after the new cut on return, so no all-clear can get ahead of a withheld request. */
+  coverageChanged(): void {
+    for (const feed of this.#feeds.values()) {
+      if (!feed.asked || !feed.sub.marked) continue;
+      const covers = this.#ctx.terminalCoverage?.(feed.sub.channel);
+      if (covers === false && feed.reported) {
+        feed.reported = false;
+        feed.sub.stalled();
+      } else if (covers && !feed.reported) this.#settle(feed, ALL);
+    }
   }
 
   /** A record changed, or a new head came: every feed's cut is worked out again (its ranks read again where they moved). */
@@ -704,6 +720,10 @@ export class AttentionFeeds {
       return true;
     }
     feed.full = false;
+    if (feed.asked && sub.marked && !feed.reported && feed.placing.size === 0 && feed.asking.size === 0 && this.#ctx.terminalCoverage?.(sub.channel)) {
+      feed.reported = true;
+      sub.ready({ epoch: this.#epoch, seq: feed.seq });
+    }
     if (deferred) feed.deferral.defer();
     else if (feed.asking.size === 0) feed.deferral.clear(); // with sminos being asked, what it says decides
     return false;

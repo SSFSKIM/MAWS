@@ -380,7 +380,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
   } else if (phase === 'not_pending') {
     body = (
       <p role="status" className="m-0 text-fg-muted">
-        {ANSWERED_ELSEWHERE}
+        {entry?.phase === 'not_pending' && entry.words ? entry.words : ANSWERED_ELSEWHERE}
       </p>
     );
   } else if (request?.kind === 'maws.ask.opened') {

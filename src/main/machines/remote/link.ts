@@ -52,6 +52,7 @@
 // device and what a consumer keeps on it (`keepChannel`) do not move.
 import {
   ChannelError,
+  ENGINE_OFFERS,
   connectChannel,
   keyId,
   machineKeys,
@@ -830,6 +831,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     if (message.t !== 'ping' && message.t !== 'pong') payload += 1;
     switch (message.t) {
       case 'caps': {
+        const names = current?.channel.peer.capabilities;
+        if (names?.includes('rl2.live-offers') && message.offers) {
+          // Keep the list's identity: one-channel acts and streams use it to fence a replacement.
+          const offers = new Set(message.offers.filter((name) => ENGINE_OFFERS.has(name)));
+          names.splice(0, names.length, ...names.filter((name) => !ENGINE_OFFERS.has(name)), ...offers);
+        }
         const rest: DeviceCaps = { member: message.member, device: message.device, clientClass: message.clientClass, machine: message.machine, stateVersion: message.stateVersion };
         caps = rest;
         for (const listener of [...capsListeners]) listener(rest);

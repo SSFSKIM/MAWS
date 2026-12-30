@@ -229,6 +229,7 @@ export interface EngineIpcDeps {
 export interface EngineIpc {
   table: ProcessTable;
   plugins: PluginsRunner; // E8
+  setup: ReturnType<typeof registerApply>;
   // E10: engine.shutdown's body (every live row's ladder, and the plugin runner stopped), shared with the detached
   // entry's exit order and host.stopAll; closes the table's and the runner's admission for good
   // P5 O16 M3b: `detach` detaches the rows under a session host instead (the detached exit order's, but a stop-all's)
@@ -1418,7 +1419,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   registerCustomizationInventory(on, inventoryDeps);
   const lookDeps: LookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items, until) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd, until), listMarketplaces: () => listMarketplaces(cwd, until) }) }; // RW10 G11
   registerLook(on, lookDeps);
-  registerApply(on, { ...lookDeps, binary: binaryProbe, config: (...args) => plugins.config(...args), one: (...args) => plugins.one(...args), configure: (...args) => plugins.configure(...args), mcp: (...args) => plugins.mcp(...args), options: async (id, cwd) => optionsOf(await plugins.read(optionsLine(id), cwd)), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
+  const setup = registerApply(on, { ...lookDeps, binary: binaryProbe, config: (...args) => plugins.config(...args), one: (...args) => plugins.one(...args), configure: (...args) => plugins.configure(...args), mcp: (...args) => plugins.mcp(...args), options: async (id, cwd) => optionsOf(await plugins.read(optionsLine(id), cwd)), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
   on('plugins.env', async () => {
     const [check, env] = await Promise.all([binaryProbe(), captureEnv()]);
     const home = env.HOME || homedir();
@@ -1554,7 +1555,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     log,
   }).settled;
 
-  return { table, plugins, shutdown, adopt };
+  return { table, plugins, setup, shutdown, adopt };
 }
 
 function throwing(error: Error): never {

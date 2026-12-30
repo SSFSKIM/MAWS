@@ -548,7 +548,8 @@ async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: D
     const kept = there.get(appSessionId);
     if (kept === undefined) continue;
     // No new keystroke: even a clear since the cut is another version, not permission to revive the text.
-    if (expected !== undefined && kept.revision !== expected?.revision) {
+    const own = !kept.none && unsure.get(appSessionId)?.has(kept.revision);
+    if (expected !== undefined && kept.revision !== expected?.revision && !own) {
       there.delete(appSessionId);
       return draft === null ? { ok: true, value: undefined } : { apart: kept };
     }
@@ -575,7 +576,10 @@ async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: D
     const { sent, withheld } = asSent(client, appSessionId, draft);
     recovery.base = kept;
     sending(appSessionId, draft);
-    const result = await writeDraft(client, appSessionId, sent, olderStore && kept.revision === DRAFT_CLAIM ? undefined : kept.revision);
+    // A lost acknowledgement is not another edit. The read proved this exact write is there.
+    const result: Awaited<ReturnType<typeof writeDraft>> = own && kept.revision === draft?.updatedAt
+      ? { ok: true, value: undefined }
+      : await writeDraft(client, appSessionId, sent, olderStore && kept.revision === DRAFT_CLAIM ? undefined : kept.revision);
     if (!current()) return null;
     if (overLink(client, appSessionId)) heardReaderRows(appSessionId, result);
     if (result.ok) {
@@ -650,6 +654,7 @@ async function pump(client: MawsBridge, appSessionId: AppSessionId, queue: Saves
     timedOut = false;
     const recovery = queue.recovery;
     if (!recovery) break;
+    if (!recovery.stranded) delete recovery.base; // a new edit may need a read before its first write
     recovery.verified = false;
     const result = await saveOnce(client, appSessionId, queue.latest, () => current() && recovery === queue.recovery, recovery).catch(() => threw(appSessionId));
     if (result === null) continue;
@@ -666,10 +671,8 @@ async function pump(client: MawsBridge, appSessionId: AppSessionId, queue: Saves
     }
     taken = result.ok;
     timedOut = !result.ok && result.error.code === 'timeout';
-    if (!result.ok && !queue.waiting && result.error.code === 'host_unavailable') {
-      recovery.stranded = true;
-      queue.waiting = recovery.verified;
-    } else if (!timedOut) recovery.stranded = false;
+    recovery.stranded = !result.ok && !queue.waiting && (timedOut || result.error.code === 'host_unavailable');
+    if (recovery.stranded && !timedOut) queue.waiting = recovery.verified;
     if (!result.ok && !unkeptSaid.has(appSessionId)) {
       unkeptSaid.add(appSessionId);
       console.warn('[composer] the draft was not kept on its machine', result.error.message);
@@ -681,7 +684,7 @@ async function pump(client: MawsBridge, appSessionId: AppSessionId, queue: Saves
   tell(queue, taken);
   if (taken) return;
   // A save past main's bound may land later, after a newer one it then makes stale there: nobody would send the newest
-  // again, so it goes again itself, on top of what is kept by then (M6a's re-review, the enumerated draft path).
+  // again, so try it on its original base, as after a cut (M6a’s re-review, the enumerated draft path).
   if (timedOut && queue.resent < REMOTE_DRAFT_RETRIES) {
     queue.resent += 1;
     queue.resend = setTimeout(() => {

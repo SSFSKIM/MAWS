@@ -30,6 +30,8 @@
 //   (iv) the newest typed here outlives a quit: it is kept there, or was as the other device wrote or cleared (so that
 //   device saw it). Only under a draft the other device left may it be this window's own instead, and past that draft's
 //   clear until something is typed here again, since no one tells this window of the clear.
+// RW12: an unattended retry against an intervening clear must also keep the newest words apart,
+// with the quit guard. Even our own timed-out clear leaves an unidentifiable, machine-minted revision.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,6 +86,7 @@ function machine(bus: FakeBus) {
   type Act = { input: unknown; answer(result: CommandResult<CommandName>): void };
   const out: Act[] = [];
   const late: Act[] = [];
+  let guarded = false;
   const context = { client: { id: 'endpoint:1' }, remote: true, reader: READER } as never;
   const lowered = (input: { appSessionId: string }) => ({ ...input, appSessionId: bareOf(input.appSessionId as AppSessionId) });
   const run = (input: unknown) => bus.invoke('session.drafts.set', lowered(input as { appSessionId: string }), context) as Promise<CommandResult<CommandName>>;
@@ -93,13 +96,17 @@ function machine(bus: FakeBus) {
       if (name === 'session.drafts.get') return bus.invoke(name, lowered(input), context);
       if (name === 'session.drafts.set') return new Promise<CommandResult<CommandName>>((answer) => out.push({ input, answer }));
       if (name === 'intent.list') return Promise.resolve({ ok: true, value: { intents: [] } }); // RW6: none of these drafts is a message's words
-      if (name === 'intent.unkept') return Promise.resolve({ ok: true, value: undefined });
+      if (name === 'intent.unkept') {
+        guarded = (input as unknown as { held: boolean }).held;
+        return Promise.resolve({ ok: true, value: undefined });
+      }
       throw new Error(`the run asked ${name}`);
     },
     on: () => () => {},
   } as unknown as MawsBridge;
   return {
     client,
+    guarded: () => guarded,
     out: () => out.length,
     late: () => late.length,
     deliver: async () => {
@@ -211,14 +218,16 @@ async function play(events: readonly Event[]): Promise<string[] | null> {
   index.sessions.remove(bare); // the next run's index as small as this one's
   const keptText = textOf(kept);
   const violations: string[] = [];
+  const protectedAfterClear = kept === null && events.includes('timeout') && (events.includes('theirClear') || cleared) &&
+    m.guarded() && draftStandsApart(app) && textOf(unsavedRemoteDraft(app)) === newest;
   if (events.some((event) => (THEIRS as readonly Event[]).includes(event))) {
-    const here = typeof other === 'string' || newest === aside ? textOf(unsavedRemoteDraft(app)) : null; // a quit ends it
+    const here = protectedAfterClear || typeof other === 'string' || newest === aside ? textOf(unsavedRemoteDraft(app)) : null; // a quit ends it
     if (other !== undefined && keptText !== other && !(other === null && keptText === newest)) violations.push(`(iii) kept ${JSON.stringify(keptText)}, theirs ${JSON.stringify(other)}`);
-    if (other === undefined && keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
+    if (other === undefined && keptText !== newest && !protectedAfterClear) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
     if (newest !== null && keptText !== newest && !seen.has(newest) && here !== newest) violations.push(`(iv) ${JSON.stringify(newest)} is nowhere`);
     return violations;
   }
-  if (keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
+  if (keptText !== newest && !protectedAfterClear) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
   for (const attachment of [PDF, NOTE]) if (!cleared && !attachmentIds(kept).includes(attachment.id)) violations.push(`(ii) ${attachment.name} is gone, with no clear`);
   return violations;
 }
@@ -227,6 +236,33 @@ function* orders(length: number, alphabet: readonly Event[] = EVENTS): Generator
   if (length === 0) return yield [];
   for (const shorter of orders(length - 1, alphabet)) for (const event of alphabet) yield [...shorter, event];
 }
+
+describe('a timed-out write that landed', () => {
+  it.each(['unchanged', 'sent elsewhere'] as const)('does not write it again when %s', async (then) => {
+    resetRemoteDraftSaves();
+    resetReaderRows();
+    const bare = index.sessions.upsertFromSummary(summary()).record.appId;
+    const app = addressOf(OTHER_MACHINE, bare);
+    const m = machine(bus);
+    const written = draftOf('send this once', 1);
+    void saveRemoteDraft(m.client, app, written, () => {});
+    await settle();
+    m.timeout();
+    await m.land();
+    await settle();
+    expect(index.drafts.get(bare, READER)).toEqual(written);
+    if (then === 'sent elsewhere') index.drafts.set(bare, null, READER, written.updatedAt);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    const writes = m.out();
+    if (writes) await m.deliver();
+    await settle();
+    expect(index.drafts.get(bare, READER)).toEqual(then === 'unchanged' ? written : null);
+    expect(unsavedRemoteDraft(app)).toEqual(then === 'unchanged' ? undefined : written);
+    expect(m.guarded()).toBe(then === 'sent elsewhere');
+    expect(writes).toBe(0);
+  });
+});
 
 describe('every order of draft events, up to five', () => {
   it('keeps the newest draft and the kept attachments', async () => {

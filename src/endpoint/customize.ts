@@ -62,6 +62,10 @@ export class Customizer {
     this.files = new CustomizeFiles(() => ctx.dir());
   }
 
+  running(): boolean {
+    return this.#work !== null;
+  }
+
   /** At the start: what the last process left in the middle is told to the ledger as far as it is known, and what no operation of the ledger still needs goes. */
   settle(ledger: OpLedger): void {
     try {

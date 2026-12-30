@@ -40,6 +40,7 @@ import type { SupervisorStatus } from '@shared/ipc/schema/host';
 import type { IdleCollector } from '@shared/host/idle-collect';
 import { isIdleRow, turnUnderWay } from './budget';
 import { HANDOVER_GRACE_MS, HandoverDrain, type DrainingRow } from './handover';
+import type { Applying } from './customization/apply';
 import type { PluginsRunner } from './plugins/runner';
 import type { ProcessTable } from './process-table';
 import type { MachineRole } from './role';
@@ -71,6 +72,7 @@ export interface SupervisionDeps {
   };
   role: MachineRole; // P5 O2 M2: read once at the engine host's start (role.ts)
   plugins: Pick<PluginsRunner, 'busy' | 'onIdle' | 'onBusy'>;
+  setup?: Pick<Applying, 'busy' | 'onChange' | 'freeze'>;
   shutdown(graceMs: number): Promise<{ stopped: number; forced: number }>; // engine.shutdown's body
   emit(status: SupervisorStatus): boolean; // host.supervisorStatus
   log(line: string): void;
@@ -124,6 +126,7 @@ export class Supervision {
     if (deps.collector) deps.table.onHoldChanged(() => this.refresh());
     deps.table.onRowsChanged(() => this.refresh());
     deps.table.onDeliveryChanged?.(() => this.publish(false)); // P5 O16 M3c fix wave 2: the status's holder.inFlight
+    deps.setup?.onChange(() => this.refresh());
     deps.plugins.onIdle(() => this.refresh());
     deps.plugins.onBusy(() => this.refresh());
     const settle = () => {
@@ -219,6 +222,11 @@ export class Supervision {
   // request a refused link can carry); any other `idle` is E10's exit-when-idle.
   exitAsked(when: 'now' | 'idle', from: { refused: boolean; capabilities: readonly string[] }): void {
     if (when === 'now') {
+      // A replacement with no live chats asks for exit now without asking our status. A setup item may still be writing.
+      if (this.deps.setup?.busy() && this.status().liveSessions === 0) {
+        this.armHandover();
+        return;
+      }
       if (this.leaving === null) this.leave('exit');
       else this.exit?.('exit'); // the exit order under way joins it
       return;
@@ -238,7 +246,7 @@ export class Supervision {
     if (!freeze) throw new HostCommandError({ code: 'internal', message: 'this host cannot hand over' });
     const rows = freeze.call(this.deps.table);
     // fix wave 2: the status says detached once every row's detach has ended, before the exit order closes the links
-    this.drain = new HandoverDrain(rows, { storeStopped: this.deps.stopIndexStore?.(), log: this.deps.log, settled: () => this.handoverDue(), detached: () => {
+    this.drain = new HandoverDrain(rows, { setup: this.deps.setup, storeStopped: this.deps.stopIndexStore?.(), log: this.deps.log, settled: () => this.handoverDue(), detached: () => {
       this.detached = true;
       this.publish(false);
     } });
@@ -287,7 +295,7 @@ export class Supervision {
 
   // P5 O16 M3c fix wave 2 (D63): the calls the hosted rows hold in flight through delivery, and the first one's tool
   private delivering(rows: ReturnType<SupervisionDeps['table']['list']>): { inFlight: number; tool?: string } {
-    let inFlight = 0;
+    let inFlight = this.deps.setup?.busy() ? 1 : 0;
     let tool: string | null = null;
     for (const row of rows) {
       if (row.lifecycle === 'exited' || !row.status().holder) continue;
@@ -309,8 +317,8 @@ export class Supervision {
       this.release = { idleMs, active, ignoreInterest: this.exitWhenIdle, byAttention: this.deps.role === 'laptop' }; // M14: a laptop's
       this.deps.table.setIdleRelease(this.release);
     }
-    if (this.exit !== null && this.leaving === null) {
-      const busy = this.deps.plugins.busy();
+    if (this.exit !== null && this.leaving === null && !this.drain) {
+      const busy = this.busy();
       if (this.exitWhenIdle && !live && !busy) return this.leave('exitWhenIdle');
       if (!this.connected && !live && !busy && this.idleExitMs !== null) this.armIdle(this.idleExitMs);
       else this.clearIdle();
@@ -318,17 +326,21 @@ export class Supervision {
     this.publish(false);
   }
 
+  private busy(): boolean {
+    return this.deps.plugins.busy() || this.deps.setup?.busy() === true;
+  }
+
   // The host's quiet (the header's) as its live state reads now: told at each refresh, and asked again by the collector at
   // the moment of collecting.
   quiet(): boolean {
-    return this.serving && this.settled && this.leaving === null && !this.stopping && this.drain === null /* P5 O16 M3b */ && !this.deps.plugins.busy()
+    return this.serving && this.settled && this.leaving === null && !this.stopping && this.drain === null /* P5 O16 M3b */ && !this.busy()
       && !this.deps.table.interested() && !this.deps.table.launching()
       && this.deps.table.list().every((row) => row.lifecycle === 'exited' || isIdleRow(row.status(), NO_STATEFUL));
   }
 
   // Nothing runs here now (the header's unoccupied), whatever the clients hold: the quiet entry's live predicate.
   unoccupied(): boolean {
-    return this.serving && this.settled && this.leaving === null && !this.stopping && this.drain === null && !this.deps.plugins.busy() && !this.deps.table.launching()
+    return this.serving && this.settled && this.leaving === null && !this.stopping && this.drain === null && !this.busy() && !this.deps.table.launching()
       && this.deps.table.list().every((row) => row.lifecycle === 'exited' || (row.status().process === 'ready' && !turnUnderWay(row.status())));
   }
 
@@ -372,7 +384,7 @@ export class Supervision {
     const due = this.idleDue;
     this.idleDue = null; // so refresh re-arms if the conditions still hold but the time has not come
     const live = this.deps.table.list().some((row) => row.lifecycle !== 'exited') || (this.deps.table.adoptingCount ?? 0) > 0; // P5 O16 M3: a held row is live
-    if (due !== null && Date.now() >= due && !this.connected && !live && !this.deps.plugins.busy() && this.idleExitMs !== null && this.leaving === null) {
+    if (due !== null && Date.now() >= due && !this.connected && !live && !this.busy() && this.idleExitMs !== null && this.leaving === null) {
       return this.leave('idle');
     }
     this.refresh();

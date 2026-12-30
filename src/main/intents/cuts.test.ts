@@ -98,6 +98,10 @@ class App {
 
   constructor(readonly machine: Machine, readonly disk: Disk, up = true) {
     if (!up) this.link.set('down');
+    // link.adopt drains acts before telling consumers that the new channel is current.
+    this.link.onChannel((event) => {
+      if (event === 'current') this.link.table.onCurrent();
+    });
     const channel = () => this.link.peerCapabilities() !== null;
     this.link.table = new ActTable({
       machine: MINI,
@@ -172,9 +176,8 @@ class App {
   back(): void {
     clearTimeout(this.#down);
     this.loses = 'nothing';
-    this.link.set('up');
+    if (this.link.state() !== 'up') this.link.set('up'); // no state change in the link's grace
     this.link.relink();
-    this.link.table.onCurrent();
     this.#told();
   }
   quit(): void {
@@ -460,6 +463,18 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     expect(app.stands(id)).toBe(end);
   });
 
+  it('does not send on a channel that came back past the press’s limit before the Mac’s timers woke', async () => {
+    const { app, machine } = await running();
+    app.cut();
+    const id = app.press();
+    await pass();
+    vi.setSystemTime(Date.now() + 6_000);
+    app.back();
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+    expect(app.stands(id)).toBe(NO_ANSWER);
+  });
+
   it.each([
     ['2 s: it goes again by itself', 2_000, 1, 'landed'],
     ['8 s: it is said not sent, for the machine proves it never came', 8_000, 0, 'Not sent: mini never got it'],
@@ -562,6 +577,19 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
       await pass(2 * HOUR);
       expect(now.stands(id)).toBe(CANT_SAY);
     }
+  });
+
+  it('allows a short cut while the page is still uploading attachments after the press grace', async () => {
+    const { app, machine } = await running();
+    const id = '00000000-0000-4000-8000-000000000101';
+    app.book.begin({ id, to: TO, pressedAt: Date.now(), conversation: 'eng-1', draft: null, stored: false, after: false, files: true, text: 'caption', doc: null }, app.page);
+    await pass(6_000);
+    app.cut();
+    await pass(500);
+    app.back();
+    app.go(id, 'caption');
+    await pass(100);
+    expect(machine.ran).toEqual(['caption']);
   });
 
   it('the channel goes again as the grace ends, the link not yet saying so: nothing goes on the next one', async () => {

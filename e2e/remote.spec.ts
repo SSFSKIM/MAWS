@@ -2507,9 +2507,10 @@ process.stdout.write('\\x1b[?2004hReady for input\\r\\n');
         await picture(shot);
         for (const way of ways) way.restore();
         await linkIs('up');
-        await expect(said5).toHaveCount(0);
+        await expect(said5).toHaveText('The last keys may not have arrived.');
         terminal = await shownTerminal(page);
         await type('after');
+        await expect(said5).toHaveCount(0);
         await quoting(expect.poll(ran, { timeout: 30_000 }).toEqual([`${where}-short`, `${where}-after`]), said);
       };
       await test.step('keys typed while B doesn’t answer: within 5 s once, later never, and the tab says so', () => drops('folder', '9-keys-not-sent'));
@@ -3997,9 +3998,12 @@ for (const carrier of ['relay', 'direct'] as const) {
         const shown = { launch: before.launchId, conversation: before.engineSessionId };
         for (const way of ways) way.cut();
         await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 60_000 }).not.toBe('up');
+        // An answer doesn't even wait for a new channel. Check it before restoring the way.
+        const answer = await page.evaluate(({ appSessionId, machine, shown }) => window.maws.invoke('maws.ask.answer',
+          { appSessionId, askId: 'toolu_of_before', answers: [] } as never, { machine, shown } as never), { appSessionId: app, machine: b.ref, shown });
+        expect(answer).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: `Not sent: ${B_NAME} doesn’t answer` } });
         const acts: Array<[string, Record<string, unknown>]> = [
           ['session.stopTask', { taskId: 'task-of-before' }],
-          ['maws.ask.answer', { askId: 'toolu_of_before', answers: [] }],
           ['session.setModel', { model: 'haiku' }],
           ['session.queue.setPaused', { paused: true }],
         ];

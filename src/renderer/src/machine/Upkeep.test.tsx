@@ -94,7 +94,7 @@ describe('an update of a machine that is older', () => {
     expect(dialog()).toBeNull();
     await reply('ssh.upkeep.ask', { answered: true, question: 'q1', facts: facts() });
     expect(dialog()!.textContent).toContain('From 1.21.3 to 1.24.0, the same as on this Mac. It goes over SSH, to dev@build-box.');
-    expect(row('Stops')).toMatch(/^StopsA page an agent has open, in Redraw the coast.*drop for a moment\.Other people’s work there may be interrupted\.$/);
+    expect(row('Stops')).toMatch(/^StopsA page an agent has open, in Redraw the coast.*drop for a moment\.Any list of setup changes still running there stops\.Other people’s work there may be interrupted\.$/);
     expect(row('Goes on')).toMatch(/^Goes onRedraw the coastChats take the new version/);
     expect(fake.invoked('ssh.upkeep.begin')).toEqual([]);
     await press('Update MAWS');

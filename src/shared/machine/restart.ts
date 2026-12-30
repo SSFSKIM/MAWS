@@ -51,7 +51,7 @@ export type Stops = z.infer<typeof StopsSchema>;
 export const RestartArgsSchema = z.strictObject({ part: z.enum(RESTART_PARTS), start: word, chats });
 export type RestartArgs = z.infer<typeof RestartArgsSchema>;
 /** Why nothing was done, the code of a failed act. `changed`: what was shown isn't what is there. `busy`: one is out on that part already. */
-export const RESTART_REFUSALS = ['changed', 'busy', 'no-room', 'no-write', 'older'] as const;
+export const RESTART_REFUSALS = ['changed', 'busy', 'setup-running', 'no-room', 'no-write', 'older'] as const;
 export type RestartRefusal = (typeof RESTART_REFUSALS)[number];
 /** Taken: the same whether it acts at once or waits for a quiet moment. */
 export const RestartResultSchema = z.object({ taken: z.literal(true) });

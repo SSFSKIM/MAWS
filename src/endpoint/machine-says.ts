@@ -30,6 +30,7 @@ export interface MachineSaysContext {
   sminos(): { version: string | null; can: readonly string[] } | null;
   /** The engine host said that it can't write down what is asked of it, and none has said since that it can. */
   chatsClosed(): boolean;
+  coverageChanged?(): void;
   now(): number;
   log(line: string): void;
 }
@@ -87,8 +88,15 @@ export class MachineSaysFeeds {
     }
   }
 
+  /** A disk check from before a connection is no evidence of absence after it goes. */
+  noSminos(): boolean {
+    const found = this.#ctx.parts()?.now().sminos;
+    return found?.installed === false && (!this.#everLinked || Date.parse(found.looked ?? '') >= this.#goneAt);
+  }
+
   /** Something a statement says, or a right to be told it, may be another. */
   moved(): void {
+    this.#ctx.coverageChanged?.();
     for (const open of this.#open.values()) void this.#say(open);
   }
 
@@ -109,6 +117,7 @@ export class MachineSaysFeeds {
   sminosLinked(linked: boolean): void {
     if (linked) {
       this.#everLinked = true;
+      this.#goneAt = Infinity; // no earlier look can vouch for absence on the next loss
       if (this.#away !== null) clearTimeout(this.#away);
       this.#away = null;
       this.#sminos = null;

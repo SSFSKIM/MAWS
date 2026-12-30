@@ -2,22 +2,16 @@
 // (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): how each stands, what the terminals' part holds,
 // whether a new chats' part could write, and the press itself. Reading starts and wakes nothing. The press is the
 // supervisor's `renew`, which can't kill anything that ran before it.
-import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { startedAtKey } from '@shared/host/completion-routes';
 import { HOLDER_CAPABILITY } from '@shared/host/socket-protocol';
 import type { HostSupervisor, Renewed, RenewLook } from '@shared/host/host-supervisor';
-import { tryLedger } from '@shared/host/ledger-file';
+import { engineRoom } from '@shared/host/engine-room';
 import type { RestartPart } from '@shared/machine/restart';
 import { everyPty } from '@shared/terminal/every-pty';
-import { readLock, SUPERVISOR_FILES } from '../engine-host/supervisor-files';
+import { readLock } from '../engine-host/supervisor-files';
 
-/**
- * Free space below which no chats' part is started or handed over. A new one writes its ledger whole beside the old and
- * goes on writing each chat's journal; a chat whose journal can't be written ends, though it ran well until then. So
- * there has to be room for the largest file one of them makes before it begins another (journal.ts, JOURNAL_MAX_BYTES).
- */
-export const ROOM_BYTES = 128 * 1024 * 1024;
+export { ROOM_BYTES } from '@shared/host/engine-room';
 const SETTLE_MS = 3_000;
 
 /** `id` names the process, or the stop: another one makes another. It says nothing of what lives in it. */
@@ -60,19 +54,7 @@ export interface MachineRenewDeps {
 export function createMachineRenew(deps: MachineRenewDeps): MachineRenew {
   const { hosts } = deps;
   const dir = join(deps.profileDir, 'supervisor');
-  const free = deps.free ?? ((at: string) => { const { bavail, bsize } = fs.statfsSync(at); return bavail * bsize; });
-
-  const room = (): 'no-room' | 'no-write' | null => {
-    try {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const held = fs.lstatSync(join(dir, SUPERVISOR_FILES.ops), { throwIfNoEntry: false })?.size ?? 0;
-      if (free(dir) < ROOM_BYTES + held) return 'no-room';
-      tryLedger(dir, SUPERVISOR_FILES.ops);
-      return null;
-    } catch {
-      return 'no-write';
-    }
-  };
+  const room = () => engineRoom(deps.profileDir, deps.free);
 
   const heldBy = async (ask: (name: 'pty.all' | 'pty.list') => ReturnType<HostSupervisor['dispatch']>): Promise<HeldTerminal[] | null> => {
     const listed = await everyPty(ask);

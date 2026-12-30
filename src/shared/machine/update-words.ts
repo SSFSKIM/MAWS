@@ -13,6 +13,7 @@ import type { MachineState } from '../ipc/schema/machines';
 import { atTime } from './at-time';
 import { sameCommit } from './build';
 import { orgOldWords, readOnlyWords, type Fault } from './condition';
+import { setupRunning } from './restart-words';
 import { BARRED, type ASK_REFUSALS, type Barred, type Begun, type Build, type Finding, type Found, type RunEnd, type UpdateFacts, type UpkeepAct, type UpkeepRefusal, type UpkeepRun, type UpkeepStep, type Way } from './update';
 
 type There = Fault['there'];
@@ -44,6 +45,7 @@ export interface UpkeepQuestion {
   act: string | null;
 }
 const drops = (machine: string): string => `Connections to ${machine} and its forwarded ports drop for a moment.`;
+const SETUP = 'Any list of setup changes still running there stops.';
 const OTHERS = 'Other people’s work there may be interrupted.';
 const GO_ON = 'Chats and terminals.';
 
@@ -60,14 +62,14 @@ export function updateQuestion(machine: string, { from, to, way, ends, asOf }: U
       names.from === null ? `To ${names.to ?? 'this Mac’s version'}, the same as on this Mac. Which version runs there now isn’t known.` : `From ${names.from} to ${names.to ?? 'this Mac’s version'}, the same as on this Mac.`,
       ...(way.by === 'ssh' ? [`It goes over SSH, to ${way.host}.`] : types ? [`It is done in a terminal on ${machine}: MAWS types the line, and you press Return to run it.`] : []),
     ].join(' '),
-    stops: [...(ends?.known.stops === true ? [] : [stops > 0 ? 'What else stops isn’t known.' : 'What this stops isn’t known.']), ...(found === 'stopped' ? [] : [drops(machine)]), OTHERS],
+    stops: [...(ends?.known.stops === true ? [] : [stops > 0 ? 'What else stops isn’t known.' : 'What this stops isn’t known.']), ...(found === 'stopped' ? [] : [drops(machine), SETUP]), OTHERS],
     goesOn: [...(goesOn === 0 ? [GO_ON] : ends!.known.goesOn ? [] : ['There may be more that isn’t known here.']), 'Chats take the new version by themselves at a quiet moment. Terminals stay in the older one until they end.'],
     asOf: now - Date.parse(asOf) < FRESH_MS ? null : `As of ${atTime(Date.parse(asOf), now)}.`,
     act: way.by === 'ssh' ? 'Update MAWS' : types ? 'Open a terminal there' : null,
   };
 }
 export const restartQuestion = (machine: string): UpkeepQuestion => ({
-  title: `Restart MAWS on ${machine}?`, lead: null, stops: [drops(machine), 'Pages agents have open there close.', OTHERS], goesOn: [GO_ON], asOf: null, act: 'Restart MAWS',
+  title: `Restart MAWS on ${machine}?`, lead: null, stops: [drops(machine), 'Pages agents have open there close.', SETUP, OTHERS], goesOn: [GO_ON], asOf: null, act: 'Restart MAWS',
 });
 
 /** What to do at the machine, where nothing here does it. `own`: this app's own line for Linux; null: it has none. */
@@ -184,6 +186,8 @@ function refusal(why: UpkeepRefusal, act: Act, machine: string, host: string, va
     case 'read-only':
     case 'org-old':
       return { words: barredWords(why, machine) };
+    case 'setup-running':
+      return { words: setupRunning(machine) };
     case 'rebound':
       return { words: `The person signed in here, or the key of ${machine}, isn’t the one it was asked under.` };
     case 'stopped':
@@ -369,6 +373,8 @@ export function standsWords({ name: machine, state, upkeep }: MachineState, now:
 
 export function askRefusal(why: (typeof ASK_REFUSALS)[number], machine: string): string {
   switch (why) {
+    case 'setup-running':
+      return setupRunning(machine);
     case 'not-older':
       return `The MAWS on ${machine} isn’t older than this Mac’s now.`;
     case 'busy':
@@ -381,8 +387,9 @@ export function askRefusal(why: (typeof ASK_REFUSALS)[number], machine: string):
 }
 export function beginRefusal(why: Extract<Begun, { is: 'refused' }>['why'], machine: string, act: Act): string {
   switch (why) {
+    case 'setup-running':
     case 'busy':
-      return askRefusal('busy', machine);
+      return askRefusal(why, machine);
     case 'rebound':
       return `Nothing was done: the person signed in here, or the key of ${machine}, isn’t the one you were asked under.`;
     case 'changed':

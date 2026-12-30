@@ -73,8 +73,11 @@ Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn
 ```jsonc
 // what waits, on every session you may view
 { "t": "sub", "sub": "s1", "feed": "attention", "terminal": true, "cursor": null, "credit": 1048576 }
-// → the snapshot. "terminal" in it says that this list speaks for terminal sessions too: add nothing of your own to it.
+// → the snapshot. "terminal" includes terminal sessions in the list: add nothing of your own to it.
 // An older endpoint passes the field by, and its snapshot doesn't have it.
+// With rl2.terminal-coverage and rl2.ready-mark on both sides, even an empty list isn't an all-clear until
+// ready follows the restated roster and its items (or a check finds no installation). A service pause takes
+// that word back until the next ready. Without those names the snapshot itself remains the report.
 { "terminal": true,
   "items": [ { "id": "lane-a:E1:toolu_7", "appSessionId": "E1", "sessionId": "E1", "kind": "permission", … },
              { "id": "att-3", "appSessionId": "P9", "sessionId": "E9", "kind": "question", … } ],

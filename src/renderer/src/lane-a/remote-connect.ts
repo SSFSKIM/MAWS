@@ -23,7 +23,8 @@ import { laneAEntryOf } from '@shared/lane-a/attention-entry';
 import { addressOf, machineOf } from '@shared/machine/address';
 import { registerRemoteOpener } from '../sessions/remote-openers';
 import { connectRemoteAgents } from './remote-agents';
-import { useAttention } from '../stores/attention';
+import { settles } from '@shared/lane-a/asked';
+import { askedOfView, useAttention } from '../stores/attention';
 import { useLaneA } from '../stores/lane-a';
 import { useLayout } from '../stores/layout';
 
@@ -53,7 +54,10 @@ export function connectRemoteLaneA(): () => void {
       return { item: { ...item, id: addressOf(machine, item.id) }, request }; // OX2: the id lifted to its machine, as main's are at the IPC boundary
     });
     const waits = new Set(pending.map((raised) => raised.request));
-    const over = speaks ? [...taken, ...state.settled.map(({ request }) => request)].filter((request) => !waits.has(request)).map((request) => addressOf(machine, `${LANE_A_ITEM_PREFIX}${state.engineSessionId}:${request}` as AttentionId)) : [];
+    const idOf = (request: string) => addressOf(machine, `${LANE_A_ITEM_PREFIX}${state!.engineSessionId}:${request}` as AttentionId);
+    const requests = useAttention.getState().requests;
+    const settled = state?.settled.filter((s) => settles(s, askedOfView(requests.get(idOf(s.request))))) ?? [];
+    const over = speaks ? [...taken, ...settled.map(({ request }) => request)].filter((request) => !waits.has(request)).map(idOf) : [];
     const json = JSON.stringify([entries, over]);
     if (speaks && told.get(appSessionId) === json) return;
     if (speaks) told.set(appSessionId, json);

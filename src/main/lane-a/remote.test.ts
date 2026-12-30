@@ -86,6 +86,64 @@ it('refuses an answer while the session’s view is not known to be current, wit
   lane.stop();
 });
 
+it.each(['snapshot', 'replay', 'second window'] as const)('reads the idle terminal’s choice again on a %s', async (mode) => {
+  const link = new FakeLink();
+  const told: LaneAState[] = [];
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => void (name === 'laneA.changed' && told.push((payload as { state: LaneAState }).state)) });
+  await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, { client: { onGone: () => () => {} } } as never);
+  const [{ sink }] = link.open();
+  const at = { epoch: 'e', seq: 1 };
+  let model = 'haiku';
+  link.answers.set('sminos.read', ({ id }) => {
+    sink.event(at, { ...snapshot, kind: 'read', body: { id, result: { override: { model } } } });
+    return { ok: true, output: {} };
+  });
+  sink.subbed('snapshot', at);
+  sink.snapshot(at, snapshot);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(told.at(-1)?.override?.model).toBe('haiku');
+  model = 'sonnet';
+  if (mode === 'second window') {
+    await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, { client: { id: 'other', onGone: () => () => {} } } as never);
+    link.open()[1].sink.subbed('snapshot', at);
+    link.open()[1].sink.snapshot(at, snapshot);
+  } else {
+    link.lose();
+    link.relink();
+    sink.subbed(mode, at);
+    if (mode === 'snapshot') sink.snapshot(at, snapshot);
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(told.at(-1)?.override?.model).toBe('sonnet');
+  lane.stop();
+});
+
+it('keeps the idle status refresh when the window it was sent through closes', async () => {
+  const link = new FakeLink();
+  const told: LaneAState[] = [];
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => void (name === 'laneA.changed' && told.push((payload as { state: LaneAState }).state)) });
+  const at = { epoch: 'e', seq: 1 };
+  let release = () => {};
+  let model = 'haiku';
+  link.answers.set('sminos.read', ({ id, sub }) => {
+    if (model === 'haiku' || sub === link.open().at(-1)!.id) link.open().at(-1)!.sink.event(at, { ...snapshot, kind: 'read', body: { id, result: { override: { model } } } });
+    return { ok: true, output: {} };
+  });
+  for (const id of ['first', 'second']) {
+    const ctx = { client: { id, onGone: (gone: () => void) => { if (id === 'first') release = gone; return () => {}; } } } as never;
+    await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
+    const { sink } = link.open().at(-1)!;
+    sink.subbed('snapshot', at);
+    sink.snapshot(at, snapshot);
+    await vi.advanceTimersByTimeAsync(0);
+    model = 'sonnet';
+  }
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(told.at(-1)?.override?.model).toBe('sonnet');
+  lane.stop();
+});
+
 // RW4: two windows show one session, each from its own watch
 it('tells each window its own watch’s view, and judges an answer by the window that gives it', async () => {
   const link = new FakeLink();
@@ -419,15 +477,30 @@ describe('an answer to a session no window watches', () => {
     }
   });
 
-  it('is judged there while the session is only being opened, and by its own view once that has come', async () => {
+  it('can still be answered by its card when the watch opened ahead of the pending set', async () => {
     const { link, lane, ctx, answer, shown, request } = await lab();
     await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
     expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
     const [{ sink }] = link.open();
     sink.subbed('snapshot', { epoch: 'e', seq: 1 });
     sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
-    expect(await answer(ALLOW, shown), 'its view lists no such request').toMatchObject({ outcome: 'not_pending' });
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(link.acts.at(-1)?.request).toMatchObject({ context: { launch: 'L1' }, args: { appearance: 'raise-1' } });
+    lane.stop();
+  });
+
+  it('answers the card despite an older settlement under the same request id', async () => {
+    const { link, lane, ctx, answer, shown, raised } = await lab();
+    await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
+    const [{ sink }] = link.open();
+    const at = (seq: number) => ({ epoch: 'e', seq });
+    sink.subbed('snapshot', at(1));
+    sink.snapshot(at(1), snapshot);
+    sink.event(at(2), { ...snapshot, kind: 'raised', body: { ...raised, appearance: 'earlier' } });
+    sink.event(at(3), { ...snapshot, kind: 'settled', body: { request: 'rq-1', winner: 'terminal', outcome: 'deny', by: 'terminal' } });
+    expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
+    expect(link.acts.at(-1)?.request.args).toMatchObject({ appearance: 'raise-1' });
     lane.stop();
   });
 

@@ -145,6 +145,7 @@ import { gradeOf } from '@shared/ipc/grades';
 import { onThisChannel } from '../machines/remote/this-channel';
 import { withOlderRows } from '../sessions/older-rows'; // RW10 G13
 import { askOverLink, callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
+import { ANSWER_ACTS } from '../machines/remote/acts';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
 import type { ClientWindowShown } from '../client/window-shown';
@@ -1238,7 +1239,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   type ActedBy = { pending?: () => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef; /** RW10 G2: what the window it was pressed in showed. */ shown?: Shown };
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
   function engineAct(link: RemoteLink, lane: Lane | null, name: CommandName, asked: Fields, deadline: number, by: ActedBy = {}): Promise<CommandResult<CommandName>> {
-    if (name !== 'session.interrupt' && name !== 'session.answer' && name !== 'mods.setSessionOverride' && REMOTE_NEEDS[name] !== COMPOSER_ACTS_CAPABILITY) return engineActOn(link, lane, name, asked, deadline, by, null);
+    if (name !== 'session.interrupt' && !ANSWER_ACTS.has(name) && name !== 'mods.setSessionOverride' && REMOTE_NEEDS[name] !== COMPOSER_ACTS_CAPABILITY) return engineActOn(link, lane, name, asked, deadline, by, null);
     // RW6: a Stop and an answer wait for no connection: what a person saw as they pressed may not stand a moment later
     const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
     if (link.peerCapabilities() === null) return Promise.resolve(offline());
