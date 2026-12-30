@@ -22,6 +22,7 @@
 import type { Certificate, WebContents } from 'electron';
 import { isExtensionPage, type BrowserTab } from '@shared/browser/tab';
 import { validateBrowserUrl } from '@shared/browser/url';
+import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserHistoryStore } from './data/history';
 import type { Favicons } from './favicon';
 import type { BrowserSeam } from './seam';
@@ -43,7 +44,7 @@ const roundZoom = (factor: number) => Math.round(factor * 100) / 100;
 // What a subframe may never load (the main frame's navigations are `will-navigate`'s).
 const SUBFRAME_REFUSED = /^(?:file|maws-deliverable|chrome|devtools):/i;
 
-export type NavigateTo = { url: string; typed?: boolean } | 'back' | 'forward' | 'reload' | 'stop';
+export type NavigateTo = { url: string; typed?: boolean; machine?: MachineRef } | 'back' | 'forward' | 'reload' | 'stop';
 export type FindRequest = { text: string | null; forward?: boolean; findNext?: boolean; matchCase?: boolean };
 export type DismissedNotice = 'denied' | 'download' | 'unresponsive' | 'popups' | 'failed';
 
@@ -53,6 +54,8 @@ export interface NavigatorDeps {
   favicons: Pick<Favicons, 'resolve'>;
   emit: BrowserEmit;
   seam: Pick<BrowserSeam, 'line' | 'openExternal'>;
+  refused?(entry: TabEntry, url: string): BrowserTab['failed']; // RW9 F5: why the browser itself refused this load (forwarded.ts)
+  outside?(entry: TabEntry, url: string): string | null; // RW9 F5: the address main may fetch for the tab's page (forwarded.ts)
   now?(): number;
 }
 
@@ -90,6 +93,7 @@ export class Navigator {
       if (!checked.ok) return false;
       if (entry.tab.internal) return this.leaveInternal(entry, checked.url) !== null; // cua #90: never in the options tab
       this.typed.delete(entry);
+      if (to.machine !== undefined) store.update(tabId, { machine: to.machine });
       if (!store.load(tabId, checked.url)) return false;
       if (to.typed) this.typed.set(entry, checked.url);
       return true;
@@ -253,7 +257,10 @@ export class Navigator {
     wc.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
       if (!live() || !isMainFrame) return;
       if (code !== -3) this.typed.delete(entry); // -3: replaced by another navigation, perhaps the typed one
-      store.loadFailed(tabId, { url: validatedURL || entry.tab.url, code, description, ...historyFlags(wc) });
+      const url = validatedURL || entry.tab.url;
+      const failed = code === -3 ? null : (this.deps.refused?.(entry, url) ?? null);
+      store.loadFailed(tabId, { url, code, description, ...historyFlags(wc) });
+      if (failed) store.update(tabId, { failed }); // said in place of Chromium's error; a reload is of the failed address
     });
     wc.on('page-title-updated', (_event, title) => {
       if (!live() || entry.tab.internal) return; // cua #90: an internal tab is titled by MAWS
@@ -268,7 +275,9 @@ export class Navigator {
       if (!live() || entry.tab.internal) return; // cua #90: an internal tab shows its extension's icon
       const request = (this.faviconRequests.get(entry) ?? 0) + 1;
       this.faviconRequests.set(entry, request);
-      void this.deps.favicons.resolve(entry.tab.partition, favicons, entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
+      const { outside } = this.deps;
+      const icons = outside === undefined ? favicons : favicons.flatMap((url) => outside(entry, url) ?? []);
+      void this.deps.favicons.resolve(entry.tab.partition, icons, entry.committedUrl /* cua #90: the bar's icons */).then((favicon) => {
         if (live() && this.faviconRequests.get(entry) === request) store.update(tabId, { favicon });
       });
     });
@@ -348,10 +357,10 @@ export class Navigator {
   // closes. Answers the new tab, or null when the internal tab is already gone.
   leaveInternal(entry: TabEntry, url: string | null): BrowserTab | null {
     const { store } = this.deps;
-    const { tabId, appSessionId, partition } = entry.tab;
+    const { tabId, appSessionId, partition, machine } = entry.tab;
     if (store.entry(tabId) !== entry || !entry.tab.internal) return null;
     const selected = store.list(appSessionId).selected[appSessionId] === tabId;
-    const { tab } = store.open({ appSessionId, url, select: selected, partition });
+    const { tab } = store.open({ appSessionId, url, select: selected, partition, machine });
     this.deps.emit('browser.extensions.reveal', { tabId, show: { kind: 'replacement', tab } });
     store.close(tabId);
     return tab;

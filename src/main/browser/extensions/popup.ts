@@ -296,9 +296,9 @@ export class ExtensionPopups {
     if (!activationAllows(at, popup.lastActivationAt, popup.opens)) return this.deps.log({ kind: 'popupRefused', id: popup.extensionId, reason: 'activation', scheme });
     popup.opens.push(at);
     if (this.deps.linkTarget() === 'external') return this.deps.seam.openExternal(checked.url);
-    const { appSessionId, partition } = popup.entry.tab;
+    const { appSessionId, partition, machine } = popup.entry.tab;
     if (this.deps.store.entry(popup.tabId) !== popup.entry) return;
-    this.deps.store.open({ appSessionId, url: checked.url, select: false, partition });
+    this.deps.store.open({ appSessionId, url: checked.url, select: false, partition, machine });
   }
 }
 

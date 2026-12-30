@@ -17,7 +17,8 @@
 // `pty.op` and `pty.opQuery` over the ledger in `opsDir` (ops.ts), the socket host's directory, opened here because the
 // register runs once the host holds that directory's lock; a utility host has none and answers every op unavailable.
 import { idleCollector } from '@shared/host/idle-collect';
-import { hostPing, type HostRegister } from '@shared/host/runtime';
+import { HostCommandError, hostPing, type HostRegister } from '@shared/host/runtime';
+import { ipcError } from '@shared/ipc/errors';
 import { captureShellEnvironment, invalidateShellEnvironment, shellEnvironment } from '@shared/host/shell-env';
 import { baseEnvironment, terminalEnvironment } from './env';
 import { openPtyOpsLedger, ptyOps } from './ops';
@@ -57,6 +58,14 @@ export function ptyHostRegister({ hostVersion, capture = captureShellEnvironment
     on('pty.attach', async (input) => ptys.attach(input));
     on('pty.list', async () => ptys.list());
     on('pty.listFor', async (input) => ptys.listFor(input)); // P5 O7 M3
+    // RW9 F5: the endpoint's, through `pty.op`, with the folder judged; nobody has judged a bare one
+    on('pty.spawnIn', () => {
+      throw new HostCommandError(ipcError('internal', 'pty.spawnIn is asked of another machine'));
+    });
+    on('pty.listBefore', (input) => ptys.listBefore(input));
+    on('pty.handOver', async (input) => ptys.handOver(input));
+    on('pty.endBefore', (input) => ptys.endBefore(input));
+    on('pty.all', async () => ptys.all());
     on('pty.replay', async (input) => ptys.replay(input)); // P5 O7 M3
     const ops = ptyOps({ ledger: opsDir === undefined ? null : openPtyOpsLedger(opsDir), table: ptys }); // P5 O7 M3
     on('pty.op', (input) => ops.op(input));

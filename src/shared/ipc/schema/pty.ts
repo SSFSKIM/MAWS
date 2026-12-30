@@ -6,6 +6,7 @@
 // `z.instanceof(Uint8Array)` checks the realm-local class each structured-clone hop produces.
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids';
+import { BINDING_MAX, PlacedSchema } from '../../machine/folder-binding';
 import { HostPingSchema, HostStateSchema, type CommandSpec } from './common';
 import { HostOpOutputSchema, HostOpQueryOutputSchema, OpIdSchema } from './host';
 import { ClaimedOpInputSchema } from './machine';
@@ -44,6 +45,15 @@ export const PtyInfoSchema = z.strictObject({
 });
 export type PtyInfo = z.infer<typeof PtyInfoSchema>;
 
+// RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal opened in a folder before any chat runs there. No
+// session has it: it is held under `chat`, a word the asking app keeps for its chat that isn't started, which the host
+// only compares. When the chat starts, `pty.handOver` gives the same running terminals to the session, and from then
+// they are any session's terminals.
+const ChatSchema = z.string().min(1).max(128);
+/** A terminal by whoever holds it: a session, or a chat not started yet (`appSessionId` null). `chat` stays after the session took it over. */
+export const PtyHeldSchema = PtyInfoSchema.omit({ appSessionId: true }).extend({ appSessionId: AppSessionIdSchema.nullable(), chat: ChatSchema.nullable() });
+export type PtyHeld = z.infer<typeof PtyHeldSchema>;
+
 const Offset = z.number().int().nonnegative();
 export const PtyCheckpointSchema = z.strictObject({ offset: Offset, state: z.string() });
 export type PtyCheckpoint = z.infer<typeof PtyCheckpointSchema>;
@@ -61,7 +71,8 @@ export type PtyAttach = z.infer<typeof PtyAttachSchema>;
 // for a remote attach: where the pty's output stands, no bytes and no checkpoint (the ring crosses as a stream, read by
 // `pty.replay` from the viewer's own offset; the checkpoint is the local app's). JSON throughout, so it reads back whole
 // from the ledger.
-export const PtyOpAttachSchema = z.strictObject({ info: PtyInfoSchema, ringStart: Offset, nextOffset: Offset });
+// RW9 F5: with the chat's word while no session has the pty.
+export const PtyOpAttachSchema = z.strictObject({ info: z.union([PtyInfoSchema, PtyHeldSchema]), ringStart: Offset, nextOffset: Offset });
 export type PtyOpAttach = z.infer<typeof PtyOpAttachSchema>;
 
 // P5 O7 M3: the ring from an offset, independent of any checkpoint and taking no credit.
@@ -71,6 +82,23 @@ export const PtyReplaySchema = z.strictObject({
   nextOffset: Offset,
 });
 export type PtyReplay = z.infer<typeof PtyReplaySchema>;
+
+/** One of a chat's terminals: the program in front, and whether the shell alone is left (`pty.idle`). */
+export const PtyBeforeSchema = PtyHeldSchema.extend({ process: z.string().nullable(), idle: z.boolean() });
+export type PtyBefore = z.infer<typeof PtyBeforeSchema>;
+
+const PtySizeSchema = { cols: z.number().int().positive(), rows: z.number().int().positive() };
+export const PtySpawnInInputSchema = z.strictObject({ binding: z.string().min(1).max(BINDING_MAX), chat: ChatSchema, label: z.string().min(1).max(256), ...PtySizeSchema });
+/** Why a machine whose pty host is from before `pty.spawnIn` starts none: it keeps that host while its terminals run. */
+export const OLDER_TERMINALS = 'older-terminals';
+/** `reason` is a `FolderReason`, `older-terminals`, or one an app doesn't know: take that for `unreadable`. Nothing ran. */
+export const PtySpawnInOutputSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('started'), ptyId: PtyIdSchema, pid: z.number().int(), cwd: z.string() }),
+  z.strictObject({ status: z.literal('refused'), reason: z.string() }),
+]);
+/** What the endpoint hands the pty host for `pty.spawnIn`: the binding as the machine's services judged it just now. */
+export const PtySpawnPlacedInputSchema = PtySpawnInInputSchema.omit({ binding: true }).extend({ folder: z.union([PlacedSchema, z.strictObject({ refused: z.string() })]) });
+export type PtySpawnPlacedInput = z.infer<typeof PtySpawnPlacedInputSchema>;
 
 export const commands = {
   // Snapshot command, answered by the supervisor in main so a crashed host still reports; same name as the event.
@@ -124,6 +152,13 @@ export const commands = {
   // `machine.op` and `machine.opQuery`, sent by the endpoint in `mawsd` for a remote act (`pty.spawn`, `pty.attach`,
   // `pty.kill`, `pty.listFor`) and its query; `pty.replay`, the endpoint's in-process read of the ring at a stream's open.
   'pty.listFor': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ ptys: z.array(PtyInfoSchema) }), owner: 'pty-host' },
+  // RW9 F5, acts of another machine's app. `pty.spawnIn` asks for one of the machine's member owners and for the folder;
+  // the rest stand under the terminal right, as every terminal there does.
+  'pty.spawnIn': { input: PtySpawnInInputSchema, output: PtySpawnInOutputSchema, owner: 'pty-host' },
+  'pty.listBefore': { input: z.strictObject({ chat: ChatSchema }), output: z.strictObject({ ptys: z.array(PtyBeforeSchema) }), owner: 'pty-host' }, // those handed over too
+  'pty.handOver': { input: z.strictObject({ chat: ChatSchema, appSessionId: AppSessionIdSchema }), output: z.strictObject({ ptys: z.array(PtyIdSchema) }), owner: 'pty-host' }, // the chat's terminals, now the session's, one still starting included; asked again it says the same
+  'pty.endBefore': { input: z.strictObject({ chat: ChatSchema, keep: z.array(z.string()) }), output: z.void(), owner: 'pty-host' }, // the chat was discarded: its terminals end, one still starting included, but those of the tabs that outlive it (`keep`, by label)
+  'pty.all': { input: z.void(), output: z.strictObject({ ptys: z.array(PtyHeldSchema), elsewhere: z.array(PtyIdSchema) }), owner: 'pty-host' }, // main-only: `pty.list` and those no session has; and which of them another machine started
   'pty.op': { input: ClaimedOpInputSchema, output: HostOpOutputSchema, owner: 'pty-host' },
   'pty.opQuery': { input: z.strictObject({ opId: OpIdSchema, opCreated: z.string(), tombstoneIfAbsent: z.boolean() }), output: HostOpQueryOutputSchema, owner: 'pty-host' },
   'pty.replay': { input: z.strictObject({ ptyId: PtyIdSchema, from: Offset }), output: PtyReplaySchema, owner: 'pty-host' },

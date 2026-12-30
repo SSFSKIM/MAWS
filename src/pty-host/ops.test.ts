@@ -3,11 +3,12 @@
 // directory standing for `<profile>/mawsd/pty-host/`. Every shell starts over a scratch home, never the owner's. Each
 // lifecycle is tested at its transitions: a reseal after a lost channel, the ledger reopened by a new process with an
 // op still claimed, a pty that moved on between an act and its replay.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
+import { anchorOf } from '../services/index/anchor';
 import { writeScratchShellHome } from '../../test/support/shell-home';
 import { terminalEnvironment } from './env';
 import { openPtyOpsLedger, ptyOps } from './ops';
@@ -207,5 +208,157 @@ describe('pty.replay and pty.listFor on the table', () => {
     const { ptys } = h.table.listFor({ appSessionId: 'app-mine' as never });
     expect(ptys.map((pty) => pty.ptyId).sort()).toEqual([dead.ptyId, live.ptyId].sort());
     expect(h.table.listFor({ appSessionId: 'app-none' as never })).toEqual({ ptys: [] });
+  });
+});
+
+// RW9 F5: a terminal in a folder before any chat runs there, and the same terminal given to the session once one does.
+describe('a terminal of a chat that isn’t started', () => {
+  const CHAT = 'chat-before-1';
+  const folder = () => {
+    const dir = scratch();
+    const path = join(dir, 'studio');
+    mkdirSync(path, { recursive: true });
+    const real = realpathSync.native(path);
+    return { path: real, anchor: anchorOf(lstatSync(real, { bigint: true })) };
+  };
+  const swapped = (path: string) => {
+    renameSync(path, `${path}.was`);
+    mkdirSync(path);
+  };
+  const setup = () => {
+    const h = harness();
+    const run = ptyOps({ ledger: openPtyOpsLedger(scratch()), table: h.table });
+    const done = async (name: string, input: unknown, id?: string) => {
+      const answer = await run.op(act(name, input, id));
+      if (answer.state !== 'done' || !answer.result.ok) throw new Error(JSON.stringify(answer));
+      return answer.result.value as never;
+    };
+    const start = (at: unknown, rest: object = {}) => ({ chat: CHAT, label: `terminal-${++labels}`, cols: 80, rows: 24, folder: at, ...rest });
+    return { ...h, run, done, start };
+  };
+  type Started = { status: 'started'; ptyId: string; pid: number; cwd: string };
+  type Before = { ptys: { ptyId: string; pid: number; appSessionId: string | null; chat: string; alive: boolean; idle: boolean; offset: number }[] };
+
+  it('starts in the folder that was checked, with nothing of the check in its output', async () => {
+    const { table, done, start, text, until } = setup();
+    const at = folder();
+    const started = await done('pty.spawnIn', start(at)) as Started;
+    expect(started).toMatchObject({ status: 'started', cwd: at.path });
+    table.write({ ptyId: started.ptyId as never, data: 'printf "at=%s." "$PWD"\r' });
+    await until(() => text(started.ptyId).includes(`at=${at.path}.`), 'the shell to say where it is');
+    expect(text(started.ptyId)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(table.all().ptys).toHaveLength(1);
+  });
+
+  it('is no terminal at all when another folder is there by then, or none', async () => {
+    const { table, done, start } = setup();
+    const at = folder();
+    swapped(at.path);
+    expect(await done('pty.spawnIn', start(at))).toEqual({ status: 'refused', reason: 'replaced' });
+    rmSync(at.path, { recursive: true });
+    expect(await done('pty.spawnIn', start(at))).toEqual({ status: 'refused', reason: 'gone' });
+    expect(await done('pty.spawnIn', start({ refused: 'enrollment' }))).toEqual({ status: 'refused', reason: 'enrollment' });
+    expect(table.all().ptys).toEqual([]);
+  });
+
+  it('goes on in the folder it started in when that is moved away under it', async () => {
+    const { table, done, start, text, until } = setup();
+    const at = folder();
+    const { ptyId } = await done('pty.spawnIn', start(at)) as Started;
+    swapped(at.path);
+    table.write({ ptyId: ptyId as never, data: 'touch here; printf done.\r' });
+    await until(() => text(ptyId).includes('done.') && existsSync(join(`${at.path}.was`, 'here')), 'the file in the folder it was');
+    expect(existsSync(join(at.path, 'here'))).toBe(false);
+  });
+
+  it('is started once for one act, whatever was asked of it again', async () => {
+    const { table, run, start } = setup();
+    const at = folder();
+    const asked = act('pty.spawnIn', start(at));
+    const first = await run.op(asked);
+    swapped(at.path);
+    expect(await run.op(asked)).toEqual(first);
+    // the services judged the folder again for the copy, and it is gone by now: what ran is still the answer
+    expect(await run.op({ ...asked, input: { ...(asked.input as object), folder: { refused: 'replaced' } } as never })).toEqual(first);
+    expect(table.all().ptys).toHaveLength(1);
+  });
+
+  it('is found by its chat alone: in no session’s list and in no list of sessions’ terminals', async () => {
+    const { table, done, start } = setup();
+    const { ptyId } = await done('pty.spawnIn', start(folder())) as Started;
+    await done('pty.spawnIn', start(folder(), { chat: 'chat-before-2' }));
+    const { ptys } = await done('pty.listBefore', { chat: CHAT }) as Before;
+    expect(ptys.map((pty) => [pty.ptyId, pty.appSessionId, pty.chat])).toEqual([[ptyId, null, CHAT]]);
+    expect(table.list().ptys).toEqual([]);
+    expect(table.listFor({ appSessionId: CHAT as never }).ptys).toEqual([]);
+    expect(table.all().ptys).toHaveLength(2);
+  });
+
+  it('a start still under way is in the chat’s list once it has come to something', async () => {
+    const { done, start } = setup();
+    const starting = done('pty.spawnIn', start(folder())) as Promise<Started>;
+    await new Promise((resolve) => setTimeout(resolve, 30)); // the folder is being compared by now
+    const { ptys } = await done('pty.listBefore', { chat: CHAT }) as Before;
+    expect(ptys.map((pty) => pty.ptyId)).toEqual([(await starting).ptyId]);
+  });
+
+  it('a start still under way when the chat becomes a session is the session’s', async () => {
+    const { table, done, start } = setup();
+    const starting = done('pty.spawnIn', start(folder())) as Promise<Started>;
+    expect(await done('pty.handOver', { chat: CHAT, appSessionId: 'session-9' })).toEqual({ ptys: [] });
+    const { ptyId } = await starting;
+    expect(table.listFor({ appSessionId: 'session-9' as never }).ptys.map((pty) => pty.ptyId)).toEqual([ptyId]);
+  });
+
+  it('ends with its chat, one still starting too, but for a tab that outlives it', async () => {
+    const { table, run, done, start } = setup();
+    const { ptyId } = await done('pty.spawnIn', start(folder())) as Started;
+    const { ptyId: pinned } = await done('pty.spawnIn', { ...(start(folder()) as object), label: 'pinned' }) as Started;
+    const starting = run.op(act('pty.spawnIn', { ...(start(folder()) as object), label: 'late' }));
+    await done('pty.endBefore', { chat: CHAT, keep: ['pinned'] });
+    expect(await starting).toMatchObject({ result: { ok: false } });
+    expect(table.all().ptys.map((pty) => pty.ptyId)).toEqual([pinned]);
+    expect(ptyId).not.toBe(pinned);
+    await done('pty.endBefore', { chat: CHAT, keep: ['pinned'] }); // asked again: nothing more to end
+    expect(table.all().ptys).toHaveLength(1);
+  });
+
+  it('says whether anything but the shell runs in it', async () => {
+    const { table, done, start } = setup();
+    const { ptyId } = await done('pty.spawnIn', start(folder())) as Started;
+    const idle = async () => ((await done('pty.listBefore', { chat: CHAT })) as Before).ptys[0]!.idle;
+    await vi.waitFor(async () => expect(await idle()).toBe(true), { timeout: WAIT_MS });
+    table.write({ ptyId: ptyId as never, data: 'sleep 60 &\r' });
+    await vi.waitFor(async () => expect(await idle()).toBe(false), { timeout: WAIT_MS });
+  });
+
+  it('passes to the session with its process, its output and its id unchanged, and the process hears nothing', async () => {
+    const { table, run, done, start, text, until } = setup();
+    const { ptyId, pid } = await done('pty.spawnIn', start(folder())) as Started;
+    // a program that would say so of any signal, and that a key is still answered by
+    table.write({ ptyId: ptyId as never, data: `exec /bin/sh -c 'for s in HUP INT TERM USR1 USR2 WINCH CONT TTIN TTOU; do trap "echo signal-$s" $s; done; echo up-$$; while read line; do echo "got-$line"; done'\r` });
+    await until(() => text(ptyId).includes(`up-${pid}`), 'the program to run in the shell’s place');
+    const offset = table.inspect(ptyId).flow.total;
+    const handing = act('pty.handOver', { chat: CHAT, appSessionId: 'session-9' });
+    expect(await run.op(handing)).toEqual({ state: 'done', result: { ok: true, value: { ptys: [ptyId] } } });
+    expect(table.listFor({ appSessionId: 'session-9' as never }).ptys).toMatchObject([{ ptyId, pid, alive: true, offset }]);
+    expect(table.list().ptys.map((pty) => pty.ptyId)).toEqual([ptyId]);
+    table.write({ ptyId: ptyId as never, data: 'one\r' });
+    await until(() => text(ptyId).includes('got-one'), 'the key to be answered by the same process');
+    expect(text(ptyId)).not.toMatch(/^signal-/m);
+    // asked again, by a lost answer or an app started anew: the same, and still told as the session's
+    expect(await done('pty.handOver', { chat: CHAT, appSessionId: 'session-9' })).toEqual({ ptys: [ptyId] });
+    expect(await done('pty.handOver', { chat: CHAT, appSessionId: 'session-10' })).toEqual({ ptys: [] });
+    expect((await done('pty.listBefore', { chat: CHAT }) as Before).ptys).toMatchObject([{ ptyId, appSessionId: 'session-9', chat: CHAT }]);
+  });
+
+  it('is attached to by its id before and after, told by whoever holds it', async () => {
+    const { done, start } = setup();
+    const { ptyId } = await done('pty.spawnIn', start(folder())) as Started;
+    expect(await done('pty.attach', { ptyId })).toMatchObject({ info: { ptyId, appSessionId: null, chat: CHAT } });
+    await done('pty.handOver', { chat: CHAT, appSessionId: 'session-9' });
+    const after = await done('pty.attach', { ptyId }) as { info: object };
+    expect(after).toMatchObject({ info: { ptyId, appSessionId: 'session-9' } });
+    expect(after.info).not.toHaveProperty('chat'); // any session's terminal from here on
   });
 });

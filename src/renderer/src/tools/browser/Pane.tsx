@@ -47,7 +47,8 @@ import { coverPane } from './covering';
 import { useBrowserMarkupSurface } from './markup'; // P3-G
 import { CrashPage, ViewFailedPage } from './pages/CrashPage';
 import { EmptyState, SuspendedPage } from './pages/EmptyState';
-import { ErrorPage } from './pages/ErrorPage';
+import { ErrorPage, PortSilentPage } from './pages/ErrorPage';
+import { forwardMarkOf } from './forward';
 import { ShownElsewhere } from './pages/ShownElsewhere';
 import { paneRect, Placement, type PlacementMode } from './placement';
 import type { PaneRect } from './cover';
@@ -271,9 +272,13 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
 // What the pane draws for the tab's state; nothing over a live page but its picture while a layer covers it.
 function TabPage({ tab }: { tab: BrowserTab }) {
   const placeholder = useBrowser((s) => s.placeholders.get(tab.tabId) ?? null);
-  if (tab.failed) return <ViewFailedPage tabId={tab.tabId} message={tab.failed.message} forward={tab.forward} />; // P5 O7 M3: forward
+  if (tab.failed) return <ViewFailedPage tabId={tab.tabId} failed={tab.failed} />;
   if (tab.crashed) return <CrashPage tabId={tab.tabId} reason={tab.crashed.reason} />;
-  if (tab.loadError) return <ErrorPage tabId={tab.tabId} loadError={tab.loadError} />;
+  if (tab.loadError) {
+    const forward = forwardMarkOf({ url: tab.loadError.url, forward: tab.forward });
+    if (forward) return <PortSilentPage tabId={tab.tabId} loadError={tab.loadError} forward={forward} />;
+    return <ErrorPage tabId={tab.tabId} loadError={tab.loadError} />;
+  }
   if (tab.url === '') return <EmptyState />;
   if (tab.suspended) return <SuspendedPage tab={tab} />;
   if (tab.covered && placeholder) return <img alt="" src={placeholder} className="pointer-events-none absolute inset-0 size-full object-cover object-top-left" />;

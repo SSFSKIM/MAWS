@@ -2227,6 +2227,335 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
   }
 });
 
+// RW9 F5: a terminal and its server's page in a folder on B, before any chat runs there (docs/protocol/folder-binding.md,
+// "Terminals" and "Pages"), by each route. The two machines share one loopback in this scene, so the server says what it
+// was asked as: a page that came through B's forward is asked for as `127.0.0.1:<A's listener>`, one that went to "this
+// Mac's own port" as `localhost:<port>`, and that must never be.
+const OT_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d2';
+const OT_BRIEF = 'Go on in the folder with the server.';
+const OT_REPLY = 'Going on in the folder on B.';
+const HOST_SERVER = `import { appendFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+const [, , port, asked] = process.argv;
+createServer((req, res) => {
+  appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.end('<title>Dev server</title><h1>Served from ' + process.cwd() + '</h1><p>' + req.url + '</p><a id="next" href="http://localhost:' + port + '/next">next</a>');
+}).listen(Number(port), '127.0.0.1', () => console.log('ready at http://localhost:' + port + '/'));
+`;
+for (const carrier of ['relay', 'direct'] as const) {
+  test(`a folder first, over the ${carrier} route: a terminal in it and its server’s page, across a cut link, both sides started again and another folder in its place; Send hands both to the session as they are`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-ot-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-ot-'));
+    const journals = join(root, 'journals');
+    const bHome = join(root, 'b-home');
+    const folder = join(bHome, OF_FOLDER);
+    const keysLog = join(root, 'keys.log'); // each line typed there writes itself here, so a key lost or taken twice shows
+    const askedLog = join(root, 'asked.log');
+    const server = join(root, 'server.mjs');
+    mkdirSync(journals);
+    writeFileSync(server, HOST_SERVER);
+    const makeFolder = () => {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, OF_FILE), `${OF_TEXT}\n`);
+      git(folder, 'init', '-q', '-b', 'main');
+      git(folder, 'add', '.');
+      git(folder, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '-m', 'first');
+    };
+    makeFolder();
+    const port = await quietPort();
+    let scene: RemoteScene | null = null;
+    let a: MawsLaunch | null = null;
+    try {
+      const journal = new SideJournal(OT_SESSION, folder, [{ label: 'Login', value: B_LOGIN }, { label: 'Organization', value: B_ORGANIZATION }]);
+      journal.turn(OT_REPLY);
+      scene = await startRemoteScene({
+        scratch: join(root, 'scene'),
+        aUserData,
+        directPipe: true,
+        b: {
+          root: '/tmp',
+          env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: journal.write(journals, 'b-ot'), HOME: bHome, DISABLE_AUTOUPDATER: '1' },
+          prepare: ({ claudeConfigDir }) => {
+            writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [folder]: { hasTrustDialogAccepted: true } } }));
+            writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+          },
+        },
+      });
+      const { b } = scene;
+      const ways = [scene.aHub, scene.aDirect!];
+      const launch = async () => {
+        a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene!.devOrgDir(carrier === 'direct'), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+        keepMainLines(a);
+        await linkIs('up');
+        return a.page;
+      };
+      const linkIs = (state: 'up' | 'not up') =>
+        expect.poll(async () => { const link = await machineOf(a!.page, b.ref); return state === 'up' ? `${link?.state} ${link?.carrier}` : link?.state === 'up' ? 'up' : 'not up'; }, { timeout: 90_000, message: `A's link to B is ${state}\n${mainSaid(a!.page)}` }).toBe(state === 'up' ? `up ${carrier}` : 'not up');
+      let page = await launch();
+
+      const tool = () => surface(page, 'terminal');
+      const web = () => surface(page, 'browser');
+      const browserPage = (name: string) => web().locator(`[data-browser-page="${name}"]`);
+      const said = async () => `${await terminalSaid(page, null)}\nTerminal: ${(await tool().innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 600)}\nBrowser: ${(await web().innerText({ timeout: 1_000 }).catch(() => 'not shown')).slice(0, 600)}\n${mainSaid(page)}\nB's log:\n${b.log().split('\n').filter((line) => /folder|pty|stream|forward|refus|endpoint/i.test(line)).slice(-30).join('\n')}`;
+      const shots = join(REPO_ROOT, 'test-results', 'rw9-f5');
+      mkdirSync(shots, { recursive: true });
+      const picture = async (name: string) => {
+        if (carrier === 'direct') return; // once is enough
+        for (const theme of ['dark', 'light'] as const) {
+          await invoke(page, 'settings.set', { theme });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await page.waitForTimeout(300);
+          await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+        }
+      };
+      const took: Record<string, number> = {};
+      const written = async (id: string) => (await terminalRows(page, id)).join(''); // a narrow terminal wraps a path or a mark over two rows
+      const answers = (id: string, text: string | RegExp, what: string) =>
+        quoting(expect.poll(async () => { const all = await written(id); return typeof text === 'string' ? all.includes(text) : text.test(all); }, { timeout: 60_000, message: what }).toBe(true), async () => `${await terminalSaid(page, id)}\n${await said()}`);
+      const prompted = (id: string) => quoting(expect.poll(async () => (await terminalRows(page, id)).some((row) => row.trim() !== ''), { timeout: 60_000, intervals: [20], message: 'the shell draws its prompt' }).toBe(true), said);
+      const keep = (id: string, word: string) => typeInTerminal(page, id, `echo ${word} >> '${keysLog}'`);
+      const kept = () => (existsSync(keysLog) ? readFileSync(keysLog, 'utf8').split('\n').filter(Boolean) : []);
+      let asks = 0;
+      const pidOf = async (id: string) => {
+        const mark = `is${++asks}`;
+        await typeInTerminal(page, id, `echo ${mark}-$$-`);
+        await answers(id, new RegExp(`${mark}-\\d+-`), 'the shell says which it is');
+        return new RegExp(`${mark}-(\\d+)-`).exec(await written(id))![1];
+      };
+      // ms from a key to the terminal that has it, on the page; a warm-up first
+      const echoes = async (id: string, count = 40) => {
+        const all: number[] = [];
+        for (let i = 0; i < count + 5; i++) {
+          const before = (await terminalRows(page, id)).join('').split('x').length; // not the length: at a row's end the shell writes a space of its own
+          const from = performance.now();
+          await page.keyboard.press('x');
+          await quoting(page.waitForFunction(([tid, length]) => ((window as unknown as { __maws_terminals: { lines(id: string): string[] | null } }).__maws_terminals.lines(tid) ?? []).join('').split('x').length > length, [id, before] as const, { polling: 4, timeout: 30_000 }), async () => `key ${i}; the focus is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}\n${await terminalSaid(page, id)}`);
+          if (i >= 5) all.push(performance.now() - from);
+        }
+        await page.keyboard.press('Control+U');
+        const sorted = all.sort((x, y) => x - y);
+        return [sorted[Math.floor(count / 2)]!, sorted[Math.ceil(count * 0.95) - 1]!].map((ms) => Number(ms.toFixed(1)));
+      };
+
+      let terminal = '';
+      let pid = '';
+      // The shell ended and another started in its tab: ms from the press to its prompt
+      const anew = async () => {
+        await typeInTerminal(page, terminal, 'exit');
+        const ended = tool().getByRole('status', { name: 'terminal status' });
+        await quoting(expect(ended).toContainText('Process exited', { timeout: 30_000 }), said);
+        const from = Date.now();
+        await ended.getByRole('button', { name: 'New terminal', exact: true }).click();
+        await quoting(expect.poll(async () => (await terminalRows(page, terminal)).join('').trim(), { timeout: 60_000, intervals: [20], message: 'the next shell draws its prompt' }).not.toMatch(/exit|^$/), said);
+        return Date.now() - from;
+      };
+      await test.step('the Terminal of a chat set to B says it needs a folder, and starts in the one that is opened', async () => {
+        await newChatInNoProject(page);
+        await chooseMachine(page, B_NAME);
+        await openSurface(page, 'Terminal');
+        await quoting(expect(tool().getByText(`Choose a project or a folder on ${B_NAME}`)).toBeVisible({ timeout: 30_000 }), said);
+        await picture('1-terminal-no-folder');
+        await projectChip(page, null).click();
+        await placeItem(page, 'Open folder').click();
+        const sheet = page.getByRole('dialog', { name: `Open a folder on ${B_NAME}` });
+        await quoting(expect(sheet).toBeVisible({ timeout: 30_000 }), said);
+        await sheet.getByRole('list', { name: `Folders on ${B_NAME}` }).getByRole('button', { name: OF_FOLDER, exact: true }).click();
+        await expect(sheet.getByText(`~/${OF_FOLDER}`, { exact: true })).toBeVisible();
+        const from = Date.now();
+        await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+        await quoting(expect(surface(page, 'files')).toBeVisible({ timeout: 30_000 }), said); // its files come beside the chat, over the terminal's tab
+        await openSurface(page, 'Terminal');
+        terminal = await shownTerminal(page);
+        await prompted(terminal);
+        took.folderShell = Date.now() - from;
+        await typeInTerminal(page, terminal, 'pwd');
+        await answers(terminal, folder, 'the shell is in the folder');
+        took.folderShellNext = await anew();
+        pid = await pidOf(terminal);
+        await keep(terminal, 'first');
+        await surface(page, 'terminal').locator(`[data-terminal-id="${terminal}"] textarea`).focus();
+        [took.folderKeyMedian, took.folderKeyP95] = (await echoes(terminal)) as [number, number];
+      });
+
+      type Tab = { tabId: string; url: string; machine?: string; suspended: boolean; loadError: unknown; failed: unknown; forward?: { machine: string; port: number; localPort: number } };
+      let owner: { chat: string; machine?: MachineRef } = { chat: (await invoke<{ intents: { appSessionId: string }[] }>(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId };
+      const tabNow = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: owner.chat }, owner.machine)).tabs[0];
+      const address = () => web().getByRole('combobox', { name: 'Address' });
+      const goTo = async (text: string) => {
+        await address().click();
+        await page.keyboard.type(text);
+        await page.keyboard.press('Enter');
+      };
+      // as the person's own act: Back passes over a page that went on by itself
+      const inPage = <T>(script: string) =>
+        a!.app.evaluate(async ({ webContents }, [origin, code]) => {
+          const view = webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin));
+          return view === undefined ? null : ((await view.executeJavaScript(code, true)) as unknown);
+        }, ['http://127.0.0.1:', script] as const) as Promise<T | null>;
+      const pageSays = (text: string, what: string) => quoting(expect.poll(() => inPage<string>('document.body ? document.body.innerText : ""').catch(() => null), { timeout: 60_000, message: what }).toContain(text), async () => `the tab: ${JSON.stringify(await tabNow())}\n${await said()}`);
+      const askedAs = () => (existsSync(askedLog) ? readFileSync(askedLog, 'utf8').split('\n').filter(Boolean) : []);
+      const never = () => expect(askedAs().filter((line) => !new RegExp(`^127\\.0\\.0\\.1:(?!${port} )\\d+ `).test(line)), 'nothing asked for “this Mac’s own port”').toEqual([]);
+      const startServer = async () => {
+        await typeInTerminal(page, terminal, `'${process.execPath}' '${server}' ${port} '${askedLog}'`);
+        await quoting(expect.poll(() => listening(port), { timeout: 60_000, message: 'the server listens on B' }).toBe(true), async () => `${await terminalSaid(page, terminal)}`);
+      };
+      const stopServer = async () => {
+        await tool().locator(`[data-terminal-id="${terminal}"] textarea`).focus();
+        await page.keyboard.press('Control+C');
+        await expect.poll(() => listening(port), { timeout: 30_000 }).toBe(false);
+      };
+
+      await test.step('localhost typed in its browser is B’s: its page is shown, says whose it is, and stays B’s by a link of its own, by Reload and by Back', async () => {
+        await startServer();
+        await openSurface(page, 'Browser');
+        await expect(web().locator('[data-browser-agent-unavailable]'), 'nothing said of an agent’s browser').toHaveCount(0);
+        const from = Date.now();
+        await goTo(`localhost:${port}`);
+        await pageSays(`Served from ${folder}`, 'B’s page');
+        took.page = Date.now() - from;
+        await expect(web().locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`);
+        expect((await tabNow())!.forward).toMatchObject({ machine: b.ref, port });
+        await picture('2-terminal-page-of-B');
+        await inPage('document.getElementById("next").click()');
+        await pageSays('/next', 'the page’s own link to localhost');
+        await web().getByRole('button', { name: 'Back', exact: true }).click();
+        await pageSays('/\n', 'Back');
+        const before = askedAs().length;
+        await web().getByRole('button', { name: 'Reload page' }).click();
+        await expect.poll(() => askedAs().length, { timeout: 30_000, message: 'asked again' }).toBeGreaterThan(before);
+        never();
+      });
+
+      await test.step('the link cut: the shell and the page wait, a page asked meanwhile says B is away, and both go on after', async () => {
+        for (const way of ways) way.cut();
+        await linkIs('not up');
+        await web().getByRole('button', { name: 'Reload page' }).click();
+        await quoting(expect(web().getByText(`${B_NAME} isn’t reachable from this Mac right now`)).toBeVisible({ timeout: 60_000 }), said);
+        await picture('3-page-while-B-is-away');
+        await openSurface(page, 'Terminal');
+        await picture('4-terminal-while-B-is-away');
+        for (const way of ways) way.restore();
+        await linkIs('up');
+        terminal = await shownTerminal(page);
+        await openSurface(page, 'Browser');
+        await web().locator('[data-browser-page^="error-"], [data-browser-page="forward-failed"]').getByRole('button').first().click();
+        await pageSays(`Served from ${folder}`, 'B’s page again');
+        never();
+        await openSurface(page, 'Terminal');
+        await stopServer();
+        await keep(terminal, 'after-the-cut');
+        await expect.poll(kept, { timeout: 30_000 }).toEqual(['first', 'after-the-cut']);
+      });
+
+      await test.step('nothing listens: the page says so of B’s port, and never shows this Mac’s', async () => {
+        await openSurface(page, 'Browser');
+        await web().getByRole('button', { name: 'Reload page' }).click();
+        await quoting(expect(web().getByText(`Port ${port} on ${B_NAME} could not be loaded`)).toBeVisible({ timeout: 60_000 }), said);
+        await picture('5-page-nothing-listens');
+        await openSurface(page, 'Terminal');
+        await startServer();
+      });
+
+      await test.step('MAWS started again on A: the same shell, and the page’s tab loads from B', async () => {
+        await a!.cleanup();
+        a = null;
+        page = await launch();
+        await expect(tool(), 'the panel comes back as it was, with the terminal').toBeVisible({ timeout: 60_000 }); // asked for by its icon meanwhile, it would be hidden
+        terminal = await shownTerminal(page);
+        await answers(terminal, 'ready at', 'what the shell printed before is there');
+        await stopServer();
+        expect(await pidOf(terminal), 'the same shell').toBe(pid);
+        await startServer();
+        await openSurface(page, 'Browser');
+        const tab = (await tabNow())!;
+        expect([tab.suspended, tab.machine]).toEqual([true, b.ref]);
+        await browserPage('suspended').getByRole('button').click();
+        await pageSays(`Served from ${folder}`, 'B’s page after the restart');
+        never();
+      });
+
+      await test.step('B’s MAWS started again: the same shell', async () => {
+        await b.restart();
+        await linkIs('up');
+        await openSurface(page, 'Terminal');
+        terminal = await shownTerminal(page);
+        await answers(terminal, 'ready at', 'the shell is found again');
+        await stopServer();
+        expect(await pidOf(terminal), 'the same shell').toBe(pid);
+        await keep(terminal, 'after-Bs-restart');
+        await expect.poll(kept, { timeout: 30_000 }).toEqual(['first', 'after-the-cut', 'after-Bs-restart']);
+        await startServer();
+      });
+
+      await test.step('another folder in its place: the shell that runs goes on; once it ended, a new one starts nowhere until the chat’s folder is back', async () => {
+        renameSync(folder, join(root, 'was'));
+        makeFolder();
+        await stopServer();
+        await keep(terminal, 'beside-another-folder');
+        await expect.poll(kept, { timeout: 30_000 }).toHaveLength(4);
+        await typeInTerminal(page, terminal, 'exit');
+        const ended = tool().getByRole('status', { name: 'terminal status' });
+        await quoting(expect(ended).toContainText('Process exited', { timeout: 30_000 }), said);
+        await picture('6-shell-ended');
+        await ended.getByRole('button', { name: 'New terminal', exact: true }).click();
+        await quoting(expect(tool().getByText('Another folder is here now').first()).toBeVisible({ timeout: 30_000 }), said);
+        await picture('7-another-folder-here');
+        renameSync(folder, join(root, 'another'));
+        renameSync(join(root, 'was'), folder);
+        await tool().getByRole('button', { name: 'Open this one', exact: true }).click(); // the one there now is the chat’s own again
+        terminal = await shownTerminal(page);
+        await prompted(terminal);
+        const next = await pidOf(terminal);
+        expect(next).not.toBe(pid);
+        pid = next;
+        await startServer();
+      });
+
+      await test.step('Send: the session has the shell and the page as they are', async () => {
+        await openSurface(page, 'Browser');
+        await web().getByRole('button', { name: 'Reload page' }).click().catch(() => {});
+        await pageSays(`Served from ${folder}`, 'the page before Send');
+        await inPage('window.kept = "since before the chat"');
+        const asked = askedAs().length;
+        await composerOf(page).click();
+        await page.keyboard.type(OT_BRIEF);
+        await page.keyboard.press('Enter');
+        const sheet = page.getByRole('dialog', { name: `Start in this folder on ${B_NAME}?` });
+        await quoting(expect(sheet).toBeVisible({ timeout: 60_000 }), async () => `${await paneSaid(page)}\n${await said()}`);
+        await sheet.getByRole('button', { name: 'Add and start', exact: true }).click();
+        type Live = { appSessionId: string; engineSessionId: string | null };
+        let app = '';
+        await quoting(expect.poll(async () => (app = (await b.request<Live[]>('engine.sessions')).find((s) => s.engineSessionId === OT_SESSION)?.appSessionId ?? ''), { timeout: 120_000, message: 'B runs the session' }).not.toBe(''), async () => `${await paneSaid(page)}\n${await said()}`);
+        await scene!.sminos.list({ engine: OT_SESSION, app, owners: [scene!.member], project: 'e2e-remote-ot', title: 'B’s session in the folder', cwd: folder });
+        await movedTo(page, b.ref, null, said);
+        owner = { chat: app, machine: b.ref };
+        await expect(chatText(page, OT_REPLY).first()).toBeVisible({ timeout: 60_000 });
+        expect(await inPage('window.kept'), 'the same page, never loaded again').toBe('since before the chat');
+        expect(askedAs(), 'and the server was asked nothing').toHaveLength(asked);
+        await openSurface(page, 'Browser');
+        await expect(web().locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`, { timeout: 30_000 });
+        await picture('8-session-with-the-page');
+        await openSurface(page, 'Terminal');
+        terminal = await shownTerminal(page);
+        await stopServer();
+        expect(await pidOf(terminal), 'the same shell').toBe(pid);
+        const ptys = (await b.request<{ ptys: { appSessionId: string; pid: number }[] }>('pty.list')).ptys;
+        expect(ptys.filter((pty) => pty.appSessionId === app).map((pty) => String(pty.pid)), 'B holds it for the session').toEqual([pid]);
+        await keep(terminal, 'in-the-session');
+        await expect.poll(kept, { timeout: 30_000 }).toEqual(['first', 'after-the-cut', 'after-Bs-restart', 'beside-another-folder', 'in-the-session']);
+        never();
+      });
+
+      await test.step('the same tool in the session, for its times', async () => {
+        await tool().locator(`[data-terminal-id="${terminal}"] textarea`).focus();
+        [took.sessionKeyMedian, took.sessionKeyP95] = (await echoes(terminal)) as [number, number];
+        took.sessionShellNext = await anew();
+        console.log(`[rw9-f5] ${carrier}, ms: ${JSON.stringify(took)}`);
+      });
+    } finally {
+      await (a as MawsLaunch | null)?.cleanup();
+
 // RW9 F4 (docs/protocol/folder-binding.md): Git of a folder on B before any chat runs in it, over a slow relay and over
 // the direct carrier. The folder is inside a repository nobody has trusted on B, whose config and attributes name a filter
 // and a file-system monitor that would leave a mark; none is left. A commit made on B shows by itself, one made while A was

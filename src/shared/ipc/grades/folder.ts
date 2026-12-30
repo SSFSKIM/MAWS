@@ -22,4 +22,5 @@ export const grades = {
   // folders takes. Whoever owns the machine holds it, and a read-only machine refuses it
   'folder.write': pty[TERMINAL_ACT],
   'folder.acted': pty[TERMINAL_ACT], // `machine.op` claims acts alone; no row offers it
+  'folder.place': 'internal', // the same
 } as const satisfies CommandGrades<'folder'>;

@@ -12,7 +12,7 @@ export const BINDING_PREFIX = 'f1.';
 export const BINDING_MAX = 16_384;
 
 const AnchorSchema = z.strictObject({ dev: z.string().regex(/^\d+$/), ino: z.string().regex(/^\d+$/), birth: z.string().regex(/^\d+$/) }); // `birth` "0": the file system has none
-const PlacedSchema = z.strictObject({ path: z.string().startsWith('/'), anchor: AnchorSchema });
+export const PlacedSchema = z.strictObject({ path: z.string().startsWith('/'), anchor: AnchorSchema });
 export type Placed = z.infer<typeof PlacedSchema>;
 
 /** What the host states of the folder it opened. Its keys are written in this order, so one folder makes one string. */
@@ -38,7 +38,7 @@ export const FOLDER_REASONS = [
   'gone', 'unreadable', 'replaced', 'unconfirmed',
   'protected', // macOS protects it, and this person hasn't opened it since the host started
   'outside-home', 'symlink-escape', 'no-folder', // no folder that can be opened there
-  'out-of-reach', // open, and a chat can start there; its files, Git and terminals aren't given
+  'out-of-reach', // open, and a chat can start there; its files and Git aren't given
   'repository-replaced', // still that folder, but no longer that checkout
   'repository-new', // still that folder, which was in no repository when it was opened and is in one now
   'no-repository', // the folder is in none, and wasn't

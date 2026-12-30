@@ -19,6 +19,11 @@ export const grades = {
   // P5 O7 M3: `pty.listFor` is a terminal read, `shell` as `pty.list`, reached remotely only as an act; the ledger and the
   // ring's read are the endpoint's in `mawsd` (a remote caller reaches them only through an act and its stream), as `host.op`
   'pty.listFor': 'shell',
+  'pty.spawnIn': 'shell', // RW9 F5: and the machine's member owners alone (src/endpoint/offers.ts)
+  'pty.listBefore': 'shell',
+  'pty.handOver': 'shell',
+  'pty.endBefore': 'shell',
+  'pty.all': 'internal',
   'pty.op': 'internal',
   'pty.opQuery': 'internal',
   'pty.replay': 'internal',

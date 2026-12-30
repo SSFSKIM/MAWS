@@ -5,6 +5,7 @@
 // page in a view can never invoke any of these (the router's `isAppSender`).
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids';
+import { MachineRefSchema } from '../../machine/ref'; // RW9 F5
 import {
   BROWSER_PLACEHOLDER_MAX_BYTES,
   BROWSER_SUGGESTIONS_MAX,
@@ -183,6 +184,7 @@ export const commands = {
       reuse: z.literal('url').optional(),
       requestId: z.string().min(1).optional(),
       reload: z.literal(true).optional(), // U12a
+      machine: MachineRefSchema.optional(), // RW9 F5: whose `localhost` the tab means; absent, the session's machine's
     }),
     output: z.strictObject({ tab: BrowserTabSchema, reused: z.boolean(), page: BrowserOpenPageSchema.optional() /* U12a */ }),
     owner: 'main',
@@ -193,11 +195,17 @@ export const commands = {
   'browser.tabs.navigate': {
     input: z.strictObject({
       tabId: BrowserTabIdSchema,
-      to: z.union([z.strictObject({ url: BrowserUrlSchema, typed: z.boolean().optional() }), z.enum(['back', 'forward', 'reload', 'stop'])]),
+      to: z.union([z.strictObject({ url: BrowserUrlSchema, typed: z.boolean().optional(), machine: MachineRefSchema.optional() /* RW9 F5: the tab's from now on */ }), z.enum(['back', 'forward', 'reload', 'stop'])]),
     }),
     output: z.strictObject({ accepted: z.boolean() }),
     owner: 'main',
   },
+  // RW9 F5: whose `localhost` the tab means from now on; a page it shows on one is loaded from the other machine's
+  'browser.tabs.openExternal': { input: TabOnly, output: z.void(), owner: 'main' }, // RW9 F5: the tab's page in the default browser
+  'browser.tabs.setMachine': { input: z.strictObject({ tabId: BrowserTabIdSchema, machine: MachineRefSchema }), output: z.void(), owner: 'main' },
+  // RW9 F5: a chat's tabs become the session's it turned out to be, on another machine: the same pages, as they are, never
+  // loaded again. `chat`: the id it had here; the session is named for its machine, as `browser.tabs.open` names one.
+  'browser.tabs.handOver': { input: z.strictObject({ chat: z.string().min(1), appSessionId: AppSessionIdSchema }), output: z.void(), owner: 'main' },
   'browser.tabs.zoom': {
     input: z.strictObject({ tabId: BrowserTabIdSchema, action: z.enum(['in', 'out', 'reset']) }),
     output: z.strictObject({ zoom: z.number().positive() }),

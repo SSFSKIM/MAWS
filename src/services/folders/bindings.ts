@@ -117,13 +117,13 @@ export class FolderBindings {
 
   /**
    * The one check before a tool acts on a folder no session is in. `repository`: the act is Git's, so the checkout must
-   * be the one it was too.
+   * be the one it was too. `start`: nothing of the folder is read, a terminal starts there, which it may in a home too.
    */
-  async check(text: string, by: FolderAsker, options: { repository?: boolean } = {}): Promise<Checked> {
+  async check(text: string, by: FolderAsker, options: { repository?: boolean; start?: boolean } = {}): Promise<Checked> {
     const found = await this.#find(text, by);
     if ('refused' in found) return found;
     const { binding, path, anchor, id, opened } = found;
-    if (await this.#outOfReach(path, opened)) return { refused: 'out-of-reach' };
+    if (options.start !== true && (await this.#outOfReach(path, opened))) return { refused: 'out-of-reach' };
     let repository: CheckedRepository | undefined;
     if (options.repository === true) {
       const now = await this.#placed(path, opened).catch(() => null);

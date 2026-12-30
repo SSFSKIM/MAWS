@@ -6,10 +6,10 @@
 // put an older list back.
 import { readFileSync, renameSync } from 'node:fs';
 import * as z from 'zod';
-import { AppSessionIdSchema } from '@shared/graph/ids';
+import { AppSessionIdSchema, type AppSessionId } from '@shared/graph/ids';
 import { BrowserTabIdSchema, BrowserTabSchema } from '@shared/browser/tab';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
-import { MachineRefSchema } from '@shared/machine/ref';
+import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 
 const WRITE_INTERVAL_MS = 300;
 
@@ -25,16 +25,40 @@ export const PersistedTabSchema = BrowserTabSchema.pick({
   lastShownAt: true,
   forward: true, // P5 O7 M3: a forwarded port's tab, opened again at its first load past the relaunch
 });
-export type PersistedTab = z.infer<typeof PersistedTabSchema>;
+// RW9 F5: with whose `localhost` the tab means. The file says it in `machines` under the tab's id: an earlier build reads a
+// tab's own keys strictly and would set the whole file aside for one more, while there it passes over a key it holds no
+// session for, and loses the machine alone.
+export type PersistedTab = z.infer<typeof PersistedTabSchema> & { machine?: MachineRef };
 
 export const TabsFileSchema = z.strictObject({
   version: z.literal(1),
   tabs: z.array(PersistedTabSchema),
   selected: z.record(AppSessionIdSchema, BrowserTabIdSchema.nullable()),
   // P5 O7 M3: the sessions of another machine that have tabs here, by their bare id, with their machine (machines.ts)
-  machines: z.record(AppSessionIdSchema, MachineRefSchema).optional(),
+  // and (RW9 F5) the tabs that mean a machine, by their tab id
+  machines: z.record(z.string(), MachineRefSchema).optional(),
 });
-export type TabsFile = z.infer<typeof TabsFileSchema>;
+type Written = z.infer<typeof TabsFileSchema>;
+export type TabsFile = Omit<Written, 'tabs' | 'machines'> & { tabs: PersistedTab[]; machines?: Record<AppSessionId, MachineRef> };
+
+function fromWritten({ tabs, machines, ...rest }: Written): TabsFile {
+  const sessions = { ...machines };
+  const read = tabs.map((tab): PersistedTab => {
+    const machine = sessions[tab.tabId];
+    delete sessions[tab.tabId];
+    return machine === undefined ? tab : { ...tab, machine };
+  });
+  return { ...rest, tabs: read, ...(Object.keys(sessions).length > 0 && { machines: sessions }) };
+}
+
+function toWritten({ tabs, machines, ...rest }: TabsFile): Written {
+  const all: Record<string, MachineRef> = { ...machines };
+  const written = tabs.map(({ machine, ...tab }) => {
+    if (machine !== undefined) all[tab.tabId] = machine;
+    return tab;
+  });
+  return { ...rest, tabs: written, ...(Object.keys(all).length > 0 && { machines: all }) };
+}
 
 const EMPTY: TabsFile = { version: 1, tabs: [], selected: {} };
 
@@ -48,7 +72,7 @@ export function readTabsFile(file: string, { now = Date.now }: { now?: () => num
   }
   try {
     const parsed = TabsFileSchema.safeParse(JSON.parse(text));
-    if (parsed.success) return { file: parsed.data, broken: false };
+    if (parsed.success) return { file: fromWritten(parsed.data), broken: false };
     return moveAside(file, now(), parsed.error);
   } catch (error) {
     return moveAside(file, now(), error);
@@ -97,7 +121,7 @@ export class TabsFileWriter {
     this.timer = null;
     if (!this.dirty) return;
     this.dirty = false;
-    const text = `${JSON.stringify(this.contents(), null, 2)}\n`;
+    const text = `${JSON.stringify(toWritten(this.contents()), null, 2)}\n`;
     if (text === this.written) return;
     try {
       atomicWriteFileSync(this.file, text);

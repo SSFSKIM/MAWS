@@ -6,7 +6,7 @@
 // manager's path, which here is `dispatchOverLink` on the same link (how the pane's reads reach the machine). The tabs
 // are a `main.tabs` value the suite moves.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { open as openFile } from 'node:fs/promises';
 import { createServer, get as httpGet, type Server } from 'node:http';
 import { connect as dialTcp, type AddressInfo, type Socket } from 'node:net';
@@ -36,6 +36,8 @@ import { DEVICE_CAPABILITIES } from '../../src/main/machines/remote/capabilities
 import type { MainContext } from '../../src/main/ipc/router';
 import { createRemoteLaneB, ENGINE_HOST_ACTS, MACHINE_ACTS, routeLaneB, type RemoteLaneB, type RemoteLaneBTiming } from '../../src/main/lane-b/remote';
 import { PTY_ACTS } from '../../src/main/lane-b/remote-pty';
+import { FolderBindings } from '../../src/services/folders/bindings';
+import { registerFolderHandlers } from '../../src/services/folders/register';
 import { dialDirect } from '../../src/main/machines/remote/carriers';
 import { dispatchOverLink } from '../../src/main/machines/remote/dispatch';
 import { createRemoteLink, type ActOutcome, type RemoteLink } from '../../src/main/machines/remote/link';
@@ -850,6 +852,66 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     await until(() => screen(l.a, ptyId) === 'ab' && typed(l, ptyId) === 'typed while away', 'the stream open again', 10_000);
     await sleep(100);
     expect(typed(l, ptyId)).toBe('typed while away');
+  });
+
+  // RW9 F5 (docs/protocol/folder-binding.md, "Terminals")
+  describe('a terminal in a folder before any chat runs there', () => {
+    const CHAT = 'chat-before-1';
+    async function there() {
+      const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'maws-f5-home-')));
+      cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+      mkdirSync(join(home, 'site'));
+      const where = { home, platform: 'darwin' as const };
+      const l = await lab({ endpoint: { setup: where } as never });
+      const bindings = new FolderBindings({ machine: l.f.ref, where, homes: () => [home], projects: () => [], own: () => [] });
+      cleanups.push(() => void bindings.dispose());
+      registerFolderHandlers({ bus: { ...l.f.spine.bus, onEmitted: () => () => undefined } as never, bindings, files: {} as never, git: { onPass: () => () => undefined } as never });
+      const { binding } = (await l.a.cmd('folder.open', { path: '~/site' })) as { binding: string };
+      const start = (label = 't1') => l.a.cmd('pty.spawnIn', { binding, chat: CHAT, label, cols: 80, rows: 24 }) as Promise<{ status: string; ptyId: string; reason?: string }>;
+      return { l, site: join(home, 'site'), start };
+    }
+
+    it('is typed into and read across a cut link, and after it became the session’s: the same bytes, each once, under the one act', async () => {
+      const { l, site, start } = await there();
+      const { ptyId, ...rest } = await start();
+      expect(rest).toEqual({ status: 'started', pid: expect.any(Number), cwd: site });
+      l.pty.emit(ptyId, '$ ');
+      await until(() => screen(l.a, ptyId) === '$ ', 'the prompt');
+      l.a.carriers.at(-1)!.carrier.close('dropped');
+      await l.a.cmd('pty.write', { ptyId, data: 'one\r' });
+      l.pty.emit(ptyId, 'one\r\n');
+      await until(() => typed(l, ptyId) === 'one\r' && screen(l.a, ptyId) === '$ one\r\n', 'the terminal on the next channel', 10_000);
+      expect(await l.a.cmd('pty.handOver', { chat: CHAT, appSessionId: 'app-1' })).toEqual({ ptys: [ptyId] });
+      await l.a.cmd('pty.write', { ptyId, data: 'two\r' });
+      l.pty.emit(ptyId, 'two\r\n');
+      await until(() => typed(l, ptyId) === 'one\rtwo\r' && screen(l.a, ptyId).endsWith('two\r\n'), 'the same terminal as the session’s');
+      expect(screen(l.a, ptyId)).toBe('$ one\r\ntwo\r\n');
+      expect(l.a.emitted.filter((e) => e.name === 'pty.exit')).toEqual([]);
+      expect(l.pty.runs).toEqual(['pty.spawnIn']); // neither attached to again nor started again
+      expect(await l.a.cmd('pty.listFor', { appSessionId: 'app-1' })).toMatchObject({ ptys: [{ ptyId, label: 't1' }] });
+    });
+
+    it('is found by its chat in an app started anew, its output and what is typed going on', async () => {
+      const { l, start } = await there();
+      const { ptyId } = await start();
+      l.pty.emit(ptyId, 'serving on 5173\r\n');
+      await until(() => screen(l.a, ptyId) !== '', 'its output');
+      const a2 = await l.a.restart();
+      expect(await a2.cmd('pty.listBefore', { chat: CHAT })).toMatchObject({ ptys: [{ ptyId, label: 't1', appSessionId: null, alive: true }] });
+      const attached = (await a2.cmd('pty.attach', { ptyId })) as PtyAttach;
+      expect(attached.info).toMatchObject({ ptyId, appSessionId: CHAT }); // this app's own word for the chat, no session of the machine's
+      expect(Buffer.from(attached.replay).toString()).toBe('serving on 5173\r\n');
+      await a2.cmd('pty.write', { ptyId, data: 'q' });
+      await until(() => typed(l, ptyId) === 'q', 'the key');
+    });
+
+    it('starts nothing where another folder is by now, and says which it was', async () => {
+      const { l, site, start } = await there();
+      renameSync(site, `${site}.was`);
+      mkdirSync(site);
+      expect(await start()).toEqual({ status: 'refused', reason: 'replaced' });
+      expect(l.pty.ptys.size).toBe(0);
+    });
   });
 
   it('says a pty’s exit with its status once its output is in', async () => {

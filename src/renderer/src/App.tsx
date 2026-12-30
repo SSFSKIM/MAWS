@@ -405,7 +405,7 @@ export function App() {
   // link opens as before (main told the session's machine). UX wave U6b-4b (R3): and a loopback http(s) link of a session
   // on this Mac opens in its in-app browser, unless ⌘ was held in a transcript (tools/browser/local-link.ts)
   useEffect(() => registerBrowserTranscriptActions({ openExternal: openWebLink }), []);
-  useEffect(() => terminals.forwardLinksWith((appSessionId, url) => openLinkInApp(appSessionId, url)), []);
+  useEffect(() => terminals.forwardLinksWith(({ appSessionId, machine }, url) => openLinkInApp(appSessionId, url, { machine })), []);
   // P5 O7 M3 end
   // E4b start: the Chrome profile import's mirror (the run's progress and end, the imported records), app-wide so a run
   // that ends with no sheet mounted still makes its profile the active one

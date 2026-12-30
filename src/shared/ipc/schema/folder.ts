@@ -10,7 +10,7 @@
 // from a file that is missing in it, which fails as the same read of a session's file does. `reason` is a plain string:
 // a later host may have more.
 import * as z from 'zod';
-import { BINDING_MAX } from '../../machine/folder-binding';
+import { BINDING_MAX, PlacedSchema } from '../../machine/folder-binding';
 import type { CommandSpec } from './common';
 import { GitBranchCommitsInputSchema, GitBranchCommitsSchema, GitChangeReasonSchema, GitChangesSinceInputSchema, GitChangesSinceSchema, GitCommitDiffInputSchema, GitCommitDiffSchema, GitDiffInputSchema, GitDiffSchema, GitStatusSchema } from './git';
 import { FILES_READ_MAX_LENGTH, FilesChangedSchema, FilesListOutputSchema, FilesReadOutputSchema, FilesWriteInputSchema, FilesWriteOutputSchema } from './files';
@@ -67,6 +67,8 @@ export const FolderWatchOutputSchema = z.discriminatedUnion('status', [z.strictO
 /** RW9 F3: `files.write` in the folder. Another checkout inside it than the text was begun on fails with FILES_MOVED. */
 export const FolderWriteInputSchema = FilesWriteInputSchema.omit({ appSessionId: true }).extend({ binding: BindingString });
 export const FolderWriteOutputSchema = z.discriminatedUnion('status', [...FilesWriteOutputSchema.options, RefusedSchema]);
+/** RW9 F5: the folder as it was found just now, for a terminal's start in it (`pty.spawnIn`). */
+export const FolderPlaceOutputSchema = z.discriminatedUnion('status', [PlacedSchema.extend({ status: z.literal('placed') }), RefusedSchema]);
 /** RW9 F4: a read of the checkout the folder is in: `git.*`'s input with the binding for its directory, and its answer. */
 const ofGit = <T extends z.ZodType>(value: T) => z.discriminatedUnion('status', [z.strictObject({ status: z.literal('read'), value }), RefusedSchema]);
 const Checkout = z.strictObject({ binding: BindingString });
@@ -103,6 +105,7 @@ export const commands = {
   'folder.asked': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown() as unknown as z.ZodType<AskAnswer>, owner: 'machine' },
   // RW9 F3: the same for an act (`FOLDER_ACTS`), which `machine.op` alone runs: under its operation, kept and asked about
   'folder.acted': { input: z.strictObject({ command: z.string(), input: z.unknown(), by: FolderAskerSchema }), output: z.unknown() as unknown as z.ZodType<ActAnswer>, owner: 'machine' },
+  'folder.place': { input: z.strictObject({ binding: BindingString, by: FolderAskerSchema }), output: FolderPlaceOutputSchema, owner: 'machine' }, // main-only, the endpoint's
 } as const satisfies Record<`folder.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 /** What `folder.asked` may be asked, and the machine's `folder` feed names it by. */

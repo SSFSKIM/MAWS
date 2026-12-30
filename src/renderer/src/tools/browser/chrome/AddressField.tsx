@@ -12,10 +12,12 @@ import { DEFAULT_PARTITION, type BrowserTab } from '@shared/browser/tab';
 import { displayUrl, resolveAddress } from '@shared/browser/url';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipc } from '../../../ipc/client';
-import { navigate, openMainTab, openTab } from '../actions';
+import { usePlace } from '../../../ipc/place';
+import { followChat, navigate, openMainTab, openTab } from '../actions';
 import { BROWSER_COPY } from '../copy';
 import { holdCover } from '../covering';
 import { InsecureIcon, LockIcon, PuzzleIcon } from '../icons';
+import { chatMachine } from '../forward';
 import { useSearchUrl } from '../settings';
 import { raiseNotice } from '../store';
 import { optionId, Suggestions } from './Suggestions';
@@ -81,6 +83,11 @@ function WebAddress({ appSessionId, surface, tab, inputRef, boxRef }: AddressFie
 
   useEffect(() => (shown ? holdCover() : undefined), [shown]);
   useEffect(() => () => clearTimeout(timer.current), []);
+  // RW9 F5: before anything is opened in it, by whatever way
+  const place = usePlace(appSessionId);
+  useEffect(() => {
+    if (tab !== null) followChat(tab, chatMachine(appSessionId));
+  }, [tab, appSessionId, place]);
   useLayoutEffect(() => {
     if (focused) inputRef.current?.select();
   }, [focused, inputRef]);

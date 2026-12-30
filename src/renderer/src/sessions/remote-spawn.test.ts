@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { tabId } from '@shared/ipc/schema/layout';
-import { addressOf } from '@shared/machine/address';
+import { addressOf, bareOf } from '@shared/machine/address';
 import type { OrgKey } from '@shared/machine/org-key';
 import { HOME_CHECKOUT, type Draft } from '@shared/ipc/schema/session';
 import { fakeClient } from '../../../../test/support/fake-client';
@@ -16,6 +16,8 @@ import { serializeDraft } from '../composer/editor/serialize';
 import { rememberingRemoteDrafts, resetRemoteDrafts } from '../composer/editor/drafts';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
+import { browser, resetBrowser } from '../tools/browser/store';
+import { browserTab } from '../test-support/browser';
 import { resetSpawnedHere, useSpawnedHere } from './spawned-here';
 import { firstSendPending, queueFirstSend, resetRemoteSpawn, sendFirstOnce, spawnOnMachine, SPAWN_WORDS, restoreHeldAttempts, spawnTargetOf, spawnUnconfirmed, takeFirstSend, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 
@@ -113,6 +115,18 @@ describe('a spawn on another machine', () => {
     expect(layout().panelTabsOf(NEW).map((tab) => tab.id)).toEqual([tabId({ kind: 'session', appSessionId: NEW })]);
     expect(layout().spaces.get(NEW)?.main.panes[0].tabs.map((tab) => tab.id)).toEqual(['t1']);
     layout().dropSession(other);
+  });
+
+  // RW9 F5: its browser tabs are the session's before its browser there asks for them
+  it('gives the chat’s browser tabs to the session, and a page shown as its own tab names it', async () => {
+    const page = { kind: 'browser' as const, browserTabId: 'b_0123456789ab' };
+    browser.setState({ sessions: new Map([[LOCAL_TAB, { tabs: [browserTab(page.browserTabId, LOCAL_TAB)], selected: page.browserTabId }]]) });
+    useLayout.getState().openTab({ ...page, appSessionId: LOCAL_TAB });
+    const { fake, run } = spawnOf();
+    await expect(run).resolves.toEqual({ started: true });
+    expect(fake.invoked('browser.tabs.handOver')).toEqual([{ chat: bareOf(LOCAL_TAB), appSessionId: NEW }]);
+    expect(JSON.stringify(useLayout.getState().main)).toContain(tabId({ ...page, appSessionId: NEW }));
+    resetBrowser();
   });
 
   it('with attachments sends no brief, moves the tab, and hands the whole document to the new session’s composer to upload and send once', async () => {

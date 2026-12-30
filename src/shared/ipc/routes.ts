@@ -54,6 +54,7 @@ export const PATH_COMMANDS = [
   'session.terminalRecord', // 2026-12-23: main's own (src/main/lane-b/remote-terminal.ts), by the engine's session id on that machine
   'folder.open', 'folder.list', 'folder.read', 'folder.watch', 'folder.unwatch', 'folder.write', // RW9 F1: a folder on that machine, before any chat
   'folder.git.watch', 'folder.git.unwatch', 'folder.git.diff', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.branchCommits', // RW9 F4: and its checkout
+  'folder.place', 'pty.spawnIn', // RW9 F5: main-only, the endpoint's; a terminal in one
   'fs.continuation', 'fs.conversationPast', // board 940: main-only (the index source's exact reads), never bridged; the engine's session id
 ] as const satisfies readonly CommandName[];
 export type PathCommandName = (typeof PATH_COMMANDS)[number];

@@ -39,19 +39,29 @@ export function chromeUserAgent(userAgent: string): string {
 
 // A request rule answers a request of a browser partition, or `undefined` to leave it to the next rule; the first answer
 // wins, and a request no rule answers proceeds.
-export type RequestRule = (details: OnBeforeRequestListenerDetails, partition: string) => CallbackResponse | undefined;
+// A rule that has to ask first answers later, the request held meanwhile (RW9 F5: a port of another machine being opened).
+type RuleAnswer = CallbackResponse | undefined;
+export type RequestRule = (details: OnBeforeRequestListenerDetails, partition: string) => RuleAnswer | Promise<RuleAnswer>;
 
 const REFUSED_REQUEST = /^(?:file|maws-deliverable):/i;
-export const refuseLocalRequests: RequestRule = (details) => (REFUSED_REQUEST.test(details.url) ? { cancel: true } : undefined);
+export const refuseLocalRequests = (details: Pick<OnBeforeRequestListenerDetails, 'url'>) => (REFUSED_REQUEST.test(details.url) ? { cancel: true } : undefined);
 
 export function preparePartition(ses: Pick<Session, 'getUserAgent' | 'setUserAgent' | 'webRequest'>, partition: string, rules: readonly RequestRule[]): void {
   ses.setUserAgent(chromeUserAgent(ses.getUserAgent()));
   ses.webRequest.onBeforeRequest((details, callback) => {
-    for (const rule of rules) {
-      const answer = rule(details, partition);
-      if (answer !== undefined) return callback(answer);
-    }
-    callback({});
+    const from = (at: number, asked: readonly RequestRule[]): void => {
+      for (let i = at; i < asked.length; i++) {
+        const answer = asked[i]!(details, partition);
+        if (answer === undefined) continue;
+        if (!(answer instanceof Promise)) return callback(answer);
+        return void answer.then(
+          (later) => (later === undefined ? from(i + 1, asked) : callback(later)),
+          () => callback({ cancel: true }),
+        );
+      }
+      callback({});
+    };
+    from(0, [...rules]);
   });
 }
 

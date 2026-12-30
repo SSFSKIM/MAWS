@@ -89,6 +89,7 @@ export const BROWSER_COPY = {
     inspect: 'Inspect',
     viewport: 'Viewport', // U12a
     copyScreenshot: 'Copy screenshot', // U12a
+    localhost: 'localhost opens on', // RW9 F5
   },
   // U12a (the UX wave's U12, Interfaces §G): the Viewport submenu's three choices, a size's hint, and the chip
   viewport: {
@@ -119,6 +120,10 @@ export const BROWSER_COPY = {
     matchCaseGlyph: 'Aa',
     close: 'Close find',
   },
+  // RW9 F5: whose `localhost` a tab means, where another machine's is possible
+  thisMac: 'This Mac',
+  localhostLead: 'localhost of ',
+  localhostTitle: (machine: string) => (machine === 'This Mac' ? 'localhost in this tab is this Mac' : `localhost in this tab is ${machine}`),
   dismiss: 'Dismiss',
   permissionDenied: (host: string, permission: string) => `${host} asked to ${permissionName(permission)} · blocked`,
   downloading: (name: string, percent: number | null) => (percent === null ? `Downloading ${name}…` : `Downloading ${name} · ${percent}%`),
@@ -165,6 +170,12 @@ export const BROWSER_COPY = {
     notOffered: (machine: string) => `${machine} runs a version of MAWS that can’t forward ports`,
     cancelled: 'Opening the port was cancelled',
     refused: (machine: string) => `This link is local to ${machine} and can’t be opened from here`, // the word cut (T470)
+    // RW9 F5: a tab's own load that needed a port of its machine
+    unasked: 'The page tried to open this port by itself',
+    unnamed: 'Only localhost, 127.0.0.1 and 0.0.0.0 can be opened from another machine',
+    open: 'Open',
+    portOf: (port: number, machine: string) => `Port ${port} on ${machine}`,
+    silent: 'Nothing answered on this port. Start the server there, then reload',
     tryAgain: 'Try again',
     dismiss: 'Dismiss',
   },

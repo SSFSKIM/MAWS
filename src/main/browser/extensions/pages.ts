@@ -38,7 +38,7 @@ export class ExtensionPages {
   // cap has no tab to unload for it (an options tab is never left suspended): the cap's notice says so, naming it.
   openOptions(tabId: string, extensionId: string): BrowserTab | null {
     const { store } = this.deps;
-    const { appSessionId, partition } = store.require(tabId).tab;
+    const { appSessionId, partition, machine } = store.require(tabId).tab;
     const action = this.deps.actions.find(partition, extensionId);
     if (!action?.optionsUrl) throw new UnknownExtensionError(extensionId);
     const open = store.all().find(({ tab }) => tab.appSessionId === appSessionId && tab.partition === partition && tab.internal?.extensionId === extensionId);
@@ -52,7 +52,7 @@ export class ExtensionPages {
     }
     for (const id of [...this.names.keys()]) if (!store.entry(id)) this.names.delete(id); // tabs the person closed
     const title = optionsTabTitle(action.name);
-    const { tab } = store.open({ appSessionId, url: action.optionsUrl, select: true, partition, internal: { kind: 'extension', extensionId, title } });
+    const { tab } = store.open({ appSessionId, url: action.optionsUrl, select: true, partition, machine, internal: { kind: 'extension', extensionId, title } });
     this.names.set(tab.tabId, action.name);
     void this.deps.actions.icon(partition, extensionId).then((icon) => {
       if (icon !== null && store.entry(tab.tabId)?.tab.internal) store.update(tab.tabId, { favicon: icon });

@@ -85,6 +85,7 @@ import {
   type StreamOpenMessage,
   type StreamRefusal,
 } from 'org-protocol';
+import { everyPty } from '@shared/terminal/every-pty';
 import type { BrowserFeed } from '@shared/browser/screencast';
 import type { AuthorizeRequest, Decision, StreamBinding, Who } from './authorize';
 import type { RemoteChannel } from './channels';
@@ -104,7 +105,12 @@ import { StreamWindow } from './stream-window';
 /** Output held past the device's credit, at most; a pty stream past it closes `behind` (the pty host's ring is as large). */
 export const STREAM_BACKLOG_BYTES = 512 * 1024;
 /** The acts a stream of each kind opens under. */
-export const STREAM_ACTS: Readonly<Record<ActStreamKind, readonly string[]>> = { pty: ['pty.spawn', 'pty.attach'], tcp: ['forward.open'] };
+export const STREAM_ACTS: Readonly<Record<ActStreamKind, readonly string[]>> = { pty: ['pty.spawn', 'pty.attach', 'pty.spawnIn'], tcp: ['forward.open'] };
+/**
+ * What an open stream stands under where that isn't its act's own row. RW9 F5: a terminal started in a folder may go
+ * anywhere on the machine, so once it runs it has the terminal right's limits and not the folder's.
+ */
+const STANDS_AS: Readonly<Record<string, string>> = { 'pty.spawnIn': 'pty.spawn' };
 /** The largest terminal a resize sets. */
 const RESIZE_MAX = 10_000;
 
@@ -456,10 +462,9 @@ export class Streams {
   async #revalidate(): Promise<void> {
     const held = [...this.#byPty].map(([ptyId, set]) => [ptyId, [...set]] as const);
     if (held.length === 0) return;
-    const listed = await this.#ctx.dispatch('pty-host', 'pty.list', undefined);
+    const listed = await everyPty((name) => this.#ctx.dispatch('pty-host', name, undefined));
     if (!listed.ok) return this.#ctx.log(`endpoint: the pty host's terminals could not be listed after it was reached again: ${listed.error.code}`);
-    const ptys: unknown[] = isObject(listed.value) && Array.isArray(listed.value.ptys) ? listed.value.ptys : [];
-    const running = new Set(ptys.flatMap((p) => (isObject(p) && isText(p.ptyId) && p.alive !== false ? [p.ptyId] : [])));
+    const running = new Set<string>(listed.ptys.flatMap((p) => (p.alive ? [p.ptyId] : [])));
     for (const [ptyId, streams] of held) if (!running.has(ptyId)) this.#exited(streams);
   }
 
@@ -582,7 +587,7 @@ export class Streams {
       const named = m.kind === 'pty' ? ptyOf(ledgered.name, ledgered.outcome) : forwardOf(ledgered.outcome);
       if (named === null || named !== (m.kind === 'pty' ? m.pty!.ptyId : m.tcp!.forward)) return refuse('grade');
       const binding: StreamBinding = { member: ledgered.member, device: ledgered.device };
-      const open = { channel, m, act: ledgered.name, binding, who, placeholder, install };
+      const open = { channel, m, act: STANDS_AS[ledgered.name] ?? ledgered.name, binding, who, placeholder, install };
       if (m.kind === 'pty') await this.#openPty(open);
       else await this.#openTcp(open);
     } catch (error) {
@@ -711,11 +716,11 @@ export class Streams {
       stream.end(null);
       if (reason !== null) refuse(reason);
     };
-    const [listed, replayed] = await Promise.all([dispatch('pty-host', 'pty.list', undefined), dispatch('pty-host', 'pty.replay', { ptyId, from })]);
+    const [listed, replayed] = await Promise.all([everyPty((name) => dispatch('pty-host', name, undefined)), dispatch('pty-host', 'pty.replay', { ptyId, from })]);
     if (placeholder.ended || channel.closed) return fail(null);
     if (!listed.ok) return fail(unavailableOr(listed, 'unknown'));
     if (!replayed.ok) return fail(unavailableOr(replayed, 'unknown'));
-    const info = (isObject(listed.value) && Array.isArray(listed.value.ptys) ? listed.value.ptys : []).find((p: unknown) => isObject(p) && p.ptyId === ptyId) as Record<string, unknown> | undefined;
+    const info = listed.ptys.find((p) => p.ptyId === ptyId);
     const replay = isObject(replayed.value) ? replayed.value : {};
     const bytes = replay.replay instanceof Uint8Array ? replay.replay : null;
     if (info === undefined || bytes === null || !Number.isSafeInteger(replay.replayFrom) || !Number.isSafeInteger(replay.nextOffset)) return fail('unknown');
@@ -916,11 +921,11 @@ function ledgered(value: Record<string, unknown>): Ledgered {
   return { kind: 'done', member: value.member, device: value.device, name: value.name, outcome: value.outcome };
 }
 
-/** The pty a kept `pty.spawn` or `pty.attach` result names (`{ptyId}`, `{info: {ptyId}}`), or null. */
+/** The pty a kept `pty.spawn`, `pty.spawnIn` or `pty.attach` result names (`{ptyId}`, `{info: {ptyId}}`), or null. */
 function ptyOf(name: string, outcome: unknown): string | null {
   if (!isObject(outcome) || outcome.ok !== true || !isObject(outcome.value)) return null;
   const value = outcome.value;
-  const ptyId = name === 'pty.spawn' ? value.ptyId : isObject(value.info) ? value.info.ptyId : undefined;
+  const ptyId = name === 'pty.spawn' || name === 'pty.spawnIn' ? value.ptyId : isObject(value.info) ? value.info.ptyId : undefined;
   return isText(ptyId) ? ptyId : null;
 }
 

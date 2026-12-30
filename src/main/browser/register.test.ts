@@ -42,6 +42,7 @@ function setup(views: Views = { place: vi.fn(), cover: vi.fn(async () => {}) }) 
     profiles: () => [],
     avatars: { list: () => [] },
     register: (name, handler) => void handlers.set(name, handler as (input: unknown) => unknown),
+    openExternal: vi.fn(),
     writeImage: vi.fn(async () => {}), // U12a
   });
   const call = (name: CommandName, input: unknown) => handlers.get(name)!(input, contextOf(fakePage()));
@@ -98,6 +99,7 @@ describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
       profiles: () => [],
       avatars: { list: () => [] },
       register: (name, handler) => void handlers.set(name, handler as (input: unknown, context: unknown) => unknown),
+      openExternal: vi.fn(),
       writeImage: vi.fn(async () => {}),
     });
     const tabId = 'b_ffffffffffff';

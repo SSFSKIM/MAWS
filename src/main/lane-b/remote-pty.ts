@@ -32,11 +32,14 @@
 //   status from the pty's info, said as `pty.exit`.
 // - `pty.hostState` of an RL2 machine is its link's state: `ready` while the link is up, else `starting`, said again as an
 //   event at each change of the link's state once asked.
+// - RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): `pty.spawnIn` starts one in a folder no session is in and streams
+//   it as a spawn does; `pty.listBefore`, `pty.handOver` and `pty.endBefore` are acts of the same ledger. A terminal's stream, its input's
+//   offsets and its checkpoint go by the pty's id, so none of them notices that a session has taken it over.
 import { randomBytes } from 'node:crypto';
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import type { HostState } from '@shared/ipc/schema/common';
-import { PtyInfoSchema, PtyOpAttachSchema, type PtyCheckpoint, type PtyExit, type PtyId } from '@shared/ipc/schema/pty';
+import { PtyHeldSchema, PtyInfoSchema, PtyOpAttachSchema, type PtyCheckpoint, type PtyExit, type PtyId } from '@shared/ipc/schema/pty';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ActHandle, ActOutcome, RemoteLink, RemoteStream, StreamOpened } from '../machines/remote/link';
 import { refusalError } from '../machines/remote/dispatch';
@@ -52,7 +55,7 @@ export interface RemotePtyTiming {
 export const REMOTE_PTY_TIMING: RemotePtyTiming = { streamRetryMs: [1000, 30_000], inputHeldMax: 4 * 1024 * 1024 };
 
 /** The pty acts §L offers, each under the pty host's ledger. */
-export const PTY_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.spawn', 'pty.attach', 'pty.kill', 'pty.listFor']);
+export const PTY_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.spawn', 'pty.attach', 'pty.kill', 'pty.listFor', 'pty.spawnIn', 'pty.listBefore', 'pty.handOver', 'pty.endBefore']);
 /** What the terminal's renderer sends that rides its stream, or stays here (a checkpoint). */
 export const PTY_STREAM_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['pty.write', 'pty.resize', 'pty.ack', 'pty.checkpoint']);
 /** Every `pty.*` name this half takes for an RL2 machine. */
@@ -117,6 +120,13 @@ type Pty = {
 const failure = (code: IpcErrorCode, message: string, issues?: unknown): CommandResult<CommandName> => ({ ok: false, error: ipcError(code, message, issues) });
 const ok = (value: unknown): CommandResult<CommandName> => ({ ok: true, value }) as CommandResult<CommandName>;
 const concat = (chunks: Uint8Array[]): Uint8Array => (chunks.length === 1 ? chunks[0] : new Uint8Array(Buffer.concat(chunks)));
+/** RW9 F5: a chat's terminal, in the chat's own word where a session's names it. */
+const asSessions = (info: unknown): unknown => {
+  const before = PtyHeldSchema.safeParse(info);
+  if (!before.success) return info;
+  const { chat, ...held } = before.data;
+  return { ...held, appSessionId: held.appSessionId ?? chat };
+};
 /** Whether the current channel's peer lists no `rl2.streams`; while no channel is current the act and its stream wait. */
 const lacksStreams = (link: RemoteLink) => link.peerCapabilities()?.includes('rl2.streams') === false;
 
@@ -241,7 +251,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     if (attach === null || attach.ring === null || attach.at < attach.ring.nextOffset) return;
     pty.attach = null;
     const { info, ringStart, nextOffset } = attach.ring;
-    const parsed = PtyInfoSchema.safeParse(info);
+    const parsed = PtyInfoSchema.safeParse(asSessions(info));
     if (!parsed.success) return attach.answer(failure('internal', `pty.attach: ${pty.link.name} described the terminal in a form this app can’t read`));
     attach.answer(ok({ info: parsed.data, checkpoint: checkpoints.get(keyOf(pty.machine, pty.ptyId)) ?? null, replay: concat(attach.chunks.length > 0 ? attach.chunks : [new Uint8Array(0)]), replayFrom: ringStart, nextOffset }));
     // The renderer acknowledges nothing the attach gave it: its credit goes back now.
@@ -361,12 +371,13 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     return { handle, outcome };
   }
 
-  async function spawn(link: RemoteLink, fields: Record<string, unknown>): Promise<CommandResult<CommandName>> {
-    if (lacksStreams(link)) return refusalError('pty.spawn', link.name, { code: 'not-offered' });
-    const ran = await act(link, 'pty.spawn', fields);
+  async function spawn(link: RemoteLink, name: 'pty.spawn' | 'pty.spawnIn', fields: Record<string, unknown>): Promise<CommandResult<CommandName>> {
+    if (lacksStreams(link)) return refusalError(name, link.name, { code: 'not-offered' });
+    const ran = await act(link, name, fields);
     if ('ok' in ran) return ran;
-    const result = outcomeAsResult('pty.spawn', link.name, ran.outcome);
-    if (result.ok) open(bind(link, (result.value as { ptyId: string }).ptyId, ran.handle.opId), 0);
+    const result = outcomeAsResult(name, link.name, ran.outcome);
+    const { ptyId } = result.ok ? (result.value as { ptyId?: string }) : {}; // none: the folder was refused
+    if (ptyId !== undefined) open(bind(link, ptyId, ran.handle.opId), 0);
     return result;
   }
 
@@ -407,11 +418,15 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
       case 'pty.hostState':
         return ok(hostState(link));
       case 'pty.spawn':
-        return spawn(link, fields);
+      case 'pty.spawnIn':
+        return spawn(link, name, fields);
       case 'pty.attach':
         return attach(link, String(fields.ptyId));
       case 'pty.kill':
-      case 'pty.listFor': {
+      case 'pty.listFor':
+      case 'pty.listBefore':
+      case 'pty.handOver':
+      case 'pty.endBefore': {
         const ran = await act(link, name, fields);
         return 'ok' in ran ? ran : outcomeAsResult(name, link.name, ran.outcome);
       }
