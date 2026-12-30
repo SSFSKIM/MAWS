@@ -88,6 +88,8 @@ test('set up sminos from studio’s page and send to its first terminal session'
     writeFileSync(join(m.home, '.local/bin/claude'), CLAUDE);
     const plugin = join(b.claudeConfigDir, 'plugins/marketplaces/doperpowers/sminos');
     const service = 'sminos-daemon.service';
+    // No periodic discovery during this case: the very first session must be found through the watch.
+    expect(m.ctl('set-environment', 'SMINOS_SWEEP_EVERY=600').code).toBe(0);
     const sheet = page.locator('[data-machine-ready]');
     const step = sheet.locator('[data-ready-step="sessions"]');
     const shell = sheet.locator('[data-setup-terminal]');

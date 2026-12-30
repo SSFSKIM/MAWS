@@ -13,6 +13,7 @@ import { acts, entry, exchange, head, openPage, part, picture, question, row, sh
 import { startLocalOrg } from './support/local-org';
 import { appEnv, appRoot, buildOf, GitHub, HOST, link, Machine, RUN, running, told, Way } from './support/machine-update';
 import { deviceOf } from './support/remote-scene';
+import { cleanupAll } from './support/remote-latency-page';
 import { placeItem, projectChip } from './support/remote-page';
 import { menu } from './support/menu';
 import { showView } from './support/sidebar';
@@ -252,14 +253,19 @@ for (const route of ['SSH', 'code', 'interrupted SSH', 'published line']) {
     const m = new Machine();
     const root = mkdtempSync(join(RUN, 'add-'));
     const profile = join(root, 'app');
-    mkdirSync(profile);
-    const org = await startLocalOrg(root);
-    const way = new Way();
-    const github = await GitHub.open();
+    const undo: (() => unknown)[] = [() => rmSync(root, { recursive: true, force: true })];
     let a: MawsLaunch | undefined;
     try {
+      mkdirSync(profile);
+      const org = await startLocalOrg(root);
+      undo.push(() => org.stop());
+      const way = new Way();
+      undo.push(() => way.close());
+      const github = await GitHub.open();
+      undo.push(() => github.close());
       await org.signIn(profile, await deviceOf(root, profile));
       const bin = software(m);
+      undo.push(() => m.stop());
       await m.start({ MAWS_E2E: '1', MAWS_E2E_ENGINE_BIN: bin, MAWS_SHEET_PAGE: '0', DISABLE_AUTOUPDATER: '1' });
       expect(m.runs()).toBeNull();
       way.settings();
@@ -267,6 +273,8 @@ for (const route of ['SSH', 'code', 'interrupted SSH', 'published line']) {
       mkdirSync(join(root, '.ssh'));
       writeFileSync(join(root, '.ssh', 'config'), `Host ${HOST}\n`);
       a = await launchMaws({ root: appRoot(), userData: profile, privateEvidence: true, env: { ...appEnv(), HOME: root, MAWS_E2E_FOREGROUND: '1', MAWS_DEV_STANDIN_USER: org.admin.email } });
+      undo.push(() => a?.cleanup());
+      a.app.process().once('exit', () => void endProfileProcesses(profile));
       const { page } = a;
       // Count the asks at the native boundary without needing Touch ID or storing a prompt's content.
       await a.app.evaluate(({ dialog, systemPreferences }) => {
@@ -302,15 +310,7 @@ for (const route of ['SSH', 'code', 'interrupted SSH', 'published line']) {
       console.log('[journey] last window', body?.replace(/smns-enroll-v2\.\S+/g, '[code]').slice(-1400), 'service:', m.runs());
       throw error;
     } finally {
-      if (a) {
-        a.app.process().once('exit', () => void endProfileProcesses(profile));
-        await a.cleanup();
-      }
-      await m.stop();
-      github.close();
-      way.close();
-      await org.stop();
-      rmSync(root, { recursive: true, force: true });
+      await cleanupAll(undo.reverse());
     }
   });
 }
@@ -321,11 +321,16 @@ test('a returning profile, an older host, a cut update and another exchange in t
   expect(old.sha).toBe('719452d339a74170194c09192e9a095efa5d5ab1');
   const m = new Machine();
   const way = new Way();
-  way.settings();
-  await way.leads('key');
-  const github = await GitHub.open();
-  const s = await Stage.start({ direct: true, appRoot: appRoot(), installed: m.installed(old), a: { env: appEnv(), prepare: (dir, scene) => link(dir, scene) } });
+  const undo: (() => unknown)[] = [() => way.close()];
+  let stage: Stage | undefined;
   try {
+    way.settings();
+    await way.leads('key');
+    const github = await GitHub.open();
+    undo.push(() => github.close());
+    const s = await Stage.start({ direct: true, appRoot: appRoot(), installed: m.installed(old), a: { env: appEnv(), prepare: (dir, scene) => link(dir, scene) } });
+    stage = s;
+    undo.push(() => s.stop());
     const chat = await s.chat('Tide tables');
     await exchange(s, chat);
     await s.quit();
@@ -333,9 +338,8 @@ test('a returning profile, an older host, a cut update and another exchange in t
     const { page } = s;
     await openPage(page);
     expect(m.runs()).toBe(old.release);
-    const found = (await entry(page, s.scene))!;
-    expect(found.carrier).toBe('direct');
-    expect(found.capabilities).not.toContain('rl2.machine-says');
+    await expect.poll(async () => (await entry(page, s.scene))?.carrier, ticks).toBe('direct');
+    expect((await entry(page, s.scene))!.capabilities).not.toContain('rl2.machine-says');
     await expect(head(page)).toHaveText(`${NAME} answers`);
     await expect(part(page, 'versions')).toContainText('The rest needs a newer MAWS there');
     await expect(part(page, 'folders')).toContainText('atlas', { timeout: 30_000 });
@@ -400,11 +404,9 @@ test('a returning profile, an older host, a cut update and another exchange in t
       await exchange(s, chat);
     });
   } catch (error) {
-    console.log('[journey] returning', m.runs(), await s.page.locator('body').innerText({ timeout: 2000 }).catch(() => 'closed'));
+    if (stage) console.log('[journey] returning', m.runs(), await stage.page.locator('body').innerText({ timeout: 2000 }).catch(() => 'closed'));
     throw error;
   } finally {
-    await s.stop();
-    way.close();
-    github.close();
+    await cleanupAll(undo.reverse());
   }
 });
