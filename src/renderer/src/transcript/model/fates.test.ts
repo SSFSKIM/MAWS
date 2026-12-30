@@ -16,7 +16,7 @@ const steps = (to: string[], messages: FateMessage[], refs = [REF]) => fatesFor(
 
 describe('whom an entry of the listing is for', () => {
   it('is found by the session’s id, its first letters, or its name', () => {
-    for (const to of [`@${PLANNER}`, '@7a000001', '@planner', '@Planner', '@atlas/planner', '@planner#7a00']) expect([to, steps([to], [message()])]).toEqual([to, ['left']]);
+    for (const to of [`@${PLANNER}`, '@7a000001', '@planner', '@Planner', '@atlas/planner', '@planner#7a']) expect([to, steps([to], [message()])]).toEqual([to, ['left']]);
     for (const to of ['@7a000002', '@builder', '@planner#7b', 'planner', '@all', '@here']) expect([to, steps([to], [message()])]).toEqual([to, [null]]);
   });
 

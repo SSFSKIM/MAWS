@@ -38,12 +38,12 @@ export const commands = [
   'session.pendingItems', // P5 O10 M8: the broker's items as a read (a `view` read, as `session.pendingRequest` is)
   'session.open', // RW5: a launch's every event, the older ones light, told in its stream's order (`session.opened`)
   'session.capabilities', // P5 O5 M5: the session's agent capabilities on its machine
+  'session.fates', 'session.fates.follow', // RW10 G7: what became of the messages the session sent to other machines, its owner's alone
   'session.spawn', // P5 O7 M4: a lane B session started here at another machine's request
   'session.operations', // P5 O7 M8: the outcomes the engine host keeps by opId
   'session.steer.sendNow', // UX wave U4a: a message that waits at the next step, sent now through the engine's own request
   'session.send.waited', // RW6: a message that waited on another Mac, the endpoint's to hand over
   'session.tellAgent', // the direct tell: the person's text to one of the session's agents, through the built-in mod
-  'session.fates', 'session.fates.follow', // RW10 G7: what became of the messages the session sent to other machines, its owner's alone
   'session.intent.prestart', 'session.intent.prestart.withdraw', // ticket 851, M3: the window's prestart of a New chat's engine
 ] as const;
 

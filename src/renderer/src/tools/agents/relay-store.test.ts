@@ -317,7 +317,7 @@ describe('relay store, peer targets (E7)', () => {
     const result = (id: string, seq: number) => event('tool.result', { toolUseId: id, content: 'recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)', structured: null, isError: false, denial: null }, { seq });
     await sendPeer(PLANNER, 'on it', 'c1');
     batch([use('m1', 'on it', 10), result('m1', 11)]);
-    const kept = { kind: 'recorded', step: 'kept', machine: 'mini', why: null };
+    const kept = { kind: 'recorded', step: 'kept', machine: 'mini', why: null, refs: [{ project: 'acme', ref: '77d0e1b2:12' }] };
     expect(peerOf(PLANNER)?.state).toEqual({ ...kept, sentAt: expect.any(String) });
     expect(restoreDraft('', peerOf(PLANNER))).toBe('');
     expect(fake.listeners()).toBe(0);
