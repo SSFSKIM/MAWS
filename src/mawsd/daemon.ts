@@ -166,6 +166,7 @@ import { messageExtras } from './message-seam'; // the hosted store's H5: the me
 import { boardOn } from '../services/task-board/on'; // the board's own switch, which the board's kind follows (Node builtins alone)
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createMachineParts, type MachinePartsDeps } from './machine-parts';
+import { createMachineRenew } from './machine-renew';
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
 import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b fix round 2; P5 O5 M4
@@ -1857,6 +1858,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     },
     channel: spineChannel(spine, log), // P5 O8 M7b: lane A's to-human entries, to the spine's journal (loaded for one if cold)
     ...(machineParts !== null && { parts: machineParts }),
+    renew: createMachineRenew({ profileDir, ptyDir: paths.ptyHost, hosts, builds: { 'engine-host': () => engineIdentity.buildId(), 'pty-host': () => ptyIdentity.buildId() } }), // RW11 H5
     log: (line) => log(`[endpoint] ${line}`),
   };
 

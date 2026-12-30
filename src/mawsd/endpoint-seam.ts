@@ -27,6 +27,7 @@ import type { CheckoutSource, FleetOptions, InboxOptions, MessageOptions, Questi
 import type { ProjectsSource, RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from './client-port';
 import type { MachineParts } from './machine-parts';
+import type { MachineRenew } from './machine-renew';
 import { lazyRegistry } from './projects-seam';
 import type { LazySpine } from './spine-seam';
 
@@ -83,6 +84,7 @@ export interface DaemonServices {
   // journal, which the endpoint hands lane A's to-human entries to (sminos's sub-less RL10 host messages): `spineChannel`
   channel: { record(entry: NewHostEntry): void };
   parts?: MachineParts; // RW11 H1: what this machine's parts are, for the endpoint to say (machine-parts.ts)
+  renew?: MachineRenew; // RW11 H5: how the two parts that can be pressed stand, and the press (machine-renew.ts)
   log(line: string): void;
 }
 

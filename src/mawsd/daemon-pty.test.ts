@@ -178,7 +178,7 @@ describe('the pty host’s output credit while no app is attached', () => {
 
 describe('an older pty host, met after an update', () => {
   // as the builds before `pty.countsAll` answer: a terminal no session has is in no count
-  const meetOlder = async (open: boolean) => {
+  const meetOlder = async (open: boolean, endpoint: SeamEndpoint | null = null) => {
     const pid = 71_001;
     const older = bringUp(pid, { buildId: 'older-build', counts: { liveSessions: 0, rows: 0 }, capabilities: ['socket.ptyFrames'] });
     const host = await older;
@@ -186,7 +186,7 @@ describe('an older pty host, met after an update', () => {
       const path = realpathSync.native(scene.root);
       expect(await table().spawnIn({ chat: 'chat-before', label: 'before', cols: 80, rows: 24, folder: { path, anchor: anchorOf(lstatSync(path, { bigint: true })) } })).toMatchObject({ status: 'started' });
     }
-    await scene.start();
+    await scene.start({ endpoint });
     return host;
   };
 
@@ -205,6 +205,45 @@ describe('an older pty host, met after an update', () => {
     await until(() => daemon.hosts.snapshot('pty-host').state === 'crashed', WAIT_MS, 'the wait for it');
     expect(daemon.hosts.facts('pty-host')).toMatchObject({ reason: 'incompatible' });
     expect(host.exits).not.toContain('now');
+  });
+
+  // RW11 H5: "End older terminals"
+  it('is asked to exit by a press that was shown what runs there; a terminal asked for meanwhile is this build’s', async () => {
+    const endpoint = new SeamEndpoint();
+    const host = await meetOlder(true, endpoint);
+    await until(() => endpoint.s.renew!.stands('terminals').is === 'runs', WAIT_MS, 'the older host');
+    const renew = endpoint.s.renew!;
+    expect(renew.stands('terminals')).toMatchObject({ otherBuild: true });
+    expect(await renew.terminals()).toEqual([{ ptyId: expect.any(String), appSessionId: null, chat: 'chat-before', cwd: expect.any(String) }]);
+    await expect(renew.endTerminals(async () => () => false)).resolves.toBe('changed');
+    expect(host.exits).not.toContain('now');
+    let late: Promise<HostResponse> | null = null;
+    await expect(
+      renew.endTerminals(async (held) => {
+        late = endpoint.s.dispatch('pty-host', 'pty.spawn', { appSessionId: 'app-1', label: 'late', cwd: scene.root, cols: 80, rows: 24 });
+        expect([held.length, renew.renewing('terminals'), await renew.terminals()]).toEqual([1, true, null]);
+        return () => true;
+      }),
+    ).resolves.toBe('taken');
+    await expect(late).resolves.toMatchObject({ ok: true });
+    expect(registers).toHaveLength(2);
+    expect(table().all().ptys).toMatchObject([{ appSessionId: 'app-1', alive: true }]);
+    expect(renew.stands('terminals')).toMatchObject({ is: 'runs', otherBuild: false });
+    expect(scene.processes.kills).toEqual([]);
+  });
+
+  it('that refuses this build is asked to exit by a press, and the next terminal is the new one’s', async () => {
+    const endpoint = new SeamEndpoint();
+    const host = await bringUp(71_003, { buildId: 'older-build', protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 1, rows: 1 } });
+    const daemon = await scene.start({ endpoint });
+    daemon.hosts.wake('pty-host');
+    const renew = endpoint.s.renew!;
+    await until(() => renew.stands('terminals').is === 'refuses', WAIT_MS, 'the wait for it');
+    expect(await renew.terminals()).toBeNull();
+    await expect(renew.endTerminals(async () => () => false)).resolves.toBe('taken'); // nothing can be asked of it, so nothing is looked at
+    await until(() => host.exits.includes('now') && renew.stands('terminals').is !== 'refuses', WAIT_MS, 'the new one');
+    expect(await endpoint.s.dispatch('pty-host', 'pty.spawn', { appSessionId: 'app-1', label: 'late', cwd: scene.root, cols: 80, rows: 24 })).toMatchObject({ ok: true });
+    expect(scene.processes.kills).toEqual([]);
   });
 
   it('is asked to exit once it is found to hold none', async () => {
