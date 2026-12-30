@@ -1287,6 +1287,21 @@ export class Endpoint implements EndpointModule {
         // another chain than the one held before: everything that follows a head follows this one
         if (head !== null) this.#adopted({ previous: null, head, rewound: false, removed: { members: [], devices: [], keys: [] } });
       },
+      interrupted: () => {
+        // What is on disk is part the one enrollment and part the other: no key speaks, over any channel or link, until
+        // `switched`, or a restart, which finishes the change before it serves.
+        this.#key = null;
+        this.#judgments++;
+        this.#speaks = false;
+        this.#syncRl10();
+        this.peerRpc.closeAll('removed');
+        this.channels.keyReplaced('');
+        void this.hub.stop();
+        this.hub.reset();
+        this.links.hub = { connected: false };
+        this.#reach?.judge();
+        this.registry.statementsMoved();
+      },
     });
     // What notify told the hub before a restart, read before anything below feeds it.
     this.notifier.restore();

@@ -176,7 +176,7 @@ export const FAILURES: Record<string, Words> = {
 /** A failure's title and fix; a reason the table lacks reads as the connection's, the run's own catch-all (§12). */
 export function failureWords(failure: Pick<Failure, 'reason' | 'values'> & Partial<Pick<Failure, 'canEnd'>>, host: string): { title: string; fix: string | null } {
   const words = FAILURES[failure.reason] ?? FAILURES['connection-lost']!;
-  const values: Values = { ...failure.values, host, ...(failure.canEnd === true ? { canEnd: 'yes' } : {}) };
+  const values: Values = { ...failure.values, host, ...((failure.canEnd?.length ?? 0) > 0 ? { canEnd: 'yes' } : {}) };
   return { title: words.title(values), fix: words.fix === null ? null : words.fix(values) };
 }
 

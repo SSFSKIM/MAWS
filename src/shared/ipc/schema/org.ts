@@ -580,6 +580,7 @@ export const GrantsViewSchema = z.union([
         version: GrantVersionSchema,
         state: z.enum(['on-machine', 'pending', 'refused']),
         reason: z.string().optional(),
+        now: z.array(GrantRightSchema).optional(), // RW11 H3: what the machine's own ledger gives them, while another grant is pending or refused
       }),
     ),
     missing: z.array(z.strictObject({ member: z.string(), rights: z.array(GrantRightSchema), version: GrantVersionSchema })),

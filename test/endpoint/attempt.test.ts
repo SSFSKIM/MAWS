@@ -128,6 +128,34 @@ describe('a first enrollment', () => {
     expect((await m.endpoint.cli('sync', ['--json'])).code).toBe(0);
   });
 
+  it('given up where the answer was lost: asked again it is ended, a new code goes on, and the hub is told once it is on disk', async () => {
+    const calls: string[] = [];
+    let lost = true;
+    const services = fakeServices();
+    all.push(services);
+    const endpoint = createEndpoint({
+      fetch: async (input, init) => {
+        const { pathname } = new URL(String(input));
+        const response = await fetch(input, init);
+        if (init?.method !== 'DELETE') return response;
+        calls.push(`${pathname.split('/').at(-1)} ${fs.existsSync(join(services.machine.stateDir, 'attempt.json')) ? 'held' : 'gone'} ${response.status}`);
+        if (lost) throw new Error('the answer was lost');
+        return response;
+      },
+      sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))),
+    });
+    await endpoint.start(services);
+    running.add(endpoint);
+    const first = await code('unheard');
+    expect((await endpoint.cli('enroll', ['--json'], first.code)).code).toBe(4);
+    const second = await code('unheard-2');
+    expect((await endpoint.cli('enroll', ['--json'], second.code)).code).toBe(1); // the hub ended it and nobody here knows
+    lost = false;
+    expect((await endpoint.cli('enroll', ['--json'], second.code)).code).toBe(4);
+    await until(() => calls.length === 2, 'the end’s receipt');
+    expect(calls).toEqual([`${first.enrollment} held 200`, `${first.enrollment} gone 200`]);
+  });
+
   it('stopped before its key arrived posts the same key again, by the same code or at its next start', async () => {
     let down = true;
     const services = fakeServices();

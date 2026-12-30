@@ -16,7 +16,7 @@ export type Decision =
   | { kind: 'new' }
   | { kind: 'deferred' }
   | { kind: 'already'; name: string }
-  | { kind: 'refused'; reason: string; values: Record<string, string>; canEnd?: true }; // `canEnd` (RW11 H3): what is in the way can be ended by a press
+  | { kind: 'refused'; reason: string; values: Record<string, string>; canEnd?: string[] }; // `canEnd` (RW11 H3): what is in the way and can be ended by a press, by its id at the hub
 
 /** A19's rows that `head` can answer; `reread` where the answer turns on the head not listing a known ref and it was not read again yet. */
 export function decideA19(head: EnrollHead, facts: MachineFacts, options: { reread: boolean }): Decision | 'reread' | 'fifth' {

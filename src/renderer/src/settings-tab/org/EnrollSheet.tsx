@@ -96,24 +96,33 @@ export function problemLine(enrolling: NonNullable<OrgEnrollingStatus>): string 
 /** An end somebody meant, or the day's, and an identity copied with its folder are facts, not warnings. */
 export const problemTone = (problem: NonNullable<OrgEnrollingStatus>['problem']): string => (problem === null ? 'text-fg-muted' : problem === 'ended' || problem === 'ref-taken' ? 'text-fg' : 'text-warning');
 
-/** What a new key for the machine `ref` interrupts, asked once as the sheet opens; null until main answers. */
+/** How long a code waits for what it interrupts to be known; from then the sheet says that it isn't, until it is. */
+const EFFECT_WAIT_MS = 5000;
+
+/** What a new key for the machine `ref` interrupts, asked once as the sheet opens; null until main answers, or for too long. */
 function useEffectOf(ref: string | null): EnrollEffect | null {
   const [effect, setEffect] = useState<EnrollEffect | null>(null);
   useEffect(() => {
     if (ref === null) return;
     let live = true;
+    const late = setTimeout(() => setEffect((known) => known ?? { effect: 'unknown', silent: 'hub' }), EFFECT_WAIT_MS);
     void ipc.invoke('org.enroll.effect', { ref }).then((result) => {
+      clearTimeout(late);
       if (!result.ok) failed(result.error);
       if (live) setEffect(result.ok ? result.value : { effect: 'unknown', silent: 'hub' });
     });
     return () => {
       live = false;
+      clearTimeout(late);
     };
   }, [ref]);
   return effect;
 }
 
-/** Who holds rights on the machine whose key came, by name; null while unread or where nobody is known to. */
+/**
+ * Who else holds rights on the machine whose key came, by name: its other owners, and whoever its own ledger gives some, not
+ * who is only being given or has only been asked to lose them. Null while unread or where nobody is known to.
+ */
 function useRightsOn(ref: string | null): string | null {
   const [read, setRead] = useState<{ ref: string; names: string } | null>(null);
   useEffect(() => {
@@ -121,9 +130,15 @@ function useRightsOn(ref: string | null): string | null {
     let live = true;
     void Promise.all([ipc.invoke('org.grants.view', { ref }), ipc.invoke('org.view', undefined)]).then(([grants, view]) => {
       if (!live || !grants.ok || !grants.value.ok || !view.ok || view.value === null) return;
-      const { members } = view.value;
-      const held = grants.value.grants.filter((g) => g.rights.length > 0 && g.state !== 'refused');
-      if (held.length > 0) setRead({ ref, names: inWords(held.map((g) => `${memberName(members, g.member)} (${inWords(g.rights.map((right) => ORG.rightWords[right]))})`)) });
+      const { members, machines } = view.value;
+      const me = members.find((m) => m.you)?.id;
+      const owners = machines.find((m) => m.ref === ref)?.owners ?? [];
+      const names = (owners === 'org' ? [] : owners.filter((member) => member !== me)).map((member) => `${memberName(members, member)} (${ORG.rightsOwner})`);
+      for (const g of grants.value.grants) {
+        const rights = g.state === 'on-machine' ? g.rights : (g.now ?? []);
+        if (rights.length > 0) names.push(`${memberName(members, g.member)} (${inWords(rights.map((right) => ORG.rightWords[right]))})`);
+      }
+      if (names.length > 0) setRead({ ref, names: inWords(names) });
     });
     return () => {
       live = false;
@@ -174,6 +189,8 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
 
   const machineName = replace?.name ?? name.trim();
   const effect = useEffectOf(replace?.ref ?? null);
+  /** MAWS on the machine is older: it threw its old key away as it took the code. */
+  const stops = effect?.effect === 'stops' && effect.older === 'machine';
   const [ending, setEnding] = useState(false);
   const [notEnded, setNotEnded] = useState<string | null>(null);
   /** `as`: another name than the field's, taken into it; `same`: the person says it is the computer the name belonged to. */
@@ -245,7 +262,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
 
   const refused = seen.at === 'choosing' ? seen.refused : null;
   /** RW11 H3: the refusal is a question with answers of its own, in place of Make a code. */
-  const choice = refused?.suggest !== undefined || refused?.underWay !== undefined;
+  const choice = refused?.reason === 'name-bound' || refused?.underWay !== undefined;
   const problem = ours?.problem ?? null;
   const candidate = ours?.candidate ?? null;
   const code = seen.at === 'running' ? seen.code : null;
@@ -254,7 +271,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   const mayStart = may && !own.ended;
   const form =
     seen.at === 'choosing'
-      ? { submit: mayStart && !choice ? ORG.makeCode : undefined, can: machineName !== '', act: () => start(), cancel: ORG.cancel }
+      ? { submit: mayStart && !choice ? ORG.makeCode : undefined, can: machineName !== '' && (replace === null || effect !== null), act: () => start(), cancel: ORG.cancel }
       : done !== null
         ? { submit: ORG.done, can: true, act: onClose, cancel: ORG.close }
         : seen.at === 'ended' || problem !== null
@@ -284,16 +301,18 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
                   <p className="m-0 text-fg-muted">{ORG.reenrollStolen}</p>
                 </>
               )}
-              {refused?.suggest !== undefined && mayStart ? (
+              {refused?.reason === 'name-bound' && mayStart ? (
                 <div role="alert" className="flex flex-col items-start gap-2">
                   <p className="m-0 text-warning">{ORG.nameBound(machineName)}</p>
                   <span className="flex flex-wrap items-center gap-2">
                     <button type="button" className={SECONDARY} onClick={() => start({ same: true })}>
                       {ORG.sameComputer}
                     </button>
-                    <button type="button" className={SECONDARY} onClick={() => start({ as: refused.suggest })}>
-                      {ORG.otherComputer(refused.suggest)}
-                    </button>
+                    {refused.suggest !== undefined && (
+                      <button type="button" className={SECONDARY} onClick={() => start({ as: refused.suggest })}>
+                        {ORG.otherComputer(refused.suggest)}
+                      </button>
+                    )}
                   </span>
                 </div>
               ) : refused?.underWay !== undefined && mayStart ? (
@@ -326,12 +345,12 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
               </dl>
               <p className="m-0 text-fg">{ORG.enrollCompare}</p>
               {rights !== null && <p className="m-0 text-fg">{ORG.enrollRights(rights)}</p>}
-              {ours?.beside === true && expires !== null && <p className="m-0 text-fg-muted">{ORG.enrollApproveBy(formatWeekdayClock(Date.parse(expires)))}</p>}
+              {ours?.beside === true && expires !== null && <p className="m-0 text-fg-muted">{(stops ? ORG.enrollApproveStopped : ORG.enrollApproveBy)(formatWeekdayClock(Date.parse(expires)))}</p>}
             </>
           ) : (
             <>
-              {/* RW11 H3: the mint's own word, whatever was foreseen: this hub ends the old key as the code is used */}
-              {replace !== null && ours?.beside === false && <p className="m-0 text-warning">{ORG.reenrollStops.hub}</p>}
+              {/* RW11 H3: the mint's own word, whatever was foreseen: this hub ends the old key as the code is used; else the machine's */}
+              {replace !== null && (ours?.beside === false || stops) && <p className="m-0 text-warning">{ORG.reenrollStops[ours?.beside === false ? 'hub' : 'machine']}</p>}
               {code !== null ? (
                 <>
                   <div className="flex min-w-0 items-center gap-2">

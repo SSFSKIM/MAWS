@@ -818,6 +818,8 @@ export const ORG = {
   enrollFields: { name: 'Name', ref: 'Ref', keyId: 'Key id' },
   enrollCompare: 'Compare these with mawsd keys --json on the machine. Approve only if all three match.',
   enrollApproveBy: (time: string) => `You can approve it until ${time}. Until then nothing changes.`, // RW11 H3
+  enrollApproveStopped: (time: string) => `You can approve it until ${time}. It works again once you do.`, // RW11 H3: the machine's MAWS is older
+  rightsOwner: 'owner',
   enrollRights: (names: string) => `These people keep their rights on it: ${names}.`, // RW11 H3
   // RW11 H3: a name whose machine is gone, and a name another enrollment holds
   nameBound: (name: string) => `${name} was the name of a machine that is no longer in your org. A name stays with its computer. One that was erased or set up anew counts as another.`,

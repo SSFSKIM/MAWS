@@ -62,6 +62,7 @@ function lastJson(stdout: string): Record<string, unknown> | null {
 }
 
 const nameOf = (value: unknown): string | null => (typeof value === 'string' && isMachineName(value) ? value : null);
+const keyIdOf = (value: unknown): string | null => (typeof value === 'string' && KEY_ID.test(value) ? value : null);
 const refOf = (value: unknown): string | null => (typeof value === 'string' && REF.test(value) ? value : null);
 const stateOf = (value: unknown): EnrollmentState | null => (STATES as readonly unknown[]).includes(value) ? (value as EnrollmentState) : null;
 
@@ -87,8 +88,11 @@ export function readEnroll(ran: { code: number; stdout: string; stderr: string }
   return { kind: 'unknown', exit: ran.code };
 }
 
-/** `keys --json` after the code was written: only the fields the schema admits, each to its grammar; null for no answer. */
-export type KeysReading = { enrollment: EnrollmentState; name: string | null; ref: string; keyId: string | null; delegated: boolean };
+/**
+ * `keys --json` after the code was written: only the fields the schema admits, each to its grammar; null for no answer.
+ * `attempt` (RW11 H3): the key that waits to be approved beside an enrollment that stands until then, which the rest names.
+ */
+export type KeysReading = { enrollment: EnrollmentState; name: string | null; ref: string; keyId: string | null; delegated: boolean; attempt: { name: string | null; keyId: string | null } | null };
 
 export function readKeysReduced(ran: { code: number; stdout: string }): KeysReading | null {
   if (ran.code !== 0) return null;
@@ -96,7 +100,8 @@ export function readKeysReduced(ran: { code: number; stdout: string }): KeysRead
   const enrollment = stateOf(answer?.enrollment);
   const ref = refOf(answer?.ref);
   if (answer === null || enrollment === null || ref === null || typeof answer.delegated !== 'boolean') return null;
-  return { enrollment, name: nameOf(answer.name), ref, keyId: typeof answer.keyId === 'string' && KEY_ID.test(answer.keyId) ? answer.keyId : null, delegated: answer.delegated };
+  const attempt = typeof answer.attempt === 'object' && answer.attempt !== null ? (answer.attempt as Record<string, unknown>) : null;
+  return { enrollment, name: nameOf(answer.name), ref, keyId: keyIdOf(answer.keyId), delegated: answer.delegated, attempt: attempt === null ? null : { name: nameOf(attempt.name), keyId: keyIdOf(attempt.keyId) } };
 }
 
 /** `endpoint sync --json`: listed now (exit 0), or not; nothing it printed is read. */
