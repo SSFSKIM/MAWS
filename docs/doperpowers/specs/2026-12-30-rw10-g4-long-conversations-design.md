@@ -38,7 +38,7 @@ To see it: open a 30 MB conversation on another machine, press a search hit from
 { conversation: SessionId; message: MessageUuid; block?: number; words?: string }
 ```
 
-on a machine that the caller names beside it. `conversation` is the engine's id of the transcript. An app session id is not enough: after a `/clear` it points to another transcript, and one message id could then be looked for in the wrong one. `block` and `words` only say where in the message to land and what to mark; what they name may be missing without the place being gone. No file path, offset, cursor or index checkpoint is part of a place, and none leaves the host as one.
+on a machine that the caller names beside it. `conversation` is the engine's id of the transcript. An app session id is not enough: after a `/clear` it points to another transcript. Nor is the message's id: a fork copies the messages of its original under the same ids. `block` and `words` only say where in the message to land and what to mark; what they name may be missing without the place being gone. No file path, offset, cursor or index checkpoint is part of a place, and none leaves the host as one.
 
 Existing callers that hold only an app session and a message (a notification, a scheduled row, a request card) are given the conversation by the host that answers, from the record as it stands, and their answer names it.
 
@@ -57,6 +57,7 @@ Existing callers that hold only an app session and a message (a notification, a 
 | The session moved to another machine | `gone: elsewhere`, naming the machine only to a reader who sees the session listed there | The app asks that machine once, for the same conversation and message, and says which machine answered. Otherwise "This conversation has moved" |
 | The id is in no message of that conversation | `gone: absent` | "This message isn't in this conversation any more." |
 | The transcript was cleaned up | `gone: cleaned` | "This conversation's history is no longer kept on ‹machine›." |
+| The host has no reading of that transcript (it lies in another Claude configuration folder than the one MAWS reads there) | `unread`, only to a reader who may read it | For a session that is there, the app reads back to the message in the present, with progress and Cancel. For an ended one, `unavailable` |
 | The host is still reading the transcript for the first time | `reading`, with the share read | Progress, and Cancel |
 | The reader may not read it, or there is none | `unavailable`, one answer for both | "This conversation can't be opened." |
 
@@ -78,7 +79,7 @@ The parent says that a new launch makes a place say it is gone. This is read as 
 - `branch` names the host's reading of the file and the branch as that reading has it. It changes when a rewind or a retraction changes what an earlier answer held, and when the host has read the file anew (after a restart), since the order of a new reading may differ. A client that receives another one than it holds discards the window's pages and asks `around` the message the reader is looking at. If that message is gone, what is drawn stays, under the words of P2, with Back to now.
 - An edge the host no longer knows is answered so, and the client does the same.
 
-**One reader for both kinds.** MAWS's own host answers, by its index of the transcript. It already draws a terminal session that way on the session's own machine, and its index already covers every transcript in the store. sminos's plane keeps serving the present of a remote terminal session unchanged. A second reader in sminos would mean two rules for what is on the branch and where a turn ends, and Find, jump and search would then differ by kind.
+**One reader for both kinds.** MAWS's own host answers, by its index of the transcript. It already draws a terminal session that way on the session's own machine, and its index covers every transcript of the configuration folder it reads, whoever started the session. sminos's plane keeps serving the present of a remote terminal session unchanged. A second reader in sminos would mean two rules for what is on the branch and where a turn ends, and Find, jump and search would then differ by kind.
 
 ### P4. Where the far window meets the present
 
@@ -90,6 +91,7 @@ Rows are named alike in both forms: a prompt, a reply, a thought, a call and a t
 - When the first row in view that can be joined on is also drawn in the present, and all after it is, the present takes the window's place on screen: at that row, the same distance into it. The person sees the scroll go on. The far window is then let go.
 - If the present holds that stretch only in its light form, the content is read first and the handover waits for it.
 - **Where no row can be joined on** (the present was rewound past it, or shows something the transcript does not have yet), the window reads to the last thing written. Under its last row stands "The conversation goes on now", which is Back to now. It is never joined by guess.
+- **For a moment the two can disagree.** MAWS's index takes a rewind from its marker, sminos's plane from the next message written. Between them a terminal session's present may still show what the window says was taken back. A message on screen in the present is gone to there. No handover happens on a row that either side has off its branch, and the next message settles it.
 - Handover happens only while the reader moves towards the present, never under someone who is reading or selecting.
 
 ### P5. Nothing in the far window acts
@@ -104,7 +106,7 @@ Rows are named alike in both forms: a prompt, a reply, a thought, a call and a t
 
 ### P6. Who may read
 
-**[binding — X8: judged for what is sent; a wider reader must not widen a right]** MAWS's index knows every transcript in the store. That is not a right to any of them.
+**[binding — X8: judged for what is sent; a wider reader must not widen a right]** MAWS's index knows every transcript in its folder, other members' among them. That is not a right to any of them.
 
 **A conversation whose session is there.** The host finds which session holds the conversation now, by its engine id. For a terminal session the right is judged on that session's own sminos record, by the way that already serves a terminal session's files (`TERMINAL_ROWS`, `src/endpoint/offers.ts`). For an app session it is judged as `session.events` is. Reading needs `view`. It is judged on the ask and again when the answer is about to leave, after any packing: same member and device, same holder, same conversation, same policy. If any of them changed, the answer is `unavailable` and carries nothing. While a session moves between holders and the host cannot say whose the text is, it is withheld.
 
@@ -120,7 +122,7 @@ A record that cannot be read, or that is provisional and names someone, proves n
 
 **Reading wakes nothing and lists nothing.** No engine of the session starts, no session is resumed, no member or listing is made, and nothing is written to the session's records. MAWS's own reading process may be started for it, as for any read today. There is no command that lists ended conversations; one is reached by a place.
 
-**What the search is told.** The host can say of its older conversations `covered` or `not covered`, for G5 to show. It says it for the machine, never for a conversation, and it gives no count: a member who may not read one is not told that it exists.
+**What the search is told.** The host can say of its older conversations `covered` or `not covered`, for G5 to show; a machine where sminos knows of further configuration folders is `not covered`. It says it for the machine, never for a conversation, and it gives no count: a member who may not read one is not told that it exists.
 
 **What is no secret stays so.** `unavailable` is one answer, in the same shape, for a conversation that does not exist, one that is not the reader's, and one the host is not sure of.
 
@@ -168,7 +170,7 @@ On hosted machines with synthetic conversations, against a real host process, ov
 2. **Both ways, while it writes.** From that place, read to the beginning and on to the present while the session goes on writing. The messages seen, in order, are the conversation's: none twice, none missing. A cut link and a host restarted on the way change nothing in that.
 3. **The seam.** At the handover the row under the reader's eyes moves by at most 1 px, and the present is the tab's own, with nothing drawn twice in any frame. With no row to join on, the window ends as P4 says.
 4. **History doesn't act.** An old question, permission, plan and queued message in the window take no press by pointer, keyboard or plugin. A question asked now shows on Back to now and is answered in the present. A message sent from the far window arrives in the present.
-5. **Every row of P2,** each produced for real: rewound, cleared, relaunched, forked, compacted, moved, unknown, cleaned up. None shows another message.
+5. **Every row of P2,** each produced for real: rewound, cleared, relaunched, forked (a place in the original and one in the fork, on a message both hold), compacted, moved, unknown, cleaned up, in another configuration folder. None shows another message.
 6. **Rights.** For each grade, and for each kind: a member who may only list a session, one whose share ended while a window was open and while an answer was being packed, a session made private meanwhile, one engine id held by two sessions in turn, another member's terminal session on the same machine. No text, snippet, count or different refusal comes out.
 7. **Ended.** A terminal session and an app session that ended and left every list are read to their beginning by their owner. No process of the session starts, and lists, records and rosters are byte-for-byte as before. A former share, another owner's record, a provisional record, an unreadable one, a machine with two owners, and an older sminos are each refused alike.
 8. **Find.** A word said once near the beginning of 30 MB is found and shown without loading what lies between; closing the bar stops it. Typing in a terminal beside it stays within RW7's bound.
