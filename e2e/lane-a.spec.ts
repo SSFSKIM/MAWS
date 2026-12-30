@@ -260,6 +260,12 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     bridge.emit({ type: 'media', id: upload, upload, index: 1, state: 'forwarded', phase: 'end', attachments: [{ index: 0, state: 'forwarded' }, { index: 1, state: 'forwarded' }] });
     await expect(uploads, 'both went on to the model: the upload leaves by itself').toHaveCount(0, { timeout: 10_000 });
 
+    // The bridge reports these three as entered but writes no transcript. Give each its reported row so its line
+    // clears on arrival, not on the ten-second fallback for a command with no row.
+    await c.store.appendLines(c.transcript, bodies(bridge, 'deliver').map(({ key, text }) =>
+      JSON.stringify(userRecord(c.sid, c.repo.root, `row-${(key as { seq: number }).seq}`, null, text as string, '2026-10-28T10:01:00.000Z'))));
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('what are these?', { exact: true })).toBeVisible();
+
     // interrupt, while a turn runs
     bridge.emit({ type: 'turn', phase: 'start', turnId: 'turn-i' });
     const stop = main(page).getByRole('button', { name: 'Stop', exact: true });
