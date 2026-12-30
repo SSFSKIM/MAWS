@@ -70,11 +70,12 @@ async function host(): Promise<Host> {
 async function enroll(h: Host, input: Parameters<OrgSessionService['enrollStart']>[0], ...args: string[]): Promise<void> {
   const started = await a.enrollStart(input, WINDOW);
   if (!started.ok) throw new Error(`enroll start: ${started.reason} ${started.detail ?? ''}`);
-  const entered = await h.endpoint.cli('enroll', ['--json', ...args], started.code);
-  expect([0, 4], entered.out).toContain(entered.code);
+  const entering = h.endpoint.cli('enroll', ['--json', '--wait', h.deaf ? '1' : '30', ...args], started.code); // an older app's code is waited on there or not at all
   const candidate = await until(() => running()?.candidate, 'the posted key shown', 30_000);
   const approved = await a.enrollApprove({ generation: running()!.generation, digest: candidate.digest });
   if (!approved.ok) throw new Error(`approve: ${approved.reason} ${approved.detail ?? ''}`);
+  const entered = await entering;
+  expect([0, 4], entered.out).toContain(entered.code);
 }
 const inForce = async (h: Host) => {
   await until(() => h.endpoint.status().enrollment === 'org-listed' && h.endpoint.parts!.state.attempt === null, 'the machine in force', 30_000);
@@ -195,7 +196,8 @@ describe('a machine with another person’s rights on it, removed and added agai
     await remove(h);
     expect(await rightsOfB(h)).toEqual(['shell', 'spawn']); // it knows of nothing
     await enroll(h, { name: 'left-3', same: true }, '--replace');
-    expect(await keyId((await listed(h.ref))!.pub)).toBe(h.endpoint.parts!.state.attempt?.machineKey.keyId);
+    const { attempt, machineKey } = h.endpoint.parts!.state;
+    expect(await keyId((await listed(h.ref))!.pub)).toBe(attempt?.machineKey.keyId ?? machineKey!.keyId);
     h.deaf = false;
     await h.restart();
     await inForce(h);
