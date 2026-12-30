@@ -2,7 +2,7 @@
 import type { PlaceGone } from '@shared/graph/history-place';
 
 /** Why a place came to nothing: the host's reasons, and the window's own. */
-export type NoPlace = PlaceGone['why'] | 'unavailable' | 'moved-on' | 'elsewhere' | 'older' | 'agent';
+export type NoPlace = PlaceGone['why'] | 'unavailable' | 'moved-on' | 'elsewhere' | 'older' | 'no-maws' | 'agent';
 
 /** A machine's name inside a sentence. */
 const inside = (machine: string): string => (machine === 'This Mac' ? 'this Mac' : machine);
@@ -41,6 +41,7 @@ export function noPlaceWords(why: NoPlace, machine: string): string {
     case 'moved-on': return 'This session has started over since. The message is in its earlier conversation.';
     case 'elsewhere': return 'This conversation has moved.';
     case 'older': return `${machine} needs a newer MAWS for this.`;
+    case 'no-maws': return `MAWS isn’t running on ${inside(machine)}, so its conversations can’t be read from here.`;
     case 'agent': return 'This subagent’s transcript can’t be opened.';
     case 'unavailable': return 'This conversation can’t be opened.';
   }

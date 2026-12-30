@@ -13,8 +13,8 @@ import { builder } from '../model/test-events';
 import type { SeekResult, TranscriptSource } from '../source/types';
 import { setHistoryHost } from './ask';
 import { noPlaceWords } from './copy';
-import { goToPlace, stopGoing } from './go';
-import { farOf, leaveFar } from './store';
+import { endFarOf, goToPlace, stopGoing } from './go';
+import { farOf, leaveFar, NO_FAR } from './store';
 import { TestHost } from './test-host';
 
 const file = scenarioFile('nine-sessions');
@@ -167,6 +167,51 @@ describe('a place that comes to nothing', () => {
   });
 });
 
+describe('a tab with a far window', () => {
+  const OTHER = pageScenario(file).sessions[1]!.appId as AppSessionId;
+  const { openSession, closeTab, dropSession } = useLayout.getState();
+  const kept = (key: string) => key in useTranscriptStore.getState().entries;
+  it('keeps it while another is shown, and lets it go with everything read into it once its session is removed', async () => {
+    await go('m2-u0');
+    const { window } = farOf(APP).open!;
+    await useTranscriptStore.getState().attach(window.key, window);
+    openSession(OTHER);
+    openSession(APP);
+    expect(farOf(APP).open!.window).toBe(window);
+    host.cut();
+    window.loadNewer(); // which waits for the machine
+    await vi.waitFor(() => expect(window.state.getState().away).toBe(true));
+    dropSession(APP);
+    expect(farOf(APP)).toEqual(NO_FAR);
+    await vi.waitFor(() => expect(kept(window.key)).toBe(false));
+    const asked = host.asked.length;
+    host.mend();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(host.asked).toHaveLength(asked);
+  });
+  it('is not gone on looking for once the tab closes', async () => {
+    openSession(OTHER, { here: true });
+    host.cut();
+    const going = goToPlace({ tab: OTHER, machine: TEST_MACHINE, place: { conversation: BEFORE, message: id('m2-u0') } });
+    await vi.waitFor(() => expect(farOf(OTHER).going?.is).toBe('waiting'));
+    closeTab(`session:${OTHER}`);
+    expect(await going).toBe('stopped');
+    expect(farOf(OTHER)).toEqual(NO_FAR);
+    host.mend();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(host.asked).toHaveLength(1);
+  });
+  it('goes with the access to the machine it was read from, whichever machine the tab’s session is on', async () => {
+    host.first.push({ is: 'unavailable' });
+    inConversation(NOW, addressOf(OTHER_MACHINE, 'there' as AppSessionId));
+    await go('m2-u0');
+    endFarOf(() => false, (machine) => machine === TEST_MACHINE);
+    expect(farOf(APP).open).not.toBeNull();
+    endFarOf(() => false, (machine) => machine === OTHER_MACHINE);
+    expect(farOf(APP)).toEqual(NO_FAR);
+  });
+});
+
 describe('a session that started over since', () => {
   beforeEach(() => inConversation('another'));
   it('is said, with Open where the earlier conversation can be had', async () => {
@@ -207,6 +252,15 @@ describe('a conversation on another machine by now', () => {
     expect(await go('m2-u0')).toBe('said');
     expect(host.asked).toHaveLength(4);
     expect(said()).toBe('This conversation has moved.');
+  });
+  it('is asked for there first where the machine named runs no MAWS, which is said only of one that nothing else lists', async () => {
+    host.first.push({ is: 'no-maws' });
+    expect(await go('m2-u0')).toBe('said');
+    expect(said()).toBe('MAWS isn’t running on that Mac, so its conversations can’t be read from here.');
+    inConversation(NOW, THERE);
+    host.first.push({ is: 'no-maws' });
+    expect(await go('m2-u0')).toBe('window');
+    expect(farOf(APP).open!.window.machine).toBe(OTHER_MACHINE);
   });
 });
 

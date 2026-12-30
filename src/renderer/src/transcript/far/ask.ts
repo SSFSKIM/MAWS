@@ -13,8 +13,11 @@ export interface HistoryAsk {
   agent?: AgentId; // one of its agents' own transcript; absent: the conversation's
   from: HistoryFrom;
 }
-type Unheard = { is: 'away' } | { is: 'older' };
-/** `away`: no answer came, and another ask may bring one. `older`: the machine's MAWS doesn't serve it. */
+/**
+ * `away`: no answer came, and another ask may bring one. `older`: the machine's MAWS doesn't serve it. `no-maws`: it is
+ * none of the machines MAWS reaches.
+ */
+type Unheard = { is: 'away' } | { is: 'older' } | { is: 'no-maws' } | { is: 'unavailable' };
 export type HistoryHeard = HistoryAnswer | Unheard;
 export type FindHeard = HistoryFindAnswer | Unheard;
 
@@ -24,7 +27,7 @@ export interface HistoryHost {
   /** Whether the machine serves the ask; null while only an ask can tell. */
   serves(machine: string): boolean | null;
   finds(machine: string): boolean | null;
-  /** Tells `then`, once, that an ask that found the machine `away` is worth making again. */
+  /** Tells `then`, once, that an ask that found the machine `away` is worth making again: it is back, or is known not to come back. */
   back(machine: string, then: () => void): () => void;
 }
 
@@ -32,10 +35,16 @@ export interface HistoryHost {
 export const WINDOW_BYTES = Math.min(256 * 1024, HISTORY_WINDOW_MAX_ASK);
 const AGAIN_MS = 2_000;
 
+/** No machine that MAWS reaches: an answered roster doesn't name it, as it does one whose link is down. */
+const isNoMachine = (machine: string): boolean => {
+  const { roster, machines } = useMachines.getState();
+  return machine !== ipc.localMachine && roster === 'answered' && !machines.has(machine as MachineRef);
+};
 const refusalOf = (error: { issues?: unknown }) => (error.issues as { refusal?: unknown } | null | undefined)?.refusal;
 
 const unheard = (machine: string, error: { code: string; issues?: unknown }): Unheard => {
   if (refusalOf(error) === 'not-offered') return { is: 'older' };
+  if (isNoMachine(machine)) return { is: useMachines.getState().left.has(machine as MachineRef) ? 'unavailable' : 'no-maws' }; // one that left may well run it
   // This Mac's own host is of another build when it doesn't know the command, and then says no more than that it failed
   return machine === ipc.localMachine && error.code !== 'host_unavailable' ? { is: 'older' } : { is: 'away' };
 };
@@ -65,11 +74,12 @@ export const ipcHistory: HistoryHost = {
       clearTimeout(timer);
     };
     let called = false;
+    const worth = () => up() === 'up' || isNoMachine(machine);
     const look = () => {
-      if (called || timer !== undefined || up() !== 'up') return;
+      if (called || timer !== undefined || !worth()) return;
       timer = setTimeout(() => {
         timer = undefined;
-        if (up() !== 'up') return;
+        if (!worth()) return;
         called = true;
         stop();
         then();

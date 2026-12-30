@@ -91,6 +91,12 @@ export function closeFarAgent(tab: string): void {
   letGo(agent);
 }
 
+/** All of it, of a tab that is no more. */
+export function endFar(tab: AppSessionId): void {
+  leaveFar(tab);
+  setFar(tab, { going: null, said: null });
+}
+
 /** Back to the present, which has been there all along. */
 export function leaveFar(tab: string): void {
   const { open, agent } = farOf(tab);
