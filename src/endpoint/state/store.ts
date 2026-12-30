@@ -62,7 +62,7 @@ const LedgerSchema = z.strictObject({
   /** The highest grant version kept per member, whether or not that grant is still in force (grants.ts). */
   highWater: z.record(z.string(), z.number().int().nonnegative()),
 });
-const EnrollmentSchema = z.strictObject({
+export const EnrollmentSchema = z.strictObject({
   version: z.literal(1),
   state: z.enum(['hub-confirmed', 'org-listed']),
   name: z.string().min(1),
@@ -79,7 +79,7 @@ const ChainEntrySchema = z.union([
   z.strictObject({ state: custom<SignedOrgState>(isSignedOrgState) }),
   z.strictObject({ transition: custom<Signed<RootTransition>>((v) => isSigned(v, isRootTransition)) }),
 ]);
-const OrgSchema = z.strictObject({
+export const OrgSchema = z.strictObject({
   version: z.literal(1),
   org: z.string().min(1),
   pinned: PinsSchema,
@@ -317,7 +317,7 @@ const AttemptSchema = z.strictObject({
  * only while the head doesn't list the ref: a recovery may say that the state was forged. Not one of the enrollment's set:
  * a build before this one leaves it be.
  */
-const RemovedSchema = z.strictObject({ version: z.literal(1), enrollment: z.string().min(1), at: z.number().int().positive(), told: z.boolean() });
+export const RemovedSchema = z.strictObject({ version: z.literal(1), enrollment: z.string().min(1), at: z.number().int().positive(), told: z.boolean() });
 
 /** `retire`'s durable record (O14 M1, Interfaces §B): the same signed record and `notAfter` on every rerun. */
 const RetirementSchema = z.strictObject({

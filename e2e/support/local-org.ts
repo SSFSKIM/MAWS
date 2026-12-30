@@ -92,7 +92,8 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
     platform: 'node',
     target: 'node22',
     logLevel: 'error',
-    define: { 'import.meta.dirname': JSON.stringify(join(REPO_ROOT, 'test/endpoint')) },
+    // RW12: only the Worker runner moves; the member still uses this checkout’s code.
+    define: { 'import.meta.dirname': JSON.stringify(join(process.env.RW_HUB_ROOT ?? REPO_ROOT, 'test/endpoint')) },
     alias: { '@shared': join(REPO_ROOT, 'src/shared') },
   });
   const { startLocalHub, LOCAL_ADMIN, endorseDevice, keyId, stateHash, signRecord, SIGNING_DOMAINS } = createRequire(__filename)(outfile) as LocalHubModule;
