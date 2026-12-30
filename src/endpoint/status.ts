@@ -1,5 +1,4 @@
-// `status()` (O10 M2): what `daemon.status` reports as `endpoint.detail`, to the local app whole and to a remote caller as
-// it stands. So it holds no path, no address, no key material and no credential: the enrollment's name and org, the
+// `status()` (O10 M2): what `daemon.status` reports as `endpoint.detail`, to the machine's own app and command line. So it holds no path, no address, no key material and no credential: the enrollment's name and org, the
 // head's version and its public hash, and the module's links. Why the state is refused is a reason word; the log line
 // names the path.
 import type { EndpointState } from './state/store';

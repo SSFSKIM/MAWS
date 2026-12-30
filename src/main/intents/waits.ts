@@ -14,8 +14,6 @@ import type { Fate } from './fates';
 
 export const WAITED_SEND = 'session.send.waited';
 const KIND = 'message';
-/** A Keychain that couldn't be used is asked again no sooner. */
-const ASK_KEYCHAIN_MS = 60_000;
 
 /** A message's words, whole: as its line shows them, as a box takes them, and the text that goes. */
 export type WaitingWords = { text: string; doc: unknown; goes: string };
@@ -28,11 +26,9 @@ export type WordsRead = { is: 'held'; words: WaitingWords } | { is: 'locked' } |
 export type Takes = 'sends' | 'asks' /* it can't show what a send by itself needs */ | 'not-yet' /* it isn't there, or hasn't said on this channel whose the session is */;
 
 export interface Waits {
-  /** What a message for the session would wait under, where one may; null else. After a start that is what the copy here was kept under, until its machine says something. */
-  under(to: string): WaitsUnder | null;
-  /** Whether the Keychain can be used, as far as it was asked; `prepare` asks. */
-  readonly usable: boolean;
-  prepare(): void;
+  /** What a message would wait under, or which condition refused it. */
+  under(to: string): ReturnType<Kept['forWait']> | 'not-remote';
+  usable(): Promise<boolean>;
   /** Where the conversation stood in the view that was given `rows`, by what its machine said last. */
   point(to: string, rows: readonly string[] | null): Point | null;
   keep(to: string, id: string, under: WaitsUnder, words: WaitingWords): Promise<boolean>;
@@ -59,39 +55,18 @@ export interface WaitsDeps {
   stated: Pick<StatedSessions, 'last' | 'atLast'>;
   remote(machine: MachineRef): RemoteLink | null;
   local: MachineRef;
-  now(): number;
 }
 
-export function messagesKept({ kept, stated, remote, local, now }: WaitsDeps): Waits {
+export function messagesKept({ kept, stated, remote, local }: WaitsDeps): Waits {
   const elsewhere = (to: string) => (isAddress(to) && machineOf(to) !== local ? { machine: machineOf(to), session: bareOf(to) } : null);
-  const listeners = new Set<() => void>();
-  const tell = () => [...listeners].forEach((listener) => listener());
-  let usable = false;
-  let askAt = 0;
-  kept.onChange(tell);
   const keptAt = (to: string, id: string, lane: 'A' | 'B') => ({ kind: KIND, ...elsewhere(to)!, lane, id });
   const mine = (header: KeptHeader) => header.kind === KIND;
   return {
     under(to) {
       const at = elsewhere(to);
-      if (at === null) return null;
-      const said = stated.last(at.machine, at.session);
-      const under = kept.under(at.machine, at.session);
-      if (said === null) return kept.left(at.machine, at.session);
-      return said.waits && under !== null ? { lane: said.lane, ...under } : null;
+      return at === null ? 'not-remote' : kept.forWait(at.machine, at.session);
     },
-    get usable() {
-      return usable;
-    },
-    prepare() {
-      if (now() < askAt) return;
-      askAt = Infinity;
-      void kept.store.usable().then((is) => {
-        usable = is;
-        askAt = is ? Infinity : now() + ASK_KEYCHAIN_MS;
-        if (is) tell();
-      });
-    },
+    usable: () => kept.store.usable(),
     point(to, rows) {
       const at = elsewhere(to);
       if (at === null || rows === null) return null;
@@ -131,7 +106,7 @@ export function messagesKept({ kept, stated, remote, local, now }: WaitsDeps): W
       // without its ledger's name, a lost answer could never be told from a message that never came
       return (link.ledger?.('engine-host') ?? null) === null ? 'not-yet' : 'sends';
     },
-    onChange: (listener) => (listeners.add(listener), () => void listeners.delete(listener)),
+    onChange: kept.onChange,
     onLost: (listener) => kept.onLost((header) => void (mine(header) && listener(header.id))),
     onCleared: kept.onCleared,
   };

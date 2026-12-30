@@ -22,6 +22,7 @@
 // from, and so is the first delivery after it (the first `ev` after a replay, the first whole snapshot after a snapshot
 // or a missing), once on a channel: the wake's bound is read off `subbed`, and when content resumed off the second.
 import { base64urlEncode, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type DeviceMessage, type EndpointMessage, type SessionFeed, type SessionRef } from '../../../../apps/org-protocol/src/index.ts';
+import { MACHINE_SAYS_CAPABILITY } from '@shared/machine/says';
 import { MAX_SUBS, type RemoteTiming } from './timing';
 
 /**
@@ -61,7 +62,7 @@ export interface SessionSubscribeRequest {
  * `sheet` feed (behind `rl2.sheet`) names none either. Its gate is here and not in the adapter alone, since this table
  * sends a kept subscription again on every channel by itself: an endpoint older than the name closes the channel on it.
  */
-export type MachineFeedRequest = { feed: 'attention' | 'artifacts' | 'sheet'; project?: undefined; session?: undefined; view?: undefined; cursor?: undefined } | { feed: 'channel'; project: string; session?: undefined; view?: undefined; cursor?: undefined } | { feed: 'folder'; folder: string; project?: undefined; session?: undefined; view?: undefined; cursor?: undefined };
+export type MachineFeedRequest = { feed: 'attention' | 'artifacts' | 'sheet' | 'machine' /* RW11 H1: what the machine says of itself, behind `rl2.machine-says` */; project?: undefined; session?: undefined; view?: undefined; cursor?: undefined } | { feed: 'channel'; project: string; session?: undefined; view?: undefined; cursor?: undefined } | { feed: 'folder'; folder: string; project?: undefined; session?: undefined; view?: undefined; cursor?: undefined };
 export interface SubscriptionSink {
   /** A snapshot or missing starts the stream over from `at`. */
   subbed(mode: 'replay' | 'snapshot' | 'missing', at: Cursor): void;
@@ -372,7 +373,7 @@ export class SubTable {
       // RW5: an opening is one state, read once whole: its credit is all it may need, so no page waits for a round trip
       return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), ...(light && { light }), cursor: entry.cursor, credit: light ? SUB_CREDIT_MAX : credit, ...as });
     }
-    const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : request.feed === 'sheet' ? 'rl2.sheet' : request.feed === 'folder' ? 'rl2.folders' : null;
+    const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : request.feed === 'sheet' ? 'rl2.sheet' : request.feed === 'machine' ? MACHINE_SAYS_CAPABILITY : request.feed === 'folder' ? 'rl2.folders' : null;
     if (peers?.includes('rl2.feeds') !== true || (gated !== null && !peers.includes(gated))) {
       this.#remove(entry);
       return void queueMicrotask(() => entry.sink.ended('not-offered'));
