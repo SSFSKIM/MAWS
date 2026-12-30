@@ -124,7 +124,7 @@ describe('another one is refused `changed`, with nothing touched', () => {
   });
   it.each(['ref', 'key', 'build'] as const)('the %s that changes while the release is copied: looked at again directly before the flip', async (what) => {
     // the room is asked for after the copy, in the step of the flip
-    const during = () => (what === 'ref' ? identity('y'.repeat(22)) : what === 'key' ? identity(REF, 'new-key') : start(name(THIRD)), free);
+    const during = () => (what === 'ref' ? identity('y'.repeat(22) as MachineRef) : what === 'key' ? identity(REF, 'new-key') : start(name(THIRD)), free);
     await expect(update({}, NEW, { free: during })).rejects.toEqual(refused('changed', { what }));
     untouched();
   });
