@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { currentBuildIdOf } from '../../../src/engine-host/supervisor-files';
@@ -14,7 +14,7 @@ import { FAKE_TAILNET, freePort } from '../remote-scene';
 import { scratchHome } from './source';
 
 const run = promisify(execFile);
-const python = '/usr/bin/python3';
+const python = process.env.RW_LIFE_PYTHON ?? '/usr/bin/python3';
 const tests = join(process.env.RW_SMINOS_ROOT!, 'sminos/tests');
 export const read = (file: string) => existsSync(file) ? readFileSync(file, 'utf8') : '';
 export type Add = (cleanup: () => Promise<unknown>) => void;
@@ -41,9 +41,9 @@ export class Machine {
     for (const path of [this.cwd, bin]) mkdirSync(path, { recursive: true, mode: 0o700 });
     symlinkSync(join(__dirname, 'life-engine.py'), join(bin, 'claude'));
     // Peer executors prepend the interpreter's own directory to PATH.
-    assert(!existsSync('/usr/bin/claude'));
+    assert(!existsSync(join(dirname(python), 'claude')));
     this.env = {
-      HOME: home, TMPDIR: this.state, PATH: bin + ':/usr/bin:/bin', LIFE_ROOT: process.env.RW_SMINOS_ROOT!,
+      HOME: home, TMPDIR: this.state, PATH: [bin, dirname(python), '/usr/bin', '/bin'].join(':'), LIFE_ROOT: process.env.RW_SMINOS_ROOT!,
       SMINOS_HOME: daemon.sminosHome, CLAUDE_CONFIG_DIR: daemon.claudeConfigDir, MAWS_USER_DATA: daemon.userData,
       DAEMON_HOST: machine, SMINOS_RL10: join(daemon.userData, 'mawsd/endpoint/rl10.json'),
       SMINOS_CHECKOUTS_DIR: join(home, 'repos'), SMINOS_DERIVE_EVERY: '0', WAKE_ENGINE_STATE: this.state,
