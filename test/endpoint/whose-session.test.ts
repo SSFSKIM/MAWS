@@ -288,12 +288,12 @@ describe('a session that moves to the background with a request open', () => {
     try {
       const m = await machine({ [E]: to(org.B, 'view'), [NEXT]: NOBODY });
       registerIndexHandlers(index, m.f.spine.bus as never);
-      const theirs = index.sessions.upsertFromSummary(summary({ sessionId: E as SessionId, customTitle: 'theirs', lastPromptAt: '2026-01-01T00:00:00.000Z' })).record.appId;
+      const theirs = index.sessions.upsertFromSummary(summary({ sessionId: E as SessionId, customTitle: 'theirs' })).record.appId;
       index.sessionSearch.replace(theirs, E as SessionId, 100, 1000, 'a needle');
       // more of the owner's own than one answer holds, all newer: under one engine session sminos shows B none of
       for (let i = 0; i < SESSION_SEARCH_LIMIT + 5; i += 1) {
         const session = `5eed0000-0000-4000-8000-${String(i).padStart(12, '0')}` as SessionId;
-        const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: session, customTitle: `needle ${i}`, lastPromptAt: '2026-06-01T00:00:00.000Z' })).record;
+        const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: session, customTitle: `needle ${i}` })).record;
         index.sessionSearch.replace(appId, session, 100, 1000, 'a needle');
       }
       const b = await openRemote(m.f, org.b1, org.B);
