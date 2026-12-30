@@ -1,5 +1,5 @@
 // The relay store (C8b execution document, Interfaces *The relay*): the pending relays per `appSessionId:agentId`, one
-// per agent, in memory only (a reload loses the line and keeps the transcript rows, which are the record). `send` steers
+// per agent, in memory only (a reload loses the line and keeps the transcript rows, which are the record; RW10 G7: a peer's is read back from those, `recall`). `send` steers
 // the parent once with `priority: 'next'` through the agent-work client; the relay then moves through the observables
 // by watching that session's batches, the same wire input as the task graph, subscribed only while a relay of the
 // session is in flight or pending: `asked` → `forwarded` on the parent's SendMessage → `delivered` on a receipt, with
@@ -15,13 +15,15 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { agentWorkClient } from './client';
 import { RELAY_COPY } from './copy';
 import { isPending, matchesReceipt, matchesSendMessage, parentRoundsBetween, RELAY_ADDRESS_REFUSED, relayText, type Relay } from './model/relay';
-import { isPeerPending, isPeerTarget, relayOutcome, sendCarries, sendsToPeer, settledRelay, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
+import { isPeerPending, isPeerTarget, relayOutcome, replyIn, sendCarries, sendsToPeer, settledRelay, type AgentTarget, type PeerRelay, type PeerTarget } from './model/relay'; // E7
 
 export interface RelayStore {
   relays: Map<string, Relay>; // key `appSessionId:agentId`; one relay per agent: a send is refused while it is `asked` (or its steer unanswered) and replaces a `forwarded` one
   send(appSessionId: AppSessionId, agent: AgentTarget | PeerTarget /* E7 */, text: string, parentTurnOpen: boolean): Promise<void>;
   dismiss(key: string): void;
   peers: Map<string, PeerRelay>; // E7: key `appSessionId:peer:address`; one per address, by the agent relay's rules
+  /** RW10 G7: the last reply to the address read back from the session's conversation, where nothing was asked of it, shown or put away in this run. */
+  recall(appSessionId: AppSessionId, target: PeerTarget, turns: Parameters<typeof replyIn>[0]): void;
 }
 
 export const relayKey = (appSessionId: AppSessionId, agentId: AgentId) => `${appSessionId}:${agentId}`;
@@ -53,6 +55,7 @@ export function createRelayStore() {
   const watches = new Map<AppSessionId, SessionWatch>();
   const started = new Set<string>(); // steer uuids the engine reported started: a later cancellation is not a drop
   const inFlight = new Set<string>(); // relay keys whose steer is unanswered
+  const heardOf = new Set<string>(); // RW10 G7: the keys this run had a peer relay under or put one away, which the conversation gives none back to
   const followed = new Set<string>(); // relay keys whose child this store asked the host to follow (debt wave 4)
 
   return create<RelayStore>()((set, get) => {
@@ -213,6 +216,7 @@ export function createRelayStore() {
     // reworded, when it went (so the text is not handed back for a second send), else failed in the send's words.
     const putPeer = (key: string, relay: PeerRelay | null) => {
       const peers = new Map(get().peers);
+      heardOf.add(key);
       if (relay) peers.set(key, relay);
       else peers.delete(key);
       set({ peers });
@@ -306,7 +310,14 @@ export function createRelayStore() {
         }
       },
 
+      recall(appSessionId, target, turns) {
+        const key = peerRelayKey(appSessionId, target.address);
+        const past = heardOf.has(key) || inFlight.has(key) ? null : replyIn(turns, target);
+        if (past !== null) putPeer(key, { appSessionId, target, ...past });
+      },
+
       dismiss(key) {
+        heardOf.add(key);
         const peer = get().peers.get(key); // E7
         if (peer) {
           putPeer(key, null);

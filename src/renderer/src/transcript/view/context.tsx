@@ -3,6 +3,7 @@
 // request-card renderer, and view-only disclosure state (bubbles, pasted blocks, thinking) that must survive a row
 // scrolling out of the virtualised list and back.
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { TurnState } from '../model/reduce'; // RW10 G7
 import type { FateStep } from '@shared/sessions/fate'; // RW10 G7
 import type { RecordedRef } from '../model/sminos';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
@@ -148,12 +149,14 @@ export interface PeerAddress {
 }
 export interface PeerReply {
   text: string;
-  state: { kind: 'asked'; sentAt: string; parentTurnOpenAtSend: boolean } | { kind: 'forwarded' } | { kind: 'sent'; reworded?: true; refs?: RecordedRef[] } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null; reworded?: true; refs?: RecordedRef[] } | { kind: 'failed'; message: string };
+  state: { kind: 'asked'; sentAt: string; parentTurnOpenAtSend: boolean } | { kind: 'forwarded' } | { kind: 'sent'; reworded?: true; refs?: RecordedRef[] } | { kind: 'recorded'; step: FateStep; machine: string | null; why: string | null; reworded?: true; refs?: RecordedRef[] } | { kind: 'failed'; message: string; reworded?: true; refs?: RecordedRef[] };
 }
 export interface PeerReplies {
   subscribe(listener: () => void): () => void;
   get(appSessionId: AppSessionId, address: string): PeerReply | undefined; // the same object until it changes
   dismiss(appSessionId: AppSessionId, address: string): void;
+  /** RW10 G7: MAWS started again, the last one is found in the session's conversation: its turns, in order. */
+  recall?(appSessionId: AppSessionId, target: PeerAddress, turns: readonly TurnState[]): void;
 }
 const NO_PEER_REPLIES: PeerReplies = { subscribe: () => () => {}, get: () => undefined, dismiss: () => {} };
 // E7 end

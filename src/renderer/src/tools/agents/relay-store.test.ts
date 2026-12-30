@@ -328,5 +328,30 @@ describe('relay store, peer targets (E7)', () => {
     batch([event('command.lifecycle', { commandUuid: 'c2', state: 'completed' }, { seq: 23 })]);
     expect(peerOf(PLANNER)?.state).toEqual({ ...kept, sentAt: expect.any(String), reworded: true });
   });
+
+  it('takes the last reply back from the conversation where this run knows of none, and not once it was put away or another was asked for', async () => {
+    const PLANNER = { kind: 'peer', address: '@planner', name: 'planner', mode: 'reply' } as const;
+    const turns = [{
+      state: 'closed' as const,
+      events: [
+        event('user.message', { messageUuid: 'u1', content: relayText(PLANNER, 'on it'), origin: 'human' }, { seq: 1 }),
+        event('tool.use', { toolUseId: 'm1', toolName: 'MessageAgent', input: { to: ['@planner'], message: 'on it' } }, { seq: 2 }),
+        event('tool.result', { toolUseId: 'm1', content: 'recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)', structured: null, isError: false, denial: null }, { seq: 3 }),
+      ] as SessionEvent[],
+    }];
+    relays.getState().recall(A, PLANNER, []);
+    expect(peerOf(PLANNER)).toBeUndefined();
+    relays.getState().recall(A, PLANNER, turns);
+    expect(peerOf(PLANNER)).toMatchObject({ appSessionId: A, target: PLANNER, text: 'on it', state: { kind: 'recorded', step: 'kept', refs: [{ project: 'acme', ref: '77d0e1b2:12' }] } });
+    expect(fake.listeners()).toBe(0);
+    relays.getState().dismiss(peerRelayKey(A, '@planner'));
+    relays.getState().recall(A, PLANNER, turns);
+    expect(peerOf(PLANNER)).toBeUndefined();
+
+    relays = createRelayStore();
+    await sendPeer(PLANNER, 'another', 'c1');
+    relays.getState().recall(A, PLANNER, turns);
+    expect(peerOf(PLANNER)).toMatchObject({ text: 'another', state: { kind: 'asked' } });
+  });
 });
 // E7 end

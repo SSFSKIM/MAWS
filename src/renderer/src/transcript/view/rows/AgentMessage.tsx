@@ -56,7 +56,7 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
   // closed, its line has already said whom it went to, and Markdown's marks would stand raw
   const preview = useMemo(() => (open ? null : previewOf(withoutAddress(words))), [open, words]);
   const whole = preview === null || preview.map((piece) => piece.text).join('') === words;
-  const more = hasMore(words) || (delivery !== null && parties.length > 1);
+  const more = hasMore(words) || parties.length > 1; // each of several has its own standing, whether or not the closed line has one to say
   const later = asked === null ? 0 : Date.parse(row.at) - Date.parse(asked);
   const reply = peer !== null && peer.replyTo !== null && acts === undefined ? peer.replyTo : null; // Peers M3: a mount that withholds the session's acts draws no Reply
   const everyOwner = owners !== null && owners.every !== owners.label ? owners.every : null; // more than the drawn label
@@ -99,7 +99,7 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
       <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched && whole ? 'body' : undefined}>
         {preview === null ? words : preview.map((piece, i) => (piece.code ? <code key={i}>{piece.text}</code> : piece.text))}
       </p>
-      {open && delivery !== null && parties.length > 1 && (
+      {open && parties.length > 1 && (
         <ul className="transcript-peer-parties" aria-label="Who it is for">
           {parties.map((party, i) => {
             const reach = reachOf(party);

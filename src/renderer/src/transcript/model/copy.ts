@@ -711,12 +711,15 @@ export const peerMessageCopy = {
   sent: (mode: PeerMode, session: string, tool: string) => (mode === 'reply' ? `${session} replied with ${tool}` : `${session} sent it with ${tool}`),
   // E11 W-D: the session's send to the address carried other words than the owner's
   sentReworded: (mode: PeerMode, session: string, tool: string) => `${peerMessageCopy.sent(mode, session, tool)}, in its own words`,
+  // RW10 G7: nothing says that the session was given it: only the call is told of
+  called: (_mode: PeerMode, session: string, tool: string) => `${session} called ${tool}`,
+  calledReworded: (mode: PeerMode, session: string, tool: string) => `${peerMessageCopy.called(mode, session, tool)}, in its own words`,
   // RW10 G7: less than sent is known of it. The line says what waits on the person: why it is held, and what another send risks
   recorded: ({ step, machine, why }: { step: FateStep; machine: string | null; why: string | null }): { line: string; why: string | null } => {
     const words = fateWords({ step }, machine);
     const reason = why ?? words.why;
     const said = capitalise(words.text);
-    if (step !== 'held' && step !== 'unknown') return { line: said, why: reason };
+    if (step !== 'held' && step !== 'unknown') return { line: said, why: [reason, words.twice].filter((part) => part !== null).join('; ') || null };
     return { line: [reason === null ? said : `${said}: ${reason}`, ...(words.twice === null ? [] : [words.twice])].join('; '), why: null };
   },
   failed: (mode: PeerMode, message: string) => `${mode === 'reply' ? 'Reply' : 'Message'} failed: ${message}`,
