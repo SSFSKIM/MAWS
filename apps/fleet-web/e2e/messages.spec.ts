@@ -137,7 +137,7 @@ test('with its Mac away a message read stays read, here, in a second browser and
   expect(others).toEqual([]);
   const line = press!.lines[0]!;
   expect(press!.record).toBe(scripted.nameOf('green'));
-  expect(line).toMatchObject({ session: nightly.id, text: expect.stringMatching(/^Reply to your message of .*\n> The build is green\.\n\nGood\. Tag it\.$/) });
+  expect(line).toMatchObject({ session: nightly.id, text: words });
   const at = new Date().toISOString();
   await berg.answer([{ v: 1, key: press!.key, at, part: 'receipt', receipt: { v: 1, key: line.key, act: 'reply', verdict: 'applied', delivery: 'running', words: 'taken' } }]);
   await expect(reply).toContainText('You replied');

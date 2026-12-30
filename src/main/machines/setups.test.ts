@@ -111,7 +111,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }

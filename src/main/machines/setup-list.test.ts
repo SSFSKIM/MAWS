@@ -24,7 +24,7 @@ const look = ({ plugins = [], markets = [] }: Side): Look => {
 };
 function shown(here: Side, there: Side, markets = here.markets ?? []): Shown {
   const [a, b] = [here, there].map((side): Customized => ({ look: look(side), maws: { read: true, rows: [], connectors: [] } }));
-  return { key: KEY, here: a!.look, there: b!.look, beside: beside(a!, b!), markets };
+  return { key: KEY, here: a!.look, there: b!.look, beside: beside(a!, b!), markets, home: '/home/me' };
 }
 const lines = (of: Shown, thing?: Thing) => {
   const planned = planOf(of, thing);
@@ -103,14 +103,16 @@ it('has a plugin’s options by what may be said of each: the plain go along, on
   expect(line!.item).toMatchObject({ do: 'plugin-add', values: { region: 'eu', site: 'https://site.test/a', spinner: 'fast' } });
   const [moved] = planOf({ ...of, markets: [market('tools', 'acme/other')], options: { 'p@tools': OPTIONS } });
   expect([moved!.item, moved!.listed.no], 'the options read now are another plugin’s').toEqual([null, 'source']);
+  const [apart] = planOf({ ...of, home: '/Users/me', options: { 'p@tools': [option('folder', '/Users/me/maps')] } });
+  expect(apart!.own, 'Claude’s folder can lie elsewhere than in the home').toEqual({ folder: '/Users/me/maps' });
   expect(line!.own).toEqual({ device_pin: '1234', accessPin: '1234', padded: '  https://site.test/a?key=PLANTED', auth: 'short', odd: 'sk-ant-PLANTED0123456789abcdef', hook: 'https://site.test/a?key=PLANTED', folder: '/home/me/PLANTED' });
   expect(JSON.stringify([line!.listed, line!.item])).not.toContain('PLANTED');
 });
 
 it('brings an option that isn’t set there, and leaves one that is set otherwise to be ticked', () => {
   const set = (values: Record<string, string>) => Object.entries(values).map(([name, value]) => ({ name, mark: mark(['plugin', 'p@tools', name], value) }));
-  const both = (here: Record<string, string>, there: Record<string, string>, version = '1.0.0') => {
-    const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0']] }, { markets: [MINE], plugins: [['p@tools', version]] });
+  const both = (here: Record<string, string>, there: Record<string, string>, version = '1.0.0', on = true) => {
+    const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0']] }, { markets: [MINE], plugins: [['p@tools', version, on]] });
     Object.assign(of.here.plugins.rows[0]!, { set: set(here), options: true });
     of.there.plugins.rows[0]!.set = set(there);
     of.beside = beside({ look: of.here, maws: { read: true, rows: [], connectors: [] } }, { look: of.there, maws: { read: true, rows: [], connectors: [] } });
@@ -120,6 +122,7 @@ it('brings an option that isn’t set there, and leaves one that is set otherwis
   expect(both({ region: 'eu' }, {})).toEqual([['raised', 'plugin-set', true, { region: 'eu' }]]);
   expect(both({ region: 'eu', zoom: '4' }, { region: 'us' })).toEqual([['otherwise', 'plugin-set', false, { region: 'eu', zoom: '4' }]]);
   expect(both({ region: 'eu', zoom: '4' }, { region: 'us' }, '0.9.0'), 'with an update only what isn’t set there').toEqual([['raised', 'plugin-update', true, { zoom: '4' }]]);
+  expect(both({ region: 'eu', zoom: '4' }, { region: 'us' }, '1.0.0', false), 'and as it is turned on').toEqual([['raised', 'plugin-on', true, { zoom: '4' }]]);
   expect(both({}, { region: 'us' })).toEqual([]);
 });
 

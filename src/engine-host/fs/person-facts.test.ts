@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PersonFacts } from '@shared/triage/facts';
 import { HEAD_TAIL_BYTES } from './summarize';
-import { replyWords } from '@shared/messages/reply-words';
 import { PersonFactsReader } from './person-facts';
 import { pullTell } from '@shared/engine/pull-tell';
 import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
@@ -154,8 +153,8 @@ describe('who a turn addresses', () => {
     expect(await read([peer('Go'), calls('Bash', { command: 'make' }, 't1'), result('t1'), taken, answer, ended()])).toMatchObject({ promptAt: taken.timestamp, addressed: { at: answer.timestamp } });
   });
 
-  it('tells a reply to one message, however sminos delivered it, by when they had last prompted the session or been at it', async () => {
-    const words = `[sminos message from human id=aa11]\n${replyWords({ at: 0, kind: 'message', text: 'The import is done.' }, 'Ship it')}`;
+  it.each(['[sminos message from human id=ab12cd34]', '[sminos chat demo local/press:2 from human → @you]'])('keeps earlier messages unread through a plain reply under %s', async (frame) => {
+    const words = `${frame}\nShip it`;
     const bridge = { origin: { kind: 'plugin', name: 'sminos', asUser: true } };
     const [first, submitted, woken] = [typed('Fix it'), user(words, bridge), user(words, { origin: { kind: 'human' }, promptSource: 'queued', queueSkipSlashCommands: true })];
     expect(await read([first, said('Done.'), submitted, said('Shipped.'), woken, said('Shipped again.')])).toMatchObject({ promptAt: woken.timestamp, repliedAfter: first.timestamp });
@@ -172,6 +171,29 @@ describe('who a turn addresses', () => {
     const exit = command('/exit');
     expect((await read([first, said('Done.'), ...exit, submitted, said('Shipped.')])).repliedAfter).toBe(exit[1]!.timestamp);
     expect((await read([submitted, said('Shipped.'), typed('And stop'), said('Stopped.')])).repliedAfter).toBeUndefined();
+  });
+
+  it('keeps the previous read mark through the inbox and a queued reply, but not the terminal composer’s unframed delivery', async () => {
+    const first = typed('Fix it');
+    const envelope = '<cross-session-message from-name="human">\n[sminos message from human id=ab12cd34]\nShip it\n</cross-session-message>';
+    const origin = { kind: 'peer' };
+    const before = [first, calls('mcp__to-human__message', { text: 'One more issue.' }, 'm1'), result('m1')];
+    const answer = said('Done.');
+    const rows = [...before, answer, ended(), user(envelope, { origin })];
+    const queued = row({ type: 'attachment', attachment: { type: 'queued_command', origin, prompt: envelope, source_uuid: uuid(800) } });
+    expect(await read([...rows, queued])).toMatchObject({ promptAt: queued.timestamp, repliedAfter: first.timestamp, words: [{ id: 'm1' }, { id: answer.uuid }] });
+    // While a turn runs, lane A's deliver appends the literal words, then identifies them by a mirror line.
+    const composer = user([{ type: 'text', text: 'Go on' }], { isMeta: true, origin: { kind: 'plugin', name: 'sminos' } });
+    const mirror = row({ type: 'system', subtype: 'informational', content: 'sminos: delivered: Go on' });
+    const facts = await read([...rows, queued, composer, mirror]);
+    expect(facts.promptAt).toBe(mirror.timestamp);
+    expect(facts.repliedAfter).toBeUndefined();
+  });
+
+  it('still knows a quoted reply from an older page even where only its words remain', async () => {
+    const first = typed('Fix it');
+    const old = user('Reply to your message of 2026-12-26 09:00:\n> Done.\n\nShip it');
+    expect(await read([first, said('Done.'), old])).toMatchObject({ promptAt: old.timestamp, repliedAfter: first.timestamp });
   });
 
   it('takes a plugin’s row nobody claims for no prompt of the person’s', async () => {

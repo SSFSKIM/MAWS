@@ -37,7 +37,8 @@ const PLUGIN_ITEMS = [
   z.strictObject({ do: z.literal('plugin-update'), id: Plugin, was: Word, on: z.literal(true).optional() /* and turned on */, accept: Accept, values: Options }),
   z.strictObject({ do: z.literal('plugin-set'), id: Plugin, was: Word, values: ValuesSchema }),
   z.strictObject({ do: z.literal('marketplace-add'), id: Name, was: z.literal('absent'), from: SourceSchema }),
-  z.strictObject({ do: z.enum(['plugin-on', 'plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
+  z.strictObject({ do: z.literal('plugin-on'), id: Plugin, was: Word, values: Options }),
+  z.strictObject({ do: z.enum(['plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
 ] as const;
 /** Those `customization.apply` does on the machine: each further kind has a command of its own there. */
@@ -91,8 +92,7 @@ export type Customizing = z.infer<typeof CustomizingSchema>;
 
 type PluginRow = Look['plugins']['rows'][number];
 type MarketplaceRow = Look['marketplaces']['rows'][number];
-/** What was shown of a thing, as a word: of what a change to it rests on, and not of what was only told beside it. */
-/** `market`: its marketplace there, since a plugin of the same name from another one is another plugin. */
+/** What was shown of a thing, as a word: of what a change to it rests on, and not of what was only told beside it. `market`: its marketplace there, since a plugin of the same name from another one is another plugin. */
 export const pluginWord = (mark: Marks, row: PluginRow | undefined, market: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'plugin', row.id], [row.version, row.on, row.set, market?.mark ?? null]));
 export const marketplaceWord = (mark: Marks, row: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'marketplace', row.name], row.mark));
 

@@ -164,6 +164,7 @@ export function startMachines(deps: MachinesDeps): Machines {
           ...shared, file: join(userData, MACHINE_SETUPS_FILE), held: looks.held,
           mine: (machine) => ownsItself(deps.session, machine),
           mineNow: (machine) => remote.machines().some(({ ref, mine }) => ref === machine && mine === true),
+          home: machineHome(),
           async marketplaces(folder) {
             const answer = await deps.invokeOwn('marketplaces.list', { cwd: folder }, { client: mainClient, target: local }) as CommandResult<'marketplaces.list'>;
             return answer.ok ? answer.value.marketplaces : null;

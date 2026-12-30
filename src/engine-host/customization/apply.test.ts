@@ -247,6 +247,13 @@ describe('what somebody does there in between', () => {
     expect(state.installed[0]).toMatchObject({ version: '1.4.0', enabled: false });
   });
 
+  it('one that is turned on is given what it lacks in the same item', async () => {
+    state.marketplaces[0]!.plugins[0] = plugin('code-review', state.installed[0]!.version!, { userConfig: { region: { type: 'string', title: 'Region' } } });
+    state.installed[0]!.enabled = false;
+    expect(await act({ do: 'plugin-on', id, was: (await shown()).plugin(id), values: { region: 'eu' } })).toEqual({ is: 'done' });
+    expect([state.installed[0]!.enabled, state.options?.[id]]).toEqual([true, { region: 'eu' }]);
+  });
+
   it('an option that was set there meanwhile stays', async () => {
     state.marketplaces[0]!.plugins[0] = plugin('code-review', '1.4.0', { userConfig: { region: { type: 'string', title: 'Region' } } });
     const was = (await shown()).plugin(id);

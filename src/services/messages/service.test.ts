@@ -11,7 +11,6 @@ import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixt
 import { Index } from '../index/index';
 import type { SendOutcome } from '../peers/send';
 import { InboxHeadSchema, InboxTextSchema, wordsIn } from '@shared/inbox-store/records';
-import { replyWords } from '@shared/messages/reply-words';
 import { relayedWords } from '@shared/owner/relayed';
 import { nameOf } from './inbox';
 import { createMessagesService, type MessagesService } from './service';
@@ -290,13 +289,13 @@ it('opens a file only where the message itself links it, by its bytes’ kind, a
 
 const KEY = '5eed0000-0000-4000-8000-0000000000f1';
 
-it('sends a reply with the message it answers, and reads that message alone once the session’s transcript holds it', async () => {
+it('sends only the person’s words, and reads only the message they answered once the session’s transcript holds the reply', async () => {
   const told = words(['toolu_0', -30], ['toolu_1', -20], ['toolu_2', -10]);
   const id = session(1, told);
   const [a, b, c] = [said(1, -30), said(1, -20, { text: '**The import is done.**\n\nMore below.' }), said(1, -10)];
   service.read({ project: P, ids: [a] });
   await service.reply({ message: b, key: KEY, text: 'Ship it.\n' });
-  expect(send).toHaveBeenCalledExactlyOnceWith(sessionIdFor(1), expect.stringMatching(/^Reply to your message of \d{4}-\d\d-\d\d \d\d:\d\d:\n> The import is done\.\n\nShip it\.$/));
+  expect(send).toHaveBeenCalledExactlyOnceWith(sessionIdFor(1), 'Ship it.');
   // the reply is the session's newest prompt now, and what it had said before is settled there
   session(1, { promptAt: at(0), repliedAfter: at(-120) });
   expect(page().map((message) => message.id)).toEqual([c]);
@@ -314,11 +313,11 @@ it('sends a reply with the message it answers, and reads that message alone once
   expect(unread()).toBe(0);
 });
 
-it('names the subagent in a reply to its message, with the message’s own first words', async () => {
+it('sends only the person’s words even for a subagent’s message', async () => {
   session(1);
   const message = said(1, -10, { text: relayedWords({ direction: 'from_child', task: 'Count the "gauges"', text: 'Two are off.\n\nMore below.' }) });
   await service.reply({ message, key: KEY, text: 'Fix both.' });
-  expect(send.mock.calls[0]![1]).toMatch(/:\n> From subagent "Count the "gauges"": Two are off\.\n\nFix both\.$/);
+  expect(send).toHaveBeenCalledExactlyOnceWith(sessionIdFor(1), 'Fix both.');
 });
 
 it('sends one press once, and one that was refused not at all', async () => {
@@ -364,7 +363,7 @@ const inbox = (repliesFrom = 0) => {
   return { mark, records, texts, messages: heads.flatMap((head) => head.messages.map((message) => ({ ...message, session: head.sessions[message.session]!, project: head.project }))), words: texts.map((record) => InboxTextSchema.parse(record.body)) };
 };
 const nameAt = (minutes: number) => inbox().messages.find((message) => message.at === at(minutes))!.name;
-const door = (message: string, text = replyWords({ at: 0, kind: 'message', text: 'said' }, 'Ship it.')) => ({ key: KEY, message, session: sessionIdFor(1), text, state: 'sent' as const, why: null });
+const door = (message: string, text = 'Ship it.') => ({ key: KEY, message, session: sessionIdFor(1), text, state: 'sent' as const, why: null });
 
 it('marks what the hosted page names, though its session was put away meanwhile, and after the index was made again', () => {
   const tell = () => [-30, -20, -10].forEach((minutes, i) => said(1, minutes, { src: `${P}/w/${i}` }));
@@ -389,13 +388,13 @@ it('marks what the hosted page names, though its session was put away meanwhile,
   expect(page().map((message) => message.at)).toEqual([at(-30)]);
 });
 
-it('keeps the hosted page’s reply once under its message, which it alone reads, in the owner’s own words', () => {
+it.each(['Ship it.', 'Reply to your message of 2026-12-26 09:00:\n> said\n\nShip it.'])('keeps the hosted page’s reply once under its message, which it alone reads, in the owner’s own words (%s)', (text) => {
   session(1, words(['toolu_0', -20], ['toolu_1', -10]));
   said(1, -20);
   said(1, -10);
   const name = nameAt(-10);
-  service.inbox.replied(door(name));
-  service.inbox.replied(door(name)); // its daemon died before the receipt
+  service.inbox.replied(door(name, text));
+  service.inbox.replied(door(name, text)); // its daemon died before the receipt
   expect(page().map((message) => message.at)).toEqual([at(-20)]);
   expect(page(false)[0]!.replies).toEqual([{ key: KEY, at: at(0), text: 'Ship it.', state: 'sent', why: null }]);
   const told = inbox();

@@ -12,7 +12,6 @@ import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { readIn, readPresses, replyPress, type InboxPress } from '@shared/inbox-store/press';
 import { INBOX_KEPT_MS, INBOX_KIND, InboxHeadSchema, InboxTextSchema, inboxSort, wordsIn, type InboxHead, type InboxMessage, type InboxText } from '@shared/inbox-store/records';
 import type { MessageReplied, MessagesList } from '@shared/messages/model';
-import { replyWords } from '@shared/messages/reply-words';
 import { PERSON_FACTS_VERSION } from '@shared/triage/facts';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { TestOrg } from '../../apps/desk-hub/test/support/rl1';
@@ -209,7 +208,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted Messages page’s Mac on the hub
     say(m, T, 1, 'Shall I push it?', 10);
     const copy = await copyWhen(m, (c) => c.messages.length === 1 && c.texts.length === 1, 'the message at the hub');
     const message = copy.messages[0]!;
-    const act = replyPress(message.name, copy.heads[0]!.sessions[message.session]!.id!, replyWords({ at: Date.parse(message.at), kind: message.kind, text: 'Shall I push it?' }, 'Yes, push it.'));
+    const act = replyPress(message.name, copy.heads[0]!.sessions[message.session]!.id!, 'Yes, push it.');
 
     rmSync(join(m.fleet.files, PRINT_OPEN)); // the door keeps the reply and prints nothing yet
     const key = await press(owner, m, act);

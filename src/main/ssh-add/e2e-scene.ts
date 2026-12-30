@@ -145,6 +145,7 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
       changed.add(listener);
       return () => void changed.delete(listener);
     },
+    posted: async () => {},
     matched: () => {},
     async approve({ generation }): Promise<SignResult> {
       const candidate = enrolling?.generation === generation ? enrolling.candidate : null;

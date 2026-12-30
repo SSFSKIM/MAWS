@@ -84,7 +84,7 @@ export type MessagesMark = z.infer<typeof MessagesMarkSchema>;
 export type FiledMessage = ToldMessage & { project: string }; // the place's id
 export interface MessagesList { messages: FiledMessage[]; more: boolean } // newest first
 
-export const REPLY_MAX = 20_000; // in UTF-16 units: with its quote, under what sminos takes (64 KiB)
+export const REPLY_MAX = 20_000; // in UTF-16 units: under what sminos takes (64 KiB)
 export const MessageReplySchema = z.strictObject({ message: z.string().regex(/^[1-9]\d{0,15}$/), key: ReplyKeySchema, text: z.string().max(REPLY_MAX).refine((text) => text.trim() !== '') });
 export type MessageReply = z.infer<typeof MessageReplySchema>;
 export const MessageRepliedSchema = z.discriminatedUnion('ok', [
@@ -134,8 +134,8 @@ export interface Told { key: string; kind: 'message' | 'question'; at: number; a
 
 /**
  * When the person last had what the session said in front of them there: at their newest prompt, or at its terminal. A
- * reply to one message is a prompt that read that message alone, sent from a list where the session's others may stand
- * unread, so the time before it stands (`repliedAfter`), and no less than what is `known` of it from elsewhere.
+ * framed human message can be a reply sent from a list where the session's others may stand unread, so the time
+ * before it stands (`repliedAfter`), and no less than what is `known` of it from elsewhere.
  */
 export const spokeAt = (person: SessionRecord['person'], known: number): number =>
   Math.max(person?.repliedAfter === undefined ? ms(person?.promptAt) : Math.max(ms(person.repliedAfter), known), ms(person?.presentAt));

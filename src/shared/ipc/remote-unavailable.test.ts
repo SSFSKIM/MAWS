@@ -74,7 +74,7 @@ describe('refusalWords: an act that ended without its effect', () => {
     expect(words('step-up', 'session.fork')).toBe('Not forked: the confirmation was cancelled');
     expect(words('read-only', 'attention.acknowledge')).toBe('Not dismissed: Loft is set read-only');
     for (const busy of ['unavailable', 'restart', 'busy']) expect(words(busy, 'session.interrupt'), busy).toBe('Not stopped: Loft is busy; try again in a moment');
-    expect(words('state-too-old')).toBe('Not renamed: Loft hasn’t had the org’s state for a month');
+    expect(words('state-too-old')).toBe('Not renamed: The org’s state on Loft is over a month old');
     expect(words('no-target', 'session.send')).toBe('Not sent: Loft refused it (no-target)');
   });
 

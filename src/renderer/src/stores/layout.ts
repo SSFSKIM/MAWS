@@ -96,10 +96,10 @@ export interface LayoutState {
   // (never stored). Each is apart from the strip: opening or closing either leaves `main` as it
   // is, and every act that brings a tab to the front (`commitShown`) closes both in the write that lands it.
   destination: Destination | null;
-  settings: { section: SettingsSection | null } | null;
+  settings: { section: SettingsSection | null; target?: 'resign' } | null;
   openDestination(target: Destination): void; // replaces an open one; the same kind again changes only its fields; closes the dialog
   closeDestination(): void;
-  openSettings(section?: SettingsSection): void; // over the tabs or a page; open already: only a section that is given changes
+  openSettings(section?: SettingsSection, target?: 'resign'): void; // over the tabs or a page; open already: only a section that is given changes
   closeSettings(): void;
   closeFront(): boolean; // ⌘W: the dialog if it is open, else the page; false when neither was
   // `settle` runs once the reads are in, before `known` is first asked and the early changes are captured (debt wave 5:
@@ -688,11 +688,10 @@ export function createLayoutStore() {
         if (!get().hydrated) pageEarly = true;
         set({ destination: null });
       },
-      openSettings(section) {
+      openSettings(section, target) {
         // Each request for a section is a new value, so the view lands on it even when it is the section already asked
         // for: the person may have moved in the view since (the branch review). Open already, no section changes nothing.
-        if (get().settings === null) set({ settings: { section: section ?? null } });
-        else if (section !== undefined) set({ settings: { section } });
+        if (get().settings === null || section !== undefined) set({ settings: { section: section ?? null, target } });
       },
       closeSettings() {
         if (get().settings !== null) set({ settings: null });

@@ -48,6 +48,8 @@ export interface MachineSetupsDeps {
   mine(machine: MachineRef): Promise<boolean>;
   mineNow(machine: MachineRef): boolean;
   held(machine: MachineRef): HeldLook | null;
+  /** This Mac's home folder. */
+  home: string;
   /** This Mac's own marketplaces, as Claude Code lists them for `folder`; null: it didn't. */
   marketplaces(folder: string): Promise<readonly Marketplace[] | null>;
   /** The options of plugins of this Mac, as Claude Code tells them. */
@@ -121,7 +123,7 @@ function goes(line: Planned | undefined, given: readonly Given[]): { item: Item;
     return made !== null && ItemSchema.safeParse(made).success ? { item: made, asks: asksOf(({ kept }) => kept === true && made.do === 'connector-put' && (made.keep?.length ?? 0) > 0) } : null;
   }
   if (item === null) return null;
-  if (item.do !== 'plugin-add' && item.do !== 'plugin-update' && item.do !== 'plugin-set') return { item, asks };
+  if (item.do !== 'plugin-add' && item.do !== 'plugin-update' && item.do !== 'plugin-on' && item.do !== 'plugin-set') return { item, asks };
   const all = { ...item.values, ...values };
   if (Object.keys(all).length === 0) return item.do === 'plugin-set' ? null : { item, asks };
   return ValuesSchema.safeParse(all).success ? { item: { ...item, values: all }, asks } : null;
@@ -333,7 +335,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         if (lines === null || deps.held(machine) !== held) return none('look'); // it is otherwise here than it was shown
         connectors = lines;
       }
-      const shown = { connectors, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets };
+      const shown = { connectors, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home };
       let planned = planOf(shown, thing, command);
       const withOptions = held.here.look.plugins.rows.filter(({ id, options }) => options === true && (thing?.do === 'plugin-set' ? thing.id === id : planned.some((each) => each.item !== null && each.item.id === id) || (thing === undefined && (held.beside.plugins.rows.find((row) => row.id === id)?.values.length ?? 0) > 0))).map(({ id }) => id);
       if (withOptions.length > 0) planned = planOf({ ...shown, options: await deps.options(withOptions).catch(() => ({})) }, thing, command);
