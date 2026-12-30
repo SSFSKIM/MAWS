@@ -84,6 +84,7 @@ export async function world({ os = 'Linux' as 'Linux' | 'Darwin', state = {} as 
     called: [] as unknown[],
     statuses: [] as UpkeepStatus[],
     changes: 0,
+    withdrawn: [] as string[],
     logs: [] as string[],
     now: () => Date.now(),
     fetching: (async () => undefined) as () => Promise<unknown>,
@@ -116,7 +117,7 @@ export async function world({ os = 'Linux' as 'Linux' | 'Darwin', state = {} as 
           await w.opening(ask, signal);
           return w.over(host.session());
         },
-        changed: () => void (w.changes += 1), told: (status) => void w.statuses.push(status),
+        changed: () => void (w.changes += 1), told: (status) => void w.statuses.push(status), withdrawn: (question) => void w.withdrawn.push(question),
         now: () => w.now(), log: (line) => void w.logs.push(line), ...over,
       }));
     },

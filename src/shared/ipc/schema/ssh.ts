@@ -8,7 +8,7 @@ import * as z from 'zod';
 import { MachineRefSchema } from '../../machine/ref';
 import { StopsInputSchema } from '../../machine/restart';
 import { SshPromptSchema, type SshPromptShown } from '../../machine/ssh-prompt';
-import { BegunSchema, UpdateAskedSchema, UpkeepStatusSchema } from '../../machine/update';
+import { BegunSchema, UpdateAskedSchema, UpkeepStatusSchema, WithdrawnSchema } from '../../machine/update';
 import type { CommandSpec } from './common';
 import { ENROLL_REFUSALS } from './org';
 
@@ -117,4 +117,5 @@ export const commands = {
 export const events = {
   'ssh.add.changed': SshAddStatusSchema, // at every change of the run, the whole status
   'ssh.upkeep.changed': UpkeepStatusSchema, // at every change of it, the whole
+  'ssh.upkeep.withdrawn': WithdrawnSchema, // a question that is asked no longer: the person, their right or the machine's keys are others
 } as const satisfies Record<`ssh.${string}`, z.ZodType>;

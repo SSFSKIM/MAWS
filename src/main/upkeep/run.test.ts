@@ -18,6 +18,8 @@ afterEach(() => w.close());
 const NOW = { state: 'up' as const, build: `0.26.0+${APP.sha!.slice(0, 12)}` };
 const SILENT = { state: 'down' as const, capabilities: undefined, rights: undefined, build: undefined, said: { heard: { at: '', live: false, facts: { platform: 'linux' as const, parts: {}, needs: {} } } } };
 const TO = { version: '0.26.0', commit: APP.sha };
+/** Its own sealed word that this device is none of its any more. */
+const GONE = { refusal: 'removed' };
 const upkeep = () => w.runs.of(M);
 const finding = async (): Promise<Finding> => {
   expect(await w.runs.look(M)).toMatchObject({ is: 'begun' });
@@ -56,12 +58,65 @@ describe('the question of an update', () => {
     ['one whom an older list still calls an owner', { owners: false, state: { said: undefined, capabilities: [], owner: true } }, 'no-right'],
     ['one whose channel has no such right any more, though the machine hasn’t said so', { state: { rights: ['spawn'] } }, 'no-right'],
     ['the same of an older one that calls them its owner', { state: { rights: [], said: undefined, capabilities: [], owner: true } }, 'no-right'],
+    ['one whom the machine itself removed, though the org’s state here still has them as its owner', { state: { ...GONE, said: undefined, capabilities: [] } }, 'no-right'],
     ['a machine of this build', { state: NOW }, 'not-older'],
     ['a silent machine', { state: SILENT }, 'not-older'],
   ])('isn’t asked by %s', async (_who, make, why) => {
     w = await world(make);
     w.app();
     expect(await w.runs.ask(M)).toEqual({ answered: false, why });
+  });
+});
+
+describe('a question that is open', () => {
+  const linkless = () => void w.links.read(() => false); // the org lists it no more, and the link goes
+  const asks = async () => {
+    const asked = await w.runs.ask(M);
+    if (!asked.answered) throw new Error(asked.why);
+    return asked.question!;
+  };
+  it.each<[string, (w: World) => unknown, string]>([
+    ['nobody is signed in any more', (w) => w.signOut(), 'rebound'],
+    ['the machine was enrolled anew', (w) => w.org(async (s) => void (s.machines[0]!.pub = (await generateSigningKey()).pub)), 'rebound'],
+    ['the right to manage went, and the shell’s didn’t', (w) => w.says({ said: { heard: { at: '', live: true, may: { ...MANAGES, manage: false } } } }), 'no-right'],
+    ['the machine removed this device', (w) => w.says({ ...GONE, state: 'down', said: undefined, capabilities: undefined, rights: undefined }), 'no-right'],
+  ])('is taken back where %s, over SSH and in a terminal there', async (_name, change) => {
+    w = await world();
+    w.app();
+    const ssh = await asks();
+    linkless();
+    const line = await asks();
+    expect(w.withdrawn).toEqual([]);
+    await change(w);
+    expect(w.withdrawn).toEqual([ssh, line]);
+    for (const question of [ssh, line]) expect(await w.runs.begin(M, question)).toEqual({ is: 'refused', why: 'changed' });
+    expect(w.prompts).toEqual([]);
+  });
+  it('in a terminal there is asked about again before each line is typed, and begins nothing here', async () => {
+    w = await world();
+    linkless();
+    w.app();
+    const question = await asks();
+    for (const _time of [1, 2]) expect(await w.runs.begin(M, question)).toEqual({ is: 'begun', run: null });
+    w.says(SILENT);
+    expect(w.withdrawn, 'its silence is its restart').toEqual([]);
+    expect([w.prompts, w.opens, existsSync(w.file)]).toEqual([[], 0, false]);
+  });
+  it('of one window is left by another’s, asked while that one’s is confirmed or before', async () => {
+    w = await world();
+    w.app();
+    const [first, second] = await Promise.all([asks(), asks()]);
+    expect(first).not.toBe(second);
+    w.confirming = async () => (expect(await w.runs.ask(M)).toEqual({ answered: false, why: 'busy' }), true);
+    expect(await w.runs.begin(M, first)).toMatchObject({ is: 'begun' });
+    await w.ended();
+    expect(await w.runs.begin(M, second), 'what it asked about is over').toEqual({ is: 'refused', why: 'changed' });
+  });
+  it('that was taken back while the person thought about the confirmation says so, whatever they answered', async () => {
+    w = await world();
+    w.app();
+    w.confirming = async () => (w.signOut(), false);
+    expect(await w.runs.begin(M, await asks())).toEqual({ is: 'refused', why: 'rebound' });
   });
 });
 
@@ -143,6 +198,14 @@ describe('an update', () => {
     else expect(w.run()?.end).toMatchObject({ is: 'refused', why });
     expect([w.installs(), w.host.did()]).toEqual([[], []]);
     expect(upkeep()).toBeUndefined();
+  });
+  it('isn’t let go once the machine removed this device, whatever the org’s state here still says', async () => {
+    w = await world({ state: { said: undefined, capabilities: [] } });
+    w.fetching = async () => w.says({ ...GONE, state: 'down' });
+    w.app();
+    await w.update();
+    expect(await w.ended()).toMatchObject({ is: 'refused', why: 'no-right' });
+    expect(w.installs()).toEqual([]);
   });
   it('of a silent or older machine goes by the owners as the org has them at the last piece', async () => {
     w = await world({ state: { said: undefined, capabilities: [] } });
@@ -245,6 +308,8 @@ describe('an update', () => {
     expect(await w.ended()).toMatchObject({ is: 'refused', why: 'broken-off' });
     expect(upkeep()).toMatchObject({ stands: 'unknown', until: expect.any(String) }); // the flip may be made, or the restart
     expect(w.asked()).toMatchObject([{ step: 'let-go' }]);
+    w.runs.dismiss(M);
+    expect([w.run(), upkeep()?.stands, w.asked().length], 'only what was seen here is put away').toEqual([undefined, 'unknown', 1]);
     w.dies(false);
     await w.update();
     expect(await w.ended()).toEqual({ is: 'in' });

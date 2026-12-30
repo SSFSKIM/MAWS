@@ -1601,6 +1601,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     open: openSsh,
     changed: () => machines.upkeepMoved(),
     told: (status) => void emit('ssh.upkeep.changed', status),
+    withdrawn: (question) => void emit('ssh.upkeep.withdrawn', { question }),
     now: Date.now,
     log: (line) => console.log(line),
   });

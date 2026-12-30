@@ -2,7 +2,8 @@
 // update-design.md, "Update", "A silent machine that is linked over SSH"): the look, the update, the start and the restart.
 //
 // - A question first. Main holds it, with the person and the machine's keys it was asked under, what the machine ran, and
-//   what is asked for; `begin` names it. Then the right as it is now, the device's step-up, all of it once more, the record
+//   what is asked for; `begin` names it. Each window's is its own, and all of them are taken back where the person, their
+//   right or the machine's keys are others. Then the right as it is now, the device's step-up, all of it once more, the record
 //   on the disk (./kept.ts), and only then SSH.
 // - On the machine the ref, the key and what runs are read before anything changes, from its disk and its system; what they
 //   are compared with is the org's state and the question.
@@ -36,7 +37,7 @@ import { createTalk, failureOf, hostKeyValues, targetOfHost, type Talk } from '.
 import { createKeptUpkeep, UPDATE_MARGIN_MS, type Heard, type KeptUpkeep, type OpenRecord } from './kept';
 import { lookAt, sshFound } from './look';
 import { isOlder, offerOf, wayOf, type AppBuild } from './offers';
-import { confirmed, keysOf, mayPress } from './right';
+import { barredBy, confirmed, keysOf, mayPress } from './right';
 import { ACT_MS, buildOfRelease, readActed, readThere, releaseThere, serviceScript, type MachineThere } from './service';
 
 const STOPS_MS = 15_000;
@@ -70,6 +71,8 @@ export interface UpkeepDeps {
   changed(): void;
   /** What `status` answers is another. */
   told(status: UpkeepStatus): void;
+  /** The question is held no longer, for no reason of the window's that shows it. */
+  withdrawn(question: string): void;
   now(): number;
   sleep?: (ms: number) => Promise<void>;
   log(line: string): void;
@@ -90,8 +93,8 @@ export interface UpkeepRuns {
   close(): Promise<void>;
 }
 
-/** `ran`: the exact release a look read there; undefined: the machine named its build itself, in `from`. */
-type Question = { id: string; under: string } & ({ act: 'update'; from: Build | null; ran?: string | null } | { act: 'start'; platform: 'linux' | 'darwin' } | { act: 'restart'; platform: 'linux' | 'darwin'; process: string });
+/** `there`: an update whose line is run at the machine. `ran`: the exact release a look read there; undefined: the machine named its build itself, in `from`. */
+type Question = { machine: MachineRef; under: string } & ({ act: 'update'; from: Build | null; ran?: string | null } | { act: 'start'; platform: 'linux' | 'darwin' } | { act: 'restart'; platform: 'linux' | 'darwin'; process: string } | { act: 'there' });
 type Live = { under: string; told: UpkeepRun; talk: Talk; stop: AbortController; session: SshSession | null; done: Promise<void> };
 
 /** Why a run ended with nothing changed there; `values` are the reason's own. No `Error`: the upload takes one for the archive's. */
@@ -116,7 +119,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
   const { app, log, now } = deps;
   const clock = { now, sleep: deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))) };
   const to: Build = { version: app.version, commit: app.sha };
-  const questions = new Map<MachineRef, Question>();
+  const questions = new Map<string, Question>();
   const runs = new Map<MachineRef, Live>();
   const taking = new Set<MachineRef>(); // a press on its way: its right and its step-up are being asked for
   let [asked, counted] = [0, 0];
@@ -160,8 +163,18 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     shown = text;
     deps.told(next);
   }
+  /** Whether the machine's own word bars this person. Its silence doesn't: an update makes one. */
+  function barredNow(machine: MachineRef): boolean {
+    const state = stateOf(machine);
+    const barred = state?.state === 'up' || state?.refusal !== undefined ? barredBy(state) : null;
+    return barred !== null && barred !== 'unsaid';
+  }
   function moved(): void {
-    for (const [machine, { under }] of questions) if (whose(machine, under) === 'other') questions.delete(machine);
+    for (const [id, { machine, under }] of [...questions]) {
+      if (whose(machine, under) !== 'other' && !barredNow(machine)) continue;
+      questions.delete(id);
+      deps.withdrawn(id);
+    }
     for (const [machine, run] of runs) {
       if (whose(machine, run.under) !== 'other') continue;
       if (run.told.end !== null) runs.delete(machine); // what it found was found for another
@@ -179,10 +192,15 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     void run.session?.close().catch(() => undefined);
   }
 
-  function hold(machine: MachineRef, question: Question extends infer Q ? (Q extends Question ? Omit<Q, 'id'> : never) : never): string {
+  function hold(question: Question): string {
     const id = String((asked += 1));
-    questions.set(machine, { ...question, id } as Question);
+    questions.set(id, question);
     return id;
+  }
+  /** What the last look at it found is shown no more, and its question with it. */
+  function unasked(machine: MachineRef): void {
+    const end = runs.get(machine)?.told.end;
+    if (end?.is === 'found' && end.finding.press !== null) questions.delete(end.finding.press.question);
   }
 
   // ---- A run ----
@@ -352,7 +370,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
 
   // ---- The start and the restart ----
 
-  async function serve(run: Live, session: SshSession, record: OpenRecord, question: Exclude<Question, { act: 'update' }>, keys: readonly string[]): Promise<RunEnd> {
+  async function serve(run: Live, session: SshSession, record: OpenRecord, question: Extract<Question, { act: 'start' | 'restart' }>, keys: readonly string[]): Promise<RunEnd> {
     const script = serviceScript(question.platform, { ref: run.told.machine, keys }, question);
     set(run, { step: 'acting' });
     await letGo(run, record, question.under);
@@ -384,9 +402,9 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     const platform = seen.platform!;
     if (seen.press === 'update') {
       const facts: UpdateFacts = { from: seen.build, to, way: { by: 'ssh', host: run.told.host }, ends: null, asOf: at };
-      return { is: 'found', finding: { ...finding, press: { act: 'update', question: hold(machine, { under, act: 'update', from: seen.build, ran: seen.ran }), facts } } };
+      return { is: 'found', finding: { ...finding, press: { act: 'update', question: hold({ machine, under, act: 'update', from: seen.build, ran: seen.ran }), facts } } };
     }
-    const question = hold(machine, seen.press === 'start' ? { under, act: 'start', platform } : { under, act: 'restart', platform, process: seen.process! });
+    const question = hold(seen.press === 'start' ? { machine, under, act: 'start', platform } : { machine, under, act: 'restart', platform, process: seen.process! });
     return { is: 'found', finding: { ...finding, press: { act: seen.press, question } } };
   }
 
@@ -406,8 +424,8 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     of: (machine) => kept.of(machine),
     departures: kept.departures,
     async ask(machine, chats) {
-      questions.delete(machine);
-      if (going(machine) || taking.has(machine)) return { answered: false, why: 'busy' };
+      const busy = () => going(machine) || taking.has(machine);
+      if (busy()) return { answered: false, why: 'busy' };
       const state = stateOf(machine);
       const link = linkOf(machine);
       if (state === undefined || certified(machine) || !isOlder(state, link, app)) return { answered: false, why: 'not-older' };
@@ -419,7 +437,9 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       const way = wayOf(state, link);
       const ends = await endsOf(machine, chats);
       if ((await deps.boundAt(machine)) !== under) return { answered: false, why: 'unread' };
-      return { answered: true, question: way.by === 'ssh' ? hold(machine, { under, act: 'update', from }) : null, facts: { from, to, way, ends, asOf: new Date(now()).toISOString() } };
+      if (busy()) return { answered: false, why: 'busy' };
+      const question = way.by === 'there' ? null : hold(way.by === 'ssh' ? { machine, under, act: 'update', from } : { machine, under, act: 'there' });
+      return { answered: true, question, facts: { from, to, way, ends, asOf: new Date(now()).toISOString() } };
     },
     async look(machine) {
       if (going(machine) || taking.has(machine)) return refused('busy');
@@ -430,7 +450,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
         const under = await deps.boundAt(machine);
         const keys = await keysOf(deps.session, machine, now());
         if (under === null || keys === null || closed) return refused('rebound');
-        questions.delete(machine);
+        unasked(machine);
         return { is: 'begun', run: start(machine, under, link, 'look', (run, session) => look(run, session, under, keys)) };
       } finally {
         taking.delete(machine);
@@ -438,10 +458,11 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     },
     async begin(machine, id) {
       if (going(machine) || taking.has(machine)) return refused('busy');
-      const question = questions.get(machine);
-      if (question?.id !== id) return refused('changed');
+      const question = questions.get(id);
+      const held = () => questions.get(id) === question;
+      if (question?.machine !== machine) return refused('changed');
       const link = linkOf(machine);
-      if (link === null || closed) return refused('no-link');
+      if ((link === null && question.act !== 'there') || closed) return refused('no-link');
       taking.add(machine);
       try {
         const barring = async (): Promise<Begun | null> => {
@@ -451,30 +472,33 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
         };
         const barred = await barring();
         if (barred !== null) return barred;
+        if (!held()) return refused('changed');
+        if (question.act === 'there' || link === null) return { is: 'begun', run: null };
+        const { act } = question;
         const signedIn = deps.session.current();
         const keys = await keysOf(deps.session, machine, now());
         if (signedIn === null || keys === null) return refused('rebound');
         const args = { key: keys, ...(question.act === 'update' ? { build: app.sha! } : question.act === 'restart' ? { process: question.process } : {}) };
-        if (!(await confirmed(signedIn, machine, question.act, args))) return refused('not-confirmed');
+        if (!(await confirmed(signedIn, machine, act, args))) return (await barring()) ?? refused(held() ? 'not-confirmed' : 'changed');
         const since = await barring(); // a person takes their time over it
         if (since !== null) return since;
-        if (questions.get(machine) !== question) return refused('changed');
+        if (!held()) return refused('changed');
         if (closed) return refused('no-link');
         let record: OpenRecord;
         try {
-          record = kept.begin(machine, question.under, { act: question.act, from: question.act === 'update' ? question.from : null, to: question.act === 'update' ? to : null, start: deps.start(machine)?.start ?? null });
+          record = kept.begin(machine, question.under, { act, from: question.act === 'update' ? question.from : null, to: question.act === 'update' ? to : null, start: deps.start(machine)?.start ?? null });
         } catch (error) {
           log(`upkeep: ${question.act} of ${machine} wasn't begun, it couldn't be written down: ${(error as Error).message}`);
           return refused('unwritten');
         }
-        questions.delete(machine);
+        for (const [each, { machine: of }] of [...questions]) if (of === machine) questions.delete(each); // what they asked about is over
         const work = (run: Live, session: SshSession) => (question.act === 'update' ? update(run, session, record, question, keys) : serve(run, session, record, question, keys));
         const over = (end: RunEnd) => {
           if (end.is === 'in' || end.is === 'unknown') return record.end(end.is);
           if (end.is === 'refused' && end.why === 'broken-off') return record.end('unknown'); // ended there in the middle, after the flip or before it
           if (!closed || end.is !== 'refused' || end.why !== 'stopped') record.drop(); // a quit leaves it, to be told that MAWS closed
         };
-        return { is: 'begun', run: start(machine, question.under, link, question.act, work, over) };
+        return { is: 'begun', run: start(machine, question.under, link, act, work, over) };
       } finally {
         taking.delete(machine);
       }
@@ -491,8 +515,8 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     },
     dismiss(machine) {
       if (seen().some(({ told }) => told.machine === machine && told.end === null)) return;
+      unasked(machine);
       if (!going(machine)) runs.delete(machine);
-      questions.delete(machine);
       kept.dismiss(machine);
       tell();
     },
