@@ -7,6 +7,7 @@ import { useEffect, useId, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { BranchChoice } from '@shared/sessions/intent';
 import { defaultBranchName, validateWorktreeName } from '@shared/sessions/worktree';
+import { toast } from '../stores/notices';
 import { ipc } from '../ipc/client';
 import { useElsewhereMachine } from '../lane-b/remote-session';
 import { useForkUnavailable } from '../lane-b/remote-unavailable';
@@ -62,8 +63,10 @@ export function ForkSheet({ appSessionId }: { appSessionId: AppSessionId }) {
     setRefusal(null);
     const answer = await forkSession(appSessionId, { kind: 'newWorktree', name, branch });
     setBusy(false);
-    if (!answer.ok) setRefusal({ target, message: answer.error });
-    else if (useDialogs.getState().open === sheet) closeDialog();
+    if (useDialogs.getState().open !== sheet) {
+      if (!answer.ok) toast({ level: 'danger', text: answer.error, actions: [], dismissible: true });
+    } else if (answer.ok) closeDialog();
+    else setRefusal({ target, message: answer.error });
   };
 
   return (
