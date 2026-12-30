@@ -7,6 +7,7 @@
 // (src/shared/store-client/window.ts keeps them). What main sends is the shared client's own shapes, which its guards
 // held to the hub's contract as they were read, so they are named here and not restated. What a window sends is held.
 import * as z from 'zod';
+import { VIDEO_MAX } from '../../attached-files/kinds';
 import type { StoreChange, StoreHeld, StorePressed } from '../../store-client/window';
 import type { CommandSpec } from './common';
 
@@ -44,8 +45,8 @@ const StorePageSchema = z.discriminatedUnion('ok', [
 
 /** A picture of an answer, as the hub keeps it: `sha256`, by which the answer's line names it. */
 const StoreUploadedSchema = z.discriminatedUnion('ok', [z.strictObject({ ok: z.literal(true), sha256: Sha256 }), z.strictObject({ ok: z.literal(false), message: z.string() })]);
-/** Under the hub's own bound on a file; a window scales an answer's picture down to far less before it sends it. */
-const UPLOAD_MAX = 25 * 1024 * 1024;
+/** A board recording has the hub’s full file bound. */
+const UPLOAD_MAX = VIDEO_MAX;
 
 export const commands = {
   'org.store.read': { input: z.void(), output: StoreHeldSchema, owner: 'main' }, // the whole, under the number of the last change

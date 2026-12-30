@@ -114,6 +114,10 @@ describe('notAppliedWhy (KS7)', () => {
   const reopen = reopenLine({ key: KEY, task: 't7', revision: 3, text: '' });
   const undefer = undeferLine({ key: KEY, task: 't7' });
 
+  it('says when the machine had no more room to stage the file', () => {
+    expect(why({ key: 'press-1', state: 'answered', at, refusal: 'file-missing', detail: 'full' })).toBe('Not applied: the task board on studio has no room for this file.');
+  });
+
   it('says each door verdict in the store’s words, each leading with “Not applied:”, “this Mac” given the Mac’s name', () => {
     expect(why(receipt({ act: 'done', verdict: 'stale', task: 't7', revision: 4, state: 'open' }))).toBe('Not applied: the task changed before your Done arrived. Your note is kept. Read the task again, then choose Done.');
     expect(why(receipt({ act: 'done', verdict: 'closed', task: 't7', revision: 4, state: 'done' }))).toBe('Not applied: already answered at studio');
