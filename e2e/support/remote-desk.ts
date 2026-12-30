@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, type Locator } from '@playwright/test';
 import { DEV_SERVER } from './dev-server';
 import { q, type Held, type startScene } from './remote-folder';
+import { B_NAME } from './remote-scene';
 import { main, quoting, shownTerminal, terminalRows, terminalSaid, typeInTerminal } from './remote-page';
 import { openSurface, sideColumn, surface } from './shell';
 

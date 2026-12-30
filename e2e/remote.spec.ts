@@ -62,7 +62,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-scene';
 import { B_LOGIN, B_ORGANIZATION, START_FILE, START_REPO, startScene, TRUST_BOOTSTRAP, type Held } from './support/remote-folder';
-import { DEV_SERVER } from './support/dev-server';
+import { DEV_SERVER as FOLDER_SERVER } from './support/dev-server';
 import { chatText, chooseMachine, composerOf, dropTextFile, git, invoke, keepMainLines, listening, machineOf, main, mainSaid, movedTo, newChatInNoProject, paneSaid, placeItem, placesMenu, projectChip, quietPort, quoting, shownTerminal, terminalRows, terminalSaid, typeInTerminal, uploadMention, uploadedFiles } from './support/remote-page';
 import { NativeRoute } from '../test/support/rw/route'; // RW9 F4: a slow way to B
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
@@ -2081,7 +2081,7 @@ for (const carrier of ['relay', 'direct'] as const) {
     const askedLog = join(root, 'asked.log');
     const server = join(root, 'server.mjs');
     mkdirSync(journals);
-    writeFileSync(server, DEV_SERVER);
+    writeFileSync(server, FOLDER_SERVER);
     const makeFolder = () => {
       mkdirSync(folder, { recursive: true });
       writeFileSync(join(folder, OF_FILE), `${OF_TEXT}\n`);
