@@ -327,7 +327,7 @@ describe('the stored statements', () => {
       const locked = folder('locked', 'inner');
       for (const path of [gone, swapped, locked]) await add(path);
       rmSync(gone, { recursive: true });
-      rmSync(swapped, { recursive: true });
+      renameSync(swapped, `${swapped}-old`); // kept: Linux gives a removed folder's inode to the next one made
       mkdirSync(swapped);
       chmodSync(join(tree.path, 'locked'), 0o000);
       try {
@@ -745,7 +745,7 @@ describe('the stored statements', () => {
       await open();
       const swapped = folder('swapped');
       const id = (await add(swapped)).project.org!.smnsId!;
-      rmSync(swapped, { recursive: true });
+      renameSync(swapped, `${swapped}-old`); // kept, for its inode (above)
       mkdirSync(swapped);
       await index.statements.checkFolders();
       await settle();
