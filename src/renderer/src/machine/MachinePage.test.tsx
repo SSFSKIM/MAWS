@@ -154,7 +154,19 @@ describe('what it says of a machine', () => {
     expect(fake.invoked('org.resign')).toEqual([]);
     useLayout.getState().closeSettings();
 
-    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31 }, old) }));
+    const stops = iso(DAY);
+    const pending = { version: 13, hash: 'signed', fork: false, exposed: true, refused: null, delegation: null, held: false };
+    act(() => useOrgEnroll.setState({ status: signing({ ...ROOT, pending, ageDays: 31 }, old) }));
+    expect(explain()).toMatch(/signed.*waiting/i);
+    expect(explain()).not.toMatch(/admin|Re-sign now/);
+    act(() => useOrgEnroll.setState({ status: signing({ ...ROOT, ageDays: 31, warning: { why: 'sign-in', stops } }, { ...old, hubAccess: 'expired' }) }));
+    expect(acts()).toContain('Sign in again');
+    expect(explain()).not.toMatch(/admin|Re-sign now/);
+
+    // This Mac and studio could both have missed a renewal made elsewhere.
+    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31 }, { ...old, hubAccess: 'connecting' }) }));
+    expect(explain()).not.toMatch(/admin|Re-sign now/);
+    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31, warning: { why: 'elsewhere', stops } }, old) }));
     expect(explain()).toMatch(/admin.*renew/i);
     expect(acts()).toEqual(['Open folder…']);
 

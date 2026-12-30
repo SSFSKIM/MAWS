@@ -4,7 +4,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { ORG_HEAD_BACKSTOP_DAYS, type OrgStatus } from '@shared/ipc/schema/org';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import { closedNow, conditionOf, type Condition, type Fault } from '@shared/machine/condition';
+import { closedNow, conditionOf, type Condition, type Fault, type Renewal } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Activity } from '@shared/machine/says';
 import { online, usePhaseClock, whyOf } from '../app/machine-mark';
@@ -14,10 +14,14 @@ import { useOrgEnroll } from '../stores/org-enroll';
 
 // Only the machine can say that it refuses requests. This Mac's own verified head tells whether a renewal is
 // needed here too. A member's role alone doesn't put Re-sign now on this Mac: its signing key must be a root.
-function renewal(status: OrgStatus | null, now: number): 'here' | 'admin' | null {
-  if (status?.state !== 'registered' || status.head === null || now - Date.parse(status.head.issued) <= ORG_HEAD_BACKSTOP_DAYS * 86_400_000) return null;
+function renewal(status: OrgStatus | null, now: number): Renewal | undefined {
+  if (status?.state !== 'registered' || status.head === null || now - Date.parse(status.head.issued) <= ORG_HEAD_BACKSTOP_DAYS * 86_400_000) return;
   const { signer } = status;
-  return signer?.maySign && signer.due ? 'here' : 'admin';
+  if (signer?.warning?.why === 'sign-in' && status.hubAccess === 'expired') return 'sign-in';
+  if (signer?.pending) return 'pending';
+  if (signer?.maySign && signer.due) return 'here';
+  // A Mac that doesn't sign may be behind too. Only after following the hub does weekly report 'elsewhere'.
+  if (signer?.warning?.why === 'elsewhere') return 'admin';
 }
 
 /** null: this Mac itself, or a machine the roster doesn't name (gone, or not read yet). */

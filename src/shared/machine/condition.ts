@@ -32,10 +32,13 @@ export type FaultKind = 'route' | 'permission' | 'service' | 'bridge' | 'view';
 /** What a press may be, by name; the window says what each does, and a name with nothing behind it draws no button. */
 export type Press = 'try' | 'check' | 'hub-sign-in' | 'org-settings' | 'org-renew' | 'update-maws' | RestartPress | 'install-claude' | 'sign-in-claude' | 'install-sminos' | 'start-sminos';
 export type FaultName =
-  | 'silent' | 'here' | 'unreadable' | 'removed' | 'no-right' | 'read-only' | 'org-old' | 'org-renew'
+  | 'silent' | 'here' | 'unreadable' | 'removed' | 'no-right' | 'read-only' | 'org-old'
   | 'chats' | 'terminals' | 'claude-missing' | 'claude-signed-out' | 'sminos-missing' | 'sminos-stopped' | 'sminos-apart'
   | 'older' | 'unchecked';
+export type Renewal = 'here' | 'admin' | 'pending' | 'sign-in';
 export interface Fault {
+  /** For org-old: what the Mac knows about renewing, if anything. */
+  renewal?: Renewal;
   name: FaultName;
   kind: FaultKind;
   blocks: readonly Activity[];
@@ -123,7 +126,7 @@ const sminosSets = (settings: PartSays['settings']): string => `${settings === '
 const sminosSetup = (settings: PartSays['settings']): string =>
   `export PATH="$HOME/.local/bin:$PATH"; claude plugin marketplace add SSFSKIM/doperpowers && claude plugin marketplace update doperpowers && claude plugin install sminos@doperpowers && ${sminosSets(settings)}`;
 
-const fault = (name: FaultName, kind: FaultKind, blocks: readonly Activity[], words: string, short: string | null, more: Partial<Pick<Fault, 'why' | 'presses' | 'there' | 'asOf'>> = {}): Fault => ({ name, kind, blocks, words, short, presses: [], there: null, asOf: null, ...more });
+const fault = (name: FaultName, kind: FaultKind, blocks: readonly Activity[], words: string, short: string | null, more: Partial<Pick<Fault, 'why' | 'presses' | 'there' | 'asOf' | 'renewal'>> = {}): Fault => ({ name, kind, blocks, words, short, presses: [], there: null, asOf: null, ...more });
 
 export const removedWords = (machine: string): string => `This Mac is no longer allowed on ${machine}`;
 /** A row's word for a machine this app keeps no link to: whether it answers, nobody here knows. */
@@ -132,6 +135,14 @@ export const HERE_OFFLINE = 'This Mac is offline';
 export { silentWords };
 export const readOnlyWords = (machine: string): string => `${machine} is set read-only`;
 export const orgOldWords = (machine: string): string => `The org’s state on ${machine} is over a month old`;
+
+function oldOrg(machine: string, renewal: Renewal | undefined): Fault {
+  const words = renewal === 'here' || renewal === 'admin'
+    ? `The org’s state is over a month old, so ${machine} takes nothing from here`
+    : `${orgOldWords(machine)}, so it takes nothing from here`;
+  const presses: Press[] = renewal === 'here' ? ['org-renew'] : renewal === 'pending' ? ['org-settings'] : renewal === 'sign-in' ? ['hub-sign-in'] : [];
+  return fault('org-old', 'permission', START, words, 'org state too old', { renewal, presses });
+}
 
 export const silentMachinesWords = (names: readonly string[]): string => names.length === 1 ? silentWords(names[0]!) : `${list(names)} don’t answer`;
 
@@ -236,7 +247,7 @@ const weight = ({ blocks, asOf, kind }: Fault): number =>
  * The condition of one other machine. `entry`: as main lists it (MachineState), whose `said` holds what the machine said
  * of itself, whether that is live, and what became of the last check.
  */
-export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWhy, 'incompatible'> = NOTHING_KNOWN, renewal: 'here' | 'admin' | null = null): Condition {
+export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWhy, 'incompatible'> = NOTHING_KNOWN, renewal?: Renewal): Condition {
   const { name: machine, said, capabilities, rights, owner } = entry;
   const phase = phaseOf(entry, now);
   const heard = said?.heard;
@@ -258,9 +269,7 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
       const stop =
         closed === 'read-only'
           ? fault('read-only', 'permission', START, `${readOnlyWords(machine)}, so nothing can be started or changed there from here`, 'read-only', { there: { words: `To change that, run this on ${machine}:`, line: 'mawsd endpoint policy --read-only off' } })
-          : renewal !== null
-            ? fault('org-renew', 'permission', START, `The org’s state is over a month old, so ${machine} takes nothing from here`, 'org state too old', { presses: renewal === 'here' ? ['org-renew'] : [] })
-            : fault('org-old', 'permission', START, `${orgOldWords(machine)}, so it takes nothing from here`, 'org state too old');
+          : oldOrg(machine, renewal);
       faults.push(stop);
       for (const each of START) barred.set(each, stop);
       if (allowed.folder === false) barred.set('folder', noRight('folder', machine)); // reading one is no change, and its owners' alone all the same
