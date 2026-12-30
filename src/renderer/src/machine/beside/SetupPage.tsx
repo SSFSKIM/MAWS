@@ -171,13 +171,14 @@ function Line({ row, open, machine, acts, begin }: { row: Row; open: Open; machi
   const [shown, setShown] = useState(false);
   const own = acts?.get(row.key) ?? [];
   const can = (open !== null && path !== null) || own.length > 0;
-  const title = <span className={`min-w-0 truncate ${mono ? 'font-mono text-ui-sm' : ''} ${is === 'more' ? 'text-fg-muted' : ''}`} title={name}>{name}</span>;
+  const whole = what === '' ? 'min-w-0' : 'max-w-[60%] shrink-0'; // what stands beside it gives way first
+  const title = <span className={`${details.length > 0 ? 'min-w-0' : whole} truncate ${mono ? 'font-mono text-ui-sm' : ''} ${is === 'more' ? 'text-fg-muted' : ''}`} title={name}>{name}</span>;
   return (
     <li>
       <div className={`${ROW} hover:bg-bg-hover`}>
         <Glyph icon={icon} />
-        {details.length > 0 ? <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)} className="flex min-w-0 cursor-default rounded-sm text-left outline-focus focus-visible:outline-2">{title}</button> : title}
-        {what !== '' && <span className="min-w-0 shrink-99 truncate text-ui-sm text-fg-faint" title={what}>{what}</span>}
+        {details.length > 0 ? <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)} className={`flex ${whole} cursor-default rounded-sm text-left outline-focus focus-visible:outline-2`}>{title}</button> : title}
+        {what !== '' && <span className="min-w-0 truncate text-ui-sm text-fg-faint" title={what}>{what}</span>}
         <span className="ml-auto grid min-w-0 shrink-0 items-center justify-items-end pl-2">
           <span className={`col-start-1 row-start-1 max-w-[260px] truncate text-ui-sm text-fg-muted ${can ? 'group-focus-within/row:invisible group-hover/row:invisible group-has-[[data-state=open]]/row:invisible' : ''}`} title={end}>{end}</span>
           {can && (
