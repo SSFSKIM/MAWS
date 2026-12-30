@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import type { WebContents } from 'electron';
 import type { Intent } from '../../../src/shared/ipc/schema/intent';
 import type { OrgPolicy } from '../../../src/shared/ipc/schema/org';
 import type { Draft } from '../../../src/shared/ipc/schema/session';
@@ -139,6 +140,69 @@ async function queue(stage: TwoMachines, s: Session, text: string): Promise<stri
   return id;
 }
 
+// The page can still show Cancel while its "out" event is in transit. Delay that notification
+// and the actual pre-send disk write. Nothing else is paused: main must withdraw an operation
+// already going out on a live channel, before the write completes and allows it onto the wire.
+async function cancelDuringDispatch(stage: TwoMachines, id: string): Promise<void> {
+  const { app, page, userData } = stage.a;
+  const win = await app.browserWindow(page);
+  const gate = await win.evaluateHandle(async (window, { id, file }) => {
+    const fs = process.getBuiltinModule('node:fs') as typeof import('node:fs');
+    const handle = await fs.promises.open(file, 'r');
+    const proto: typeof handle = Object.getPrototypeOf(handle);
+    await handle.close();
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { resume = resolve; });
+    const write = proto.writeFile;
+    let writing = false;
+    proto.writeFile = async function (data, options) {
+      await write.call(this, data, options);
+      if (typeof data !== 'string' || !data.includes(id) || !data.includes('session.send.waited')) return;
+      if (!fs.existsSync(file + '.new') || fs.readFileSync(file + '.new', 'utf8') !== data) return;
+      const record = JSON.parse(data).waiting?.find((r: Intent) => r.id === id);
+      if (record?.stands !== 'out' || record.attempt?.name !== 'session.send.waited' || !record.attempt.opId) return;
+      writing = true;
+      await held;
+    };
+    const contents: WebContents = window.webContents;
+    const send = contents.send;
+    const events: (() => void)[] = [];
+    contents.send = function (channel, ...args) {
+      if (channel === 'maws:evt:intent.changed' && args[0]?.intent?.id === id && args[0].intent.stands === 'out') {
+        events.push(() => send.call(contents, channel, ...args));
+      } else send.call(contents, channel, ...args);
+    };
+    return {
+      ready: () => writing && events.length > 0,
+      release() {
+        contents.send = send;
+        proto.writeFile = write;
+        for (const tell of events) tell();
+        resume();
+      },
+    };
+  }, { id, file: join(userData, 'intents/intents.json') });
+  const at = Date.now();
+  const reason = 'Not sent: it no longer waits for B';
+  try {
+    stage.route.restore();
+    await stage.linkUp();
+    await expect.poll(() => gate.evaluate((g) => g.ready()), { ...soon, message: 'the actual waited send is writing its operation ID' }).toBe(true);
+    await intent(stage, id).getByRole('button', { name: 'Cancel', exact: true }).click();
+    // Main has taken it back, but can't acknowledge Cancel to the page until the second write.
+    await expect.poll(async () => {
+      const { intents } = await invoke<{ intents: Intent[] }>(page, 'intent.list', undefined);
+      return intents.find((r) => r.id === id);
+    }, soon).toMatchObject({ stands: 'not-sent', why: reason });
+    expect(Date.now() - at).toBeLessThan(60_000);
+  } finally {
+    await gate.evaluate((g) => g.release());
+    await gate.dispose();
+    await win.dispose();
+  }
+  await expect(intent(stage, id).getByRole('status')).toHaveText(reason, within);
+}
+
 async function changeAccess(page: Page, s: Session): Promise<void> {
   const policy = await invoke<OrgPolicy>(page, 'org.policy.get', { address: s.address });
   if (!policy.ok || !policy.supported) throw new Error('no session policy on B: ' + JSON.stringify(policy));
@@ -167,16 +231,7 @@ export async function waits(stage: TwoMachines): Promise<void> {
       let op: string | undefined;
       const clock = join(stage.scratch, 'advance-day');
       if (order === 'cancel') {
-        const at = Date.now();
-        const cancel = intent(stage, id).getByRole('button', { name: 'Cancel', exact: true });
-        await cancel.focus();
-        stage.route.slowReplies(300);
-        stage.route.restore();
-        await stage.page.keyboard.press('Enter');
-        await expect(status).toHaveText('Not sent: it no longer waits for B', within);
-        stage.route.slowReplies(0);
-        await stage.linkUp();
-        expect(Date.now() - at).toBeLessThan(60_000);
+        await cancelDuringDispatch(stage, id);
       } else if (order === 'shared') {
         // Nobody but the sole owner can queue. Change and restore this session alone while A
         // sees neither transition; the final access is identical, the authorization is not.

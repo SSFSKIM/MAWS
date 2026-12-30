@@ -166,7 +166,8 @@ export async function commandGate(n: Pick<Native, 'app'>, s: Pick<Subject, 'id' 
     type Handler = (event: unknown, input: Input, ...args: unknown[]) => Promise<Response>;
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
     // RW6: a person's message goes as main's record of it, which names the command and answers with that command's result.
-    const message = command === 'send' || command === 'steer';
+    const message = command === 'send' || command === 'steer' || command === 'laneA.send';
+    const name = command === 'laneA.send' ? command : 'session.' + command;
     const channel = 'maws:cmd:' + (message ? 'intent.send' : 'session.' + command);
     const handler = handlers.get(channel);
     if (!handler) throw new Error('missing session handler');
@@ -175,7 +176,7 @@ export async function commandGate(n: Pick<Native, 'app'>, s: Pick<Subject, 'id' 
     const ready = new Promise<void>(resolve => { gate.release = resolve; });
     handlers.set(channel, async (event, input, ...args) => {
       const to = message ? input?.input?.appSessionId : input?.appSessionId;
-      if ((to !== id && to !== address) || (message && input.name !== 'session.' + command)) return handler(event, input, ...args);
+      if ((to !== id && to !== address) || (message && input.name !== name)) return handler(event, input, ...args);
       handlers.set(channel, handler);
       gate.seen = true;
       if (mode === 'hold') await ready;

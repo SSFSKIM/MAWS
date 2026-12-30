@@ -3,13 +3,13 @@
 // a failure names the surface, not its contents. Restore the cache and old tab layout, never authority or a real backup.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type ElectronApplication } from '@playwright/test';
 import { build } from 'esbuild';
 import type { AppSessionId } from '../../../src/shared/graph/ids';
 import type { CommandOutput } from '../../../src/shared/ipc/schema';
 import { prepareApp } from '../../../test/support/rw/app-host';
 import { watchContent } from '../../../test/support/rw/paint';
-import { quitForRestart, REPO_ROOT, type MawsLaunch } from '../launch';
+import { onLaunched, quitForRestart, REPO_ROOT, type MawsLaunch } from '../launch';
 import { menu } from '../menu';
 import { invoke, machineOf } from '../remote-page';
 import { create, main, message, tape } from './app-session';
@@ -53,13 +53,29 @@ function scan(dir: string): void {
   }
 }
 
-function observe(client: MawsLaunch, home: string) {
-  const output: string[] = [];
-  const child = client.app.process();
-  for (const stream of [child.stdout, child.stderr]) stream?.on('data', (chunk: Buffer) => output.push(chunk.toString()));
-  client.page.on('console', (line) => output.push(line.text(), '\n'));
+// The restore itself can log a leak before the first window is ready. Attach at Electron launch and
+// keep the pipes separate so a line on stderr can't split a marker across two stdout chunks.
+function capture(app: ElectronApplication) {
+  const child = app.process();
+  const pipes = [child.stdout, child.stderr].map((stream) => {
+    if (!stream) throw new Error('missing client output pipe');
+    const chunks: string[] = [];
+    stream.on('data', (chunk: Buffer) => chunks.push(chunk.toString()));
+    return chunks;
+  });
+  const consoleLines: string[] = [];
+  app.context().on('console', (line) => consoleLines.push(line.text()));
   return () => {
-    clean(output.join(''), 'client process output');
+    for (const chunks of pipes) clean(chunks.join(''), 'client process output');
+    clean(consoleLines.join('\n'), 'renderer console');
+  };
+}
+
+async function observe(client: MawsLaunch, home: string, checkOutput: () => void) {
+  // Playwright also buffers messages from before our listener was registered. Overlap is fine for a leak scan.
+  for (const line of await client.page.consoleMessages({ filter: 'all' })) clean(line.text(), 'startup console');
+  return () => {
+    checkOutput();
     clean(client.consoleErrors().join('\n'), 'client errors');
     scan(client.userData);
     scan(client.sminosHome);
@@ -184,7 +200,7 @@ export async function copies(stage: TwoMachines): Promise<void> {
   const c = await stage.second();
   const clients = [a, c];
   const homes = ['client', 'responder'].map((name) => join(scratch, name));
-  const audits = clients.map((client, i) => observe(client, homes[i]));
+  const audits = await Promise.all(clients.map((client, i) => observe(client, homes[i], capture(client.app))));
   const bundle = await reader(scratch);
   const s = await stage.appSession(6);
   // The same filename with two different bodies. Both must reach the clients before an absence can count.
@@ -251,8 +267,9 @@ export async function copies(stage: TwoMachines): Promise<void> {
       // Do not plant the plaintext control itself in the profile we scan.
       const witness = watchContent(retained, s.address).replace(JSON.stringify(retained), JSON.stringify([...retained]) + ".join('')");
       writeFileSync(join(client.userData, 'rw-access.cjs'), witness, { flag: 'wx', mode: 0o600 });
-      const returned = await stage.launch(first ? 'first' : 'second');
-      const check = observe(returned, homes[i]);
+      let checkOutput!: () => void;
+      const returned = await onLaunched((app) => { checkOutput = capture(app); }, () => stage.launch(first ? 'first' : 'second'));
+      const check = await observe(returned, homes[i], checkOutput);
       if (first) await signedOut(returned);
       await inaccessible(returned, stage, s, first);
       await diagnostics(returned);

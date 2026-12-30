@@ -352,6 +352,9 @@ function input(frame) {
     persist(result);
     write(result);
     trace('settled', { barrier });
+    // A reply after a tool result starts another assistant message. Reusing
+    // the call's id would turn this into block 1 of the original message.
+    message = 'msg_' + randomUUID();
     textBlock('RW settled');
     return finish('RW settled');
   }

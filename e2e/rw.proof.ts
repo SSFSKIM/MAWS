@@ -19,7 +19,7 @@ import { accountOf, firstWhen, tell, type Frame } from '../test/support/rw/saw';
 import { beginTransfers } from '../test/support/rw/route-transfer';
 import { hideSideColumn, openSurface } from './support/shell';
 import { waitingRow } from './support/sidebar';
-import { approve, card, main, message, primary } from './support/rw/app-session';
+import { approve, card, commandGate, main, message, primary } from './support/rw/app-session';
 import { drain, watch } from './support/rw/saw';
 import { isolated } from './support/rw/source';
 import { TwoMachines, type Lane, type Session, type Setting } from './support/rw/two-machines';
@@ -384,10 +384,19 @@ test('RW8: the journey', async () => {
           await expect(approve(stage.page)).toBeVisible();
           await sleep(500);
           const answers = await stage.observeAction(one, 'answer');
-          route.slowReplies(400); // so that the reply is still on its way when the link goes; an older machine's answer reads the request first
+          // Only an old app-session host requires a read before answering.
+          // Hold back every reply on the current pair, not a timer's worth.
+          const old = setting.oldMachine && lane === 'app' ? await commandGate(stage.native, one, 'answer', 'observe') : null;
+          const dropped = route.droppedBytes;
+          if (old) route.slowReplies(400);
+          else route.dropReplies();
           s.did();
           await approve(stage.page).click();
-          await lose(2_000, () => expect.poll(() => stage.waits(one), { timeout: 30_000, intervals: [20], message: 'the request settled on B' }).toBe(0));
+          await lose(2_000, async () => {
+            await expect.poll(() => stage.waits(one), { timeout: 30_000, intervals: [20], message: 'the request settled on B' }).toBe(0);
+            if (old) expect(await old.read()).toMatchObject({ seen: true, returned: false });
+            else await expect.poll(() => route.droppedBytes).toBeGreaterThan(dropped);
+          });
           s.note('B had it after ms', s.since() - 2_000);
           await stage.linkUp();
           await expect(card(stage.page)).toHaveCount(0);
@@ -596,8 +605,14 @@ test('RW8: the journey', async () => {
           const launches = stage.reached(app, 'launch');
           const dropped = route.droppedBytes;
           await write(one, text);
-          route.dropReplies();
+          await expect(message(stage.page)).toHaveText(stage.words(one, text));
+          // Start losing replies only as the pressed message enters main. An
+          // earlier cut can instead starve a prerequisite read on a cold pane.
+          const gate = await commandGate(stage.native, one, one.lane === 'app' ? 'send' : 'laneA.send', 'hold');
           await stage.page.keyboard.press('Enter');
+          await expect.poll(async () => (await gate.read()).seen, { intervals: [10, 20] }).toBe(true);
+          route.dropReplies();
+          await gate.release();
           await onHost(one, text, 1, had);
           const op = stage.pendingSend(one);
           expect(claimed(), 'the same operation arrived on B').toEqual([op]);

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # RW12, Linux only. Ship a shallow, pinned fixture checkout, never a working sminos home.
 # From a clean MAWS commit next to doperpowers: pnpm e2e:rw-cuts [part].
-# RW_CUTS_BUILD=<job> reuses only that run's plain product; test files can change.
+# 'build' publishes just the plain product for repeat plays. RW_CUTS_BUILD=<job>
+# reuses it only if the product inputs still match; test files can change.
 # before: kill A with an outstanding unsent press. after: reuse RW8 for a lost reply
 # and SIGKILL after entry, and Stop/answer through reply loss (both lanes).
 # controls: two answerers and a late Stop. wake: idle exit, not archive.
@@ -13,8 +14,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 part=${1:-all}
 case $part in
-  all|acts|before|after|controls|wake|waits|drafts|copies|checks) ;;
-  *) echo 'pnpm e2e:rw-cuts [all|acts|before|after|controls|wake|waits|drafts|copies|checks]' >&2; exit 2 ;;
+  all|build|acts|before|after|controls|wake|waits|drafts|copies|checks) ;;
+  *) echo 'pnpm e2e:rw-cuts [all|build|acts|before|after|controls|wake|waits|drafts|copies|checks]' >&2; exit 2 ;;
 esac
 pin=9c0b0d8b2646489d6f550e73a24e13a38cc804f5
 scratch=$(mktemp -d)
@@ -27,8 +28,9 @@ if [[ -z ${DEVCLOUD_CORES:-} ]]; then
   taropts=()
   if [[ $(uname) == Darwin ]]; then taropts=(--no-mac-metadata --no-xattrs); fi
   COPYFILE_DISABLE=1 tar "${taropts[@]}" -C "$scratch/fixture" -cf "$archive" objects shallow
-  options=(--out out)
-  if [[ -n ${RW_CUTS_BUILD:-} ]]; then options=(--after "$RW_CUTS_BUILD:out" --env RW_CUTS_BUILT=1); fi
+  options=()
+  if [[ $part == build ]]; then options=(--out out)
+  elif [[ -n ${RW_CUTS_BUILD:-} ]]; then options=(--after "$RW_CUTS_BUILD:out" --env RW_CUTS_BUILT=1); fi
   job=$(devcloud run --detach --os linux --cores 3 --gb 9 --limit 30m --name maws-rw-cuts "${options[@]}" \
     --env "RW_CUTS_INPUT=${archive##*/}" -- "pnpm e2e:rw-cuts $part")
   rm -f "$archive"
@@ -71,6 +73,7 @@ else
   scripts/e2e-build.sh plain 2>&1 | tail -6
   echo "$RW_MAWS_PIN" > out/rw-cuts-build
 fi
+if [[ $part == build ]]; then exit 0; fi
 openbox >"$scratch/openbox.log" 2>&1 &
 wm=$!
 trap 'kill "$wm" 2>/dev/null || :; rm -rf "$scratch"' EXIT

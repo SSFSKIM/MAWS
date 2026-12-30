@@ -148,11 +148,14 @@ async function controls(stage: TwoMachines) {
   await stage.work(s);
   await expect.poll(() => stage.running(s), within).toBe(true);
   await held.release();
-  await expect(stage.page.getByText(/turn you stopped had already ended/).first()).toBeVisible(within);
   await expect.poll(async () => (await held.read()).returned).toBe(true);
-  expect((await held.read()).admitted).toBe(false);
+  const stop = await held.read();
+  console.log('RW12 stale Stop:', stop, 'interrupts:', stage.reached(s, 'stop'), 'successor running:', await stage.running(s));
   expect(stage.reached(s, 'stop')).toBe(1);
   expect(await stage.running(s)).toBe(true);
+  // The device may already know the turn ended, or only B's host may know.
+  expect(stop).toMatchObject({ admitted: false, refused: expect.stringMatching(/turn you stopped (had already ended|was still running)/) });
+  await expect(stage.page.getByText(stop.refused!, { exact: true }).first()).toBeVisible(within);
   await stage.clear();
 }
 

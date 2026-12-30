@@ -257,9 +257,15 @@ export class TwoMachines {
    * mod observations too, from the trace selected for this turn/request. */
   async observeAction(s: Session, action: 'stop' | 'answer') {
     if (s.lane === 'app') {
-      const mark = action === 'stop' ? 'stop' : 'settled';
-      const before = this.reached(s, mark);
-      return async () => this.reached(s, mark) - before;
+      const before = appTrace(this.scratch, s.engine).length;
+      return async () => {
+        const events = appTrace(this.scratch, s.engine).slice(before);
+        if (action === 'answer') {
+          expect(events.filter(e => e.kind === 'answer' || e.kind === 'misdirected').map(e => e.decision)).toEqual(['allow']);
+        }
+        const mark = action === 'stop' ? 'stop' : 'settled';
+        return events.filter(e => e.kind === mark).length;
+      };
     }
     const barrier = randomUUID().replaceAll('-', '') + ':A/' + action + ':' + this.setting.path + '#' + s.ordinal;
     const witness = await this.producer.arm(barrier, s.engine, null);
