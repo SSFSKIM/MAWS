@@ -113,6 +113,7 @@ export const RELAY_COPY = {
     told: 'Sent', // the word cut (T203)
     resumes: (title: string) => `Sent · ${title} resumes with it`, // the direct tell: a finished agent, which the engine resumes with the message
     unknown: 'Sent; the terminal did not confirm it arrived',
+    unsure: 'It may have arrived: look here before you send it again', // the direct tell, its answer lost; the words stay
     failed: (message: string) => `Not sent: ${message}`,
   },
 } as const;
