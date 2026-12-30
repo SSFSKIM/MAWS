@@ -3328,6 +3328,7 @@ for (const direct of [false, true]) {
       await openSurface(page, 'Peers');
       const pending = page.locator('[data-pending-spawn]');
       await expect(pending).toContainText(name);
+      await expect(pending).toContainText('Starting');
       await expect(pending.getByRole('button')).toHaveCount(0);
       await expect(page.getByText('No peer sessions')).toHaveCount(0);
       await shoot('waiting');

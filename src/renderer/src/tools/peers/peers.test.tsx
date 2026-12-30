@@ -240,9 +240,11 @@ describe('a remote SpawnThread answer before the listing', () => {
     await mount();
     await answer(read(1));
     vi.useFakeTimers();
-    await shown(`${started}\n${hint}`, undefined, 118_000);
-    expect(pending()).not.toBeNull();
-    act(() => vi.advanceTimersByTime(3_000));
+    await shown(`${started}\n${hint}`);
+    expect(pending()?.textContent).toContain('Starting');
+    act(() => vi.advanceTimersByTime(61_000));
+    expect(pending()?.textContent).toContain('studio hasn’t shown it yet');
+    act(() => vi.advanceTimersByTime(60_000));
     expect(pending()).toBeNull();
     act(() => useTranscriptStore.getState().drop(S));
     await shown(`${started}\n${hint}`, undefined, 300_000);

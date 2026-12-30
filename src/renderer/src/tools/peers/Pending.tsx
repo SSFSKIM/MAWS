@@ -16,11 +16,13 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { spawnsOf, type SpawnHint } from '../../transcript/model/spawns';
 import { PeersIcon } from './PeersIcon';
 
+type Waiting = SpawnHint & { late: boolean };
+const STARTING_MS = 60_000;
 const WAIT_MS = 120_000;
 // Once seen (ended included), losing the peer is not a new start. Forget with the source transcript.
 const listed = new WeakMap<object, Set<string>>();
 
-export function usePendingSpawns(id: AppSessionId, answer: PeersRead | undefined, inView: boolean): SpawnHint[] {
+export function usePendingSpawns(id: AppSessionId, answer: PeersRead | undefined, inView: boolean): Waiting[] {
   const gone = useAccessGone(id);
   const closed = useCantRead(id);
   const lane = useSessions((s) => s.listed.get(id)?.lane);
@@ -46,7 +48,7 @@ export function usePendingSpawns(id: AppSessionId, answer: PeersRead | undefined
 
   const [tick, expire] = useState(() => Date.now());
   const clock = useWhileShown(nowClock, (now) => hints?.size ? now : 0);
-  const pending: SpawnHint[] = [];
+  const pending: Waiting[] = [];
   let next = Infinity;
   if (lineage && hints?.size) {
     const now = Math.max(tick, clock);
@@ -55,8 +57,9 @@ export function usePendingSpawns(id: AppSessionId, answer: PeersRead | undefined
     for (const hint of hints.values()) {
       const at = Date.parse(hint.at);
       if (live.has(hint.target) || seen?.has(hint.target) || !(at > now - WAIT_MS && at <= now + WAIT_MS)) continue;
-      next = Math.min(next, at + WAIT_MS);
-      pending.push(hint);
+      const late = now >= at + STARTING_MS;
+      next = Math.min(next, at + (late ? WAIT_MS : STARTING_MS));
+      pending.push({ ...hint, late });
     }
   }
   useEffect(() => {
@@ -67,7 +70,7 @@ export function usePendingSpawns(id: AppSessionId, answer: PeersRead | undefined
   return pending;
 }
 
-export function Pending({ hint }: { hint: SpawnHint }) {
+export function Pending({ hint }: { hint: Waiting }) {
   return (
     <div data-pending-spawn="" className="flex min-h-12 items-center gap-2.5 px-3.5 py-2">
       <PeersIcon className="size-4 shrink-0 text-fg-muted" />
@@ -75,7 +78,7 @@ export function Pending({ hint }: { hint: SpawnHint }) {
         <div className="truncate font-medium">{hint.name || bareOf(hint.target).slice(0, 8)}</div>
         <div className="truncate text-ui-sm text-fg-muted">{hint.machine}</div>
       </div>
-      <span className="shrink-0 text-ui-sm text-fg-muted">Not listed yet</span>
+      <span className="max-w-1/2 text-right text-ui-sm wrap-anywhere text-fg-muted">{hint.late ? `${hint.machine} hasn’t shown it yet` : 'Starting'}</span>
     </div>
   );
 }
