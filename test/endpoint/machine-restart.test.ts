@@ -487,7 +487,7 @@ describe('chats’ part that can’t write', () => {
   it('is asked as it is linked though no device ever asked for a name, and one nobody doubts is left alone', () => {
     const asked: string[] = [];
     let doubted = false;
-    const names = new LedgerNames({ dispatch: async (_, name) => (asked.push(name), { t: 'res', id: '0', ok: true, value: {} }), engineHostDoubted: () => doubted, log: () => {} });
+    const names = new LedgerNames({ dispatch: async (_, name) => (asked.push(name), { t: 'res', id: '0', ok: true, value: {} }), dir: () => '/nowhere', engineLinked: () => true, engineHostDoubted: () => doubted, log: () => {} });
     names.relinked();
     expect(asked).toEqual([]);
     doubted = true;
