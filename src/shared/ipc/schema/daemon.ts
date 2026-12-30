@@ -3,18 +3,16 @@
 // main-only: the renderer never invokes it; main reaches it through its `machine` host (M7), and a remote caller through
 // the endpoint (O10), which grades each by its effect (grades/daemon.ts).
 //
-// What `daemon.status` returns to a remote caller carries no file path, no log location, no tailnet address and no key
-// material. Each such field is marked local-only (`localOnly`: optional, with `localOnly: true` in its metadata); every
-// local answer carries them, and `remoteDaemonStatus` drops every marked field by walking the schema, so the endpoint
-// redacts O2's fields without knowing them, and the redacted answer still validates against this one schema.
+// `daemon.status` is this machine's own: another machine isn't answered it (what one says from afar is
+// src/shared/machine/says.ts).
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids'; // P5 O17 M9b: daemon.e2eBrowserView's session
 import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
 import { AbsolutePathSchema } from './settings'; // P5 O5 M4: daemon.e2eRender's `to`
 
-// Always set locally; never shown to a remote caller.
-export const localOnly = <T extends z.ZodType>(schema: T) => schema.optional().meta({ localOnly: true });
+// Set in every answer; optional since the time another machine was answered without it.
+const localOnly = <T extends z.ZodType>(schema: T) => schema.optional().meta({ localOnly: true });
 
 // A host as `mawsd` reaches it. `state` is a string (`parked`, `starting`, `ready`, `restarting`, `crashed`, `waiting`),
 // so a new state is additive.
@@ -112,29 +110,6 @@ export const DaemonStatusSchema = z.strictObject({
   sheetPage: DaemonSheetPageSchema.optional(), // the question sheet's C4: absent from a daemon before it
 });
 export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
-
-// Whether a field's schema carries the local-only mark.
-export const isLocalOnly = (schema: z.ZodType): boolean => (schema.meta() as { localOnly?: unknown } | undefined)?.localOnly === true;
-
-// The status less every field the schema marks local-only, at any depth; still a valid DaemonStatus.
-export function remoteDaemonStatus(status: DaemonStatus): DaemonStatus {
-  return withoutLocalOnly(DaemonStatusSchema, status) as DaemonStatus;
-}
-
-// The walk unwraps an optional or nullable field to the object inside it (`sheetPage` is an optional object holding a
-// local-only `url`), so a mark is honoured at any depth whatever wraps the object that holds it.
-export function withoutLocalOnly(schema: z.ZodType, value: unknown): unknown {
-  while (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) schema = schema.unwrap() as z.ZodType;
-  if (!(schema instanceof z.ZodObject) || typeof value !== 'object' || value === null) return value;
-  const shape = schema.shape as Record<string, z.ZodType>;
-  const out: Record<string, unknown> = {};
-  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
-    const fieldSchema = shape[key];
-    if (fieldSchema && isLocalOnly(fieldSchema)) continue;
-    out[key] = fieldSchema ? withoutLocalOnly(fieldSchema, field) : field;
-  }
-  return out;
-}
 
 const machine = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ input, output, owner: 'machine' as const });
 
