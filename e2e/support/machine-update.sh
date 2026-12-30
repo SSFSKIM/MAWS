@@ -121,7 +121,7 @@ command -v openbox >/dev/null && [ -n "${DISPLAY:-}" ] && { openbox & sleep 1; }
 # supervisor nobody took in would count as one that holds its lock.
 code=0
 if [ "${MAWS_MACHINE_JOURNEY:-}" = 1 ]; then
-  set -- e2e/machine-{journey,lifetime,faults,bridge}.spec.ts "$@"
+  set -- e2e/machine-{journey,lifetime,faults,bridge,org}.spec.ts "$@"
 else
   set -- e2e/machine-update.spec.ts "$@"
 fi
