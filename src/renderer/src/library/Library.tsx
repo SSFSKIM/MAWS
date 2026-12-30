@@ -110,9 +110,9 @@ function LibraryDialogs() {
   const open = useLibraryDialog((s) => s.open);
   const machine = open && 'place' in open ? open.place.machine : ipc.localMachine;
   const { place } = useSpacePlace(machine);
-  const owns = useOwnsSpaces(machine);
   // Losing the link is not losing the library. Keep this owner's draft, not a former owner's.
-  const closed = place === null && !(open?.kind === 'spaceInstructions' && owns);
+  const closed = !useOwnsSpaces(machine);
+  const online = place !== null;
   useEffect(() => {
     if (closed && open) closeLibraryDialog(open);
   }, [closed, open]);
@@ -127,15 +127,15 @@ function LibraryDialogs() {
     case 'inUse':
       return <InUseSheet key={open.artifact.id} dialog={open} />;
     case 'newSpace':
-      return <NewSpaceSheet key={open.moveArtifact?.id ?? ''} dialog={open} />;
+      return <NewSpaceSheet key={`${machine}:${open.moveArtifact?.id ?? ''}`} dialog={open} online={online} />;
     case 'linkSpace':
-      return <LinkSpaceSheet key={open.space.id} dialog={open} />;
+      return <LinkSpaceSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
     case 'renameSpace':
-      return <RenameSpaceSheet key={open.space.id} dialog={open} />;
+      return <RenameSpaceSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
     case 'spaceInstructions':
-      return <SpaceInstructionsSheet key={open.space.id} dialog={open} online={place !== null} />;
+      return <SpaceInstructionsSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
     case 'deleteSpace':
-      return <DeleteSpaceSheet key={open.space.id} dialog={open} />;
+      return <DeleteSpaceSheet key={`${machine}:${open.space.id}`} dialog={open} online={online} />;
   }
 }
 

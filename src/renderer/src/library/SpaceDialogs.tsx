@@ -122,12 +122,13 @@ export function SpaceInstructionsMark({ space }: { space: LibrarySpace }) {
 
 // ---- the sheets ----------------------------------------------------------------------------------------------------------
 
-export function LinkSpaceSheet({ dialog }: SheetOf<'linkSpace'>) {
+export function LinkSpaceSheet({ dialog, online }: SheetOf<'linkSpace'> & { online: boolean }) {
   const { space, place } = dialog;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const close = () => closeLibraryDialog(dialog);
   const link = async (dir: string) => {
+    if (!online || busy) return;
     setBusy(true);
     const result = await linkSpaceDirectory(place.machine, space.id, dir);
     if (result.ok) return close();
@@ -136,7 +137,7 @@ export function LinkSpaceSheet({ dialog }: SheetOf<'linkSpace'>) {
   };
   return (
     <Sheet title={onMachine(`Link a folder to “${space.name}”`, place)} onClose={close}>
-      <fieldset disabled={busy} className="m-0 min-w-0 border-0 p-0">
+      <fieldset disabled={!online || busy} className="m-0 min-w-0 border-0 p-0">
         <FolderBrowser machine={place.machine} name={place.name!} onUse={dir => void link(dir)} />
       </fieldset>
       {error && <p role="alert" className="text-ui-sm text-danger">{error}</p>}
@@ -148,7 +149,7 @@ export function LinkSpaceSheet({ dialog }: SheetOf<'linkSpace'>) {
 }
 
 // On another machine the move is part of the create. This Mac still works with an older local host.
-export function NewSpaceSheet({ dialog }: SheetOf<'newSpace'>) {
+export function NewSpaceSheet({ dialog, online }: SheetOf<'newSpace'> & { online: boolean }) {
   const { moveArtifact, place } = dialog;
   const [browse, setBrowse] = useState(false);
   const close = () => closeLibraryDialog(dialog);
@@ -177,14 +178,15 @@ export function NewSpaceSheet({ dialog }: SheetOf<'newSpace'>) {
   };
   return (
     <Sheet title={onMachine(D.newSpaceTitle, place)} onClose={close}>
-      <SheetForm canSubmit={!busy && !browse && trimmed.length > 0} onSubmit={() => void submit()} submitLabel={moveArtifact ? D.createAndMove(moveArtifact.title) : D.create} submitClass={PRIMARY}>
-        <input aria-label={D.nameField} placeholder={D.nameField} autoFocus value={name} maxLength={SPACE_NAME_MAX} onChange={(e) => setName(e.target.value)} className={FIELD} />
+      <SheetForm canSubmit={online && !busy && !browse && trimmed.length > 0} onSubmit={() => void submit()} submitLabel={moveArtifact ? D.createAndMove(moveArtifact.title) : D.create} submitClass={PRIMARY}>
+        <input disabled={!online || busy} aria-label={D.nameField} placeholder={D.nameField} autoFocus value={name} maxLength={SPACE_NAME_MAX} onChange={(e) => setName(e.target.value)} className={FIELD} />
         <p className="m-0 flex min-w-0 items-center gap-2 text-ui-sm text-fg-muted">
           <span className="min-w-0 flex-1 truncate" title={dir ?? undefined}>
             {dir === null ? D.folderNone : D.folderLinked(dir)}
           </span>
           <button
             type="button"
+            disabled={!online || busy}
             onClick={async () => {
               if (place.name !== null) return setBrowse(!browse);
               const picked = await pickFolder();
@@ -195,19 +197,23 @@ export function NewSpaceSheet({ dialog }: SheetOf<'newSpace'>) {
             {browse ? 'Close folders' : dir === null ? D.chooseFolder : D.changeFolder}
           </button>
           {dir !== null && (
-            <button type="button" onClick={() => { setDir(null); setBrowse(false); }} className={QUIET}>
+            <button type="button" disabled={!online || busy} onClick={() => { setDir(null); setBrowse(false); }} className={QUIET}>
               {D.clearFolder}
             </button>
           )}
         </p>
-        {browse && place.name !== null && <FolderBrowser machine={place.machine} name={place.name} onUse={path => { setDir(path); setBrowse(false); }} />}
+        {browse && place.name !== null && (
+          <fieldset disabled={!online} className="m-0 min-w-0 border-0 p-0">
+            <FolderBrowser machine={place.machine} name={place.name} onUse={path => { setDir(path); setBrowse(false); }} />
+          </fieldset>
+        )}
         {error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
       </SheetForm>
     </Sheet>
   );
 }
 
-export function RenameSpaceSheet({ dialog }: SheetOf<'renameSpace'>) {
+export function RenameSpaceSheet({ dialog, online }: SheetOf<'renameSpace'> & { online: boolean }) {
   const { space } = dialog;
   const close = () => closeLibraryDialog(dialog);
   const [name, setName] = useState(space.name);
@@ -223,15 +229,15 @@ export function RenameSpaceSheet({ dialog }: SheetOf<'renameSpace'>) {
   };
   return (
     <Sheet title={onMachine(D.renameSpaceTitle, dialog.place)} onClose={close}>
-      <SheetForm canSubmit={!busy && trimmed.length > 0 && trimmed !== space.name} onSubmit={() => void submit()} submitLabel={D.rename} submitClass={PRIMARY}>
-        <input aria-label={D.nameField} autoFocus value={name} maxLength={SPACE_NAME_MAX} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} className={FIELD} />
+      <SheetForm canSubmit={online && !busy && trimmed.length > 0 && trimmed !== space.name} onSubmit={() => void submit()} submitLabel={D.rename} submitClass={PRIMARY}>
+        <input disabled={!online || busy} aria-label={D.nameField} autoFocus value={name} maxLength={SPACE_NAME_MAX} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.currentTarget.select()} className={FIELD} />
         {error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
       </SheetForm>
     </Sheet>
   );
 }
 
-export function DeleteSpaceSheet({ dialog }: SheetOf<'deleteSpace'>) {
+export function DeleteSpaceSheet({ dialog, online }: SheetOf<'deleteSpace'> & { online: boolean }) {
   const { space } = dialog;
   const close = () => closeLibraryDialog(dialog);
   const [error, setError] = useState<string | null>(null);
@@ -245,7 +251,7 @@ export function DeleteSpaceSheet({ dialog }: SheetOf<'deleteSpace'>) {
   };
   return (
     <Sheet title={dialog.place.name === null ? D.deleteSpaceTitle(space.name) : `Delete the Space “${space.name}” on ${dialog.place.name}?`} onClose={close}>
-      <SheetForm focusSubmit canSubmit={!busy} onSubmit={() => void submit()} submitLabel={D.delete} submitClass={DANGER}>
+      <SheetForm focusSubmit canSubmit={online && !busy} onSubmit={() => void submit()} submitLabel={D.delete} submitClass={DANGER}>
         <p className="m-0 text-fg-muted">
           {dialog.place.name === null ? D.deleteSpaceBody(space.count) : 'Its artifacts stay in the library, in no Space.'}
           {space.linkedDir && ` ${D.deleteSpaceLinked}`}
@@ -273,7 +279,7 @@ export function SpaceInstructionsSheet({ dialog, online }: SheetOf<'spaceInstruc
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const text = edited?.text ?? stored;
-  const changed = dialog.place.name !== null && !unknown && edited !== null && edited.base !== stored;
+  const changed = !unknown && edited !== null && edited.base !== stored;
   const canSave = online && !busy && !unknown && !changed && text !== stored;
   const title = onMachine(SPACE_COPY.instructionsFor(space.name), dialog.place);
   const save = async () => {
@@ -309,7 +315,7 @@ export function SpaceInstructionsSheet({ dialog, online }: SheetOf<'spaceInstruc
         {!online && <p className="m-0 text-ui-sm text-fg-muted">Your draft is here. Save is unavailable until {dialog.place.name} answers.</p>}
         {online && known.status === 'failed' && <p className="m-0 text-ui-sm text-danger">{SPACE_COPY.readFailed(known.error)}</p>}
         {changed ? (
-          <p role="alert" className="m-0 text-ui-sm text-danger">The instructions changed on {dialog.place.name}. Copy your draft, then reopen the instructions to see the latest text.</p>
+          <p role="alert" className="m-0 text-ui-sm text-danger">The instructions changed on {dialog.place.name ?? 'this Mac'}. Copy your draft, then reopen the instructions to see the latest text.</p>
         ) : error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
         <div className="flex items-center justify-end gap-2">
           <button type="button" disabled={busy} onClick={close} className={SECONDARY}>

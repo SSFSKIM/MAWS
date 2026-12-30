@@ -73,9 +73,8 @@ export const deleteSpace = (machine: MachineRef, spaceId: string, client: MawsBr
 // UX wave U10b (M9, §E.2): a Space's instructions on its machine ('' removes them), read again once written, so this window
 // shows them whether or not the host's announcement reaches it first.
 export async function setSpaceInstructions(machine: MachineRef, spaceId: string, text: string, base: string, client: MawsBridge = ipc): Promise<LibraryActionResult<void>> {
-  const remote = machine !== client.localMachine;
-  const result = await run(client, 'spaces.setInstructions', { spaceId, text, ...(remote && { expectedDigest: sha256Hex(base) }) }, nothing, { machine });
-  if (result.ok || remote) refreshSpaceInstructions(client, machine);
+  const result = await run(client, 'spaces.setInstructions', { spaceId, text, expectedDigest: sha256Hex(base) }, nothing, { machine });
+  refreshSpaceInstructions(client, machine);
   return result;
 }
 

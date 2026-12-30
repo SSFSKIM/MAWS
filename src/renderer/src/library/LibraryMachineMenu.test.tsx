@@ -16,7 +16,7 @@ import { deferred, fail, installFakeMain, ok } from '../test-support/code';
 import { artifactId, countsOf, libraryRow } from '../test-support/remote-artifacts';
 import { resetShellStores } from '../test-support/shell-stores';
 import { sha256Hex } from '@shared/composer/sha256';
-import { useLibraryDialog } from './dialogs';
+import { openLibraryDialog, useLibraryDialog } from './dialogs';
 import { Library } from './Library';
 import { connectLibrary, library, libraryList, resetLibrary } from './store';
 import { resetLibraryView } from './view';
@@ -34,6 +34,7 @@ const sentTo = (name: string) => main.calls.flatMap((call, i) => (call.name === 
 let machines: (MachineRef | undefined)[];
 let studioDown = false;
 let pendingCreate = false;
+let pendingWrite: Promise<ReturnType<typeof ok>> | undefined;
 let studioInstructions: Promise<ReturnType<typeof ok>> | undefined;
 const inches = () => ok({ instructions: [{ spaceId: artifactId(80), text: 'Use inches.', at: 1 }] });
 const online = () => ({ ref: OTHER_MACHINE, name: 'studio', state: 'up' as const, carrier: 'direct' as const, mine: true as const, capabilities: ['rl2.read-open', 'rl2.spaces'], rights: ['machine-admin' as const] });
@@ -60,6 +61,7 @@ beforeEach(() => {
   machines = [];
   studioDown = false;
   pendingCreate = false;
+  pendingWrite = undefined;
   studioInstructions = undefined;
   main = installFakeMain((name, _input, target) => {
     const machine = (typeof target === 'object' && target !== null ? (target as { machine: MachineRef }).machine : target) ?? TEST_MACHINE;
@@ -70,6 +72,7 @@ beforeEach(() => {
       return ok({ rows, counts: countsOf(rows) });
     }
     if (name === 'machine.folders.list') return ok({ entries: _input?.path ? [] : [{ name: 'Field notes', path: '/home/studio/Field notes', protected: false }], cursor: null });
+    if (pendingWrite && (name === 'spaces.create' || name === 'spaces.update' || name === 'spaces.delete')) return pendingWrite;
     if (name === 'spaces.create' && pendingCreate) return fail('Asking studio', 'timeout', { pending: 'made' });
     if (name === 'remote.outcome') return ok(ok({ space: { id: artifactId(86), name: 'Trips', createdAt: 1 } }));
     if (name === 'spaces.create') return ok({ space: { id: artifactId(86), name: 'Trips', linkedDir: '/home/studio/Field notes', createdAt: 1 } });
@@ -210,6 +213,37 @@ describe('the library’s machine menu', () => {
     expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: artifactId(80), text: 'Use inches. And feet.', expectedDigest: sha256Hex('Use inches.') }]);
   });
 
+  it.each(['newSpace', 'renameSpace', 'linkSpace', 'deleteSpace'] as const)('keeps %s and reports a failed write across a disconnect', async kind => {
+    const user = userEvent.setup();
+    const place = { machine: OTHER_MACHINE, name: 'studio' };
+    const space = SPACES[OTHER_MACHINE]![0]!;
+    const result = deferred<ReturnType<typeof ok>>();
+    pendingWrite = result.promise;
+    roster(online());
+    openLibraryDialog(kind === 'newSpace' ? { kind, place } : { kind, place, space });
+    render(<Library />);
+    const sheet = within(await screen.findByRole('dialog'));
+    if (kind === 'newSpace' || kind === 'renameSpace') await user.type(sheet.getByRole('textbox'), 'Trips');
+    if (kind === 'linkSpace') {
+      await user.click(await sheet.findByRole('button', { name: 'Field notes' }));
+      await sheet.findByText('~/Field notes');
+    }
+    const submit = { newSpace: 'Create', renameSpace: 'Rename', linkSpace: 'Use this folder', deleteSpace: 'Delete' }[kind];
+    await user.click(sheet.getByRole('button', { name: submit }));
+    const writes = () => main.calls.filter(c => ['spaces.create', 'spaces.update', 'spaces.delete'].includes(c.name));
+    expect(writes()).toHaveLength(1);
+    roster({ ref: OTHER_MACHINE, name: 'studio', state: 'down', mine: true });
+    await act(async () => result.resolve(fail('The outcome on studio is unknown.', 'timeout')));
+    expect(screen.getByRole('dialog').textContent).toContain('The outcome on studio is unknown.');
+    if (kind === 'newSpace' || kind === 'renameSpace') expect((sheet.getByRole('textbox') as HTMLInputElement).value).toContain('Trips');
+    await user.click(sheet.getByRole('button', { name: submit }));
+    expect(writes()).toHaveLength(1);
+    roster(online());
+    expect(screen.getByRole('dialog').textContent).toContain('The outcome on studio is unknown.');
+    roster({ ...online(), mine: undefined });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('browses and links a folder on the machine named in the sheet without asking for a local picker', async () => {
     const user = userEvent.setup();
     roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct', mine: true, capabilities: ['rl2.read-open', 'rl2.spaces'], rights: ['machine-admin'] });
@@ -255,6 +289,7 @@ describe('the library’s machine menu', () => {
     expect(screen.queryByRole('heading', { name: 'Only on studio' })).toBeNull();
     expect(screen.queryByText('Studio work')).toBeNull();
     await screen.findByRole('article', { name: 'Deck on the studio' });
+    expect(within(screen.getByRole('article', { name: 'Deck on the studio' })).queryByRole('button', { name: 'General' })).toBeNull();
     expect(libraryList(library.getState(), {}, OTHER_MACHINE).value?.rows[0]).not.toHaveProperty('spaceId');
     expect(screen.queryByRole('radio', { name: 'General' })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'By Space' })).toBeNull();
