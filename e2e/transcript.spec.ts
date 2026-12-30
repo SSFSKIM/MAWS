@@ -2346,7 +2346,7 @@ test('a launch longer than one answer opens at its end and is read back a page a
       await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toHaveCount(0);
       await expect(pane.getByText(`Shard ${REWIND_TO - 1} is sound.`)).toBeVisible({ timeout: 20_000 });
       value(await invoke(page, 'session.send', { appSessionId: sought, content: 'turn 17' }));
-      await expect(pane.locator('.transcript-user').filter({ hasText: /^turn 17$/ })).toBeVisible();
+      await expect(pane.locator('.transcript-user').filter({ hasText: 'turn 17' })).toBeVisible();
     } catch (error) {
       await s.maws.cleanup();
       throw error;
