@@ -2324,6 +2324,8 @@ for (const carrier of ['relay', 'direct'] as const) {
       };
       // ms from a key to the terminal that has it, on the page; a warm-up first
       const echoes = async (id: string, count = 40) => {
+        // a key typed before the shell's prompt is drawn twice, by the terminal and by the shell
+        await quoting(expect.poll(async () => /[$%#>]\s*$/.test((await terminalRows(page, id)).filter((row) => row.trim() !== '').at(-1) ?? ''), { timeout: 30_000, message: 'the shell is at its prompt' }).toBe(true), async () => terminalSaid(page, id));
         const all: number[] = [];
         for (let i = 0; i < count + 5; i++) {
           const before = (await terminalRows(page, id)).join('').split('x').length; // not the length: at a row's end the shell writes a space of its own
