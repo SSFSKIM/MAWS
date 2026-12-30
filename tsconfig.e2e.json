@@ -146,6 +146,21 @@
     "src/main/ssh-add/session.fake.ts", // RW11 H5: e2e/daemon-service.spec.ts runs the scripts for a machine over SSH against launchd
     "src/main/upkeep/look.ts",
     "src/main/upkeep/service.ts",
+    "src/main/ssh-add/commands.ts",
+    "src/main/ssh-add/probe.ts",
+    "src/main/ssh-add/types.ts",
+    "src/main/ssh/args.ts",
+    "src/main/ssh/askpass.ts",
+    "src/main/ssh/config-hosts.ts",
+    "src/main/ssh/failures.ts",
+    "src/main/ssh/index.ts",
+    "src/main/ssh/process.ts",
+    "src/main/ssh/prompts.ts",
+    "src/main/ssh/resolve.ts",
+    "src/main/ssh/session.ts",
+    "src/main/ssh/target.ts",
+    "src/main/ssh/types.ts",
+    "src/mawsd/units/unit.ts",
     "src/renderer/src/tools/agents/copy.ts",
     // UX wave U2a (M5): the reasoning scene reads the thinking tier from the transcript's copy (decision 17), with what
     // the copy imports
