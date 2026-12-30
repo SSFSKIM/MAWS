@@ -662,25 +662,38 @@ test('a restart of chats during an update, and an update while a restart of chat
   });
 });
 
-for (const [linked, words, name] of [
-  ['darwin', `MAWS on ${NAME} is updated at ${NAME}: install the newer MAWS there and open it.`, 'mac'],
-  [null, `MAWS on ${NAME} is updated at ${NAME}. If it is a Mac, install the newer MAWS there and open it. If it runs Linux, run this there:`, 'unsaid'],
-] as const) {
-  test(`an older machine that ${linked === null ? 'hasn’t said what it is' : 'is a Mac'} is told of in words, with no button`, async () => {
-    test.setTimeout(300_000);
-    // a MAWS from before a machine speaks of itself: what it is is known by the link alone
-    await journey({ linked, without: ['rl2.machine-says', 'rl2.machine-restart'] }, async ({ s, m, older }) => {
-      const { page } = s;
-      await openPage(page);
-      await s.linkIs('up');
-      await expect(shown(page)).toContainText(words, { timeout: 60_000 });
-      await expect(press(page, 'Update MAWS…')).toHaveCount(0);
-      await expect(shown(page).locator('code').filter({ hasText: 'curl' })).toHaveCount(linked === null ? 1 : 0);
-      await picture(page, `words-${name}`);
-      expect(m.runs()).toBe(older.release);
-    });
+test('an older machine that is a Mac is told of in words, with no button', async () => {
+  test.setTimeout(300_000);
+  // a MAWS from before a machine speaks of itself: what it is is known by the link alone
+  await journey({ linked: 'darwin', without: ['rl2.machine-says', 'rl2.machine-restart'] }, async ({ s, m, older }) => {
+    const { page } = s;
+    await openPage(page);
+    await s.linkIs('up');
+    await expect(shown(page)).toContainText(`MAWS on ${NAME} is updated at ${NAME}: install the newer MAWS there and open it.`, { timeout: 60_000 });
+    await expect(press(page, 'Update MAWS…')).toHaveCount(0);
+    await expect(shown(page).locator('code').filter({ hasText: 'curl' })).toHaveCount(0);
+    await picture(page, 'words-mac');
+    expect(m.runs()).toBe(older.release);
   });
-}
+});
+
+test('an older machine that hasn’t said what it is: the question has the words for a Mac and the line for Linux, and nothing that begins it', async () => {
+  test.setTimeout(300_000);
+  await journey({ linked: null, without: ['rl2.machine-says', 'rl2.machine-restart'] }, async ({ s, m, older }) => {
+    const { page } = s;
+    await openPage(page);
+    await s.linkIs('up');
+    await expect(newer(page)).toBeVisible({ timeout: 60_000 });
+    await expect(shown(page).locator('code').filter({ hasText: 'curl' }), 'no line without what running it stops').toHaveCount(0);
+    await press(page, 'Update MAWS…').click();
+    await expect(question(page)).toContainText(`MAWS on ${NAME} is updated at ${NAME}. If it is a Mac, install the newer MAWS there and open it. If it runs Linux, run this there:`);
+    await expect(question(page).getByRole('group', { name: 'Stops' })).toContainText('What this stops isn’t known.');
+    await expect(question(page).locator('code').filter({ hasText: 'curl' })).toHaveCount(1);
+    for (const name of ['Update MAWS', 'Open a terminal there']) await expect(question(page).getByRole('button', { name, exact: true })).toHaveCount(0);
+    await picture(page, 'question-unsaid');
+    expect(m.runs()).toBe(older.release);
+  });
+});
 
 test('an older machine that can’t say what stops is updated all the same, and the question says so', async () => {
   test.setTimeout(600_000);
