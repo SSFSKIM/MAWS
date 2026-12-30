@@ -11,14 +11,14 @@ import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
 import type { EndpointServices } from './services';
 import type { SessionTarget } from './sources';
-import type { Placement } from './targets';
+import { askSheetSession, type Placement } from './targets';
 
 type Admission = { target: SessionTarget; stamp: string };
 
 function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of: HistoryOf, ranks: SessionRanks): Admission | null {
   const { records, sheetBindings: bindings } = ctx;
   if (!decision.stands?.() || !ranks.current() || !ctx.stillAdmitted?.(channel) ||
-      !ctx.engineHostLists(ENGINE_PLACES_CAPABILITY) || !ctx.standings?.linked() || records.settling?.()) return null;
+      !ctx.engineHostOffers(ENGINE_PLACES_CAPABILITY) || !ctx.standings?.linked() || records.settling?.()) return null;
   const ready = bindings.ready();
   const asked = 'conversation' in of ? of.conversation : ready && bindings.conversationOf?.(of.appSessionId);
   if (!asked) return null;
@@ -52,6 +52,8 @@ export async function sendHistoryWindow(
   let off: (() => void) | undefined;
   try {
     const ask = HistoryWindowInputSchema.parse(m.input);
+    // A machine at rest has let its index go, which names the app sessions: taken up for every ask alike, whatever it names
+    if (!ctx.sheetBindings.ready()) await askSheetSession(undefined, dispatch).catch(() => null);
     const first = await ctx.ranks(channel.member);
     const admission = admit(ctx, channel, decision, ask.of, first);
     if (!admission) return refuse();
@@ -61,7 +63,7 @@ export async function sendHistoryWindow(
     off = ctx.records.onChange(changed => {
       if (changed.session === conversation || ('conversation' in ask.of && changed.session === ask.of.conversation)) moved = true;
     });
-    const read = await dispatch('engine-host', 'history.window', { ...ask, of: { conversation } });
+    const read = await dispatch('engine-host', 'history.window', { ...ask, of: { conversation, exact: true } }); // authorized, so never the one it went on in; the peer's own `of` stays here
     if (!read.ok) return refuse();
     let answer = HistoryAnswerSchema.parse(read.value);
     if (answer.is === 'window') {

@@ -888,6 +888,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // What the render entries read (the panel's sweep#2): only a connected engine host whose welcome lists no host.render
   // predates rendering; none connected is a cold host, which starts on demand as this build
   const engineHostMayRender = () => hosts.peer('engine-host') === null || engineHostRenders();
+  // RW10 X9: the same of any capability, for what a request may wake it for. Not of one that can't be reached (`crashed`: an
+  // older one that refuses this build among them), where a request is refused at once
+  const engineHostOffers = (capability: string) => hosts.peer('engine-host')?.capabilities.includes(capability) ?? (hosts.snapshot('engine-host').state !== 'crashed' && (PEER_CAPABILITIES.engineHost as readonly string[]).includes(capability));
   const tellAttachment = (attached: boolean): Promise<void> => {
     if (hosts.parked('engine-host')) return Promise.resolve();
     const input = engineHostRenders() ? { attached, render: true } : { attached };
@@ -1821,6 +1824,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     browser: browserFeed, // P5 O17 M6
     clientPort: { serve: (ref, target) => front.serveRemote(ref, target) }, // P5 O7 M5c
     engineHostLists: (capability) => hosts.peer('engine-host')?.capabilities.includes(capability) ?? false, // P5 O7 M8
+    engineHostOffers,
     wakeWaited: async (...args) => {
       const root = await spine.ensure('endpoint');
       return root.wakeWaited ? root.wakeWaited(...args) : 'again';

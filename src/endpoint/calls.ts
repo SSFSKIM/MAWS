@@ -179,6 +179,8 @@ export type CallsContext = {
   acquireWithinMs?: number;
   /** P5 O7 M8: whether the engine host's welcome lists `capability` now (EndpointServices.engineHostLists). */
   engineHostLists(capability: string): boolean;
+  /** RW10 X9: the same of the one a request would wake (EndpointServices.engineHostOffers). */
+  engineHostOffers(capability: string): boolean;
   /** P5 O7 M9: the folders each member opened (the authorizer's own); absent, none is kept. */
   setup?: Pick<MachineSetup, 'listed' | 'opening'>;
   /** P5 O8 M7b fix wave: `channel.history`'s entries' cursors. */

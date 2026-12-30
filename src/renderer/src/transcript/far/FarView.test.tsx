@@ -152,6 +152,28 @@ describe('a far window over its tab', () => {
     expect(within(far()).queryByRole('button', { name: 'Jump to latest' })).toBeNull();
   });
 
+  it('is asked for anew at the block being read, once its machine has lost the reading', async () => {
+    const b = builder();
+    b.turn('u1');
+    for (let block = 0; block < 12; block++) b.text('m1', block, `part ${block}`);
+    b.toolUse('t1', 'Bash', { command: 'ls' });
+    b.result('t1', 'done');
+    b.end(['u1']);
+    const one = b.events.map((event) => (event.kind === 'assistant.block.complete' && event.apiMessageId === 'm1' ? { ...event, messageUuid: 'm1' as MessageUuid } : event));
+    host.keep(C, [...one, ...talk(2, 40).slice(-8)]);
+    await shown(talk(39, 40));
+    await go('m1', { block: 7 });
+    await settle();
+    const { window } = farOf(APP).open!;
+    const top = [...far().querySelectorAll('[data-row-id^="text:m1:"]')].find((row) => row.getBoundingClientRect().bottom > scrollerIn(far()).getBoundingClientRect().top + 1)!.getAttribute('data-row-id')!;
+    expect(top).not.toBe('text:m1:0');
+    const asked = host.asked.length;
+    host.restart();
+    await act(async () => window.loadNewer());
+    await settle();
+    expect(host.asked.slice(asked).flatMap(({ ask }) => ('around' in ask.from ? [ask.from.around] : []))).toEqual([{ message: 'm1', block: Number(top.split(':')[2]) }]);
+  });
+
   it('goes back at one press, and says when something new is there and when it waits for the person', async () => {
     host.keep(C, talk(1, 40));
     await shown(talk(36, 40));
