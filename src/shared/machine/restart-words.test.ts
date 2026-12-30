@@ -82,7 +82,7 @@ describe('what the page says of a restart that was asked for', () => {
 
 describe('the question', () => {
   const asked = (more: Partial<StopsAsked> = {}): StopsAsked => ({ answered: true, question: '1', can: 'yes', stops: [], goesOn: [], known: { stops: true, goesOn: true }, ...more });
-  const TERMINAL = { kind: 'terminal', ptyId: 'p', cwd: '/a' } as const;
+  const TERMINAL = { kind: 'terminal', terminal: 'p', cwd: '/a' } as const;
   const CHAT = { kind: 'session', session: 's' } as const;
 
   it('names the act and the machine, and always that other people’s work may be interrupted', () => {

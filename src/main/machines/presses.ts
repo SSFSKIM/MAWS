@@ -14,7 +14,7 @@
 //   yet it waits.
 import * as fs from 'node:fs';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
-import { isRestart, partOf, type Pressed, type RestartAnswer, type RestartPress, type StopsAnswer } from '@shared/machine/press';
+import { isRestart, namedOf, partOf, type Pressed, type RestartAnswer, type RestartPress, type StopsAnswer } from '@shared/machine/press';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { MACHINE_RESTART_ACT, MACHINE_RESTART_CAPABILITY, MACHINE_STOPS_CALL, RESTART_REFUSALS, StopsSchema, type RestartArgs, type StopsInput } from '@shared/machine/restart';
 import type { MachineSays } from '@shared/machine/says';
@@ -263,7 +263,7 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
       const { can, start, stops: ends, goesOn, known } = stops.data;
       const question = can === 'yes' && start !== undefined ? String((asked += 1)) : null;
       if (question !== null) questions.set(machine, { id: question, under, press, args: { part: partOf(press), start: start!, ...held } });
-      return { answered: true, question, can, stops: ends, goesOn, known };
+      return { answered: true, question, can, stops: ends.map(namedOf), goesOn: goesOn.map(namedOf), known };
     },
     async restart(machine, question) {
       const held = questions.get(machine);

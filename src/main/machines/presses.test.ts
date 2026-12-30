@@ -173,7 +173,7 @@ describe('the question', () => {
     const app = new App(new Machine());
     const asked = await app.presses.stops(MINI, 'end-older-terminals', ['chat-1']);
     expect(app.link!.calls).toEqual([{ name: MACHINE_STOPS_CALL, input: { of: 'terminals', chats: ['chat-1'] } }]);
-    expect(asked).toEqual({ answered: true, question: expect.any(String), can: 'yes', stops: YES.stops, goesOn: YES.goesOn, known: YES.known });
+    expect(asked).toEqual({ answered: true, question: expect.any(String), can: 'yes', stops: [{ kind: 'terminal', terminal: 'p1', session: 's-secret', cwd: '/home/me/secret-folder' }], goesOn: YES.goesOn, known: YES.known });
     await app.answer((asked as { question: string }).question);
     expect(app.machine.asked).toEqual([{ part: 'terminals', start: 'w1', chats: ['chat-1'] }]);
   });

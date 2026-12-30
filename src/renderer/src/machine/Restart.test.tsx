@@ -113,7 +113,7 @@ describe('the question', () => {
     page(studio({}, {}, { older: true }));
     await press('End older terminals…');
     await reply('machines.stops', asked({
-      stops: [{ kind: 'terminal', ptyId: 'p1', session: 'b1', cwd: '/srv/atlas' }, { kind: 'terminal', ptyId: 'p2', chat: 'chat-7', cwd: '/srv/atlas' }, { kind: 'terminal', ptyId: 'p9', session: 'b2', cwd: '/srv/site' }, { kind: 'terminal', ptyId: 'p8', session: 'gone', cwd: '/' }],
+      stops: [{ kind: 'terminal', terminal: 'p1', session: 'b1', cwd: '/srv/atlas' }, { kind: 'terminal', terminal: 'p2', chat: 'chat-7', cwd: '/srv/atlas' }, { kind: 'terminal', terminal: 'p9', session: 'b2', cwd: '/srv/site' }, { kind: 'terminal', terminal: 'p8', session: 'gone', cwd: '/' }],
       goesOn: [{ kind: 'session', session: 'b1' }, { kind: 'session', session: 'gone' }, { kind: 'page', session: 'b2' }],
     }));
     expect(dialog()!.getAttribute('aria-labelledby')).not.toBeNull();

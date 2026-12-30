@@ -7,9 +7,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf, bareOf, isAddress } from '@shared/machine/address';
 import type { Fault } from '@shared/machine/condition';
-import type { RestartAnswer, RestartPress, StopsAnswer, StopsAsked } from '@shared/machine/press';
+import type { Named, RestartAnswer, RestartPress, StopsAnswer, StopsAsked } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
-import type { StopsItem } from '@shared/machine/restart';
 import { CHANGED, questionOf, refusalWords } from '@shared/machine/restart-words';
 import { ipc } from '../ipc/client';
 import { Sheet, SheetForm } from '../sessions/Sheet';
@@ -128,7 +127,7 @@ function Question({ machine, name, open, onConfirm, onClose }: { machine: Machin
   );
 }
 
-function Row({ label, items, machine, more }: { label: string; items: readonly StopsItem[]; machine: MachineRef; more: readonly string[] }) {
+function Row({ label, items, machine, more }: { label: string; items: readonly Named[]; machine: MachineRef; more: readonly string[] }) {
   return (
     <div role="group" aria-label={label} className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-3 border-t border-border py-2.5">
       <span className="pt-px text-ui-sm text-fg-muted">{label}</span>
@@ -154,9 +153,9 @@ const useName = (machine: MachineRef, session: string | undefined): { title: str
 };
 const folderOf = (cwd: string): string => cwd.split('/').filter(Boolean).at(-1) ?? '/';
 
-function Item({ item, machine }: { item: StopsItem; machine: MachineRef }) {
+function Item({ item, machine }: { item: Named; machine: MachineRef }) {
   const session = useName(machine, item.session);
-  const info = useTerminals((s) => (item.kind !== 'terminal' ? undefined : s.terminals.find((one) => one.machine === machine && one.ptyId !== null && (isAddress(one.ptyId) ? bareOf(one.ptyId) : one.ptyId) === item.ptyId)));
+  const info = useTerminals((s) => (item.kind !== 'terminal' ? undefined : s.terminals.find((one) => one.machine === machine && one.ptyId !== null && (isAddress(one.ptyId) ? bareOf(one.ptyId) : one.ptyId) === item.terminal)));
   const [name, more] =
     item.kind === 'session' ? [session?.title ?? MACHINE.unlisted, session?.terminal === true ? MACHINE.inATerminal : null]
     : item.kind === 'page' ? [MACHINE.aPage, session === null ? null : MACHINE.pageOf(session.title)]
