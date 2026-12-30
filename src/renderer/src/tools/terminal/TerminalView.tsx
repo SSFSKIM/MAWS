@@ -236,7 +236,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
             <Standing state={before ?? { kind: 'failed', title: TERMINAL.failed, reason: `${info.error.charAt(0).toUpperCase()}${info.error.slice(1)}`, retry: () => respawn(info.id) }} />
           </div>
         ) : null}
-        {info?.status === 'running' && info.keysAway !== null ? <KeysAway info={info} name={remoteName ?? TERMINAL.thisMac} lift={setLift} /> : null}
+        {info?.status === 'running' && (info.keysAway !== null || info.inputRefusal !== null) ? <KeysAway info={info} name={remoteName ?? TERMINAL.thisMac} lift={setLift} /> : null}
         {info?.status === 'starting' ? (
           // Over the blank surface rather than a bar above it, so the terminal's size does not change when it goes. The
           // first terminal after launch spends about half a second here while the host captures the login-shell environment.
