@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { HistoryAnswerSchema, pieceText, type HistoryAnswer, type HistoryFrom, type HistoryStretch } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { askSteerText } from '@shared/maws/ask';
+import { SessionEventSchema } from '@shared/graph/events';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { Follow } from './follow';
 import { PageCache } from './page-cache';
@@ -123,6 +125,31 @@ describe('history.window', () => {
     expect((await page(last)).events.map(e => e.kind)).not.toContain('boundary.compaction');
     expect(await ask(place('unknown'))).toEqual({ is: 'gone', why: 'absent' });
     stop();
+  });
+
+  it('keeps the parts of one row that the engine joined under one message id', async () => {
+    const envelope = askSteerText('ask-1', [
+      { id: 'q1', question: 'Where?', modality: 'choice', options: [{ label: 'Here' }, { label: 'There' }] },
+    ], [{ id: 'q1', question: 'Where?', status: 'answered', value: ['Here'] }]);
+    const client = setup(new MemoryFileReader(lines(user('a', null, 'my words\n' + envelope))));
+    expect((await client.page(last)).events.map(pieceText).filter(Boolean)).toEqual(['my words', envelope]);
+    client.stop();
+  });
+
+  it('a superseding reply invalidates the old branch and remains visible itself', async () => {
+    const file = new MemoryFileReader(lines(user('u', null), assistant('old', 'u', 'old')));
+    const live = new Follow({ reader: file, sessionId: conversation, appSessionId, agent: null, emit: () => true, index: true, holders: () => 1 });
+    await live.started;
+    const client = setup(file, live);
+    const before = await client.page(last);
+    live.deliver([SessionEventSchema.parse({
+      ...before.events.at(-1), id: 'new', messageUuid: 'new', block: { type: 'text', text: 'new' }, supersedes: ['old'],
+    })]);
+    expect(await client.ask(after(before))).toEqual({ is: 'stale' });
+    expect(await client.ask(place('old'))).toEqual({ is: 'gone', why: 'replaced' });
+    expect(messages(await client.page(place('new')))).toEqual(['u', 'new']);
+    client.stop();
+    live.stop();
   });
 
   it('pages both ways through generated changes, like walking the fresh file from its last row', async () => {

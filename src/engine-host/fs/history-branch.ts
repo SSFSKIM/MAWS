@@ -14,7 +14,7 @@ export class HistoryBranch {
   readonly messages = new Map<MessageUuid, number>();
   readonly replaced = new Set<MessageUuid>();
   readonly turns = new Set<number>();
-  private readonly prompts = new Set<MessageUuid>();
+  private readonly prompts = new Map<MessageUuid, MessageUuid | null>();
   private readonly cuts: number;
   private count = 0;
 
@@ -48,6 +48,7 @@ export class HistoryBranch {
       const fields = index.fields(p);
       const uuid = index.sourceOf(p);
       if (uuid !== null) beside = (latest.get(uuid) ?? Infinity) <= p && p < (before.get(uuid) ?? Infinity) && !this.replaced.has(uuid);
+      if (uuid === null && fields.supersedes.length) beside = true; // the replacement survives even if the event before it didn't
       if (fields.kind === 'boundary.rewind') {
         const rewind = index.decode(p, null);
         if (rewind.kind === 'boundary.rewind' && rewind.precedingAssistantUuid !== null) {
@@ -80,8 +81,11 @@ export class HistoryBranch {
     if (message !== null) {
       if (this.replaced.has(message)) return;
       if (fields.kind === 'user.message') {
-        if (this.prompts.has(message)) return;
-        this.prompts.add(message);
+        // The engine can join an answer envelope and the person's own words under one UUID.
+        // Preserve every part of the chosen row, not a second carrier of the same message.
+        const row = this.source.index.sourceOf(p);
+        if (this.prompts.has(message) && this.prompts.get(message) !== row) return;
+        this.prompts.set(message, row);
       }
       if (!this.messages.has(message)) this.messages.set(message, at);
     }

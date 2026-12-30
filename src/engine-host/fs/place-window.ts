@@ -155,7 +155,7 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
     const budget = maxBytes - bytes({ ...envelope(gap(at, 1), gap(at, 1)), events: [stem], omitted, pieces: [{ event: event.id, from: text.length, to: text.length, of: text.length }] });
     if (budget < 6) return { is: 'unavailable' };
     let start = offset;
-    let end = offset;
+    let end: number;
     if (backward) {
       end = offset || text.length;
       start = take(text, end, -1, budget);
