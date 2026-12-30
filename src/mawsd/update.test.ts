@@ -1,0 +1,241 @@
+// `mawsd install --update` (RW11 H5; docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md, "Update"): what
+// was confirmed on another Mac is compared on the machine, under the install lock and again directly before the flip.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { UPDATE_LASTS_MS, UPDATE_ROOM_BYTES, type Confirmed } from '@shared/daemon/confirmed';
+import { fakePack, fakeSha, packProgram } from '../../test/support/fake-pack';
+import { FakeManagers } from '../../test/support/fake-units';
+import { MemoryLock } from '../../test/support/memory-lock';
+import { runCli, type CliDeps } from './cli';
+import type { FileLock } from './file-lock';
+import { installDaemon, wrapperPath, type InstallDeps } from './install';
+
+const REF = 'r'.repeat(22);
+const KEY = 'key-of-the-machine';
+const UNIT = 'mawsd.service';
+const [OLD, NEW, THIRD] = ['aaaaaaaa', 'bbbbbbbb', 'cccccccc'] as const;
+const ORDER = { [OLD]: 1, [NEW]: 2, [THIRD]: 3 };
+const name = (commit: string) => `0.0.0-${commit}`;
+
+let home: string;
+let managers: FakeManagers;
+let memory: MemoryLock;
+let clock: number;
+let free: number;
+let runs: string | null; // the release whose files the unit's main process has open
+const profile = () => join(home, '.config', 'MAWS');
+const root = () => join(home, '.local/share/maws/mawsd');
+const current = () => readlinkSync(join(root(), 'current')).replace('releases/', '');
+const releases = () => readdirSync(join(root(), 'releases')).sort();
+const pack = (commit: string) => packProgram(fakePack(join(home, 'packs', commit), commit, { identity: { order: ORDER[commit as typeof OLD] } }));
+const deps = (over: Partial<InstallDeps> = {}): InstallDeps => ({
+  platform: 'linux', home, env: {}, uid: 501, user: 'u', sleep: async () => {}, lock: memory.lock, now: () => clock, free: () => free,
+  exeOf: () => (runs === null ? null : join(root(), 'releases', runs, 'runtime/bin/node')),
+  run: (command, args, options) => {
+    const ran = managers.run(command, args, options);
+    if (command === 'systemctl' && ran.status === 0 && (args[1] === 'restart' || args[1] === 'enable')) start(current());
+    return ran;
+  },
+  ...over,
+});
+function start(release: string | null): void {
+  runs = release;
+  if (release === null) managers.pids.delete(UNIT);
+  else managers.pids.set(UNIT, 4242);
+  if (release === null) managers.active.delete(UNIT);
+}
+const identity = (ref = REF, key = KEY) => {
+  mkdirSync(join(profile(), 'mawsd', 'endpoint'), { recursive: true, mode: 0o700 });
+  writeFileSync(join(profile(), 'machine.json'), JSON.stringify({ version: 1, ref, mintedAt: '2026-12-01T00:00:00.000Z' }));
+  writeFileSync(join(profile(), 'mawsd', 'endpoint', 'machine-key.json'), JSON.stringify({ version: 1, keyId: key, jwk: { d: 'secret' }, created: '2026-12-01T00:00:00.000Z' }));
+};
+const confirmed = (over: Partial<Confirmed> = {}): Confirmed => ({ ref: REF, key: KEY, ran: name(OLD), asked: fakeSha(NEW), ...over });
+const update = (over: Partial<Confirmed> = {}, commit: string = NEW, with_: Partial<InstallDeps> = {}) =>
+  installDaemon({ profileDir: profile(), label: 'dev.maws.mawsd', program: pack(commit), ifNewer: true, unprivileged: true, confirmed: confirmed({ asked: fakeSha(commit), ...over }) }, deps(with_));
+const refused = (reason: string, more: object = {}) => expect.objectContaining({ name: 'InstallRefusal', reason, ...more });
+
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'maws-up-'));
+  managers = new FakeManagers();
+  memory = new MemoryLock();
+  clock = 1_000_000;
+  free = 10 * UPDATE_ROOM_BYTES;
+  runs = null;
+  identity();
+  await installDaemon({ profileDir: profile(), label: 'dev.maws.mawsd', program: pack(OLD) }, deps());
+  managers.calls.length = 0;
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+const untouched = () => {
+  expect(current()).toBe(name(OLD));
+  expect(releases()).toEqual([name(OLD)]);
+  expect(managers.changes()).toEqual([]);
+};
+
+describe('what was confirmed is what is there', () => {
+  it('flips and restarts once', async () => {
+    await expect(update()).resolves.toMatchObject({ change: 'updated', release: { release: name(NEW), previous: name(OLD), flipped: true } });
+    expect(managers.changes()).toEqual([`systemctl --user restart ${UNIT}`]);
+    expect(runs).toBe(name(NEW));
+  });
+  it('a machine whose MAWS isn’t running is told by its current release, and started on the new one', async () => {
+    start(null);
+    await expect(update()).resolves.toMatchObject({ release: { release: name(NEW), flipped: true } });
+    expect(managers.changes()).toEqual([`systemctl --user enable --now ${UNIT}`]);
+  });
+});
+
+describe('another one is refused `changed`, with nothing touched', () => {
+  it.each([
+    ['another ref', { ref: 'x'.repeat(22) }, 'ref'],
+    ['the same ref under another key', { key: 'another' }, 'key'],
+    ['another build that runs', { ran: name(THIRD) }, 'build'],
+    ['a build where none was', { ran: null }, 'build'],
+  ] as const)('%s', async (_, over, what) => {
+    await expect(update(over)).rejects.toEqual(refused('changed', { what }));
+    untouched();
+  });
+  it('a machine with no key, or none that can be read, is not the one', async () => {
+    writeFileSync(join(profile(), 'mawsd', 'endpoint', 'machine-key.json'), '{');
+    await expect(update()).rejects.toEqual(refused('changed', { what: 'key' }));
+    rmSync(join(profile(), 'mawsd', 'endpoint', 'machine-key.json'));
+    await expect(update()).rejects.toEqual(refused('changed', { what: 'key' }));
+    untouched();
+  });
+  it('a process that runs from no release of ours is another build', async () => {
+    await expect(update({}, NEW, { exeOf: () => '/usr/bin/node' })).rejects.toEqual(refused('changed', { what: 'build' }));
+    untouched();
+  });
+  it.each(['ref', 'key', 'build'] as const)('the %s that changes while the release is copied: looked at again directly before the flip', async (what) => {
+    // the room is asked for after the copy, in the step of the flip
+    const during = () => (what === 'ref' ? identity('y'.repeat(22)) : what === 'key' ? identity(REF, 'new-key') : start(name(THIRD)), free);
+    await expect(update({}, NEW, { free: during })).rejects.toEqual(refused('changed', { what }));
+    untouched();
+  });
+  it('the key that changes while the lock is waited for', async () => {
+    const lock: FileLock = async () => (identity(REF, 'new-key'), () => {});
+    await expect(update({}, NEW, { lock })).rejects.toEqual(refused('changed', { what: 'key' }));
+    untouched();
+  });
+});
+
+describe('two people', () => {
+  it('two updates to one build at once: the service restarts once, and the second is told it is up to date', async () => {
+    const [first, second] = await Promise.all([update(), update()]);
+    expect(first).toMatchObject({ change: 'updated', release: { flipped: true } });
+    expect(second).toMatchObject({ change: 'unchanged', release: { release: name(NEW), flipped: false } });
+    expect(managers.changes()).toEqual([`systemctl --user restart ${UNIT}`]);
+  });
+  it('two updates to different builds: the second is refused, the first runs', async () => {
+    const [first, second] = await Promise.allSettled([update(), update({}, THIRD)]);
+    expect(first.status).toBe('fulfilled');
+    expect(second).toEqual({ status: 'rejected', reason: refused('changed', { what: 'build' }) });
+    expect(current()).toBe(name(NEW));
+  });
+});
+
+describe('broken off, and completed by the next', () => {
+  // what a kill between the flip and the restart leaves
+  const flipped = async () => {
+    cpSync(join(home, 'packs', NEW, name(NEW)), join(root(), 'releases', name(NEW)), { recursive: true });
+    rmSync(join(root(), 'current'));
+    (await import('node:fs')).symlinkSync(join('releases', name(NEW)), join(root(), 'current'));
+  };
+  it('it lies there and the old one runs: restarted onto it', async () => {
+    pack(NEW);
+    await flipped();
+    await expect(update()).resolves.toMatchObject({ change: 'updated', release: { release: name(NEW), flipped: false } });
+    expect(managers.changes()).toEqual([`systemctl --user restart ${UNIT}`]);
+  });
+  it('it lies there and nothing runs: started', async () => {
+    pack(NEW);
+    await flipped();
+    start(null);
+    await expect(update()).resolves.toMatchObject({ change: 'loaded', release: { release: name(NEW) } });
+    expect(managers.changes()).toEqual([`systemctl --user enable --now ${UNIT}`]);
+  });
+  it('from the release that lies there itself, with nothing copied', async () => {
+    pack(NEW);
+    await flipped();
+    free = 0;
+    const program = packProgram(join(root(), 'current'));
+    await expect(installDaemon({ profileDir: profile(), label: 'dev.maws.mawsd', program, ifNewer: true, unprivileged: true, confirmed: confirmed() }, deps())).resolves.toMatchObject({ change: 'updated' });
+    expect(runs).toBe(name(NEW));
+  });
+  it('its own unit file written and not yet read by the manager: read again, then judged as ever', async () => {
+    const line = 'unit_unreadable=NeedDaemonReload yes (its files changed since they were loaded)';
+    const facts = (more: string) => `user_manager=yes\nunit_load=loaded\nunit_environment=MAWS_USER_DATA=${profile()}\n${more}\n`;
+    managers.unitLines = facts(line);
+    const run: InstallDeps['run'] = (command, args, options) => {
+      if (command === 'systemctl' && args[1] === 'daemon-reload') managers.unitLines = facts('');
+      return deps().run(command, args, options);
+    };
+    await expect(update({}, NEW, { run })).resolves.toMatchObject({ change: 'updated' });
+    // one that isn't ours stays unread
+    managers.unitLines = facts(line);
+    managers.calls.length = 0;
+    writeFileSync(join(home, '.config/systemd/user', UNIT), '[Service]\nExecStart=/opt/other\n');
+    await expect(update({ ran: name(NEW) }, THIRD, { run })).rejects.toEqual(refused('other-profile'));
+    expect(managers.changes()).toEqual([]);
+  });
+});
+
+describe('it ends or it never will', () => {
+  it('nothing is flipped once ten minutes have passed since it began, the wait for the lock and the copy included', async () => {
+    const waits: FileLock = async () => ((clock += UPDATE_LASTS_MS + 1), () => {});
+    await expect(update({}, NEW, { lock: waits })).rejects.toEqual(refused('late'));
+    untouched();
+    const copies = () => ((clock += UPDATE_LASTS_MS + 1), free);
+    await expect(update({}, NEW, { free: copies })).rejects.toEqual(refused('late'));
+    untouched();
+    const justInTime = () => ((clock += UPDATE_LASTS_MS / 2 - 1_000), free); // asked for two directories
+    await expect(update({}, NEW, { free: justInTime })).resolves.toMatchObject({ change: 'updated' });
+  });
+});
+
+describe('a full disk', () => {
+  it('too little left beside the copy: the old build runs on, and the copy is gone', async () => {
+    free = UPDATE_ROOM_BYTES - 1;
+    await expect(update()).rejects.toEqual(refused('no-room'));
+    untouched();
+    expect(readdirSync(join(root(), 'releases'))).toEqual([name(OLD)]);
+  });
+});
+
+describe('the command', () => {
+  const cli = async (args: string[], commit = NEW) => {
+    let out = '';
+    const program = pack(commit);
+    const full: CliDeps = {
+      ...deps(), out: (text) => void (out += text), err: () => {}, cwd: home, now: () => clock, build: 'b', self: program, installLock: memory.lock,
+      stdin: { isTTY: false, read: async () => '', prompt: async () => '' },
+    };
+    const code = await runCli(['--profile', profile(), '--label', 'dev.maws.mawsd', 'install', '--json', '--unprivileged', '--if-newer', ...args], full);
+    return { code, said: out === '' ? null : (JSON.parse(out) as Record<string, unknown>) };
+  };
+  it('answers what it did, what it didn’t and why, as values', async () => {
+    expect(await cli(['--update', JSON.stringify(confirmed({ key: 'other' }))])).toMatchObject({ code: 1, said: { ok: false, reason: 'changed', what: 'key' } });
+    expect(await cli(['--update', JSON.stringify(confirmed({ ran: name(THIRD) }))])).toMatchObject({ code: 1, said: { ok: false, reason: 'changed', what: 'build', there: name(OLD) } });
+    expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'replaced', unit: { change: 'updated' } } });
+    expect(await cli(['--update', JSON.stringify(confirmed())])).toMatchObject({ code: 0, said: { ok: true, change: 'same', unit: { change: 'unchanged' } } });
+  });
+  it('takes nothing that isn’t what was confirmed, nor a build that isn’t the one it brings', async () => {
+    expect(await cli(['--update', '{"ref":"x"}'])).toMatchObject({ code: 1, said: null });
+    expect(await cli(['--update', JSON.stringify(confirmed({ asked: fakeSha(THIRD) }))])).toMatchObject({ code: 1, said: { ok: false, reason: 'failed' } });
+    untouched();
+  });
+  it('a disk that filled up in the middle is told as that', async () => {
+    const full = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    const throws = { ...deps(), free: () => { throw full; } };
+    await expect(update({}, NEW, throws)).rejects.toEqual(refused('no-room'));
+    untouched();
+  });
+});
+
+it('the wrapper names the release directory’s current, as before', async () => {
+  await update();
+  expect(readFileSync(wrapperPath(profile()), 'utf8')).toContain(`exec '${root()}/current/runtime/bin/node'`);
+  expect(existsSync(join(root(), 'install.lock'))).toBe(false); // the test's own lock
+});

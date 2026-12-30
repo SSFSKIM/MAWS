@@ -24,6 +24,7 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { ConfirmedSchema, type Confirmed } from '@shared/daemon/confirmed';
 import { daemonPaths, type DaemonPaths } from '@shared/daemon/files';
 import { defaultProfileDir } from '@shared/daemon/profile';
 import type { HostResponse } from '@shared/ipc/host-protocol';
@@ -73,9 +74,10 @@ export const USAGE = `usage: mawsd <command> [--profile <dir>] [--label <label>]
                                    the provisioning code is read from stdin or a prompt (P5 O14)
   endpoint revoke|grant <file|->   a signed org state or grant, from a file or on stdin
   endpoint sync [--json]           the org state read from the hub now, a listed enrollment promoted (P5 O7 M10)
-  install [--delegation-id <id>] [--runtime <node>] [--entry <mawsd.js>] [--json] [--unprivileged] [--if-newer]
+  install [--delegation-id <id>] [--runtime <node>] [--entry <mawsd.js>] [--json] [--unprivileged] [--if-newer] [--update <confirmed>]
                                    on Linux the default profile's unit installs the pack it runs from (pnpm mawsd:pack);
-                                   --if-newer only over no release or an older one, --unprivileged never with sudo
+                                   --if-newer only over no release or an older one, --unprivileged never with sudo;
+                                   --update is the app's, for an update confirmed on another Mac
   uninstall
   render install|uninstall|status [--json]
                                    the render runtime on Linux: the pinned Electron, its sandbox helper set with sudo -n
@@ -108,6 +110,8 @@ export interface CliDeps {
   processes?(): RunningProcess[];
   renderLock?: FileLock; // the render cache's lock (flock(1) unless a test gives its own)
   installLock?: FileLock; // board ticket 934: a Linux pack install's lock (flock(1) unless a test gives its own)
+  exeOf?: InstallDeps['exeOf']; // RW11 H5: what an update looks at (install.ts)
+  free?: InstallDeps['free'];
 }
 
 interface Context {
@@ -655,7 +659,7 @@ async function sheet(context: Context, args: readonly string[]): Promise<number>
 // codes; `--if-newer` and `--unprivileged` are installDaemon's (install.ts).
 async function install(context: Context, args: readonly string[]): Promise<number> {
   const { deps, profileDir } = context;
-  const given = options(args, ['--delegation-id', '--runtime', '--entry'], ['--json', '--unprivileged', '--if-newer']);
+  const given = options(args, ['--delegation-id', '--runtime', '--entry', '--update'], ['--json', '--unprivileged', '--if-newer']);
   const path = (flag: string, fallback: string) => {
     const value = given.get(flag);
     if (value === undefined) return fallback;
@@ -668,12 +672,13 @@ async function install(context: Context, args: readonly string[]): Promise<numbe
   const program = { runtime, entry: path('--entry', deps.self.entry), electron: runtime === deps.self.runtime && deps.self.electron };
   const delegation = given.get('--delegation-id');
   const json = given.has('--json');
+  const confirmed = confirmedOf(given.get('--update'));
   let result: InstallResult;
   try {
     const label = requiredLabel(context); // a profile with no unit label is refused as a UnitError, in JSON under --json
     // P5 O2 M8: the default profile's Linux unit runs the release directory's `current`, with that release's own runtime
     if (deps.platform === 'linux' && label === DEFAULT_LABEL && given.has('--runtime')) throw new Usage(`${label}'s unit runs its release's own runtime; --runtime is for another --label`);
-    result = await installDaemon({ profileDir, label, program, ...(typeof delegation === 'string' && { delegationId: delegation }), ifNewer: given.has('--if-newer'), unprivileged: given.has('--unprivileged') }, installDeps(deps));
+    result = await installDaemon({ profileDir, label, program, ...(typeof delegation === 'string' && { delegationId: delegation }), ifNewer: given.has('--if-newer'), unprivileged: given.has('--unprivileged'), ...(confirmed !== undefined && { confirmed }) }, installDeps(deps));
   } catch (error) {
     if (!json || error instanceof Usage) throw error; // a usage error stays the text it is, with the usage
     deps.out(`${JSON.stringify(installRefusal(error))}\n`);
@@ -692,6 +697,16 @@ async function install(context: Context, args: readonly string[]): Promise<numbe
   return EXIT.done;
 }
 
+// `--update` (RW11 H5): what was confirmed on another Mac. Only the app writes it, so one that doesn't read is a usage error.
+function confirmedOf(given: string | true | undefined): Confirmed | undefined {
+  if (given === undefined) return undefined;
+  try {
+    return ConfirmedSchema.parse(JSON.parse(String(given)));
+  } catch {
+    throw new Usage('--update takes what the app confirmed, as it wrote it');
+  }
+}
+
 // `install --json`'s success: `change` is the release's (a first one installed, another replaced, or the same kept), and
 // for an install with no release (a Mac's, a scratch label's) the unit's
 function installAnswer(result: InstallResult) {
@@ -704,7 +719,7 @@ function installAnswer(result: InstallResult) {
 // available (exit 2), or `failed`
 function installRefusal(error: unknown) {
   const detail = error instanceof Error ? error.message : String(error);
-  if (error instanceof InstallRefusal) return { ok: false, reason: error.reason, detail };
+  if (error instanceof InstallRefusal) return { ok: false, reason: error.reason, detail, ...(error.what !== undefined && { what: error.what, there: error.there ?? null }) };
   if (error instanceof LingerError) return { ok: false, reason: 'linger', detail, user: error.user };
   if (error instanceof UnitError && error.code === EXIT.unavailable) return { ok: false, reason: 'no-user-manager', detail };
   return { ok: false, reason: 'failed', detail };
@@ -794,7 +809,7 @@ function labelOf(context: Context): string | null {
 }
 
 function installDeps(deps: CliDeps): InstallDeps {
-  return { platform: deps.platform, run: deps.run, home: deps.home, env: deps.env, uid: deps.uid, user: deps.user, sleep: deps.sleep, lock: deps.installLock, notice: (line) => deps.err(`${line}\n`) };
+  return { platform: deps.platform, run: deps.run, home: deps.home, env: deps.env, uid: deps.uid, user: deps.user, sleep: deps.sleep, lock: deps.installLock, notice: (line) => deps.err(`${line}\n`), now: deps.now, exeOf: deps.exeOf, free: deps.free };
 }
 
 // One connection to the running daemon for `work`; exit 3 when nothing answers, 1 when another protocol does.

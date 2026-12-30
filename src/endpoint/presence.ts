@@ -4,7 +4,7 @@
 // that holds nothing is answered here, as the module would answer it. So this file is the module's second entry
 // (eslint.config.js), read by `mawsd` before the module is, and imports nothing at run time but Node's `fs` and `path`,
 // the private-path check the store makes, and the pure renderers the module answers with (answers.ts, status.ts).
-import { accessSync, constants, lstatSync, readdirSync } from 'node:fs';
+import { accessSync, constants, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertPrivateDirectory } from '@shared/host/private-path';
 import type { MachineRef } from '@shared/machine/ref';
@@ -24,6 +24,16 @@ export const ENROLLMENT_FILES = ['machine-key.json', 'grants.json', 'enrollment.
 /** Whether `stateDir` holds any of ENROLLMENT_FILES: a few `lstat`s, nothing read. */
 export function enrollmentOnDisk(stateDir: string): boolean {
   return ENROLLMENT_FILES.some((name) => lstatSync(join(stateDir, name), { throwIfNoEntry: false }) !== undefined);
+}
+
+/** The id of the machine's own key, the one its enrollment holds; null: none, or none that can be read. The key itself stays in the file. */
+export function keyOnDisk(stateDir: string): string | null {
+  try {
+    const { keyId } = JSON.parse(readFileSync(join(stateDir, 'machine-key.json'), 'utf8')) as { keyId?: unknown };
+    return typeof keyId === 'string' && keyId !== '' ? keyId : null;
+  } catch {
+    return null;
+  }
 }
 
 /** `status()` of an endpoint with no enrollment, as the module itself reports one: `daemon.status`'s until it loads. */

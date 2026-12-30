@@ -17,6 +17,7 @@ export class FakeManagers {
   // systemd
   readonly enabled = new Set<string>();
   readonly active = new Set<string>();
+  readonly pids = new Map<string, number>(); // RW11 H5: a unit's main process, as `show -p MainPID` says it; none: 0
   userManager = true; // false: `systemctl --user` reaches no user manager (a container)
   // loginctl
   linger = false;
@@ -34,7 +35,7 @@ export class FakeManagers {
 
   // what the calls that change something were, in order
   changes(): string[] {
-    const queries = [/^launchctl print /, / is-enabled /, / is-active /, / show-environment$/, /^loginctl show-user /, /^sh -c /];
+    const queries = [/^launchctl print /, /^systemctl --user show /, / is-enabled /, / is-active /, / show-environment$/, /^loginctl show-user /, /^sh -c /];
     return this.calls.filter((call) => !queries.some((query) => query.test(call)));
   }
 
@@ -94,6 +95,9 @@ export class FakeManagers {
     switch (verb) {
       case 'show-environment':
         return ok('HOME=/home/u\n');
+      case 'show':
+        if (rest.join(' ').endsWith('-p NeedDaemonReload --value')) return ok(this.unitLines?.includes('NeedDaemonReload yes') === true ? 'yes\n' : 'no\n');
+        return rest.join(' ').endsWith('-p MainPID --value') ? ok(`${this.pids.get(rest[0]!) ?? 0}\n`) : fail(64, `systemctl ${args.join(' ')}: not faked`);
       case 'daemon-reload':
         return ok();
       case 'is-enabled':
