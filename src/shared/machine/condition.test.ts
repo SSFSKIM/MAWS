@@ -105,8 +105,7 @@ describe('what each part missing takes', () => {
   });
 
   it('an activity whose needs the machine didn’t say is not known', () => {
-    const { chat: _, ...needs } = NEEDS;
-    expect(is(machine({}, { facts: { ...WELL, needs } }))).toMatchObject({ chat: 'unknown', terminal: 'yes' });
+    expect(is(machine({}, { facts: { ...WELL, needs: { ...NEEDS, chat: undefined } } }))).toMatchObject({ chat: 'unknown', terminal: 'yes' });
   });
 
   it('a machine closed to changes lets its owner read a folder, and nobody else', () => {
