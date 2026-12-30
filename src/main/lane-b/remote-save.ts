@@ -35,11 +35,13 @@ export async function saveAcross(
   let end!: (result: null) => void;
   const cut = new Promise<null>((resolve) => { end = resolve; });
   let lost: number | null = null;
+  let resume: (() => void) | undefined;
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expire = () => {
     expired = true;
     end(null);
+    resume?.();
   };
   const off = link.onChannel((event) => {
     if (event === 'lost' && lost === null) {
@@ -49,12 +51,15 @@ export async function saveAcross(
       if (now() - lost > GRACE_MS) expire();
       clearTimeout(timer);
       lost = null;
+      resume?.();
     }
   });
   const waiting = setTimeout(pending, pendingMs);
   try {
     for (let offset = 0; offset < bytes; ) {
-      if (expired || lost !== null) return notSaved;
+      // The channel can close after settling the prefix but before this continuation runs.
+      while (lost !== null && !expired) await new Promise<void>(resolve => { resume = resolve; });
+      if (expired) return notSaved;
       const peersNow = link.peerCapabilities();
       if (!peersNow?.includes(SAVE_PARTS_CAPABILITY) || !peersNow.includes('rl2.paced')) return refusalResult(name, link.name, 'not-offered');
       const next = Math.min(bytes, offset + REMOTE_UPLOAD_PART_BYTES);
