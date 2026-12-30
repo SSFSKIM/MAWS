@@ -286,6 +286,7 @@ describe('the upload roots’ record and its sweep', () => {
     const roots = () => uploadRootsOf(join(home, 'uploads.json'), { now: () => now, log: () => {} });
     const { run } = upload({ directory: path, roots: roots(), start: async () => ({ path, anchor }) });
     expect(await run(input(file('a.txt', TEXT)))).toMatchObject({ status: 'ok' });
+    roots().record(ID, rootIn(path)); // another upload, now that the chat has a transcript
     renameSync(path, join(home, 'before'));
     mkdirSync(rootIn(path), { recursive: true });
     const other = join(rootIn(path), 'up1.0.txt');

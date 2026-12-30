@@ -177,10 +177,15 @@ export class FolderBindings {
    * The folder at `path`, where it is still the one `word` was given for: a chat's that `standing` let start in it, whose
    * rights are a session's by now.
    */
-  async again(word: string, path: string): Promise<{ folder: StandingFolder } | Refused> {
+  async again(word: string, path: string, signedPath = path): Promise<{ folder: StandingFolder } | Refused> {
     const at = await this.#at(path);
     if (typeof at === 'string') return { refused: at === 'nothing' ? 'gone' : at };
-    if (word !== (await this.#wordOf(word.slice(0, word.indexOf('.')), path, at))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
+    // The launch record uses NFC. Hash the spelling the person opened, but only with the actual launch folder's
+    // identity, and refuse a rename even where two different names would give the same NFC.
+    if (path !== signedPath) {
+      if (path !== signedPath.normalize('NFC') || !(await this.#still(signedPath, at)())) return { refused: 'replaced' };
+    }
+    if (word !== (await this.#wordOf(word.slice(0, word.indexOf('.')), signedPath, at))) return { refused: at.birth === '0' ? 'unconfirmed' : 'replaced' };
     return { folder: { path, anchor: at, still: this.#still(path, at) } };
   }
 

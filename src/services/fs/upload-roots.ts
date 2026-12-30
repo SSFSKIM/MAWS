@@ -550,7 +550,10 @@ export function uploadRecords(file: string, owned: OwnedFiles, { now = Date.now,
   };
   return {
     record(session, root, start) {
-      write([...read().filter((r) => r.path !== root), { path: root, session, at: new Date(now()).toISOString(), ...(start && { start }), ...(start?.birth === '0' && { run }) }]);
+      const roots = read();
+      // A later upload in the conversation refreshes this same root; don't forget what the sweep must check.
+      const proof = start ? { start, ...(start.birth === '0' && { run }) } : roots.find((r) => r.path === root && r.session === session);
+      write([...roots.filter((r) => r.path !== root), { ...proof, path: root, session, at: new Date(now()).toISOString() }]);
     },
     sweep() {
       const roots = read();

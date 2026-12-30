@@ -103,6 +103,7 @@ interface SessionRow {
   root_uuid: string | null;
   transcript_birthtime_ms: number | null;
   launched_by: string | null; // P5 O7 M4 (an added column, ADDED_COLUMNS): a remote spawn's requester and signed action, as JSON
+  start_folder?: string | null; // a host-only launch word, null for no such word, '' once the start is over
   gateway_route?: string | null; // P5 O7 M9 (added columns): the gateway's route and observed (JSON); absent before the opener adds them
   gateway_observed?: string | null;
   // UX wave U8c-2 (added columns, §C): the record's two facts as JSON, each stamped with the transcript's size and mtime
@@ -431,8 +432,12 @@ export class SessionStore {
     return row?.summary ? (JSON.parse(row.summary) as TranscriptSummary) : null;
   }
 
-  startFolderOf(appId: AppSessionId): string | null {
-    return this.db.get<{ start_folder: string | null }>('SELECT start_folder FROM sessions WHERE app_id = ?', appId)?.start_folder ?? null;
+  // A remote spawn is over once the first message is seen, even across /clear. An older build may have written
+  // its summary without marking the start over. Null means no host word: the signed start may still name the folder.
+  startFolderOf(appId: AppSessionId): string | null | undefined {
+    const row = this.db.get<{ start_folder: string | null; messages: number | null }>("SELECT start_folder, json_extract(summary, '$.hasMessages') AS messages FROM sessions WHERE app_id = ?", appId);
+    if (row?.start_folder === '' || row?.messages) return undefined;
+    return row?.start_folder ?? null;
   }
 
   get(appId: AppSessionId, reader: Reader = 'owner'): SessionRecord | null {
@@ -602,6 +607,7 @@ export class SessionStore {
         last_record_at: summary.lastRecordAt,
         last_assistant_text: summary.lastAssistantText,
         summary: JSON.stringify(summary),
+        ...(summary.hasMessages && existing?.launched_by && { start_folder: '' }),
         person_facts: summary.person === undefined ? null : JSON.stringify({ size: stored.size, mtimeMs: stored.mtimeMs, person: summary.person }),
         root_uuid: summary.rootUuid ?? null, // E3 (A-16)
         transcript_birthtime_ms: summary.birthtimeMs ?? null, // E3
@@ -1335,6 +1341,7 @@ export class SessionStore {
     const moving = rebinding ? this.db.all<EntryRow>("SELECT * FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id) : [];
     if (moving.length > 0) this.db.run("DELETE FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id);
     const forgotten = {
+      ...(previous?.hasMessages && existing.launched_by && { start_folder: '' }),
       described_session_id: null, // board 940
       transcript_path: null,
       transcript_size: null,

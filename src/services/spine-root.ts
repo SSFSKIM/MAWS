@@ -1050,8 +1050,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     uploadStart: async (id) => {
       const record = spineView.view.record(id);
       if (record === null) return spineView.view.intent(id)?.launchedBy ? null : undefined;
-      if (!record.launchedBy || index.sessions.summaryOf(id)?.hasMessages) return undefined;
-      return (await startedIn({ sessions: index.sessions, folders: () => checkoutsRoot?.folders ?? null }, record)) ?? null;
+      return startedIn({ sessions: index.sessions, folders: () => checkoutsRoot?.folders ?? null }, record);
     },
     ...(taskTexts !== null && { namedTexts: [taskTexts] }), // the Task Board's B7c: where the transcript names a path by no counted form
     // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): files' admission by name
