@@ -461,6 +461,7 @@ describe('ssh’s questions (A13, A14, §13)', () => {
     expect(within(dialog).getByText(ADD.hostKeyBody)).toBeTruthy();
     expect(within(dialog).getByText('SHA256:Qm9vdEJveA')).toBeTruthy();
     expect(within(dialog).getByText(ADD.hostKeyCheck('ed25519'))).toBeTruthy();
+    expect(document.activeElement?.textContent, 'Return trusts nothing').toBe(ADD.cancel);
     fireEvent.click(within(dialog).getByRole('button', { name: ADD.trust }));
     await waitFor(() => expect(answered()).toEqual([{ run: 3, prompt: 1, answer: 'yes' }]));
   });

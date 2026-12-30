@@ -28,7 +28,8 @@ import { chooseFolderOn, newChatOn } from './acts';
 import { useCondition } from './condition';
 import { MACHINE } from './copy';
 import { mayKnowOf } from './there';
-import { Folders, MORE } from './Folders';
+import { Folders } from './Folders';
+import { LINK } from './See';
 import { Part } from './Part';
 import { checkMachine, pressFor, PRESSES } from './presses';
 import { ASKING, RESTART_LABELS, useRestart } from './Restart';
@@ -177,6 +178,9 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
   );
 }
 
+/** A press that stands among a part's rows: it does something, but nothing is wrong. */
+const ACT = `${LINK} mx-2 mt-1 mb-[5px] text-ui-sm`;
+
 /** The way to this Mac's version, of a machine that is older and lacks nothing for it: where something needs it, the head has it. */
 function NewerThere({ entry: { ref, name } }: { entry: MachineState }) {
   const update = useUpkeep((s) => offerOf(s, ref)?.update ?? null);
@@ -194,8 +198,8 @@ function NewerThere({ entry: { ref, name } }: { entry: MachineState }) {
     <div data-machine-newer="">
       {isPressed(update.way) ? (
         <>
-          <button type="button" className={MORE} aria-disabled={going || undefined} onClick={go}>{going ? press.going : press.label}</button>
-          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{told}</span>
+          <button type="button" className={ACT} aria-disabled={going || undefined} onClick={go}>{going ? press.going : press.label}</button>
+          <span role="status" className="text-ui-sm text-fg-muted">{told}</span>
         </>
       ) : (
         <div className="px-2 pb-[5px] text-ui-sm [&>div]:mt-1"><ToDoThere {...wayWords(update.way, name, ownLine())!} /></div>
@@ -220,8 +224,8 @@ function OlderTerminals({ entry, now, look }: { entry: MachineState; now: number
       {offered ? (
         <>
           <p className="m-0 px-2 pt-[5px] pb-[3px] text-ui-sm text-fg-muted">{words}</p>
-          <button type="button" className={MORE} aria-disabled={restart.going !== null || undefined} onClick={() => void restart.begin(press, null)}>{restart.going === press ? ASKING : `${RESTART_LABELS[press]}…`}</button>
-          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{restart.told?.words}</span>
+          <button type="button" className={ACT} aria-disabled={restart.going !== null || undefined} onClick={() => void restart.begin(press, null)}>{restart.going === press ? ASKING : `${RESTART_LABELS[press]}…`}</button>
+          <span role="status" className="text-ui-sm text-fg-muted">{restart.told?.words}</span>
         </>
       ) : (
         <div className="px-2 py-[5px]"><UnderWay>{words}</UnderWay></div>

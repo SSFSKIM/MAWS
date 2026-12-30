@@ -2,7 +2,7 @@
 // M6, A12 to A15, §13; also over a machine's page, for what is done to its MAWS there, RW11 H5; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7).
 // The kind and the origin are main's (A13); the dialog names the origin and never the destination in its place:
 // a first contact (A14, Claude Desktop's model: the key type and fingerprint in their own box, Cancel and Trust and
-// connect), a password, a local key's passphrase (marked as this Mac's), a server's challenge (its text drawn as the
+// connect; the focus is on Cancel, so that Return trusts nothing nobody looked at), a password, a local key's passphrase (marked as this Mac's), a server's challenge (its text drawn as the
 // server's own, quoted in its own box, never a label or a title), and ssh's own confirm and notice. A question whose
 // origin is not the destination says it is on the way. The answer goes to main once (`ssh.add.answer`, at most the
 // wire's 4096 characters) and is held nowhere else; a send that fails is released, so it can be answered again. Cancel,
@@ -57,7 +57,7 @@ export function Question({ of = 'ssh.add', run, host, title: sheetTitle, prompt 
       const origin = hostOf(prompt.origin) ?? host;
       return (
         <Sheet title={ADD.hostKeyTitle(origin)} width="w-[min(500px,90vw)]" onClose={cancel} data-ssh-question="host-key">
-          <SheetForm focusSubmit canSubmit={!sent} onSubmit={() => send('yes')} submitLabel={ADD.trust} submitClass={PRIMARY} cancelLabel={ADD.cancel} after={failure}>
+          <SheetForm canSubmit={!sent} onSubmit={() => send('yes')} submitLabel={ADD.trust} submitClass={PRIMARY} cancelLabel={ADD.cancel} after={failure}>
             <div className="flex flex-col gap-2 text-ui-sm leading-normal">
               <p className="m-0 text-fg">{prompt.kept === false ? ADD.hostKeyNotKept : ADD.hostKeyBody}</p>
               {muted(onTheWay(prompt.origin, host))}

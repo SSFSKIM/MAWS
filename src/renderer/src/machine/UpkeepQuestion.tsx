@@ -1,9 +1,9 @@
 // What is asked before another machine's MAWS is updated or restarted over SSH (drawing 07): from what to what and which way,
 // what stops, by name where the machine told it, and what goes on. Where it is done at the machine, the same with the line to
 // run there. Confirming asks for the device's own confirmation, which is main's; what is begun is told on the machine's page.
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
-import { restartQuestion, updateQuestion, wayWords } from '@shared/machine/update-words';
+import { FRESH_MS, restartQuestion, updateQuestion, wayWords } from '@shared/machine/update-words';
 import { CHANGED } from '@shared/machine/restart-words';
 import { closeDialog } from '../sessions/dialogs';
 import { Sheet, SheetForm } from '../sessions/Sheet';
@@ -16,11 +16,17 @@ import { askUpdate, begin, ownLine, type UpkeepAsk } from './update';
 
 /** `shows`: asked for away from the machine's page, which is opened as it is begun. */
 export function UpkeepQuestion({ machine, name, ask: first, shows }: { machine: MachineRef; name: string; ask: UpkeepAsk; shows: boolean }) {
-  const [now] = useState(Date.now);
+  const [now, setNow] = useState(Date.now);
   const about = useId();
   const [{ ask, note, refused, sending }, set] = useState<{ ask: UpkeepAsk; note: string | null; refused: string | null; sending: boolean }>({ ask: first, note: null, refused: null, sending: false });
   const still = (next: { ask?: UpkeepAsk; note?: string; refused?: string }) => set((was) => ({ ...was, sending: false, note: null, ...next }));
   const update = ask.act === 'update' ? ask : null;
+  const read = update === null ? null : Date.parse(update.facts.asOf);
+  useEffect(() => {
+    if (read === null) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, read + FRESH_MS - Date.now())); // a sheet that is left open says when it was read
+    return () => clearTimeout(timer);
+  }, [read]);
   const { title, lead, stops, goesOn, asOf, act } = update === null ? restartQuestion(name) : updateQuestion(name, update.facts, Math.max(now, Date.parse(update.facts.asOf)), update.found ?? undefined);
   const confirm = async () => {
     set((was) => ({ ...was, sending: true, note: null }));

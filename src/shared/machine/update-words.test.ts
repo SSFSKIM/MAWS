@@ -21,6 +21,11 @@ const DROPS = 'Connections to studio and its forwarded ports drop for a moment.'
 const OTHERS = 'Other people’s work there may be interrupted.';
 
 describe('the question before an update', () => {
+  it('says when it was read once that is over a minute ago', () => {
+    expect(ask({ asOf: at(0.9) }).asOf).toBeNull();
+    expect(ask({ asOf: at(1) }).asOf).toBe('As of 10:44 AM.');
+  });
+
   it('says from what to what, which way, what stops and what goes on, and when that was read', () => {
     expect(ask()).toEqual({
       title: 'Update MAWS on studio?',
@@ -85,7 +90,7 @@ describe('a run as it goes', () => {
     expect(steps({ step: 'fetching', progress: { done: 12 * MB, total: 48 * MB } })[2]).toBe('running: Downloading MAWS 1.24.0 to this Mac, 12 of 48 MB');
     expect(steps({ step: 'copying', progress: { done: 3 * MB, total: null } })[2]).toBe('running: Copying MAWS 1.24.0 to studio, 3 MB');
     expect(steps({ step: 'copying' })[2]).toBe('running: Copying MAWS 1.24.0 to studio');
-    expect(steps({ step: 'acting' })).toEqual(['done: Connected to dev@build-box', 'done: Checked what runs there', 'done: MAWS 1.24.0 is on studio', 'running: Installing it and restarting MAWS there']);
+    expect(steps({ step: 'acting' })).toEqual(['done: Connected to dev@build-box', 'done: Checked what runs there', 'done: MAWS 1.24.0 copied to studio', 'running: Installing it and restarting MAWS there']);
     expect(steps({ step: 'fetching' }, null)[2], 'the build asked for isn’t told').toBe('running: Downloading the new MAWS to this Mac');
   });
   it('the others: only their own steps', () => {

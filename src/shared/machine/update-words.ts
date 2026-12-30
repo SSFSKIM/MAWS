@@ -37,7 +37,7 @@ export interface UpkeepQuestion {
   /** The sentences beside what is listed, each on its own. */
   stops: readonly string[];
   goesOn: readonly string[];
-  /** When it was read. */
+  /** When it was read, once that is over a minute ago. */
   asOf: string | null;
   /** The press; null: it is done at the machine. */
   act: string | null;
@@ -45,6 +45,9 @@ export interface UpkeepQuestion {
 const drops = (machine: string): string => `Connections to ${machine} and its forwarded ports drop for a moment.`;
 const OTHERS = 'Other people’s work there may be interrupted.';
 const GO_ON = 'Chats and terminals.';
+
+/** For this long nobody needs to be told when it was read. */
+export const FRESH_MS = 60_000;
 
 /** `found`: what a look found there, where the question comes from one. */
 export function updateQuestion(machine: string, { from, to, way, ends, asOf }: UpdateFacts, now: number, found?: Found['is']): UpkeepQuestion {
@@ -58,7 +61,7 @@ export function updateQuestion(machine: string, { from, to, way, ends, asOf }: U
     ].join(' '),
     stops: [...(ends?.known.stops === true ? [] : [stops > 0 ? 'What else stops isn’t known.' : 'What this stops isn’t known.']), ...(found === 'stopped' ? [] : [drops(machine)]), OTHERS],
     goesOn: [...(goesOn === 0 ? [GO_ON] : ends!.known.goesOn ? [] : ['There may be more that isn’t known here.']), 'Chats take the new version by themselves at a quiet moment. Terminals stay in the older one until they end.'],
-    asOf: `As of ${atTime(Date.parse(asOf), now)}.`,
+    asOf: now - Date.parse(asOf) < FRESH_MS ? null : `As of ${atTime(Date.parse(asOf), now)}.`,
     act: way.by === 'ssh' ? 'Update MAWS' : null,
   };
 }
@@ -102,7 +105,7 @@ export function stepsOf({ act, step, progress, host }: UpkeepRun, machine: strin
   const rows: Array<{ of: readonly UpkeepStep[]; waiting: string; running: string; done: string }> = [
     { of: ['connecting'], waiting: '', running: `Connecting to ${host}`, done: `Connected to ${host}` },
     ...(act === 'update' || act === 'look' ? [{ of: ['checking'] as const, waiting: 'Check what runs there', running: act === 'look' ? 'Looking whether MAWS runs there' : 'Checking what runs there', done: 'Checked what runs there' }] : []),
-    ...(act === 'update' ? [{ of: ['fetching', 'copying'] as const, waiting: `Get ${it} there`, running: (step === 'copying' ? `Copying ${it} to ${machine}` : `Downloading ${it} to this Mac`) + bytes, done: `${it.charAt(0).toUpperCase()}${it.slice(1)} is on ${machine}` }] : []),
+    ...(act === 'update' ? [{ of: ['fetching', 'copying'] as const, waiting: `Get ${it} there`, running: (step === 'copying' ? `Copying ${it} to ${machine}` : `Downloading ${it} to this Mac`) + bytes, done: `${it.charAt(0).toUpperCase()}${it.slice(1)} copied to ${machine}` }] : []),
     ...(act === 'look' ? [] : [{ of: ['acting'] as const, waiting: DO[act][0], running: DO[act][1], done: '' }]),
   ];
   const at = Math.max(0, rows.findIndex(({ of }) => of.includes(step)));
