@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { prepareApp } from '../test/support/rw/app-host';
 import { record } from '../test/support/rw/observation';
 import { startProducer } from '../test/support/rw/x2';
-import { findBar, findField, pickTranscriptRow } from './support/find';
+import { expectCurrentInView, findBar, findField, pickTranscriptRow } from './support/find';
 import { menu } from './support/menu';
 import { invoke, machineOf } from './support/remote-page';
 import { listHeading, sidebarOf, waitingRow } from './support/sidebar';
@@ -44,7 +44,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
     const { b } = stage;
     const shoot = async (step: string) => {
       console.log('RW_DAY', process.platform, arm, carrier, step);
-      await stage.page.screenshot({ path: join(out, step + '.png') });
+      await stage.page.screenshot({ path: join(out, step + '.png'), animations: 'disabled' });
     };
     const up = () => expect.poll(async () => {
       const link = await machineOf(stage.page, b.ref);
@@ -200,6 +200,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
           const past = main(page).locator('[data-far]');
           await expect(past.getByText(record(ordinal, 7).trim()).first()).toBeInViewport(budget);
           console.log('RW_DAY Find', lane, Date.now() - start);
+          await expectCurrentInView(page, query, 'the matched words are marked on the far row');
           await shoot(lane + '-earlier');
           await page.keyboard.press('Escape');
           await past.getByRole('button', { name: /Back to now/ }).click();
