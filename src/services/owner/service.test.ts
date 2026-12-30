@@ -909,6 +909,23 @@ describe('the marks a transcript\u2019s summary carries (#1047)', () => {
     index.sessions.setHolder(SID, { kind: 'none' });
     expect(t.projections.at(-1)!.items.map((i) => i.kind).sort()).toEqual(['async_input', 'essential_unread']);
   });
+
+  // RW10 X8: who may see an item is judged on the engine session it names, and a mark keeps none of its own
+  it('names the engine session its items are of while the session has had one alone', async () => {
+    const t = await harness({ launch: false });
+    t.service.transcriptMarks(app, [said('essential', 't-4', 'The old key stops working tonight.')]);
+    expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([SID]);
+    const next = '5eed0000-0000-4000-8000-0000000000e2' as typeof SID;
+    index.sessions.continueSession(SID, next, 'registry');
+    t.service.transcriptMarks(app, [said('essential', 't-5', 'And the backup key too.')]);
+    expect(index.sessions.get(app)?.engineSessionId).toBe(next);
+    expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([null, null]);
+    // cleared, which leaves nothing of the one before beside the record
+    index.sessions.bindEngineId(app, '5eed0000-0000-4000-8000-0000000000e3' as typeof SID);
+    t.service.transcriptMarks(app, [said('essential', 't-6', 'One more.')]);
+    expect(index.sessions.get(app)?.continuedFrom).toBeUndefined();
+    expect(t.projections.at(-1)!.items.map((i) => i.sessionId)).toEqual([null, null, null]);
+  });
 });
 
 // C4's backfill of a transcript, as `session.events` answers for a session no process holds.
