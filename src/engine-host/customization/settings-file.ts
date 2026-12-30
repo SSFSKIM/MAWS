@@ -7,8 +7,9 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { SettingsEnd } from '@shared/customized/act';
+import { isKeyFile } from '@shared/customized/plain';
 import { within } from '@shared/machine/home-folders';
-import { Moved, recover, swap } from './file-swap';
+import { Moved, Published, recover, swap } from './file-swap';
 import { bytesOf, lookingAt, type Where } from './files';
 import type { Looking } from './look';
 
@@ -32,6 +33,11 @@ export async function location(l: Looking, path: string): Promise<string> {
   const at = await l.place(name, true);
   if (typeof at === 'string') throw outside();
   if (path !== 'settings.json' && at !== null && at.real !== name) throw outside(); // a script isn't permission to write the target of a link
+  if (path === 'settings.json' && at && at.real !== name) {
+    if (isKeyFile(at.real) || /^\.(?:claude|config)\.json$/i.test(basename(at.real))) throw outside();
+    const entry = await lstat(name);
+    if (!entry.isSymbolicLink()) throw new Halt({ is: 'refused', why: 'alias' });
+  }
   return at?.real ?? name;
 }
 async function prepare(l: Looking, path: string) {
@@ -101,6 +107,7 @@ export async function put(place: Place, path: string, limit: number, edit: (read
       const read = await readAt(file, limit);
       return { is: read?.bytes.equals(next.bytes) ? 'done' : 'unknown', ...(kept && { kept }) };
     } catch (error) {
+      if (error instanceof Published) return { is: 'refused', why: 'disk', part: true };
       if (!(error instanceof Moved)) throw error;
     }
   }

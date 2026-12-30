@@ -303,8 +303,9 @@ export const ENGINE_CUSTOMIZE_CAPABILITY = 'engine.customize';
 /** RW10 G11, P3: and one about a connector (`customization.applyVisit` for a sign-in's browser). */
 export const ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY = 'engine.customize-connectors';
 // and one that is a skill or an instruction, and tells such a one's text (`customization.text`).
-export const ENGINE_CUSTOMIZE_SETTINGS_CAPABILITY = 'engine.customizeSettings';
 export const ENGINE_CUSTOMIZE_FILES_CAPABILITY = 'engine.customizeFiles';
+// P5: and settings with the scripts they run.
+export const ENGINE_CUSTOMIZE_SETTINGS_CAPABILITY = 'engine.customizeSettings';
 // The project registry's M12 (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §K, §L): on an app's hello
 // to machine.sock, that the app answers `projects.act.request` (a terminal's `maws project …` aimed at another machine,
 // shown in its page and sent over that machine's link). `mawsd` posts the request only to the attached app's connection

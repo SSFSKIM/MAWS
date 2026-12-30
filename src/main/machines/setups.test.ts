@@ -15,6 +15,8 @@ import { beside } from '@shared/customized/beside';
 import { connectorRow } from '@shared/customized/connector';
 import type { Customized } from '@shared/customized/contract';
 import { ChangeAnswerSchema, ChangingSchema, ListAnswerSchema, type ListAnswer, type Thing } from '@shared/customized/list';
+import { mawsOf } from '@shared/customized/maws';
+import { machineSettingsDefaults } from '@shared/settings/defaults';
 import { marksUnder } from '@shared/customized/marks';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
@@ -517,6 +519,31 @@ describe('skills and instructions', () => {
     expect(JSON.stringify(machine.asked)).toContain('PLANTED-variable');
     expect(JSON.stringify(machine.asked)).not.toMatch(/PLANTED-unknown|PLANTED-hook/);
     expect(readFileSync(join(dir, MACHINE_SETUPS_FILE), 'utf8')).not.toContain('PLANTED');
+  });
+
+  it('offers only portable MAWS choices, never sending a chat address that can hold a key', async () => {
+    const machine = new Machine();
+    const app = new App(machine);
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY);
+    const [here, there]: [Customized, Customized] = [await looked('here'), await looked('there')];
+    const own = { settings: machineSettingsDefaults(), version: 1 };
+    own.settings.engine.mcpServers.push({ name: 'places', type: 'http', url: 'https://map.example/mcp' }, { name: 'private', type: 'http', url: 'https://secret.example/?key=PLANTED' });
+    const other = machineSettingsDefaults();
+    other.engine.binaryPath = '/private/bin/claude';
+    other.engine.memoryBudgetMiB = 9999;
+    other.sessions.archiveInactiveDays = own.settings.sessions.archiveInactiveDays === 7 ? 14 : 7;
+    here.maws = mawsOf(own, marksUnder(KEY));
+    there.maws = mawsOf({ settings: other, version: 1 }, marksUnder(KEY));
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, own, beside: beside(here, there) };
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(answer.things.map(({ id }) => id).sort()).toEqual(['archiveDays', 'places', 'private']);
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    const which = (id: string) => answer.things.find((each) => each.id === id)!.at;
+    expect(await app.setups.change(MINI, answer.question, [which('private')])).toMatchObject({ is: 'refused' });
+    await app.setups.change(MINI, answer.question, [which('places'), which('archiveDays')]);
+    expect(machine.asked[0]?.items).toMatchObject([{ do: 'chat-put', id: 'places', url: 'https://map.example/mcp' }, { do: 'maws-set', id: 'archiveDays' }]);
+    expect(JSON.stringify(machine.asked)).not.toContain('PLANTED');
   });
 
   it('stages a hook’s script by its mark and changes nothing if it changed here', async () => {

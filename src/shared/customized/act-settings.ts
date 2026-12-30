@@ -17,7 +17,6 @@ const Event = Name.nullable();
 const Home = z.string().min(2).max(4096).startsWith('/').optional();
 const Script = z.strictObject({ path: z.string().max(1024).refine(scriptPath), was: Word, size: z.number().int().nonnegative().max(SKILL_MAX), program: z.boolean() });
 
-
 export const CLAUDE_ITEMS = [
   z.strictObject({ do: z.literal('setting-put'), id: Setting, was: Word, json: Json, home: Home }),
   z.strictObject({ do: z.literal('setting-remove'), id: Setting, was: Seen }),

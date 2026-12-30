@@ -386,21 +386,25 @@ export async function lookAt({ key, programs, scripts }: LookInput, deps: LookDe
   const timer = setTimeout(() => late.abort(), deps.kindMs ?? KIND_MS); // for them all: they begin together
   const kind = <T, N>(reading: Promise<T>, none: N): Promise<T | N> => Promise.race([reading.catch(() => none), over.then(() => none)]);
   const cwd = whole.ok ? root : home;
-  const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows] = await Promise.all([
+  const probe = async () => {
+    // Also look for a script that none of this machine's own hooks names yet.
+    const probed: NonNullable<Look['scripts']> = [];
+    for (const path of scripts ?? []) {
+      const at = await l.place(join(l.root, path), true);
+      const file = at === null ? null : typeof at === 'string' || at.real !== join(l.root, path) ? 'elsewhere' : await l.file(at.real, path, ['script']);
+      probed.push({ path, file: typeof file === 'string' ? null : file, unread: typeof file === 'string' });
+    }
+    return probed;
+  };
+  const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows, probed] = await Promise.all([
     ready ? kind(skills(l), NONE) : NONE,
     ready ? kind(instructions(l), NONE) : NONE,
     global === null ? NONE : kind(connectors(l, global.value), NONE),
-    own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
+    !ready || own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
     kind(plugins(l, deps, cwd, own === null ? null : (own.value ?? {})), NONE),
     kind(marketplaces(l, deps, cwd), NONE),
+    kind(probe(), scripts?.map((path) => ({ path, file: null, unread: true })) ?? []),
   ]).finally(() => clearTimeout(timer));
-  // Also look for a script that none of this machine's own hooks names yet.
-  const probed: NonNullable<Look['scripts']> = [];
-  for (const path of scripts ?? []) {
-    const at = await l.place(join(l.root, path), true);
-    const file = at === null ? null : typeof at === 'string' || at.real !== join(l.root, path) ? 'elsewhere' : await l.file(at.real, path, ['script']);
-    probed.push({ path, file: typeof file === 'string' ? null : file, unread: typeof file === 'string' });
-  }
   return {
     ...(scripts && { scripts: probed }),
     folder: written, plugins: pluginRows, marketplaces: marketplaceRows, skills: skillRows, instructions: instructionRows, connectors: connectorRows,

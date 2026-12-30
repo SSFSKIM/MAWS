@@ -12,7 +12,7 @@ import { SKILL_MAX } from '@shared/customized/act-files';
 import { GLOBAL_SETTINGS, PLAIN_SETTINGS, scriptOf } from '@shared/customized/plain';
 import type { Asked } from './apply-files';
 import type { Looking } from './look';
-import { commandOf, fields, foldersOf, keyPath, object, type Path } from './settings';
+import { commandOf, fieldMark, fields, foldersOf, keyPath, object, withScript, type Path } from './settings';
 import { current, Halt, invalid, location, MAX_SETTINGS, put, readAt, type Place, type Reading } from './settings-file';
 import { settingsText, type Edit } from './settings-text';
 import { configure, type Config } from './settings-config';
@@ -38,6 +38,7 @@ function goal(item: SettingsItem, l: Looking): unknown {
   if (!home) return value;
   const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const source = item.do === 'run-put' ? item.source : undefined;
+  if (item.do === 'run-put' && (item.script || item.uses)) value = withScript(value, [...(source ? [source] : []), home + '/.claude', '~/.claude'], l.named);
   const match = new RegExp('(?<![\\w.%~/-])(' + (source ? escape(source) + '|' : '') + escape(home) + ')(?=$|[/:;"\'\\s,)])', 'g');
   const move = (v: unknown): unknown => {
     if (typeof v === 'string') return /^[a-z][a-z\d+.-]*:\/\//i.test(v) ? v : v.replace(match, (at) => at === source ? l.named : l.home);
@@ -61,7 +62,7 @@ function at(data: unknown, path: Path) {
   }
   return data;
 }
-function editOf(l: Looking, data: Record<string, unknown>, item: SettingsItem): Edit {
+function editOf(l: Looking, data: Record<string, unknown>, item: SettingsItem): Edit & { split?: Edit } {
   const { id, was } = item;
   const kind = 'on' in item ? 'run' : item.do.startsWith('variable-') ? 'variable' : item.do.startsWith('entry-') ? 'entry' : 'setting';
   const on = 'on' in item ? item.on : null;
@@ -71,7 +72,7 @@ function editOf(l: Looking, data: Record<string, unknown>, item: SettingsItem): 
   if (many && now !== undefined && !Array.isArray(now)) throw invalid();
   const rows = fields(l, data).filter((field) => field.key === id && field.kind === kind && field.on === on);
   const value = goal(item, l);
-  const wanted = l.mark(kind === 'run' ? [kind, id, on ?? ''] : [kind, id], l.tilde(value));
+  const wanted = fieldMark(l, kind, id, on, value);
   if (value !== undefined && rows.some((row) => row.mark === wanted)) throw already();
   if (!many) {
     if (rows.length > 1 || (rows.length === 0) !== (now === undefined)) throw invalid();
@@ -91,18 +92,17 @@ function editOf(l: Looking, data: Record<string, unknown>, item: SettingsItem): 
   if (group && row && Array.isArray(hooks) && hooks.length > 1) {
     if (!object(row.value) || l.mark([], row.value.when) !== l.mark([], value.when)) {
       // A new matcher belongs to this handler alone. Keep its siblings under theirs.
-      return { path: row.path, value: value.handler, split: { path: add, value: { ...value.when, hooks: [value.handler] } } } as Split;
+      return { path: row.path, split: { path: add, value: { ...value.when, hooks: [value.handler] } } };
     }
     return { path: row.path, value: value.handler };
   }
   return { path: group ?? add, value: { ...value.when, hooks: [value.handler] } };
 }
-interface Split extends Edit { split: Edit }
 function edit(read: Reading, l: Looking, item: SettingsItem): { bytes: Buffer } {
   const doc = document(read);
   const change = editOf(l, doc.data, item);
   try {
-    const text = 'split' in change ? settingsText(doc.change({ path: change.path })).change((change as Split).split) : doc.change(change);
+    const text = change.split ? settingsText(doc.change({ path: change.path })).change(change.split) : doc.change(change);
     return { bytes: Buffer.from(text) };
   } catch { throw invalid(); }
 }
@@ -112,6 +112,12 @@ async function script(place: Place, item: Run, bundle: string | undefined, reche
   const script = item.script!;
   const names = scriptOf(commandOf(goal(item, l)) ?? '', foldersOf(l));
   if (names?.below !== script.path || names.path.replace(/^~/, l.home) !== join(l.named, script.path)) throw new Halt(refused('elsewhere'));
+  const distinct = async () => {
+    const now = await current(place);
+    if (await location(now, script.path) === await location(now, 'settings.json')) throw new Halt(refused('alias'));
+    await recheck();
+  };
+  await distinct();
   const bytes = Buffer.alloc(script.size);
   if (script.size > 0) {
     if (!bundle || !item.bundle) throw invalid();
@@ -126,7 +132,7 @@ async function script(place: Place, item: Run, bundle: string | undefined, reche
     if (read?.sha256 === wanted && read.program === script.program) throw already();
     if (was !== script.was) throw changed();
     return { bytes, program: script.program };
-  }, recheck);
+  }, distinct);
 }
 
 export async function applySettings(asked: Asked, item: SettingsItem, bundle: string | undefined, deps: SettingsDeps, stopped: () => boolean): Promise<SettingsEnd> {
@@ -163,7 +169,9 @@ export async function applySettings(asked: Asked, item: SettingsItem, bundle: st
     const stillUses = async () => {
       if (!uses) return;
       const l = await current(place);
-      const file = await readAt(await location(l, uses.path), SKILL_MAX);
+      const path = await location(l, uses.path);
+      if (path === await location(l, 'settings.json')) throw new Halt(refused('alias'));
+      const file = await readAt(path, SKILL_MAX);
       if ((file ? l.mark(['script', uses.path], [file.sha256, file.program]) : 'absent') !== uses.was) throw changed();
     };
     await stillUses();

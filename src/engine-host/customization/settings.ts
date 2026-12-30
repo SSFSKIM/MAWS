@@ -1,6 +1,6 @@
 // One reading for the look, for this Mac's copy and for X's last comparison. A path
 // goes through named objects only; in particular a dot in a variable isn't a step.
-import { GLOBAL_SETTINGS, LIST_SETTINGS, NESTED_SETTINGS, OTHER_SETTINGS, RUN_SETTINGS } from '@shared/customized/plain';
+import { GLOBAL_SETTINGS, LIST_SETTINGS, NESTED_SETTINGS, OTHER_SETTINGS, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
 import type { Looking } from './look';
 
 export const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -24,12 +24,36 @@ export const commandOf = (value: unknown): string | null => {
 };
 export const foldersOf = (l: Looking): string[] => [l.named, l.root, l.home + '/.claude', '~/.claude'];
 
+/** Only the word that actually names a script moves with Claude's folder.
+ * Nothing in a header, matcher or other argument is a script path. */
+export function withScript(value: unknown, folders: string[], target: string): unknown {
+  const line = commandOf(value);
+  if (!line) return value;
+  const named = scriptOf(line, folders);
+  if (!named) return value;
+  const word = named.path.startsWith('~/') ? ['~', '$HOME', '${HOME}'].map((prefix) => prefix + named.path.slice(1)).find((path) => line.includes(path)) : named.path;
+  if (!word) return value;
+  const command = line.replace(word, () => target + '/' + named.below);
+  if (!object(value)) return command;
+  if (object(value.handler)) return { ...value, handler: { ...value.handler, command } };
+  return { ...value, command };
+}
+
+/** Keep the original look's word for standard hook groups. Unknown group
+ * fields and a handler's own matcher must remain distinct. */
+export function fieldMark(l: Looking, kind: Field['kind'], key: string, on: string | null, value: unknown) {
+  if (kind === 'run') value = withScript(value, foldersOf(l), '~/.claude');
+  const place = kind === 'run' ? [kind, key, on ?? ''] : [kind, key];
+  if (on !== null && object(value) && object(value.when) && object(value.handler) &&
+    Object.keys(value.when).every((name) => name === 'matcher') && !Object.hasOwn(value.handler, 'matcher')) return l.mark(place, l.tilde({ ...value.when, ...value.handler }));
+  return l.mark(place, l.tilde(value));
+}
+
 export function fields(l: Looking, own: Record<string, unknown>, global: Record<string, unknown> = {}): Field[] {
   const rows: Field[] = [];
   const add = (kind: Field['kind'], key: string, value: unknown, path: Path, on: string | null = null) => {
     if (!key || key.length > 256 || value === undefined) return;
-    const place = kind === 'run' ? [kind, key, on ?? ''] : [kind, key];
-    rows.push({ kind, key, value, on, path, mark: l.mark(place, l.tilde(value)) });
+    rows.push({ kind, key, value, on, path, mark: fieldMark(l, kind, key, on, value) });
   };
   const take = (key: string, value: unknown, path: Path) => {
     if (OTHER_SETTINGS.has(key)) return;

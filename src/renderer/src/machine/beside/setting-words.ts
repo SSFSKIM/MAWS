@@ -44,8 +44,12 @@ const label = (table: Readonly<Record<string, string>>, id: string) => Object.ha
 export function settingName({ do: what, id }: Thing): string {
   if (what === 'maws-set') return label(MAWS, id);
   if (what.startsWith('variable-') || what.startsWith('chat-')) return id;
+  if (what.startsWith('setting-')) return label(SETTINGS, id);
   const key = id.split(' ')[0]!;
-  if (what.startsWith('entry-')) return label(labels, key) === key ? LISTS[key]?.[0] ?? key : label(labels, key);
+  if (what.startsWith('entry-')) {
+    const name = label(labels, key) === key ? LISTS[key]?.[0] ?? key : label(labels, key);
+    return /^\S+ \d+$/.test(id) ? name + ' · ' + id.split(' ')[1] : name;
+  }
   if (what.startsWith('run-')) return key === 'hooks' ? 'Hook' : label(SETTINGS, key);
   return label(SETTINGS, id);
 }
@@ -67,6 +71,7 @@ export function settingLine(thing: Listed, machine: string): { words: string; ru
     if (thing.do.startsWith('chat-')) words.push('For MAWS’s chats alone');
   }
   if (hidden) words.push('It may hold a key');
+  if (hidden && thing.do === 'setting-put') words.push('Check what it does. It may run code or let Claude do more without asking');
   if (thing.lacks) words.push(`It may not start on ${machine}. Check ${thing.lacks} there`);
   if (wider) words.push('Claude may do more without asking');
   return { words: words.join('. ') + (words.length ? '.' : ''), runs: thing.starts };

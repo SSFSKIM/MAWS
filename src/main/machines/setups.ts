@@ -127,7 +127,7 @@ function goes(line: Planned | undefined, given: readonly Given[]): { item: Item;
   if (item && isSettingItem(item)) {
     if (line.script?.key && !given.some(({ name, value }) => name === line.script?.path && value === undefined)) return null;
     const typed = given.find(({ name }) => name === 'variable')?.value;
-    if (item.do === 'variable-put' && typed !== undefined) return { item: { ...item, home: undefined, json: JSON.stringify(typed) }, asks: false };
+    if (item.do === 'variable-put' && typed !== undefined) return { item: { do: item.do, id: item.id, was: item.was, json: JSON.stringify(typed) }, asks: false };
     return { item, asks: false, ...(line.script && { script: line.script }) };
   }
   const values: Values = {};
@@ -406,14 +406,14 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         const items = chosen.map(({ item, files }) => (files === undefined ? item : (own.next().value ?? null)));
         for (const [i, { script, item }] of chosen.entries()) {
           if (!script || item.do !== 'run-put') continue;
-          const read = await packScript(deps.home, held.held.here.look.folder, held.key, script).catch(() => null);
+          const read = await packScript(deps.home, held.held.here.look.folder, held.key, script, item.json).catch(() => null);
           if (!read) items[i] = null;
           else if (read.bytes.length > 0) {
             packed.bundles.push(read.bytes);
             items[i] = { ...item, bundle: read.bundle };
           }
         }
-        const things = chosen.map(({ item, asks, without }, i): Named => ({ do: item.do, id: item.id, ...(asks && { asks: true }), ...(without !== undefined && without.length > 0 && { without }), ...(items[i] === null && { here: true }) }));
+        const things = chosen.map(({ item, asks, without }, i): Named => ({ do: item.do, id: item.do.startsWith('entry-') || item.do.startsWith('run-') ? `${item.id} ${i + 1}` : item.id, ...(asks && { asks: true }), ...(without !== undefined && without.length > 0 && { without }), ...(items[i] === null && { here: true }) }));
         const args: CustomizeArgs = { key: held.key, folder: held.folder, items: items.filter((item) => item !== null) };
         if (args.items.length === 0) return { is: 'refused', why: 'here-changed' };
         const kept = await sendBundles(at.link, packed.bundles, deps.now, stillGoes); // they are there before the person confirms: from then on nothing takes long

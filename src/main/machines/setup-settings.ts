@@ -9,9 +9,9 @@ import { isSettingDo, type SettingDo } from '@shared/customized/act-settings';
 import { runPairs } from '@shared/customized/beside';
 import type { LookFile } from '@shared/customized/contract';
 import type { Listed, Thing } from '@shared/customized/list';
-import { GLOBAL_SETTINGS, holdsKeyForm, isKeyFile, plainAddress, plainCommand, scriptPath } from '@shared/customized/plain';
+import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, isKeyFile, plainAddress, plainCommand, scriptOf, scriptPath } from '@shared/customized/plain';
 import { bytesOf, lookingAt } from '../../engine-host/customization/files';
-import { commandOf, fields, object } from '../../engine-host/customization/settings';
+import { commandOf, fields, foldersOf, object } from '../../engine-host/customization/settings';
 import { settingsText } from '../../engine-host/customization/settings-text';
 import type { HeldLook } from './customized';
 import type { Planned } from './setup-list';
@@ -34,11 +34,14 @@ const runs = (id: string, value: Plain) => (['disableAllHooks', 'disableSkillShe
   (['enableAllProjectMcpServers', 'enableWorkflows', 'hooks', 'toHuman'].includes(id) && value === true) || id === 'pluginsOff';
 
 /** Only a simple command, with no private arguments or extra fields, can go by itself. */
-function plainRun(value: unknown): boolean {
+function plainRun(value: unknown, script: string | null): boolean {
   const cmd = commandOf(value);
   if (!cmd || !/^[\w./~+@-]+(?: [\w./~+@-]+)*$/.test(cmd) || !plainCommand(cmd.split(' '))) return false;
+  // A positional argument can be a password without a flag or telltale spelling.
+  if (cmd.includes(' ') && (!script || !cmd.endsWith('/' + script))) return false;
   if (typeof value === 'string') return true;
   if (!object(value)) return false;
+  if ('handler' in value && (!object(value.when) || Object.keys(value).length !== 2)) return false;
   const handler = value.handler ?? value;
   if (value.when !== undefined && (!object(value.when) || !Object.entries(value.when).every(([key, match]) => key === 'matcher' && typeof match === 'string' && /^[\w|*.-]*$/.test(match)))) return false;
   return object(handler) && Object.entries(handler).every(([k, v]) => k === 'command' || (k === 'type' && v === 'command') || (['timeout', 'padding'].includes(k) && typeof v === 'number') || (k === 'async' && typeof v === 'boolean'));
@@ -86,6 +89,10 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
       if (!offer(put, id, is)) continue;
       const row = mine[kind].find((each) => each.key === id);
       if (!row) continue;
+      if (!variable && GLOBAL_SETTINGS.has(id) && h === null) {
+        add({ do: put, id, was, json: 'null' }, {}, { no: 'form' });
+        continue;
+      }
       const value = h ?? raw(row.mark);
       add({ do: put, id, was, json: JSON.stringify(value), home }, { here: h, there: t, wider: !variable && opens(id, h), private: h === null },
         { starts: !variable && runs(id, h) ? 'hooks or plugins' : null });
@@ -122,11 +129,11 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
     const file = h.file && h.file.mark !== other?.mark ? h.file : undefined;
     const bad = h.why !== undefined || probe?.unread === true || (file && !scriptPath(file.path));
     const script = file ? { path: file.path, size: file.size, was: other?.mark ?? 'absent', program: file.program === true } : undefined;
-    const direct = h.byPath === true && h.script !== null && h.file?.program === true;
+    const direct = h.byPath === true && h.script !== null && h.file?.program === true && firstWord(commandOf(value) ?? '')?.endsWith('/' + h.script) === true;
     const has = direct || (h.byPath !== true && h.program !== null && there.look.has[h.program] === true);
     const missing = (h.script !== null && h.file === null && !other) || !has;
     add({ do: 'run-put', id, on, was: t?.mark ?? 'absent', json: JSON.stringify(value), home, source: folder, ...(h.script && h.file && { uses: { path: h.script, was: h.file.mark } }), ...(script && { script, ...(script.size && { bundle: emptyBundle }) }) },
-      { here: h.program, there: t?.program ?? null, private: !plainRun(value), event: on, script: file?.path ?? null, replaces: !!(file && other) },
+      { here: h.program, there: t?.program ?? null, private: !plainRun(value, h.script), event: on, script: file?.path ?? null, replaces: !!(file && other) },
       { starts: h.program ?? 'a program', lacks: missing ? h.program ?? 'its program' : null, ...(bad && { no: 'form' as const }) }, file, name);
   }
   for (const { id, is, here: h, there: t } of beside.maws.rows) {
@@ -152,10 +159,12 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
 }
 
 /** Read through the same walk again at the press. Return null if the script isn't the one looked at. */
-export async function packScript(home: string, folder: string, key: string, file: LookFile) {
+export async function packScript(home: string, folder: string, key: string, file: LookFile, json: string) {
   const l = await lookingAt({ home, folder, platform: process.platform }, key);
-  const at = l && await l.place(join(l.root, file.path), true);
-  if (!l || !at || typeof at === 'string') return null;
+  const script = l && scriptOf(commandOf(JSON.parse(json)) ?? '', foldersOf(l));
+  if (!l || !script || script.below !== file.path) return null;
+  const at = await l.place(script.path.replace(/^~/, l.home), true);
+  if (!at || typeof at === 'string') return null;
   const read = await bytesOf(at.real, SKILL_MAX);
   if (!read || (!file.key && (isKeyFile(at.real) || isKeyFile(file.path) || holdsKeyForm(read.bytes.toString('utf8')))) || l.mark(['script', file.path], [read.sha256, read.program]) !== file.mark) return null;
   return { bytes: read.bytes, bundle: { sha256: createHash('sha256').update(read.bytes).digest('hex'), from: 0 } };

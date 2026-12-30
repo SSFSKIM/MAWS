@@ -41,7 +41,7 @@ export function useChange({ machine, name, linux, look, again, sent }: { machine
     setMaking(true);
     setTold(null);
     let list = await ask(look, of, agreed);
-    if (list?.is === 'none' && list.why === 'look') list = await ask(await again(), of, agreed); // another window looked since
+    if (list?.is === 'none' && list.why === 'look' && !of?.do.startsWith('entry-') && !of?.do.startsWith('run-')) list = await ask(await again(), of, agreed); // another window looked since
     setMaking(false);
     if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).slice(0, ITEMS_MAX).map(({ at }) => at)), given: new Map(), seen: new Set(), note: null, sending: false });
     else setTold(whyNot(list?.why ?? 'failed', name));

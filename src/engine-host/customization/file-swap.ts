@@ -177,6 +177,7 @@ export function recover(root: string, where: Home): Promise<void> {
 }
 
 export class Moved extends Error {}
+export class Published extends Error {} // it was installed but its retention couldn't be confirmed
 
 type Change = {
   root: string; where: Home; place: string; old: boolean; kind: 'file' | 'folder' | 'remove';
@@ -208,7 +209,7 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
     if (kind === 'folder') await mkdir(made, { mode: old ? (await lstat(place)).mode & 0o777 : 0o755 });
     if (kind === 'file') await (await open(made, 'wx', 0o600)).close();
     if (matches) await (await open(paths.after, 'wx', 0o600)).close();
-    s = { pid: process.pid, place, ...(matches && { after: (await identity(paths.after))! }), parent: (await identity(dirname(place)))!, box: (await identity(box))!, was: await identity(place), made: await identity(made) };
+    s = { pid: process.pid, place, parent: (await identity(dirname(place)))!, box: (await identity(box))!, was: await identity(place), made: await identity(made), ...(matches && { after: (await identity(paths.after))! }) };
     if ((s.was !== null) !== old) throw new Moved();
     await record(file, s);
     written = true;
@@ -234,8 +235,10 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
         }
         throw error;
       }
-      const kept = await keep(paths.after, 'after-' + basename(place), where);
-      return old ? await retained(paths, place, where, save) : kept;
+      try {
+        const kept = await keep(paths.after, 'after-' + basename(place), where);
+        return old ? await retained(paths, place, where, save) : kept;
+      } catch { throw new Published(); }
     }
     if (!old) {
       if (kind === 'file') await link(made, place);

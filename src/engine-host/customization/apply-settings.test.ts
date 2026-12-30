@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { ItemSchema } from '@shared/customized/act';
 import { REPLACED_FOLDER } from '@shared/customized/act-files';
 import type { SettingsItem } from '@shared/customized/act-settings';
 import { applySettings, type SettingsDeps } from './apply-settings';
+import { Moved, swap } from './file-swap';
 import { put } from './settings-file';
 import { lookAt } from './look';
 
@@ -147,6 +148,50 @@ it('never replaces the competing writer, including after every preparation, and 
   expect(writes).toBeGreaterThan(1);
   expect(JSON.parse(await contents())).toEqual({ theirs: writes });
   expect(await readdir(folder)).toEqual(['settings.json']);
+});
+
+it('never publishes over a rename in the gap, nor rolls back over it after a failed link', async () => {
+  await writeFile(file, '{"old":1}');
+  await writeFile(file + '.other', '{"new":2}');
+  await expect(swap({
+    root: folder, where: { home, platform: 'linux' }, place: file, old: true, kind: 'file',
+    prepare: async (path) => writeFile(path, '{"mine":3}'), again: async () => {}, halt: () => {},
+    matches: async (taken) => {
+      expect(await readFile(taken, 'utf8')).toBe('{"old":1}');
+      await rename(file + '.other', file);
+      return true;
+    },
+  })).rejects.toBeInstanceOf(Moved);
+  expect(await contents()).toBe('{"new":2}');
+  expect(await kept()).toContain('{"old":1}');
+});
+
+it('leaves a changed script and its command alone if their destination names alias each other', async () => {
+  await mkdir(join(folder, 'hooks'));
+  const path = 'hooks/settings';
+  await writeFile(join(folder, path), '{}');
+  await symlink(join(folder, path), file);
+  const bundle = join(root, 'bundle');
+  await writeFile(bundle, 'echo ok');
+  expect(await act({ do: 'run-put', id: 'statusLine', on: null, was: 'absent',
+    json: JSON.stringify({ command: 'sh ~/.claude/hooks/settings' }),
+    script: { path, was: (await lookAt({ key, programs: [], scripts: [path] }, { captureEnv, plugins: async () => [], marketplaces: async () => [], manifests: async () => [] })).scripts![0]!.file!.mark, size: 7, program: false },
+    bundle: { sha256: 'a'.repeat(64), from: 0 } }, {}, bundle)).toMatchObject({ is: 'refused', why: 'alias' });
+  expect(await contents()).toBe('{}');
+});
+
+it('keeps writes through an already open descriptor, and an independent after-image when a later save truncates ours', async () => {
+  await writeFile(file, '{}');
+  const editor = await open(file, 'r+');
+  try {
+    expect(await act({ do: 'variable-put', id: 'PROJECT', was: 'absent', json: '"maps"' })).toMatchObject({ is: 'done' });
+    await editor.writeFile('{"editor":1}');
+    await writeFile(file, '{"another":2}');
+    const all = (await kept()).map((text) => JSON.parse(text));
+    expect(all).toContainEqual({ editor: 1 });
+    expect(all).toContainEqual({ env: { PROJECT: 'maps' } });
+    expect(await contents()).toBe('{"another":2}');
+  } finally { await editor.close(); }
 });
 
 // The other writer replaces by rename, without taking any lock of ours. Even when the winner
