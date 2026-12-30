@@ -73,16 +73,76 @@ for (const carrier of ['direct', 'relay']) {
       await editor.click();
       await editor.pressSequentially('Compare these drawings.');
       await picture('attachments');
+      const terminal = await page.evaluate(async ([machine, path]) => {
+        async function ask<T>(command: string, input: unknown): Promise<T> {
+          const result = await window.maws.invoke(command as never, input as never, machine) as { ok: boolean; value?: T; error?: { message: string } };
+          if (!result.ok) throw new Error(`${command}: ${result.error?.message}`);
+          return result.value as T;
+        }
+        const { binding } = await ask<{ binding: string }>('folder.open', { path });
+        const { ptyId } = await ask<{ ptyId: string }>('pty.spawnIn', { binding, chat: 'test-chat', label: 'typing', cols: 80, rows: 24 });
+        await ask('pty.attach', { ptyId });
+        const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+        await wait(3000);
+        await ask('pty.write', { ptyId, data: 'cat > /dev/null\n' });
+        await wait(1000);
+        return ptyId;
+      }, [ref, cwd] as const);
+      const latency = () => page.evaluate(async ([machine, ptyId]) => {
+        async function ask<T>(command: string, input: unknown): Promise<T> {
+          const result = await window.maws.invoke(command as never, input as never, machine) as { ok: boolean; value?: T; error?: { message: string } };
+          if (!result.ok) throw new Error(`${command}: ${result.error?.message}`);
+          return result.value as T;
+        }
+        const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+        let echo: (() => void) | undefined;
+        const off = window.maws.on('pty.data', (event) => {
+          if (event.ptyId === ptyId && event.data.includes(120)) echo?.();
+        });
+        const keys = async () => {
+          const ms: number[] = [];
+          for (let i = 0; i < 32; i++) {
+            const back = new Promise<void>((done) => { echo = done; });
+            const start = performance.now();
+            await ask('pty.write', { ptyId, data: 'x' });
+            await back;
+            ms.push(performance.now() - start);
+            echo = undefined;
+            await wait(20);
+          }
+          ms.sort((a, b) => a - b);
+          return { median: Math.round(ms[15]!), p95: Math.round(ms[30]!) };
+        };
+        try { return (await keys()).p95; } finally { off(); }
+      }, [ref, terminal] as const);
+      const quiet = await latency();
       const start = performance.now();
       await editor.press('Enter');
+      const loaded = await latency();
       await expect.poll(() => received.map((item) => item.name), { timeout: 60_000 }).toEqual(['media', 'send']);
       const files = received[0]!.args.attachments as { name: string; data: string }[];
       expect(files.map((f) => f.name)).toEqual(['detail.png', 'plans.pdf', 'inset.pdf', 'notes.pdf']);
       expect(Buffer.from(files[1]!.data, 'base64').length).toBeGreaterThan(4 * 1024 ** 2);
       expect(received[1]!.args.text).toBe('Compare these drawings.');
       await expect(attached).toHaveCount(0);
-      console.log('X10 media', JSON.stringify({ carrier, elapsed: performance.now() - start, traffic: route.traffic }));
+      console.log('X10 media', JSON.stringify({ carrier, quiet, loaded, extra: loaded - quiet, elapsed: performance.now() - start, traffic: route.traffic }));
+      expect(loaded - quiet).toBeLessThanOrEqual(100);
       await picture('after-send');
+      // A restart into the older offer must withdraw the picker, not just refuse the eventual send.
+      await scene.b.restart({ env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.terminal-media' } });
+      await expect.poll(async () => {
+        const state = await linkOf(page, ref);
+        return state?.state === 'up' && state.capabilities?.includes('rl2.terminal-media') === false;
+      }, { timeout: 60_000 }).toBe(true);
+      await expect(editor).toBeEditable({ timeout: 60_000 });
+      await main.getByRole('button', { name: 'Add files, photos or commands' }).click();
+      const item = page.getByRole('menuitem', { name: 'Images and PDFs…' });
+      await expect(item).toBeDisabled();
+      await item.hover();
+      await expect(item).toHaveAccessibleDescription(/Update MAWS on .* to attach images or PDFs/);
+      await expect(item.locator('[data-row-note][data-open]')).toBeVisible();
+      await picture('older-peer');
+      expect(received.map(r => r.name)).toEqual(['media', 'send']);
     } finally {
       await cleanupAll([() => client?.cleanup(), () => scene?.stop(), () => rmSync(root, { recursive: true, force: true })]);
     }
