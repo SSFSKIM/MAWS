@@ -32,7 +32,7 @@
 // - The state. A remote session's `LaneAState` exists while a page watches it, from its oldest watch's subscription
 //   (./remote-state.ts), and `laneA.changed` follows it; the last watch's end sends `state: null`. `laneA.list` for the
 //   machine answers the states of the sessions watched there. The override and the mode the session reported (sminos
-//   1.27.14) are hydrated by `read status` at each watch, after each model change's outcome, and at a main-loop step-end
+//   1.27.14) are hydrated by `read status` at each opening or replay, after each model change's outcome, and at a main-loop step-end
 //   at most once per 10 s. The state carries the link (`link`: its state, this device's member, class and machine rights
 //   from `caps`, and the reason no control acts, if so), refreshed at each `caps` and link state change; while that
 //   reason stands every act is refused with it here. It also carries each control's act in flight (`acts`) with the
@@ -186,6 +186,7 @@ type Session = {
   watches: Map<string, Watch>;
   status: StatusRead | null;
   hydratedAt: number;
+  statusRead?: object;
   deliveries: Map<string, Delivery>;
   sends: Send[];
   sending: boolean;
@@ -500,6 +501,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
           // so the page hears a resume, never a reset, and asks again what the drop lost (P5 O9 M9 landing fix wave).
           w.paused = null;
           emitPlane(s, { watch: w.id, resumed: true });
+          if (primary(s) === w) void hydrate(s);
         },
         snapshot(_at, value) {
           if (!mine()) return;
@@ -516,7 +518,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
             emitPlane(s, { watch: w.id, resumed: true });
           }
           if (primary(s) === w) changed(s);
-          if (first && w.agentId === null) void hydrate(s);
+          if (w.agentId === null && (first || primary(s) === w)) void hydrate(s);
         },
         event(_at, body) {
           if (!mine()) return;
@@ -694,7 +696,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (w === null) return;
     s.hydratedAt = now();
     const launch = w.fold.launch(); // the process the read asks: its mode is that process's alone
+    const ticket = (s.statusRead = {});
     const answer = await read(s, w.id, 'status');
+    if (s.statusRead !== ticket) return; // a reply replayed across a drop cannot displace the fresh read
+    if (!answer.ok && w.ended && primary(s)?.started) return hydrate(s); // the surviving window still needs this read
     if (!answer.ok) return deps.log(`lane A: ${s.link.name}/${s.id}: read status: ${answer.message}`);
     const result = record(answer.result);
     const o = record(result?.override);
