@@ -18,6 +18,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
+import { isAddress, machineOf } from '@shared/machine/address';
 import { ipcError } from '@shared/ipc/errors';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
 import type { HumanPromptOptions, HumanPromptResult } from '../../composer/submit/send-human-prompt';
@@ -29,8 +30,10 @@ import { conversationOf } from '../../sessions/runs-where';
 import { isRemoteLaneA, remoteMachineCapabilities, remoteMachineName, startingRemoteState, useRemoteLaneA, useRemoteMachineCapabilities } from '../../lane-a/remote-session';
 import { laneAStateOf, useLaneACatalog, useLaneAModels, useLaneAState } from '../../stores/lane-a';
 import { isRemoteLaneB, remoteLaneBStateOf, remoteViewOf, useIsRemoteLaneB, useRemoteLaneBState, useRemoteView } from '../../lane-b/remote-session'; // P5 O7 M2
+import { useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
 import { closedWords, noteOwnPrompt, noteOwnQueued, readerGradeOf, useReaderGrade, useWhomToAsk, whomToAsk } from '../../sessions/share/reader';
+import { unwatchedControls } from './asked'; // RW10 G1
 import { FILES_MAX, LANE_A_WORDS, laneAControls } from './lane-a';
 import { laneBControls, type LaneBFrame, type LaneBInputs } from './lane-b';
 import type { Capability, ControlResult, SessionControls } from './types';
@@ -78,7 +81,9 @@ function gated(controls: SessionControls | null, appSessionId: AppSessionId): Se
 function portFor(record: SessionRecord | null, laneA: LaneAState | null, inputs: LaneBInputs): SessionControls | null {
   const { appSessionId, client } = inputs;
   if (record === null && isRemoteLaneA(appSessionId)) {
-    return laneAControls(laneA ?? startingRemoteState(appSessionId), null, { appSessionId, client, remote: { machine: remoteMachineName(appSessionId), capabilities: remoteMachineCapabilities(appSessionId), view: remoteViewOf(appSessionId) } });
+    const machine = remoteMachineName(appSessionId);
+    const port = laneAControls(laneA ?? startingRemoteState(appSessionId), null, { appSessionId, client, remote: { machine, capabilities: remoteMachineCapabilities(appSessionId), view: remoteViewOf(appSessionId) } });
+    return laneA === null || (laneA.bridge === 'starting' && laneA.moving !== true) ? unwatchedControls(port, { appSessionId, client, machine }) : port; // RW10 G1
   }
   if (heldElsewhere(record)) return bridged(laneA) ? laneAControls(laneA, record, { appSessionId, client }) : null;
   if (isRemoteLaneB(appSessionId)) return laneBControls(record, { ...inputs, remote: { state: remoteLaneBStateOf(appSessionId) } }); // P5 O7 M2
@@ -119,6 +124,7 @@ export function useSessionControls(appSessionId: AppSessionId, options: { client
   useIsRemoteLaneB(appSessionId); // P5 O7 M2: another machine's lane B session takes main's overlay; subscribed so its state renders again
   useRemoteLaneBState(appSessionId);
   useRemoteView(appSessionId); // RW4: a view not known to be current closes its requests' answers
+  useAttention((s) => isAddress(appSessionId) && s.offline.has(machineOf(appSessionId))); // RW10 G1: a request answered with no watch, while its machine is reached
   useReaderGrade(appSessionId); // board 525: a refusal at the member's grade closes the port; subscribed so it renders again
   useWhomToAsk(appSessionId);
   return controlsFor(record, laneA, { appSessionId, client: options.client ?? ipc, ...(options.frame && { frame: options.frame }) });

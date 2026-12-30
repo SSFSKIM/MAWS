@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { configureTime, separatorLabel } from './time';
+import { configureTime, separatorLabel, sinceWords } from './time';
 
 const NOW = '2026-09-28T15:00:00.000Z';
 
@@ -14,6 +14,11 @@ describe('time separators', () => {
     expect(separatorLabel('2026-09-22T09:05:00.000Z')).toBe('Tuesday 9:05 AM'); // six days back, still a weekday
     expect(separatorLabel('2026-09-21T09:05:00.000Z')).toBe('Sep 21, 2026 9:05 AM'); // seven days back
     expect(separatorLabel('2025-12-31T18:30:00.000Z')).toBe('Dec 31, 2025 6:30 PM');
+  });
+
+  it('says since when something stands by the time today, else by the day alone', () => {
+    configureTime({ now: NOW, timeZone: 'UTC' });
+    expect(['2026-09-28T01:12:00.000Z', '2026-09-27T23:45:00.000Z', '2026-09-24T09:05:00.000Z', '2026-09-21T09:05:00.000Z'].map(sinceWords)).toEqual(['1:12 AM', 'yesterday', 'Thursday', 'Sep 21, 2026']);
   });
 
   // Every flatten of the row list labels every separator (hundreds on a long transcript), so a label must not build

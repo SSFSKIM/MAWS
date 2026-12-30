@@ -18,6 +18,8 @@ import type { AgentId, AppSessionId, AttentionId, EventId, ToolUseId } from '@sh
 import type { SessionRecord } from '@shared/graph/session';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandResult, EventPayload, MawsBridge } from '@shared/ipc/schema';
+import type { LaneAAsked } from '@shared/ipc/schema/lane-a';
+import { bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending'; // RW1
 import { waitingByCall, waits } from '@shared/attention/kinds';
@@ -25,6 +27,7 @@ import { waitingForms, waitingRequests } from '@shared/attention/waiting'; // UX
 import { needsYou, type NeedsYouRow } from '../attention/derive';
 import type { QuestionDraft } from '../request-card/question-steps';
 import type { FormValues } from '../request-card/variants/elicitation-form';
+import { isLaneAItem } from '@shared/attention/lane-a-item';
 import type { ListedSession } from './sessions';
 
 export interface AttentionState {
@@ -93,8 +96,9 @@ export interface AttentionState {
   applyChanged(change: EventPayload<'attention.changed'>, machine: MachineRef): void;
   // UX wave U1a (Reported 9): a session's list that the machine's feed and lists never carry (lane A's mirror of a remote
   // terminal session, `lane-a/remote-connect.ts`), written at once, never buffered, and left standing, its drafts with it,
-  // by the machine's snapshots until the mirror empties it.
-  applyMirrored(change: EventPayload<'attention.changed'>, machine: MachineRef): void;
+  // by the machine's snapshots until the mirror ends (`items` null). RW10 G1: the feed carries a terminal session's requests
+  // too; while a mirror speaks, one that lists nothing included, its word on them is the newer and stands alone.
+  applyMirrored(change: { appSessionId: AppSessionId; items: AttentionItem[] | null }, machine: MachineRef): void;
   // P5 O7 M6: another machine's feed snapshot (`remote.attention`), its partition replaced whole and greyed or not.
   applyRemote(snapshot: EventPayload<'remote.attention'>): void;
   /** RW4: access to these sessions was taken away: what waits there goes; what the person wrote for it stays. */
@@ -185,6 +189,11 @@ function receiptOfAnswer(item: AttentionItem, answer: RequestAnswer): Receipt | 
   if (answer.kind === 'question') return { answers: { ...answer.answers } };
   return answer.kind === 'permission' && answer.decision !== 'allow' ? { dismissed: true } : null;
 }
+
+const isTerminals = (item: AttentionItem): boolean => isLaneAItem(bareOf(item.id));
+// RW10 G1: with the view of a terminal session's request read on its own, what an answer to it is held against
+const askedBy = new WeakMap<SessionEvent, LaneAAsked>();
+export const askedOfView = (view: SessionEvent | null | undefined): LaneAAsked | null => (view == null ? null : (askedBy.get(view) ?? null));
 
 export const REQUEST_RETRY_MS = 1_000; // the wait before a failed `attention.request` read is retried, once
 
@@ -335,12 +344,16 @@ export function createAttentionStore() {
     return p;
   };
   // C6.2 (Z11): a session's list, `current` kept where it holds the same items: a mirrored session's is the mirror's items
-  // followed by the feed's; any other's is the feed's as written
+  // followed by the feed's own (RW10 G1: not the requests both know, which keep the moment the feed gave them, so that a
+  // draft goes on when the session is opened); any other's is the feed's as written
   const listOf = (p: Partition, id: AppSessionId, current: AttentionItem[] | undefined): AttentionItem[] | undefined => {
     const mine = p.mirrored.get(id);
     const theirs = p.feed.get(id);
     if (mine === undefined) return theirs;
-    const next = theirs === undefined || theirs.length === 0 ? mine : [...mine, ...theirs];
+    const both = new Map(theirs?.filter(isTerminals).map((item) => [item.id, item]));
+    const stands = both.size === 0 ? mine : mine.map((item) => (both.has(item.id) && both.get(item.id)!.createdAt !== item.createdAt ? { ...item, createdAt: both.get(item.id)!.createdAt, stateChangedAt: both.get(item.id)!.createdAt } : item));
+    const rest = theirs?.filter((item) => !isTerminals(item)) ?? [];
+    const next = rest.length === 0 ? stands : [...stands, ...rest];
     return current !== undefined && current.length === next.length && current.every((item, i) => item === next[i]) ? current : next;
   };
   // Every outstanding snapshot's buffer, as the state shows them.
@@ -492,12 +505,11 @@ export function createAttentionStore() {
       },
       applyMirrored({ appSessionId, items }, machine) {
         const p = partition(machine);
-        if (items.length === 0) p.mirrored.delete(appSessionId);
+        if (items === null) p.mirrored.delete(appSessionId);
         else p.mirrored.set(appSessionId, items);
         p.sessions.add(appSessionId);
         // C6.2 (Z11): the feed's part stands, after the mirror's items or, the mirror emptied, alone
-        const theirs = p.feed.get(appSessionId);
-        const list = items.length === 0 ? (theirs !== undefined && theirs.length > 0 ? theirs : items) : listOf(p, appSessionId, undefined)!;
+        const list = listOf(p, appSessionId, undefined) ?? [];
         const bySession = new Map(get().bySession).set(appSessionId, list);
         const greyed = p.greyed && !get().greyed.has(appSessionId) ? greyedAfter(p, []) : get().greyed;
         set({ bySession, greyed, version: get().version + 1, ...forgetting(bySession) });
@@ -545,7 +557,8 @@ export function createAttentionStore() {
         const incarnation = incarnationOf(item);
         if (replacedSince(item)) return Promise.resolve(); // RW1: a replaced incarnation's card reads nothing
         if (get().requests.has(item.id)) return Promise.resolve();
-        const keep = (event: SessionEvent | null) => {
+        const keep = (event: SessionEvent | null, asked?: LaneAAsked) => {
+          if (event !== null && asked !== undefined) askedBy.set(event, asked);
           reads.set(item.id, { incarnation, value: event });
           set({ requests: new Map(get().requests).set(item.id, event) });
         };
@@ -568,7 +581,7 @@ export function createAttentionStore() {
           }
           if (!current()) return;
           inFlight.delete(item.id);
-          if (result.ok) return keep(result.value.event);
+          if (result.ok) return keep(result.value.event, result.value.asked);
           console.warn(`[attention] attention.request ${item.id} unavailable`, result.error);
           set({ unreadable: new Map(get().unreadable).set(item.id, result.error.message) });
           keep(null);

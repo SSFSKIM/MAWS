@@ -1,54 +1,125 @@
-// Which machines the Attention view can't speak for (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md:
-// "nothing waiting" is not "two machines haven't reported"). A machine has reported while what waits there is its own word
-// (stores/attention.ts's `reported`), which main takes back once it is shown offline. Silence says nothing of why, so
-// neither do the words. Left out: a machine that took this Mac's access away, and another person's with no session of this
-// person's listed on it, where nobody knows whether anything there is theirs to see.
+// Which machines nothing can be said for (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md: "nothing
+// waiting" is not "two machines haven't reported"), for every place that would say that nothing waits for the person. A
+// machine has reported while what waits there is its own word (stores/attention.ts's `reported`), which main takes back
+// as soon as its feed no longer speaks. Silence says nothing of why, so neither do the words. Left out: a machine that
+// took this Mac's access away, and another person's with no session of this person's listed on it, where nobody knows
+// whether anything there is theirs to see.
 import { useEffect, useState } from 'react';
+import { create } from 'zustand';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { machineOf } from '@shared/machine/address';
+import { lastWord } from '@shared/machine/link-phase';
 import type { MachineRef } from '@shared/machine/ref';
-import { selectShownOffline, usePhaseClock } from '../app/machine-mark';
+import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { readable, useWhileShown } from '../app/shown';
 import { useAttention } from '../stores/attention';
 import { useMachines, type MachinesStore } from '../stores/machines';
 import { useSessions, type SessionsState } from '../stores/sessions';
+import { sinceWords } from '../transcript/model/time';
+import { SIDEBAR } from './copy';
 
-/** How long a machine has to report after the roster first names it: links come up within seconds of a start. */
+/** How long an empty list says nothing at all before it names the machine: most starts and short losses end within it. */
+export const NAMED_AFTER_MS = 1_500;
+/** Under what is listed, where the line only adds to it: the time a start may take, */
 export const FIRST_WORD_MS = 10_000;
+/** and a link that was lost, after which the machine is shown offline too. */
+export const LOST_MS = REMOTE_ACT_PENDING_MS;
 
-const attentionStore = readable(useAttention);
-const sessionsStore = readable(useSessions);
-type Roster = Pick<MachinesStore, 'machines' | 'named'>;
-const waitsUntil = ({ named }: Roster, machine: MachineRef): number => (named.get(machine) ?? 0) + FIRST_WORD_MS;
-
-/** `reported`: the machines whose word stands; `listed`: other machines' sessions. */
-export function unreported(roster: Roster, reported: ReadonlySet<MachineRef>, listed: SessionsState['listed'], now: number): MachineState[] {
-  const matters = ({ ref, owner }: MachineState) => owner !== false || [...listed].some(([id, session]) => session.mine && machineOf(id) === ref);
-  return [...roster.machines.values()].filter((machine) => {
-    const { ref, local, refusal } = machine;
-    if (local || refusal !== undefined || now < waitsUntil(roster, ref)) return false;
-    return (!reported.has(ref) || selectShownOffline(roster, ref, now)) && matters(machine);
-  });
+export interface Unreported {
+  name: string;
+  since: number | null; // when it last reported, where that is known and longer ago than LOST_MS: no longer something that loads
+}
+export interface Coverage {
+  all: boolean; // every machine that counts has reported: only then may a place say that nothing waits
+  silent: readonly Unreported[]; // those to name now
 }
 
-/** The names of those machines, followed in a render; `still`: no line comes or goes, since it would move the rows under a pointer. */
-export function useUnreported(still: boolean): readonly string[] {
+// Each other machine's silence, counted in one place, so that no view's mount starts it anew: from when its word stopped
+// standing, or, where this page has not had its word, from when the roster first named it. Null: it has reported.
+type Silence = { from: number; stopped: boolean };
+const useSilences = create<{ of: ReadonlyMap<MachineRef, Silence | null> }>()(() => ({ of: new Map() }));
+let read: { machines: unknown; reported: unknown } | null = null;
+function follow(): void {
+  const { machines, named } = useMachines.getState();
+  const { reported } = useAttention.getState();
+  if (read?.machines === machines && read.reported === reported) return;
+  read = { machines, reported };
+  const was = useSilences.getState().of;
+  const of = new Map<MachineRef, Silence | null>();
+  for (const [ref, { local, state }] of machines) {
+    if (local) continue;
+    const before = was.get(ref);
+    // the link's state too: a machine of another profile's socket is read once, and nothing takes that word back
+    if (reported.has(ref) && state === 'up') of.set(ref, null);
+    else of.set(ref, before ?? (before === null ? { from: Date.now(), stopped: true } : { from: named.get(ref) ?? Date.now(), stopped: false }));
+  }
+  useSilences.setState({ of });
+}
+useMachines.subscribe(follow);
+useAttention.subscribe(follow);
+follow();
+
+const sessionsStore = readable(useSessions);
+
+type Read = Pick<MachinesStore, 'whole' | 'machines'> & Pick<SessionsState, 'listed'> & { silences: ReadonlyMap<MachineRef, Silence | null>; seen: SessionsState['registry']['seen'] };
+
+/** `patience`: how long each is waited for before it is named. `next`: when the answer changes by time alone. */
+function coverage({ whole, machines, silences, listed, seen }: Read, patience: (silence: Silence) => number, now: number): Coverage & { next: number } {
+  const matters = ({ ref, owner }: MachineState) => owner !== false || [...listed].some(([id, session]) => session.mine && machineOf(id) === ref);
+  const silent: Unreported[] = [];
+  let all = whole; // before it, nobody knows which machines there are
+  let next = Infinity;
+  for (const machine of machines.values()) {
+    const silence = silences.get(machine.ref);
+    if (machine.local || machine.refusal !== undefined || silence == null || !matters(machine)) continue;
+    all = false;
+    const last = lastWord(machine, silence.stopped ? silence.from : null, seen[machine.ref]);
+    const [named, dated] = [silence.from + patience(silence), last === null ? Infinity : last + LOST_MS];
+    for (const at of [named, dated]) if (at > now) next = Math.min(next, at);
+    if (named <= now) silent.push({ name: machine.name, since: dated <= now ? last : null });
+  }
+  return { all, silent, next };
+}
+
+const EMPTY = () => NAMED_AFTER_MS;
+const LISTED = ({ stopped }: Silence) => (stopped ? LOST_MS : FIRST_WORD_MS);
+const AT_ONCE = () => 0;
+
+const keyOf = (silent: readonly Unreported[]) => silent.map(({ name, since }) => `${name}\n${since}`).join('\n');
+
+/**
+ * Followed in a render. `listed`: something is listed over the words, which then only add to it. `still`: no line comes or
+ * goes, since it would move the rows under a pointer.
+ */
+export function useUnreported(listed: boolean, still = false): Coverage {
+  const whole = useMachines((s) => s.whole);
   const machines = useMachines((s) => s.machines);
-  const named = useMachines((s) => s.named);
-  const reported = useWhileShown(attentionStore, (s) => s.reported);
-  const listed = useWhileShown(sessionsStore, (s) => s.listed);
-  const phases = usePhaseClock();
-  const [clock, setClock] = useState(Date.now);
-  const now = Math.max(phases, clock);
-  const next = Math.min(...[...machines.keys()].map((ref) => waitsUntil({ machines, named }, ref)).filter((at) => at > now));
+  const silences = useSilences((s) => s.of);
+  const sessions = useWhileShown(sessionsStore, (s) => s.listed);
+  const seen = useWhileShown(sessionsStore, (s) => s.registry.seen);
+  const [now, setNow] = useState(Date.now);
+  const { all, silent, next } = coverage({ whole, machines, silences, listed: sessions, seen }, listed ? LISTED : EMPTY, now);
   useEffect(() => {
     if (next === Infinity) return;
-    const timer = setTimeout(() => setClock(Date.now()), Math.max(0, next - Date.now()));
+    const timer = setTimeout(() => setNow(Math.max(next, Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
   }, [next]);
-  const names = unreported({ machines, named }, reported, listed, now).map((machine) => machine.name);
-  const [drawn, setDrawn] = useState<readonly string[]>(names);
-  if (names.join('\n') === drawn.join('\n') || (still && (names.length === 0) !== (drawn.length === 0))) return drawn;
-  setDrawn(names);
-  return names;
+  const [drawn, setDrawn] = useState(silent);
+  if (keyOf(silent) === keyOf(drawn) || (still && (silent.length === 0) !== (drawn.length === 0))) return { all, silent: drawn };
+  setDrawn(silent);
+  return { all, silent };
 }
+
+/** The same as it is now, for an act a person waits on: each silent machine at once. `of`: that machine alone. */
+export function unreportedNow(of?: MachineRef): readonly Unreported[] {
+  const { whole, machines } = useMachines.getState();
+  const { listed, registry } = useSessions.getState();
+  const asked = of === undefined ? machines : new Map([...machines].filter(([ref]) => ref === of));
+  return coverage({ whole, machines: asked, silences: useSilences.getState().of, listed, seen: registry.seen }, AT_ONCE, Date.now()).silent;
+}
+
+export const sinceOf = ({ since }: Unreported): string | null => (since === null ? null : sinceWords(new Date(since).toISOString()));
+
+/** In plain words, for one or more of them. */
+export const unreportedWords = (silent: readonly Unreported[]): string =>
+  silent.length === 1 ? `${silent[0]!.name} ${SIDEBAR.hasNotReported}${SIDEBAR.since(sinceOf(silent[0]!))}` : SIDEBAR.haveNotReported(silent.length);

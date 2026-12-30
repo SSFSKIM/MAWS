@@ -37,6 +37,7 @@ export interface MachinesDeps {
   packaged: boolean;
   env: NodeJS.ProcessEnv;
   build: string; // this app's build, said in a link's hello
+  loaded: Promise<void>; // RW10 G1: the org session's files are read, so it says who is signed in
   session: OrgSession; // the org session the RL2 links read: signed out until O8's sign-in, or MAWS_DEV_ORG's in development
   linkDeps?: Partial<RemoteLinkDeps>; // P5 O7 M2: what every RL2 link takes in place of its defaults (the dev session's directMap as `dialDirect`)
   budgets: CommandBudgets; // P5 O7 M5a: each command's budget on every link (the services' COMMAND_BUDGETS_MS)
@@ -82,10 +83,16 @@ export function startMachines(deps: MachinesDeps): Machines {
   const offUnlock = deps.wake.onUnlock(() => remote.probeAll('unlock'));
   const onFocus = () => remote.probeAll('focus');
   app.on('browser-window-focus', onFocus);
-  deps.register('machines.list', () => ({ machines: manager.list() }));
+  let reading = true;
+  const said = () => ({ machines: manager.list(), ...(reading && { reading: true as const }) });
+  void deps.loaded.then(() => remote.settled()).then(() => {
+    reading = false;
+    emit('machines.changed', said());
+  });
+  deps.register('machines.list', said);
   // P5 O7 M7: the remote bench's handle on the links (MAWS_E2E=1, unpackaged), read through Playwright's app.evaluate
   const removeBenchSeam = installRemoteBenchSeam(env, packaged, { machines: () => remote.machines(), link: (ref) => remote.link(ref) });
-  manager.onChanged((machines) => void emit('machines.changed', { machines }));
+  manager.onChanged(() => void emit('machines.changed', said()));
 
   return {
     dispatch: (machine, name, input, ctx) => manager.dispatch(machine, name, input, ctx),

@@ -52,17 +52,26 @@
 //   answered all the same (`answerable`); and after it is back, a record whose answer is still under way. What the feed
 //   holds is never changed by it. While it adds nothing, everything is said as before; while it adds something the whole
 //   of the machine is said (`remote.attention`), a change of one session included.
+// - RW10 G1 (docs/protocol/whose-session.md): an endpoint that can say what a terminal session asks is asked for those
+//   sessions' items too (../machines/remote/subs.ts), and words its bodies so (`terminal`): each item then names the
+//   row it stands on itself, and a change replaces the machine's group, which no row need be named by. What such an item
+//   asks is read from the machine when a card wants it (`terminalRequest`), and kept while the item waits: it is what an
+//   answer from a window with no view of the session is held against (../lane-a/remote.ts).
+// - RW10 G1, coverage: a machine is said to have `reported` only while its feed's word is that of the channel that stands:
+//   from the snapshot on it, to its loss. What it said before is still drawn and counted for as long as it isn't greyed.
 import { taskOfItem } from '@shared/attention/board-item';
+import { isLaneAItem } from '@shared/attention/lane-a-item'; // RW10 G1
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { isSheetSession } from '@shared/sheet/model';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
-import type { EventName, EventPayload } from '@shared/ipc/schema';
+import type { CommandOutput, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { codecOf } from '@shared/ipc/validate';
 import { showsOffline } from '@shared/machine/link-phase';
 import type { MachineRef } from '@shared/machine/ref';
 import type { StoredSheet, StoreWaits, Waiting } from '../store/waits';
+import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { RemoteLink, Subscription } from '../machines/remote/link';
 import { ownerOf, type MachineOwner, type Retry } from '../machines/remote/owner';
 import type { RemoteCheckoutTiming } from './remote-checkout';
@@ -131,6 +140,11 @@ export interface RemoteAttention {
   onChange(listener: (change: RemoteAttentionChange) => void): () => void;
   /** The question sheet's C6.2 (Z9): the org's rows or the app's lanes moved, so every fed machine's sheet items are placed again. */
   rowsChanged(): void;
+  /**
+   * RW10 G1: what a waiting request of a terminal session's asks, as the machine says it now, or null where the feed lists
+   * none such for the session; `kept`, as it was last read, and read only where it wasn't.
+   */
+  terminalRequest(machine: MachineRef, session: string, request: string, kept?: 'kept'): Promise<CommandResult<'attention.request'>> | null;
   /** H8: what each machine's copy at the hub adds, from here on. */
   join(waits: StoreWaits): void;
   /** Every feed closed and every link let go. */
@@ -187,6 +201,13 @@ export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(s
   return null;
 }
 
+/**
+ * RW10 G1: the same for a body in which each item names its own row: a sheet's and a blocking task's wait for that row to
+ * be listed, as there; any other stands on it at once.
+ */
+const rowOfNamed = (item: AttentionItem, placed: Parameters<typeof rowOfItem>[2]): string | null =>
+  (questionOfItem(item.id) === null && taskOfItem(item.id) === null) || placed.laneOf(item.appSessionId) !== null || placed.holds(item.appSessionId) ? item.appSessionId : null;
+
 type Feed = {
   link: RemoteLink;
   owner: MachineOwner;
@@ -220,8 +241,11 @@ type Feed = {
   /** RW4: a snapshot came on this channel and the feed goes on; `failed`: the machine ended it, and is asked again. */
   here: boolean;
   failed: boolean;
-  /** RW8: it failed again when asked again: what it said last is no longer the machine's word. */
-  mute: boolean;
+  /** RW10 G1: whether it was last said to have reported. */
+  covered: boolean;
+  /** RW10 G1: its bodies say terminal sessions' items too; and what was read of those requests, by item. */
+  terminal: boolean;
+  asked: Map<string, CommandOutput<'attention.request'>>;
   off(): void;
 };
 
@@ -234,13 +258,16 @@ const addedOf = (over: Waiting | null) => (over === null ? '' : JSON.stringify([
 const sameList = (a: readonly AttentionItem[] | undefined, b: readonly AttentionItem[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 /**
  * C6.2 (Z7): a snapshot's body by its own shape: today's array, or the listed `{items, silent}` (`silent` then the ids the
- * machine holds silent); null for anything else. Its items are read per session by `readAttentionChange`. Exported for
+ * machine holds silent; RW10 G1: `terminal`, and by item the group a change will replace it with); null for anything else. Its items are read per session by `readAttentionChange`. Exported for
  * test/lane-b/sheet-wire.test.ts, which hands it what the real endpoint sends.
  */
-export function readAttentionSnapshot(value: unknown): { items: unknown[]; silent: ReadonlySet<string> | null } | null {
-  if (Array.isArray(value)) return { items: value, silent: null };
+export function readAttentionSnapshot(value: unknown): { items: unknown[]; silent: ReadonlySet<string> | null; terminal: boolean; groupOf(item: unknown): unknown } | null {
+  const own = (item: unknown) => (isObject(item) ? item.appSessionId : undefined);
+  if (Array.isArray(value)) return { items: value, silent: null, terminal: false, groupOf: own };
   if (isObject(value) && Array.isArray(value.items) && Array.isArray(value.silent)) {
-    return { items: value.items, silent: new Set(value.silent.filter((id): id is string => typeof id === 'string')) };
+    const terminal = value.terminal === true;
+    const groups = terminal && isObject(value.groups) ? value.groups : {};
+    return { items: value.items, silent: new Set(value.silent.filter((id): id is string => typeof id === 'string')), terminal, groupOf: (item) => (isObject(item) && typeof item.id === 'string' && Object.hasOwn(groups, item.id) ? groups[item.id] : own(item)) };
   }
   return null;
 }
@@ -296,7 +323,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     const added = over(machine, feed);
     feed.said = true;
     feed.added = addedOf(added);
-    const standing = { greyed: feed.greyed, ...(feed.fed && !feed.greyed && !feed.mute && { reported: true as const }) };
+    feed.covered = covers(feed);
+    const standing = { greyed: feed.greyed, ...(feed.covered && { reported: true as const }) };
     if (added === null) return deps.emit(machine, 'remote.attention', { machine, items, ...standing });
     deps.emit(machine, 'remote.attention', {
       machine,
@@ -307,6 +335,13 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     });
   }
   const sayAll = (machine: MachineRef, feed: Feed) => sayWhole(machine, feed, [...feed.sessions.values()].flat());
+
+  /** RW10 G1: whether what waits on the machine is its own word on the channel that stands. */
+  const covers = (feed: Feed) => feed.fed && !feed.greyed && feed.here && feed.link.state() === 'up';
+  /** The machine's state said again where only that moved. */
+  function cover(machine: MachineRef, feed: Feed): void {
+    if (!stopped && feeds.get(machine) === feed && feed.said && covers(feed) !== feed.covered) say(machine, feed);
+  }
 
   /** H8: whether a session's change is said with the whole machine: the store adds something, or did until now. */
   const adds = (machine: MachineRef, feed: Feed) => feed.added !== '' || over(machine, feed) !== null;
@@ -342,7 +377,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     const unplaced: AttentionItem[] = [];
     for (const [group, items] of groups) {
       for (const item of items) {
-        const row = rowOfItem(item, group, placed);
+        const row = feed.terminal ? rowOfNamed(item, placed) : rowOfItem(item, group, placed);
         if (row !== null && feed.owner.barred(row)) continue;
         if (row === null) unplaced.push(item);
         else sessions.set(row, [...(sessions.get(row) ?? []), row === item.appSessionId ? item : { ...item, appSessionId: row as AppSessionId }]);
@@ -350,6 +385,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     }
     feed.sessions = sessions;
     feed.unplaced = unplaced;
+    const waiting = new Set([...groups.values()].flat().map(({ id }) => id as string));
+    for (const id of feed.asked.keys()) if (!waiting.has(id)) feed.asked.delete(id);
   }
 
   /** C6.2: the held items and which of them are silent, as one string to compare. */
@@ -396,12 +433,14 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     if (body === null) return deps.log(`lane B: ${feed.link.name}: an attention snapshot doesn’t read; left out`);
     const grouped = new Map<unknown, unknown[]>();
     for (const raw of body.items) {
-      const app = isObject(raw) ? raw.appSessionId : undefined;
+      const app = body.groupOf(raw);
       grouped.set(app, [...(grouped.get(app) ?? []), raw]);
     }
     feed.groups = new Map();
     feed.quiet = new Map();
     feed.listed = body.silent !== null;
+    feed.terminal = body.terminal;
+    feed.asked = new Map(); // of a launch before, maybe
     for (const [app, items] of grouped) {
       const session = read(feed, { appSessionId: app, items });
       if (session === null || session.items.length === 0) continue;
@@ -433,7 +472,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     feed.greyed = false;
     feed.fed = false;
     const had = feed.sessions.size > 0;
-    Object.assign(feed, { groups: new Map(), quiet: new Map(), listed: false, unplaced: [], silent: NONE_SILENT });
+    Object.assign(feed, { groups: new Map(), quiet: new Map(), listed: false, terminal: false, asked: new Map(), unplaced: [], silent: NONE_SILENT });
     if (feed.said || had) {
       feed.sessions = new Map();
       sayStreams(machine, feed);
@@ -468,10 +507,9 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
         snapshot: (_at, value) => {
           if (!mine()) return;
           if (omitted(value)) return lost(machine, feed, 'a snapshot');
-          feed.mute = false;
-          snapshot(machine, feed, value);
           feed.here = true;
           feed.failed = false;
+          snapshot(machine, feed, value);
           deps.stood?.(machine);
         },
         event: (_at, body) => {
@@ -502,12 +540,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           if (link.ended() !== null) return; // RW4: the link itself went (`moved`, `roster`): no stream speaks in its place
           if (REOPENS.has(reason)) {
             feed.here = false;
-            const mute = feed.failed && reason !== 'behind';
             feed.failed = reason !== 'behind';
-            if (mute && !feed.mute) {
-              feed.mute = true;
-              if (feed.said) say(machine, feed);
-            }
+            cover(machine, feed);
             deps.stood?.(machine);
             const reopen = () => ensure(machine, feed);
             return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
@@ -535,7 +569,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     if (feed.link.ended() === 'removed') {
       // RW4: this Mac's access there was taken away: nothing its feed said stays, greyed or not
       const had = feed.said || feed.sessions.size > 0;
-      Object.assign(feed, { sessions: new Map(), groups: new Map(), quiet: new Map(), listed: false, unplaced: [], silent: NONE_SILENT, fed: false, greyed: true });
+      Object.assign(feed, { sessions: new Map(), groups: new Map(), quiet: new Map(), listed: false, terminal: false, asked: new Map(), unplaced: [], silent: NONE_SILENT, fed: false, greyed: true });
       if (had) sayStreams(machine, feed);
       changed({ machine, kind: 'greyed' });
       return;
@@ -547,6 +581,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       changed({ machine, kind: 'greyed' });
     }
     ensure(machine, feed);
+    cover(machine, feed);
     if (feed.link.state() === 'up' && feed.greyed && !following(feed) && feeds.get(machine) === feed && !stopped) {
       // fix wave 3: up with no feed on its channel, no snapshot will come to lift the grey: the streams' items are live again
       feed.greyed = false;
@@ -567,7 +602,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   function attach(machine: MachineRef, link: RemoteLink, was: Feed | undefined): void {
     const owner = ownerOf(link);
     const feed: Feed = {
-      link, owner, sub: null, again: owner.retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false, here: false, failed: false, mute: false,
+      link, owner, sub: null, again: owner.retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false, here: false, failed: false, covered: false, terminal: was?.terminal ?? false, asked: new Map(),
       groups: was?.groups ?? new Map(), quiet: was?.quiet ?? new Map(), listed: was?.listed ?? false, unplaced: was?.unplaced ?? [], silent: was?.silent ?? NONE_SILENT,
       off: () => {},
     };
@@ -576,7 +611,10 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       feed.heard = false;
       moved(machine, feed);
     };
-    const channel = () => void (feed.here = feed.failed = false);
+    const channel = () => {
+      feed.here = feed.failed = false;
+      cover(machine, feed);
+    };
     // RW4: a session closed to this person, or open again. Said after the session's own word (`remote.view`), on which a
     // window keeps what the person wrote there and lets go of the rest
     const barred = () => queueMicrotask(() => {
@@ -655,6 +693,21 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       if (stopped) return;
       for (const [machine, feed] of feeds) if (feed.fed && feed.listed) placeAgain(machine, feed); // a body in today's shape places nothing
       for (const [machine, feed] of feeds) refresh(machine, feed); // H8: a row the copy's questions stand on
+    },
+    terminalRequest(machine, session, request, kept) {
+      const feed = feeds.get(machine);
+      if (feed === undefined || !feed.terminal || feed.owner.barred(session)) return null;
+      for (const [group, items] of feed.groups) {
+        const item = items.find((one) => one.appSessionId === session && one.request.requestId === request && isLaneAItem(one.id));
+        if (item === undefined) continue;
+        const held = kept === undefined ? undefined : feed.asked.get(item.id);
+        if (held !== undefined) return Promise.resolve({ ok: true, value: held });
+        return (dispatchOverLink(feed.link, 'attention.request', { appSessionId: group, requestId: request }) as Promise<CommandResult<'attention.request'>>).then((answer) => {
+          if (answer.ok && answer.value.asked !== undefined && feed.groups.get(group)?.some(({ id }) => id === item.id) === true) feed.asked.set(item.id, answer.value);
+          return answer;
+        });
+      }
+      return null;
     },
     join(joined) {
       offWaits();

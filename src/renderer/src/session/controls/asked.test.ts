@@ -1,0 +1,101 @@
+// RW10 G1: a card of another machine's terminal session that no window here has open: what it offers and what its answer
+// carries, with nothing but the request's own view; and what of that stands once the session is opened.
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { RequestAnswer } from '@shared/engine/answers';
+import type { AppSessionId, AttentionId } from '@shared/graph/ids';
+import type { LaneAAnswerOutput, LaneAAsked, LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
+import { askedOf, presentedOf } from '@shared/lane-a/asked';
+import { laneAEntryOf } from '@shared/lane-a/attention-entry';
+import { addressOf } from '@shared/machine/address';
+import { remoteRow, T0 } from '../../../../../test/support/builders';
+import { fakeClient } from '../../../../../test/support/fake-client';
+import { OTHER_MACHINE } from '../../../../../test/support/machine';
+import { RACE, terminalOnlyNow } from '../../lane-a/race';
+import { laneAState } from '../../lane-a/test-support/lane-a-state';
+import { useAttention } from '../../stores/attention';
+import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a';
+import { useMachines } from '../../stores/machines';
+import { useSessions } from '../../stores/sessions';
+import { answerSession, sessionControls } from './controls-for';
+
+const S = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+const ALLOW: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'once' };
+const RULE = { type: 'addRules', destination: 'localSettings', rules: [] };
+const raised = (more: Partial<LaneARaised> = {}): LaneARaised => ({ session: 'eng-r', mac: 'm', request: 'rq-1', tool: 'Bash', input: { command: 'ls' }, appearance: 'raise-1', ...more }) as LaneARaised;
+const LINK = { state: 'up', refusal: null, carrier: 'direct', member: 'm', clientClass: 'native-mac', rights: [], reason: null } satisfies LaneAState['link'];
+
+beforeEach(() => {
+  resetLaneAStore();
+  useAttention.setState({ ...useAttention.getInitialState(), bySession: new Map(), requests: new Map(), offline: new Set() });
+  useMachines.setState({ machines: new Map([[OTHER_MACHINE, { machine: OTHER_MACHINE, name: 'mini' } as never]]) });
+  useSessions.setState({ records: new Map(), listed: new Map([[S, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: S }]]) });
+});
+
+/** The feed's item, its view read through the store as a card reads it. */
+async function card(of: LaneARaised, launch: string | null = 'L1', output: LaneAAnswerOutput = { outcome: 'delivered' }) {
+  const entry = laneAEntryOf(S, of, T0);
+  const item = { ...entry.item, id: addressOf(OTHER_MACHINE, entry.item.id) as AttentionId };
+  const asked: LaneAAsked = await askedOf(of, launch);
+  const fake = fakeClient({ 'attention.request': { event: entry.request, asked }, 'laneA.answer': output } as never);
+  await useAttention.getState().loadRequest(fake.client, item);
+  return { item, event: entry.request, asked, fake, controls: () => sessionControls(S, fake.client)!, answer: (given: RequestAnswer, shown = entry.request.id) => answerSession(item, given, fake.client, shown) };
+}
+
+describe('a request of a session no window has open', () => {
+  it('is answered with what its card showed, with nothing else asked of the machine', async () => {
+    const c = await card(raised());
+    expect(c.controls().capability('answer')).toEqual({ available: true });
+    expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: true });
+    expect(await c.answer(ALLOW)).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(c.fake.invoked('laneA.answer')).toEqual([{ appSessionId: S, request: 'rq-1', answer: ALLOW, presented: await presentedOf(c.event, c.asked) }]);
+    expect(c.fake.invoked('laneA.watch')).toEqual([]);
+    expect(c.controls().capability('send'), 'the rest waits for the session to be opened').toMatchObject({ available: false });
+  });
+
+  it('offers a lasting allow by the one suggestion it came with, and says what only its terminal can do', async () => {
+    const [none, one] = [await card(raised()), await card(raised({ request: 'rq-2', suggestions: [RULE] as never }))];
+    const lasting: RequestAnswer = { kind: 'permission', decision: 'allow', scope: 'local_settings' };
+    expect(none.controls().answerCapability(none.item, lasting)).toMatchObject({ available: false });
+    expect(one.controls().answerCapability(one.item, lasting)).toEqual({ available: true });
+    expect(one.controls().answerCapability(one.item, { kind: 'permission', decision: 'deny_and_stop' } as never)).toMatchObject({ available: false });
+    const question = await card(raised({ request: 'rq-3', tool: 'AskUserQuestion', async: true, input: { questions: [{ question: 'Which?', header: 'H', options: [], multiSelect: false }] } }));
+    expect(question.controls().answerCapability(question.item, { kind: 'question', answers: { 'Which?': 'a' } } as never)).toEqual({ available: true });
+    expect(question.controls().answerCapability(question.item, { kind: 'permission', decision: 'deny' } as never)).toEqual({ available: false, reason: 'Dismiss it in the terminal on mini' });
+  });
+
+  it('is the terminal’s alone past its window', async () => {
+    const c = await card(raised({ deadline: new Date(Date.now() - 1000).toISOString() }));
+    expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: false, reason: RACE.terminal });
+    expect(terminalOnlyNow(c.item)).toBe(true);
+    const later = await card(raised({ request: 'rq-2', deadline: new Date(Date.now() + 60_000).toISOString() }), 'L1', { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'closed' });
+    expect(terminalOnlyNow(later.item)).toBe(false);
+    expect(await later.answer(ALLOW)).toEqual({ ok: true, value: { outcome: 'not_pending' } });
+    expect(terminalOnlyNow(later.item), 'as its machine then says').toBe(true);
+  });
+
+  it('is not answered as another one, nor offered while its machine can’t be reached', async () => {
+    const c = await card(raised());
+    expect(await c.answer(ALLOW, 'lane-a:eng-r:rq-1:raise-0' as never)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(await c.answer(ALLOW, null as never)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-presented' } } });
+    expect(c.fake.invoked('laneA.answer')).toEqual([]);
+    useAttention.setState({ offline: new Set([OTHER_MACHINE]) });
+    expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: false, reason: 'mini isn’t reachable' });
+  });
+
+  it('keeps its view when the session it was opened in closes, and reads then what its answer is held against', async () => {
+    const c = await card(raised());
+    useAttention.setState({ requests: new Map([[c.item.id, { ...c.event }]]) }); // as the watch of the session wrote it
+    expect(await c.answer(ALLOW)).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(c.fake.invoked('attention.request')).toHaveLength(2);
+    expect(c.fake.invoked('laneA.answer')).toMatchObject([{ presented: { launch: 'L1', appearance: 'raise-1' } }]);
+  });
+
+  it('goes by the session’s own state once that is there, and not before', async () => {
+    const c = await card(raised());
+    applyLaneAState(S, laneAState(S, { bridge: 'starting', reason: 'reading', ops: [], controls: {}, link: LINK, acts: [] }));
+    expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: true });
+    applyLaneAState(S, laneAState(S, { pending: [], link: LINK, acts: [] }));
+    expect(await c.answer(ALLOW), 'its state lists it no more').toEqual({ ok: true, value: { outcome: 'not_pending' } });
+    expect(c.fake.invoked('laneA.answer')).toEqual([]);
+  });
+});

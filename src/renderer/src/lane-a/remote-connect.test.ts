@@ -96,6 +96,21 @@ describe('connectRemoteLaneA', () => {
     expect(selectQuestion(useAttention.getState(), card)?.draft).toBe(draft);
   });
 
+  // RW10 G1
+  it('is the only word on the session’s requests while its bridge is live, a list of none too, and hands them back to the feed when it ends', () => {
+    const say = (more: Partial<Parameters<typeof laneAState>[1]>) => applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], ...more }));
+    say({ pending: [raised] });
+    const [card] = useAttention.getState().bySession.get(REMOTE)!;
+    say({ bridge: 'starting', pending: [] });
+    useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [card], greyed: false });
+    const ids = () => (useAttention.getState().bySession.get(REMOTE) ?? []).map((i) => i.id);
+    expect(ids(), 'being opened: the feed’s').toEqual([card.id]);
+    say({ pending: [] });
+    expect(ids(), 'the session itself asks nothing any more').toEqual([]);
+    applyLaneAState(REMOTE, null);
+    expect(ids()).toEqual([card.id]);
+  });
+
   it('leaves a local state’s requests to main’s own list', () => {
     const local = 'TestMachineRef00000000/app-l' as AppSessionId;
     applyLaneAState(local, laneAState(local, { pending: [raised] }));

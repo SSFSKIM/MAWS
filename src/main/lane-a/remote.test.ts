@@ -2,7 +2,9 @@
 // its subscription is not (MAWS #1080, RW4). A restart of the machine's sminos ends every subscription there `unavailable`
 // with the link up, so nothing the link says of itself shows it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LaneAState } from '@shared/ipc/schema/lane-a';
+import type { LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
+import { askedOf, presentedOf } from '@shared/lane-a/asked';
+import { laneAEntryOf } from '@shared/lane-a/attention-entry';
 import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { FakeLink } from '../../../test/lane-b/fake-link';
 import type { RemoteLink, SubscriptionSink } from '../machines/remote/link';
@@ -314,6 +316,82 @@ describe('a Stop and an answer on what was on screen', () => {
     raise(4, { input: { command: 'ls' }, appearance: 'raise-2' }); // in the same words
     expect(await allow(shown)).toEqual(CHANGED);
     expect(link.acts).toHaveLength(1);
+    lane.stop();
+  });
+});
+
+// RW10 G1: a card of a session no window here watches is drawn from the request's own view (`attention.request`), and its
+// answer is held against what the machine last said of that request.
+describe('an answer to a session no window watches', () => {
+  const raised = { session: S, mac: 'm', request: 'rq-1', tool: 'Bash', input: { command: 'ls' }, appearance: 'raise-1', suggestions: [{ type: 'addRules', destination: 'localSettings', rules: [] }] };
+  async function lab(asks: Partial<LaneARaised> = {}) {
+    const link = new FakeLink();
+    link.onAct = (act) => act.settle({ state: 'done', result: {} });
+    const now = { ...raised, ...asks } as LaneARaised;
+    const { request: event } = laneAEntryOf(S as never, now, '2026-12-30T10:00:00.000Z');
+    const view = { event, asked: await askedOf(now, 'L1') };
+    const said = { value: view as unknown };
+    const request = vi.fn(() => (said.value === null ? null : Promise.resolve({ ok: true, value: said.value })));
+    const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: () => {}, request: request as never });
+    const ctx = { client: { id: 'w', onGone: () => () => {} } } as never;
+    const answer = async (given: unknown, presented: unknown) => ((await lane.dispatch(link, 'laneA.answer', { appSessionId: S, request: 'rq-1', answer: given, presented }, ctx)) as { value: unknown }).value;
+    return { link, lane, ctx, view, said, request, answer, shown: await presentedOf(event, view.asked) };
+  }
+  const ALLOW = { kind: 'permission', decision: 'allow', scope: 'once' };
+  const CHANGED = { outcome: 'refused', code: 'request-changed', message: 'Not answered: the request changed on mini. Review the current request.' };
+
+  it('goes in one exchange, sealed for the launch and the raise its card showed, with no subscription', async () => {
+    const { link, lane, answer, shown, request } = await lab();
+    expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
+    expect(await answer({ kind: 'permission', decision: 'allow', scope: 'local_settings' }, shown)).toEqual({ outcome: 'delivered' });
+    expect(await answer({ kind: 'permission', decision: 'deny', message: 'no' }, shown)).toEqual({ outcome: 'delivered' });
+    expect(link.acts.map(({ request: { action, context, args, requestDigest } }) => ({ action, context, args, requestDigest }))).toMatchObject([
+      { action: 'sminos.decide', context: { lane: 'A', session: S, launch: 'L1' }, args: { session: S, decision: 'allow', appearance: 'raise-1' }, requestDigest: { request: 'rq-1', tool: 'Bash', input_sha256: shown.inputSha256 } },
+      { args: { decision: 'allow', scope: { suggestion: 0, destination: 'localSettings', sha256: shown.suggestionSha256 } } },
+      { args: { decision: 'deny', message: 'no' } },
+    ]);
+    expect(request).toHaveBeenCalledWith(link.machine, S, 'rq-1', 'kept');
+    expect(link.subs).toEqual([]);
+    lane.stop();
+  });
+
+  it('seals nothing for a request that is gone, asks something else, was raised again or by another launch, or has had its window', async () => {
+    const { link, lane, answer, shown, said, view } = await lab();
+    for (const other of [{ launch: 'L0' }, { appearance: 'raise-0' }, { inputSha256: 'b'.repeat(64) }]) expect(await answer(ALLOW, { ...shown, ...other })).toEqual(CHANGED);
+    said.value = { ...view, asked: { ...view.asked, launch: null } };
+    expect(await answer(ALLOW, { ...shown, launch: null }), 'nobody can say which launch asked').toEqual(CHANGED);
+    said.value = { event: null };
+    expect(await answer(ALLOW, shown)).toMatchObject({ outcome: 'not_pending' });
+    said.value = null;
+    expect(await answer(ALLOW, shown)).toMatchObject({ outcome: 'not_pending' });
+    expect(link.acts).toEqual([]);
+    lane.stop();
+    const late = await lab({ deadline: new Date(Date.now() - 1000).toISOString() });
+    expect(await late.answer(ALLOW, late.shown)).toMatchObject({ outcome: 'not_pending', terminalOnly: true });
+    expect(late.link.acts).toEqual([]);
+    late.lane.stop();
+  });
+
+  it('is judged there while the session is only being opened, and by its own view once that has come', async () => {
+    const { link, lane, ctx, answer, shown, request } = await lab();
+    await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
+    expect(await answer(ALLOW, shown)).toEqual({ outcome: 'delivered' });
+    const [{ sink }] = link.open();
+    sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+    sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
+    expect(await answer(ALLOW, shown), 'its view lists no such request').toMatchObject({ outcome: 'not_pending' });
+    expect(request).toHaveBeenCalledTimes(1);
+    lane.stop();
+  });
+
+  it('says what the machine makes of it: another’s answer first, this member’s right, a link that is gone', async () => {
+    const { link, lane, answer, shown } = await lab();
+    link.onAct = (act) => act.settle({ state: 'failed', error: { code: 'not-pending' } });
+    expect(await answer(ALLOW, shown)).toMatchObject({ outcome: 'not_pending' });
+    link.onAct = (act) => act.settle({ state: 'failed', error: { code: 'digest-mismatch' } });
+    expect(await answer(ALLOW, shown)).toEqual(CHANGED);
+    link.onAct = (act) => act.settle({ state: 'refused', reason: 'grade' });
+    expect(await answer(ALLOW, shown)).toMatchObject({ outcome: 'refused', code: 'grade' });
     lane.stop();
   });
 });

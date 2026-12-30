@@ -1,6 +1,6 @@
 // The Attention view says which machines it can't speak for: "nothing needs you" is not "a machine hasn't reported"
 // (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md).
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -14,7 +14,8 @@ import { useMachines } from '../stores/machines';
 import { useSessions, type ListedSession } from '../stores/sessions';
 import { fillStores, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { Sidebar } from './Sidebar';
-import { FIRST_WORD_MS } from './unreported';
+import { SIDEBAR } from './copy';
+import { FIRST_WORD_MS, LOST_MS, NAMED_AFTER_MS, unreportedNow, unreportedWords, useUnreported } from './unreported';
 
 const NOW = Date.parse('2026-09-28T10:10:00Z');
 const NOTHING = 'Nothing needs you right now.';
@@ -36,74 +37,107 @@ const line = () => {
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   resetShellStores();
-  useMachines.setState({ roster: 'unread', machines: new Map(), named: new Map(), loaded: new Set() });
+  useMachines.setState({ roster: 'unread', whole: false, machines: new Map(), named: new Map(), loaded: new Set() });
   window.maws = fakeClient().client as unknown as PreloadBridge;
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  useMachines.setState({ roster: 'unread', machines: new Map(), named: new Map(), loaded: new Set() });
+  useMachines.setState({ roster: 'unread', whole: false, machines: new Map(), named: new Map(), loaded: new Set() });
   delete (window as { maws?: PreloadBridge }).maws;
 });
 
-describe('a machine that has not reported', () => {
-  it('is named in place of “nothing”, once a start had its seconds, until its attention comes', () => {
+const seen = (machines: Record<string, string>) => act(() => useSessions.setState((s) => ({ registry: { ...s.registry, seen: machines } })));
+const attentionRows = () => document.querySelectorAll('[data-list="attention"] [data-tree-id^="s:"]').length;
+const saysNothing = () => screen.queryByText(NOTHING) !== null;
+
+describe('an empty list', () => {
+  it('says that nothing is needed only once every machine has reported, and names the silent one after a moment', () => {
     view();
+    expect([saysNothing(), line()], 'which machines there are is not known yet').toEqual([false, null]);
     roster(machine('mini'));
-    pass(FIRST_WORD_MS - 1_000);
-    expect(line()).toBeNull();
-    expect(screen.getByText(NOTHING)).toBeTruthy();
-    pass(1_000);
+    expect([saysNothing(), line()]).toEqual([false, null]);
+    pass(NAMED_AFTER_MS - 1);
+    expect([saysNothing(), line()]).toEqual([false, null]);
+    pass(1);
     expect(line()).toBe('mini hasn’t reported');
-    expect(screen.queryByText(NOTHING)).toBeNull();
     roster(machine('mini', { state: 'up', generation: 1 })); // a link alone is no report
-    expect(line()).toBe('mini hasn’t reported');
     says(OTHER_MACHINE, false); // what this Mac holds of it, said without its word
-    expect(line()).toBe('mini hasn’t reported');
+    expect([saysNothing(), line()]).toEqual([false, 'mini hasn’t reported']);
     says(OTHER_MACHINE);
-    expect(line()).toBeNull();
-    expect(screen.getByText(NOTHING)).toBeTruthy();
+    expect([saysNothing(), line()]).toEqual([true, null]);
   });
 
-  it('is said of one that reported and then went silent, and not for a short loss', () => {
+  it.each<[string, () => void]>([
+    ['its link is lost', () => roster(machine('mini', { state: 'down', generation: 1, since: new Date().toISOString() }))],
+    ['its attention alone stalls', () => says(OTHER_MACHINE, false)],
+  ])('stops saying so when %s, and shows no name for a loss that ends within the moment', (_, lose) => {
     view();
     roster(machine('mini', { state: 'up', generation: 1 }));
     says(OTHER_MACHINE);
-    pass(FIRST_WORD_MS);
-    roster(machine('mini', { state: 'down', generation: 1, since: new Date(Date.now()).toISOString() }));
-    expect(line()).toBeNull();
-    says(OTHER_MACHINE, false, true);
+    pass(60_000);
+    for (let flap = 0; flap < 3; flap += 1) {
+      lose();
+      expect(saysNothing()).toBe(false);
+      pass(NAMED_AFTER_MS - 100);
+      expect(line()).toBeNull();
+      roster(machine('mini', { state: 'up', generation: 1 }));
+      says(OTHER_MACHINE);
+      expect(saysNothing()).toBe(true);
+    }
+    lose();
+    pass(NAMED_AFTER_MS);
     expect(line()).toBe('mini hasn’t reported');
-    roster(machine('mini', { state: 'up', generation: 2 }));
-    expect(line()).toBe('mini hasn’t reported'); // what it says is still from before
+  });
+
+  it('counts from the loss, not from when it is drawn', () => {
+    const first = view();
+    roster(machine('mini', { state: 'up', generation: 1 }));
     says(OTHER_MACHINE);
+    says(OTHER_MACHINE, false);
+    pass(NAMED_AFTER_MS - 500);
+    first.unmount();
+    render(<Sidebar />);
     expect(line()).toBeNull();
+    pass(500);
+    expect(line()).toBe('mini hasn’t reported');
+    cleanup();
+    render(<Sidebar />);
+    expect(line()).toBe('mini hasn’t reported');
   });
 
-  it('is counted beside others, their names on the words', () => {
+  it('counts the silent machines, their names on the words, each with since when', () => {
     view();
-    roster(machine('mini'), machine('studio', { ref: THIRD }));
-    pass(FIRST_WORD_MS);
+    roster(machine('mini', { state: 'up', generation: 1 }), machine('studio', { ref: THIRD }));
+    says(OTHER_MACHINE);
+    pass(NAMED_AFTER_MS);
+    expect(line()).toBe('studio hasn’t reported');
+    says(OTHER_MACHINE, false);
+    expect(line()).toBe('studio hasn’t reported');
+    pass(NAMED_AFTER_MS);
     expect(line()).toBe('2 machines haven’t reported');
-    expect(document.getElementById(screen.getByText('2 machines haven’t reported').getAttribute('aria-describedby')!)?.textContent).toBe('mini, studio');
+    const names = () => document.getElementById(screen.getByText('2 machines haven’t reported').getAttribute('aria-describedby')!)?.textContent;
+    expect(names()).toBe('mini, studio');
+    seen({ [THIRD]: new Date(2026, 8, 21, 16).toISOString() });
+    expect(names()).toBe('mini, studio (since Sep 21, 2026)');
   });
 
-  it('stands under what is listed', () => {
-    view('nine-sessions');
-    roster(machine('mini'));
-    pass(FIRST_WORD_MS);
-    const list = document.querySelector('[data-list="attention"]')!;
-    expect(list.querySelectorAll('[data-tree-id^="s:"]').length).toBeGreaterThan(0);
-    expect(list.querySelector('[role="group"]')!.lastElementChild!.textContent).toBe('mini hasn’t reported');
-  });
-
-  it('is not said of one that took this Mac’s access away, nor of another person’s with no session of this person’s', () => {
+  it('leaves out one that took this Mac’s access away, and another person’s with no session of this person’s', () => {
     view();
     roster(machine('mini', { state: 'down', refusal: 'removed' }), machine('theirs', { ref: THIRD, owner: false }));
     pass(FIRST_WORD_MS);
-    expect(line()).toBeNull();
+    expect([saysNothing(), line()]).toEqual([true, null]);
     act(() => useSessions.setState({ listed: new Map([[addressOf(THIRD, 'one') as AppSessionId, { mine: true } as ListedSession]]) }));
-    expect(line()).toBe('theirs hasn’t reported');
+    pass(0); // it has been silent long enough already
+    expect([saysNothing(), line()]).toEqual([false, 'theirs hasn’t reported']);
+  });
+
+  it('says nothing while the roster names this Mac alone because the org’s machines are still being read', () => {
+    act(() => useMachines.getState().applyRoster([local], true));
+    expect(unreportedNow()).toEqual([]);
+    expect(renderHook(() => useUnreported(false)).result.current).toEqual({ all: false, silent: [] });
+    roster();
+    expect(renderHook(() => useUnreported(false)).result.current).toEqual({ all: true, silent: [] });
   });
 
   it('starts over for a machine that left the roster and came back', () => {
@@ -113,18 +147,74 @@ describe('a machine that has not reported', () => {
     pass(FIRST_WORD_MS);
     roster();
     says(OTHER_MACHINE, false); // main clears what it held
+    expect(saysNothing()).toBe(true);
     roster(machine('mini'));
-    expect(line()).toBeNull();
-    pass(FIRST_WORD_MS);
+    expect([saysNothing(), line()]).toEqual([false, null]);
+    pass(NAMED_AFTER_MS);
     expect(line()).toBe('mini hasn’t reported');
   });
+});
 
-  it('keeps an empty list’s line live under the pointer', () => {
+describe('since when', () => {
+  const at = (day: number, hour = 14, minute = 2) => new Date(2026, 8, day, hour, minute).toISOString();
+  const TODAY = new Date(2026, 8, 28, 15, 0); // a Monday
+  it.each<[string, string | undefined, RegExp]>([
+    ['today, its time', at(28, 9, 5), /^ since 9:05\sAM$/],
+    ['yesterday', at(27), /^ since yesterday$/],
+    ['this week, its day', at(24), /^ since Thursday$/],
+    ['longer ago, its date', at(3), /^ since Sep 3, 2026$/],
+    ['a moment ago, which is only a link that comes back', new Date(TODAY.getTime() - 20_000).toISOString(), /^$/],
+    ['at no time anything here knows', undefined, /^$/],
+  ])('of one not heard in this run: %s', (_, last, words) => {
+    vi.setSystemTime(TODAY);
     view();
-    roster(machine('mini'));
-    fireEvent.pointerOver(screen.getByText(NOTHING), { pointerType: 'mouse' });
-    pass(FIRST_WORD_MS);
+    if (last !== undefined) seen({ [OTHER_MACHINE]: last });
+    roster(machine('mini', { state: 'down' })); // its first attempt failed: that is no word of it
+    pass(NAMED_AFTER_MS);
+    expect(line()!.replace(/^mini hasn’t reported/, '')).toMatch(words);
+  });
+
+  it('comes to one heard in this run once it is longer ago than a link takes to come back', () => {
+    view();
+    roster(machine('mini', { state: 'up', generation: 1 }));
+    says(OTHER_MACHINE);
+    const lost = SIDEBAR.since(new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(Date.now()));
+    says(OTHER_MACHINE, false);
+    pass(LOST_MS - 1);
     expect(line()).toBe('mini hasn’t reported');
+    pass(1);
+    expect(line()).toBe(`mini hasn’t reported${lost}`);
+  });
+
+  it('is when its link went down, for a page that was loaded after; and unsaid of one whose link is up', () => {
+    vi.setSystemTime(TODAY);
+    view();
+    seen({ [OTHER_MACHINE]: new Date(2026, 8, 3).toISOString() });
+    roster(machine('mini', { state: 'down', generation: 2, since: new Date(2026, 8, 26, 12).toISOString() }));
+    pass(NAMED_AFTER_MS);
+    expect(line()).toBe('mini hasn’t reported since Saturday');
+    roster(machine('mini', { state: 'up', generation: 3 }));
+    expect(line()).toBe('mini hasn’t reported');
+  });
+});
+
+describe('under what is listed', () => {
+  it('the line waits as long as a start or a lost link may take', () => {
+    view('nine-sessions');
+    roster(machine('mini', { state: 'up', generation: 1 }));
+    pass(FIRST_WORD_MS - 1);
+    expect(line()).toBeNull();
+    pass(1);
+    const list = document.querySelector('[data-list="attention"]')!;
+    expect(attentionRows()).toBeGreaterThan(0);
+    expect(list.querySelector('[role="group"]')!.lastElementChild!.textContent).toBe('mini hasn’t reported');
+    says(OTHER_MACHINE);
+    expect(line()).toBeNull();
+    says(OTHER_MACHINE, false);
+    pass(LOST_MS - 1);
+    expect(line()).toBeNull();
+    pass(1);
+    expect(line()).toMatch(/^mini hasn’t reported since /);
   });
 
   it('moves no row under the pointer', () => {
@@ -136,4 +226,13 @@ describe('a machine that has not reported', () => {
     fireEvent.pointerOut(screen.getByTestId('sidebar-tree'), { pointerType: 'mouse', relatedTarget: document.body });
     expect(line()).toBe('mini hasn’t reported');
   });
+});
+
+it('answers an act at once, in the same words, for every machine or for one', () => {
+  roster(machine('mini'), machine('studio', { ref: THIRD }));
+  expect(unreportedWords(unreportedNow())).toBe('2 machines haven’t reported');
+  expect(unreportedWords(unreportedNow(THIRD))).toBe('studio hasn’t reported');
+  roster(machine('mini'), machine('studio', { ref: THIRD, state: 'up', generation: 1 }));
+  says(THIRD);
+  expect(unreportedNow(THIRD)).toEqual([]);
 });

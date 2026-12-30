@@ -207,6 +207,27 @@ describe('a mirrored session of another machine', () => {
     expect(selectQuestion(store.getState(), asked)?.draft).toBe(draft);
   });
 
+  // RW10 G1: the feed lists the same requests, an exchange behind the mirror
+  it('is one item for a request the feed lists too, the mirror’s word the newer while it speaks and the feed’s once it ends', () => {
+    const store = createAttentionStore();
+    const theirs = { ...asked, createdAt: '2026-09-28T08:59:58Z', stateChangedAt: '2026-09-28T08:59:58Z' };
+    const list = () => store.getState().bySession.get(T);
+    store.getState().applyRemote({ machine: OTHER_MACHINE, items: [theirs], greyed: false });
+    expect(list()).toEqual([theirs]);
+    store.getState().setDraft(theirs, draft);
+    store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE); // the session is opened
+    expect(list()).toEqual([theirs]);
+    expect(selectQuestion(store.getState(), list()![0]!)?.draft, 'what was written before it was opened').toBe(draft);
+    store.getState().applyMirrored({ appSessionId: T, items: [] }, OTHER_MACHINE); // answered here: the feed has not said so yet
+    expect(list()).toEqual([]);
+    store.getState().applyRemote({ machine: OTHER_MACHINE, items: [theirs], greyed: false });
+    expect(list()).toEqual([]);
+    store.getState().applyMirrored({ appSessionId: T, items: null }, OTHER_MACHINE); // closed again
+    expect(list()).toEqual([theirs]);
+    store.getState().applyChanged({ appSessionId: T, items: [] }, OTHER_MACHINE);
+    expect(list()).toEqual([]);
+  });
+
   // The question sheet's C6.2 M1 (Z11): main's feed now says a terminal session's sheet items under its row, the address
   // the mirror writes; each writer replaces its own part of the session's list and neither removes the other's
   describe('with the feed’s sheet items under the same address', () => {
@@ -303,7 +324,7 @@ describe('a question’s receipt', () => {
     store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE);
     store.getState().recordReceipt(T, call, { answers: { q: 'a' } });
     store.getState().recordReceipt(kept, call, { answers: { q: 'b' } }); // one engine session and call id on another machine
-    store.getState().applyMirrored({ appSessionId: T, items: [] }, OTHER_MACHINE); // answered: the list is empty
+    store.getState().applyMirrored({ appSessionId: T, items: null }, OTHER_MACHINE); // its bridge no longer speaks
     store.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false }); // the machine's snapshot drops it
     expect(store.getState().bySession.has(T)).toBe(false);
     expect(store.getState().receipts.get(T)?.get(call)).toEqual({ answers: { q: 'a' } });

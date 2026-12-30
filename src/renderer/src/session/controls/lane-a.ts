@@ -43,7 +43,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { HOST_GONE, ipcError } from '@shared/ipc/errors';
 import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
-import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
+import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneAAnswerOutput, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { laneARequestId } from '@shared/lane-a/attention-entry'; // RW6
 import { NO_TURN, presentedAnswerOf, REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
@@ -159,12 +159,12 @@ const CONTROLLED = new Set<ControlKey>(['decide', 'decide.scope', 'decide.interr
 const OWN_WORDS: Partial<Record<ControlKey, string>> = { mode: LANE_A_WORDS.mode, queue: LANE_A_WORDS.queue, rewind: LANE_A_WORDS.rewind, 'elicitation.answer': LANE_A_WORDS.elicitation, reopen: LANE_A_WORDS.reopen };
 
 const AVAILABLE: Capability = { available: true };
-const closed = (reason: string): Capability => ({ available: false, reason });
+export const closed = (reason: string): Capability => ({ available: false, reason });
 // The bridge's sentence as MAWS shows one: its first letter capitalised.
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const notInSminos = (state: LaneAState) => `Not in sminos ${state.sminos ?? 'on this machine'}`;
 
-const failed = (message: string, issues: Record<string, string>): { ok: false; error: IpcError } => ({ ok: false, error: ipcError('internal', message, issues) });
+export const failed = (message: string, issues: Record<string, string>): { ok: false; error: IpcError } => ({ ok: false, error: ipcError('internal', message, issues) });
 // RW6: the services answering nothing in time is no refusal: it may have run
 const transport = (error: Pick<IpcError, 'message'> & Partial<IpcError>): ControlResult => ((error.issues as { unknown?: unknown } | null | undefined)?.unknown === HOST_GONE ? { state: 'unknown', why: 'gone' } : error.code === 'timeout' ? { state: 'unknown', why: 'timeout' } : { state: 'refused', code: 'transport', message: error.message });
 
@@ -294,6 +294,20 @@ export function laneAAnswerCapability(raised: LaneARaised | null, answer: Reques
       return AVAILABLE;
     }
   }
+}
+
+/** What became of an answer, as the card's delivery reads it. */
+export function answered(appSessionId: AppSessionId, request: string, out: LaneAAnswerOutput): CommandResult<'session.answer'> {
+  if (out.outcome === 'delivered') return { ok: true, value: { outcome: 'delivered' } };
+  if (out.outcome === 'not_pending') {
+    // M6: who won, as the bridge named it, for the card (a background request past its window: the terminal's)
+    const settled = out.settled;
+    if (settled !== null || out.terminalOnly === true) {
+      noteLaneASettlement(appSessionId, request, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }) });
+    }
+    return { ok: true, value: { outcome: 'not_pending' } };
+  }
+  return out.outcome === 'refused' ? failed(out.message, { refusal: out.code }) : failed(LANE_A_WORDS.unknownAnswer, { unknown: out.why });
 }
 
 function dismissal(controls: LaneAState['controls'], machine: string | undefined): Capability {
@@ -511,17 +525,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       const presented = await presentedAnswerOf(raised, launch);
       const result = await client.invoke('laneA.answer', { appSessionId, request: raised.request, answer, presented });
       if (!result.ok) return { ok: false, error: result.error };
-      const out = result.value;
-      if (out.outcome === 'delivered') return { ok: true, value: { outcome: 'delivered' } };
-      if (out.outcome === 'not_pending') {
-        // M6: who won, as the bridge named it, for the card (a background request past its window: the terminal's)
-        const settled = out.settled;
-        if (item.request.requestId !== null && (settled !== null || out.terminalOnly === true)) {
-          noteLaneASettlement(appSessionId, item.request.requestId, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }) });
-        }
-        return { ok: true, value: { outcome: 'not_pending' } };
-      }
-      return out.outcome === 'refused' ? failed(out.message, { refusal: out.code }) : failed(LANE_A_WORDS.unknownAnswer, { unknown: out.why });
+      return answered(appSessionId, raised.request, result.value);
     },
     bindings,
     queue: () => null,

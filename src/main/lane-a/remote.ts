@@ -73,8 +73,9 @@ import type { CommandName, CommandResult, EventName, EventPayload } from '@share
 import { failureWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import { validateCommandOutput } from '@shared/ipc/validate';
-import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
+import { answerIntent, suggestionSha256, type AnswerIntent } from '@shared/lane-a/answers';
 import { onThisChannel } from '../machines/remote/this-channel';
+import { isAsked, raisedOf } from '@shared/lane-a/asked'; // RW10 G1
 import { REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
 import { modeOf } from '@shared/lane-a/mode';
 import type { RemoteView } from '@shared/ipc/schema/remote';
@@ -89,6 +90,7 @@ import type { ActOutcome, ActProgress, ActRequest, RemoteLink, Subscription } fr
 import { ownerOf, type Retry, type View } from '../machines/remote/owner';
 import type { StatedSessions } from '../sessions/stated';
 import type { KeptSessions } from '../sessions/kept';
+import type { RemoteAttention } from '../lane-b/remote-attention'; // RW10 G1
 import { KeptView } from './kept-view';
 import { controlOf, linkView, sendFate } from './remote-outcomes';
 import { NO_BRIDGE, RemoteFold, type StatusRead } from './remote-state';
@@ -126,6 +128,8 @@ export interface RemoteLaneADeps {
   /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
   record?: RecordAct;
   stated?: Pick<StatedSessions, 'streamed'>; // RW6: what the machine states of a session, held in one place
+  /** RW10 G1: what a session no window watches asks, as its machine says it (../lane-b/remote-attention.ts); null for no such request. */
+  request?: RemoteAttention['terminalRequest'];
   kept?: KeptSessions; // RW5: what is kept of the sessions no window watches any more
   timing?: Partial<RemoteLaneATiming>;
   now?(): number;
@@ -204,6 +208,7 @@ export const MEDIA_GAP = 'attachments to a session on another machine wait for u
 /** 2026-11-06: an endpoint that lists no `rl2.agent-scope` carries no subagent's own transcript. */
 export const AGENT_SCOPE_GAP = (machine: string) => `${machine} can’t show a subagent’s own transcript here yet; update MAWS on ${machine}`;
 const AGENT_READ = 'a read is the session’s: ask it on the session’s own view';
+const PAST_WINDOW: LaneAAnswerOutput = { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'answer this in the terminal: its window here has closed' };
 const DISMISS_GAP = (machine: string) => `dismiss it in the terminal on ${machine}`; // UX wave U1a §G (correction 5)
 export const ACCEPTED_IS_LOCAL = 'laneA.accepted and laneA.fate are the session machine’s own, never sent to another machine';
 
@@ -766,7 +771,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   // ---- Answers -----------------------------------------------------------------------------------------------------------
 
   // `presented`: the request `client`'s window showed (RW6); without it, whatever its watch lists under the id
-  function answer(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
+  function answer(link: RemoteLink, id: string, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
+    const s = sessionOf(link, id, false);
+    const watched = s !== null && hasMain(s) && stateOf(s)?.bridge !== 'starting'; // RW10 G1: with nothing of it here yet, the card is the feed's
+    if (!watched && presented !== undefined && deps.request !== undefined) return unwatched(link, id, request, given, client, presented, deps.request);
     if (s === null) return answerOn(s, request, given, client, presented, () => true);
     const offline = (): LaneAAnswerOutput => {
       const { code, message } = controlOf({ state: 'refused', reason: 'offline' }, s.link.name, 'answer') as Extract<ControlResult, { state: 'refused' }>;
@@ -792,7 +800,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const stale: LaneAAnswerOutput = { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(live.s.link.name) };
     if (presented !== undefined && !(await sameRequestShown(presented, { launch: live.launch, input: raised.input, appearance: raised.appearance }))) return stale;
     if (typeof raised.deadline === 'string' && Date.parse(raised.deadline) - timing.deadlineSlackMs <= now()) {
-      return { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'answer this in the terminal: its window here has closed' };
+      return PAST_WINDOW;
     }
     // U1a §G (correction 5): sminos's `decide` takes allow or deny, so a dismissal is not carried over the link,
     // whatever the machine's bridge declares; refused here, before any act is built
@@ -806,29 +814,69 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     } catch {
       return { outcome: 'refused', code: 'bad-args', message: 'the request’s input has no canonical form' };
     }
-    const { intent } = read;
+    const args = await argsOf(read.intent, digest, raised.appearance, presented);
+    if ('outcome' in args) return args.outcome === 'stale' ? stale : args;
+    const { rpc } = args;
+    const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
+    if (outcome.state === 'done') {
+      live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
+      changed(live.s);
+    }
+    return outcomeOf(outcome, live.s.link.name, rpc, fold.settledOf(request));
+  }
+
+  /**
+   * RW10 G1: the same for a session no window here watches yet, from a card that drew the request alone (`attention.request`,
+   * @shared/lane-a/asked). It is held against what the machine last said of that request, asked again only where nothing
+   * is held of it, so it costs one exchange; whether that still stands, the session's own controls and this device's
+   * rights are the machine's and its sminos's to say, as they are for any answer when it lands.
+   */
+  async function unwatched(link: RemoteLink, id: string, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer, ask: NonNullable<RemoteLaneADeps['request']>): Promise<LaneAAnswerOutput> {
+    const gone = (message = 'it is no longer pending'): LaneAAnswerOutput => ({ outcome: 'not_pending', settled: null, message });
+    const answer = await ask(link.machine, id, request, 'kept');
+    if (answer === null) return gone();
+    if (!answer.ok) return { outcome: 'refused', code: answer.error.code === 'host_unavailable' ? 'offline' : answer.error.code, message: answer.error.message };
+    const { event, asked } = answer.value;
+    if (event === null || asked === undefined) return gone();
+    const stale: LaneAAnswerOutput = { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(link.name) };
+    if (asked.launch === null || !isAsked(presented, asked)) return stale;
+    if (asked.deadline !== undefined && Date.parse(asked.deadline) - timing.deadlineSlackMs <= now()) return PAST_WINDOW;
+    const read = answerIntent({ raised: raisedOf(event, asked), answer: given, controls: { 'decide.scope': { available: true }, 'decide.dismiss': { available: false, reason: DISMISS_GAP(link.name) } } });
+    if (!read.ok) return { outcome: 'refused', code: read.code, message: read.message };
+    const digest = { session: id, request, tool: asked.tool, input_sha256: asked.inputSha256 };
+    const args = await argsOf(read.intent, digest, asked.appearance, presented);
+    if ('outcome' in args) return args.outcome === 'stale' ? stale : args;
+    const s = sessionOf(link, id, true)!;
+    const outcome = await act({ s, launch: asked.launch }, args.rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented.appearance ?? null });
+    return outcomeOf(outcome, link.name, args.rpc, null);
+  }
+
+  type Digest = { session: string; request: string; tool: string; input_sha256: string };
+  /** An answer's act as sminos takes it; `stale` where its suggestion is not the one the window showed. */
+  async function argsOf(intent: AnswerIntent, digest: Digest, appearance: string | undefined, presented: LaneAPresentedAnswer | undefined): Promise<{ rpc: 'answer' | 'decide'; args: Fields } | { outcome: 'stale' } | Extract<LaneAAnswerOutput, { outcome: 'refused' }>> {
     const rpc = intent.kind === 'answers' ? 'answer' : 'decide';
     let args: Fields;
+    if (intent.kind === 'dismiss') return { outcome: 'refused', code: 'unsupported', message: 'an answer is needed' }; // refused before
     if (intent.kind === 'answers') args = { answers: intent.answers, digest };
     else if (intent.kind === 'deny') args = { decision: 'deny', ...(intent.message !== undefined && { message: intent.message }), digest };
     else if (intent.kind === 'allow') args = { decision: 'allow', digest };
     else {
       const sha256 = await suggestionSha256(intent.suggestion);
       if (sha256 === null) return { outcome: 'refused', code: 'bad-args', message: 'the suggestion has no canonical form' };
-      if (presented !== undefined && presented.suggestionSha256 !== sha256) return stale;
+      if (presented !== undefined && presented.suggestionSha256 !== sha256) return { outcome: 'stale' };
       args = { decision: 'allow', scope: { suggestion: 0, sha256, destination: intent.destination }, digest };
     }
-    if (raised.appearance !== undefined) args.appearance = raised.appearance;
-    const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
-    if (outcome.state === 'done') {
-      live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
-      changed(live.s);
-      return { outcome: 'delivered' };
-    }
+    if (appearance !== undefined) args.appearance = appearance;
+    return { rpc, args };
+  }
+
+  /** What became of an answer's act. */
+  function outcomeOf(outcome: ActOutcome, machine: string, rpc: string, settled: ReturnType<RemoteFold['settledOf']>): LaneAAnswerOutput {
+    if (outcome.state === 'done') return { outcome: 'delivered' };
     if (outcome.state === 'unknown') return { outcome: 'unknown', why: 'gone' };
-    const result = controlOf(outcome, live.s.link.name, rpc) as Extract<ControlResult, { state: 'refused' }>;
-    if (result.code === 'digest-mismatch') return stale;
-    if (result.code === 'not-pending') return { outcome: 'not_pending', settled: fold.settledOf(request), message: result.message };
+    const result = controlOf(outcome, machine, rpc) as Extract<ControlResult, { state: 'refused' }>;
+    if (result.code === 'digest-mismatch') return { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS(machine) };
+    if (result.code === 'not-pending') return { outcome: 'not_pending', settled, message: result.message };
     return { outcome: 'refused', code: result.code, message: result.message };
   }
 
@@ -878,7 +926,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.interrupt':
         return interrupt(s, input.presented as LaneAPresentedStop | undefined, ctx.client);
       case 'laneA.answer':
-        return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client, input.presented as LaneAPresentedAnswer | undefined);
+        return answer(link, id, String(input.request), input.answer as RequestAnswer, ctx.client, input.presented as LaneAPresentedAnswer | undefined);
       case 'laneA.model':
         return model(s, input as { model?: string | null; effort?: string | null });
       case 'laneA.command':
