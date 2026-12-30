@@ -82,6 +82,18 @@ describe('what is followed for a reply', () => {
     expect(takeReply(A)).toBe('Go on');
   });
 
+  it('is not sent by itself where the machine is back only six seconds after the press', async () => {
+    writeReply(A, 'Go on');
+    const sent = sendReply(A);
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    useSessions.getState().holdUnlisted([record(A)], OTHER_MACHINE);
+    act(() => applyRemoteSession(remoteSessionState(A)));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await sent;
+    expect(fake.invoked('session.send')).toEqual([]);
+    expect(takeReply(A)).toBe('Go on');
+  });
+
   it('is held until the send has its end', async () => {
     useSessions.getState().holdUnlisted([record(A)], OTHER_MACHINE);
     applyRemoteSession(remoteSessionState(A));

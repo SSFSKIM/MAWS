@@ -20,8 +20,8 @@ import { useSessions } from '../stores/sessions';
 import { STATUS } from './copy';
 
 const REPLIES = 2; // of either kind together; as many as main follows of all windows'
-/** How long a session is waited for before the reply is refused: a machine that answers says how the session stands well before. */
-export const REACH_MS = 10_000;
+/** How long from the press a session is waited for before the reply is refused: nothing goes out by itself for one who was away longer. */
+export const REACH_MS = 5_000;
 
 const useHeld = create<{ of: ReadonlyMap<AppSessionId, number> }>(() => ({ of: new Map() })); // the newest last
 /** Whether a reply's field holds the session: its record may come meanwhile, and nothing drawn around the field changes for it. */
@@ -75,8 +75,9 @@ const settled = (id: AppSessionId): boolean =>
 /** Once it is known how the session stands: null; else, in words, that its machine did not say. */
 async function reached(id: AppSessionId): Promise<string | null> {
   if (!isRemoteLaneA(id) && !isRemoteLaneB(id)) return null;
-  await saying;
-  if (settled(id)) return null;
+  const until = performance.now() + REACH_MS;
+  await Promise.race([saying, new Promise((resolve) => setTimeout(resolve, REACH_MS))]);
+  if (performance.now() < until && settled(id)) return null;
   return new Promise((resolve) => {
     const end = (words: string | null) => {
       clearTimeout(timer);
@@ -84,7 +85,7 @@ async function reached(id: AppSessionId): Promise<string | null> {
       resolve(words);
     };
     const look = () => settled(id) && end(null);
-    const timer = setTimeout(() => end(STATUS.notReached(remoteMachineName(id))), REACH_MS);
+    const timer = setTimeout(() => end(STATUS.notReached(remoteMachineName(id))), Math.max(0, until - performance.now()));
     const offs = [useRemoteLaneB.subscribe(look), useSessions.subscribe(look), useLaneA.subscribe(look)];
   });
 }
