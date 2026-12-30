@@ -106,7 +106,7 @@ class FakeMachine implements MirrorHosts {
   }
 }
 
-function mirrorOver(host: FakeMachine, options: { refused?: () => string | null; browserSocket?: () => string | null; execPath?: string } = {}) {
+function mirrorOver(host: FakeMachine, options: { refused?: () => string | null; browserSocket?: () => string | null; execPath?: string; reset?: (id: AppSessionId) => void } = {}) {
   let daemon: () => void = () => {};
   const mirror = createMirrorSpineView({
     hosts: host,
@@ -114,6 +114,7 @@ function mirrorOver(host: FakeMachine, options: { refused?: () => string | null;
     onDaemonStatus: (listener) => ((daemon = listener), () => {}),
     browserSocket: options.browserSocket ?? (() => null),
     ...(options.execPath !== undefined && { execPath: options.execPath }), // UX wave U6e
+    reset: options.reset,
     retryMs: 10,
     log: () => {},
   });
@@ -399,6 +400,27 @@ describe('the spine mirror (Interfaces §F)', () => {
         { appSessionId: B, cursor: { launchId: 'LB', seq: 7, idx: -1 } }, // from the row its stream opened at
       ],
       live: true,
+    });
+  });
+
+  it('a daemon too old to validate the opening is followed without that cursor and the window is told to read again', async () => {
+    const host = new FakeMachine();
+    const reset = vi.fn();
+    const { view } = mirrorOver(host, { reset });
+    host.stream();
+    await loaded(view);
+    host.fire('session.status', { appSessionId: A, status: status({ appSessionId: A, process: 'ready', launchId: 'LA' }) });
+    host.fire('session.status', { appSessionId: B, status: status({ appSessionId: B, process: 'ready', launchId: 'LB', lastEventSeq: 5 }) });
+    host.fire('session.opened', { appSessionId: A, opening: { launchId: 'LA', build: 'new', lastSeq: 7, lastIdx: 1 }, rows: [] });
+    host.answers.set('session.follow', (input) => JSON.stringify(input).includes('build')
+      ? { ok: false, error: { code: 'invalid_input', message: 'unrecognized key' } }
+      : { ok: true, value: { streams: [] } });
+    host.lose();
+    host.stream();
+    await loaded(view);
+    expect(reset.mock.calls).toEqual([[A]]);
+    expect(host.asked.filter((ask) => ask.name === 'session.follow').at(-1)?.input).toEqual({
+      sessions: [{ appSessionId: A, cursor: null }, { appSessionId: B, cursor: { launchId: 'LB', seq: 5, idx: -1 } }], live: true,
     });
   });
 
