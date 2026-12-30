@@ -130,6 +130,24 @@ describe('what is missing on it', () => {
     expect(document.body.textContent).toContain('Files, folders and terminals on mini-linux work already.');
   });
 
+  it('mended by somebody else meanwhile, is seen when the person comes back to the window, and the typed line goes', async () => {
+    roster(mini(BARE));
+    sheet();
+    await past(10);
+    fireEvent.click(row('claude').getByRole('button', { name: 'Install…' }));
+    await past(50);
+    prints('$ ');
+    await past(1_000);
+    const asked = checks();
+    fireEvent.focus(window);
+    expect(checks() - asked).toBe(1);
+    roster(mini({ sminos: { is: 'missing', looked: iso() } }));
+    await past(1_000);
+    expect(head()).toBe('You can work on mini-linux.');
+    expect(pty.alive).toBe(false);
+    expect(document.querySelector('[data-setup-terminal]')).toBeNull();
+  });
+
   it('is done in a terminal there: the line typed, the person’s Return awaited, and the machine looked at when it ended', async () => {
     roster(mini(BARE));
     sheet();

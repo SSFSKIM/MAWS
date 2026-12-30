@@ -81,6 +81,14 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
     return () => clearTimeout(timer);
   }, [machine, there, opened]);
 
+  // somebody may have mended it meanwhile, at the machine or in a browser: coming back to the window looks again
+  useEffect(() => {
+    if (!there) return;
+    const again = () => void checkMachine(machine);
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [machine, there]);
+
   // what an earlier run of the app left running there is shown again; `press` begins its step
   const ready = found === null || !there ? null : readyOf(found.entry, found.condition, now, { added });
   const may = found !== null && there && canTypeOn(found.entry);
@@ -99,8 +107,8 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when it is known what there is to do
   }, [looks, found?.entry.said?.check]);
 
-  // what its line was for is there: the terminal has done its work
-  const mended = run !== undefined && ready !== null && run.at === 'ended' && !ready.steps.some((step) => step.press?.name === run.press) && found?.entry.said?.check !== 'asking';
+  // what its line was for is there, by it or by somebody else: the terminal has done its work
+  const mended = run !== undefined && ready !== null && run.at !== 'running' && !ready.steps.some((step) => step.press?.name === run.press) && found?.entry.said?.check !== 'asking';
   useEffect(() => {
     if (mended) void endRun(machine);
   }, [mended, machine]);
