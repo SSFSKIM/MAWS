@@ -296,7 +296,7 @@ export class IntentBook {
 
   // ---- The press ---------------------------------------------------------------------------------------------------------
 
-  begin(input: BeginInput, client: ClientRef): Begun {
+  begin(input: BeginInput, client: ClientRef, firstBy = Infinity): Begun {
     const same = [...this.#recs.values()].find((rec) => rec.id === input.id || (rec.kind === 'message' && rec.to === input.to && input.draft !== null && rec.draft === input.draft));
     if (same?.boxing != null) this.#drop(same); // its words were the box's again, and are pressed again
     else if (same !== undefined && !same.hidden) return { id: same.id, joined: true, press: same.press };
@@ -311,7 +311,7 @@ export class IntentBook {
     this.#recs.set(rec.id, rec);
     this.#held(rec, client);
     this.#say(rec);
-    this.#grace(rec);
+    this.#grace(rec, firstBy);
     return { id: rec.id, joined: false, press: rec.press };
   }
 
@@ -1061,13 +1061,13 @@ export class IntentBook {
    * To another machine: a message that hasn't left and can't, GRACE_MS after its press, never will (never later, by
    * itself). One pressed after the link was said to be down waits for nothing: its view was not current any more.
    */
-  #grace(rec: Rec): void {
+  #grace(rec: Rec, firstBy = Infinity): void {
     this.#unwatch(rec);
     const way = this.deps.way(rec.to);
     const { reach, machine } = way;
     if (reach === null || machine === null) return;
-    if (!reach.up()) return this.#never(rec, noAnswerWords(machine), 'offline');
-    const until = rec.pressedAt + GRACE_MS;
+    if (!reach.up() || this.deps.now() >= firstBy) return this.#never(rec, noAnswerWords(machine), 'offline');
+    const until = Math.min(firstBy, rec.pressedAt + GRACE_MS);
     const lost = () => {
       const now = this.deps.now();
       rec.backBy ??= now < until ? until : now + SWAP_MS;
@@ -1103,9 +1103,10 @@ export class IntentBook {
     // the press. Only the final operation gets a handle; Cancel remains free to take it back.
     if (rec.run?.uploading && rec.run.handle === null) return false;
     const now = this.deps.now();
-    if (reach === null || now < rec.pressedAt + GRACE_MS) return false;
-    // After sleep, acts try to leave on the new channel before either the timer or the return notice runs.
-    return rec.run === null && rec.files ? !reach.up() : !reach.channel() || now >= (rec.backBy ?? Infinity);
+    if (reach === null) return false;
+    // After sleep, acts drain before the timer or return notice runs. A first Send may have less time left.
+    if (now >= (rec.backBy ?? Infinity)) return true;
+    return now >= rec.pressedAt + GRACE_MS && !(rec.run === null && rec.files ? reach.up() : reach.channel());
   }
 
   /** One that may have left and whose answer this process does not wait for: its ledger is asked, to the horizon. */

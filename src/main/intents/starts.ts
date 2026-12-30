@@ -42,7 +42,7 @@ type Rec = ChatStart & {
   /** The page that moves the words into the chat. */
   taker: ClientRef | null;
   /** Recheck the wall clock if a timer slept through the loss. */
-  check?: () => void;
+  check?: () => number;
   off: () => void;
 };
 
@@ -87,6 +87,12 @@ export class ChatStarts {
   /** Whether a start's message is that one: what became of it is the start's to know, for as long as it stands. */
   names(message: string): boolean {
     return [...this.#recs.values()].some((rec) => rec.message === message);
+  }
+
+  /** Taking the chat and handing its message to the book are two IPCs. Keep one deadline through both. */
+  sendBy(message: string): number {
+    const rec = [...this.#recs.values()].find((start) => start.message === message);
+    return rec?.cut ? 0 : rec?.check?.() ?? Infinity;
   }
 
   /** The press. `joined`: the tab has a start already, and nothing is made; one that came to nothing makes way. */
@@ -169,6 +175,7 @@ export class ChatStarts {
     };
     rec.check = () => {
       if (this.deps.now() >= until) cut();
+      return until;
     };
     const look = () => {
       const there = reach.channel();

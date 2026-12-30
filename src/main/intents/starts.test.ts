@@ -17,6 +17,7 @@ import type { RemoteLink } from '../machines/remote/link';
 import { timingOf } from '../machines/remote/timing';
 import type { SignedIn } from '../org/session';
 import { ChatStarts } from './starts';
+import { startIntents } from './index';
 import { intentStore, type KeptIntent } from './store';
 
 const CHAT = addressOf(MINI, 'app-new' as AppSessionId);
@@ -316,6 +317,39 @@ describe('a chat’s start on another machine', () => {
 });
 
 describe('whether its first message goes by itself', () => {
+  it.each(['before admission', 'after admission'])('does not restart the five seconds when the first message crosses into the book (%s)', async (back) => {
+    const app = new App(new Machine());
+    const commands = new Map<string, (input: unknown, ctx: { client: typeof app.page }) => unknown>();
+    const call = (name: string, input: unknown) => commands.get(name)!(input, { client: app.page });
+    const route = vi.fn();
+    const intents = startIntents({
+      userData: dir, local: 'LocalMachineRef0000000' as MachineRef, here: {} as never,
+      remote: { remote: () => app.link, onRemote: () => () => {}, nameOf: () => 'mini', route, outcome: vi.fn(), conversation: () => 'eng', named: () => null, linked: () => false },
+      register: (name, handler) => void commands.set(name, handler as never),
+      emit: () => {}, log: () => {}, notify: () => {},
+    });
+    try {
+      await call('intent.startChat', INPUT);
+      await until(() => intents.starting(), [CHAT]);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      app.cut();
+      vi.setSystemTime(Date.now() + 1_000);
+      expect(await call('intent.startTake', { tab: INPUT.tab })).toEqual({ won: true, sends: true });
+      const begin = () => call('intent.begin', { id: MESSAGE, to: CHAT, pressedAt: Date.now(), conversation: 'eng', draft: null, stored: false, after: false, files: false, text: 'first' });
+      if (back === 'after admission') await begin();
+      vi.setSystemTime(Date.now() + 4_500);
+      app.back();
+      if (back === 'before admission') await begin();
+      await intents.book.send(MESSAGE, 1, 'session.send', { appSessionId: CHAT, content: 'first' }, app.page);
+      expect(route).not.toHaveBeenCalled();
+      expect(intents.book.list()).toMatchObject([{ stands: 'not-sent', text: 'first' }]);
+    } finally {
+      vi.useRealTimers();
+      intents.stop();
+      await intents.book.written(MESSAGE);
+    }
+  });
+
   it('not once the page that was pressed in has ended, nor for a page that is not that one', async () => {
     const app = new App(new Machine());
     app.starts.begin(INPUT, app.page);
