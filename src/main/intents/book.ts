@@ -967,6 +967,10 @@ export class IntentBook {
     const look = () => {
       if (rec.off !== off || !this.#late(rec, way)) return;
       if (rec.stands !== 'ready' && rec.stands !== 'out') return this.#unwatch(rec);
+      // Confirmed files are already in the terminal, but their words have not left the window.
+      if (rec.stands === 'out' && rec.less && rec.run === null && rec.attempt === null) {
+        return this.#end(rec, 'not-sent', notSentWords(wordsAfterFiles('the connection was interrupted')), 'offline');
+      }
       if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return; // a copy is out: asked about, and it may yet be proved never to have come
       this.#never(rec, noAnswerWords(machine), 'offline');
     };

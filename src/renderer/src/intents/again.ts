@@ -3,7 +3,10 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
-import { isRemoteLaneA } from '../lane-a/remote-session';
+import { isAddress, machineOf } from '@shared/machine/address';
+import { useSessions } from '../stores/sessions';
+import { isRemoteLaneA, remoteMachineName } from '../lane-a/remote-session';
+import { LANE_A_WORDS } from '../session/controls/lane-a';
 import { attachmentsOf } from '../composer/editor/doc';
 import { giveBackWords, warn } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
@@ -94,7 +97,12 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
 function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean, less: boolean): Go {
   // This new press names the terminal shown now, not a launch learned while intent.again was answering.
   const files = words.from === 'box' ? attachmentsOf(words.doc).length > 0 : typeof words.content !== 'string' && words.content.some((block) => block.type !== 'text');
-  const shown = (files || less) && isRemoteLaneA(appSessionId) ? sessionControls(appSessionId, client) : undefined;
+  const remote = isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine;
+  const terminal = isRemoteLaneA(appSessionId);
+  if (remote && (files || less) && !terminal && (less || (!useSessions.getState().listed.has(appSessionId) && !useSessions.getState().records.has(appSessionId)))) {
+    return async () => ({ disposition: 'refused', started: false, reason: LANE_A_WORDS.checkingMedia(remoteMachineName(appSessionId)) });
+  }
+  const shown = remote && (files || less) ? sessionControls(appSessionId, client) : undefined;
   if (words.from === 'content') return portSends(client, appSessionId, words.content, words.options, shown);
   return (press) => {
     const controls = shown === undefined ? sessionControls(appSessionId, client) : shown;

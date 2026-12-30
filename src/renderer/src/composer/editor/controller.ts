@@ -1371,9 +1371,9 @@ export class EditorController {
     if (at !== undefined && at > 0 && this.editor) this.editor.commands.setTextSelection(at);
     const machine = this.inputs.uploadsTo ?? null; // P5 O7 M4
     const { terminalMedia } = this.inputs;
-    if (terminalMedia && !terminalMedia.available) {
+    if (files.length > 0 && terminalMedia && !terminalMedia.available) {
       warn(terminalMedia.reason);
-      return true;
+      return false;
     }
     for (const file of files) {
       if (!taking()) return false;
@@ -1530,13 +1530,16 @@ export class EditorController {
       },
       removeAttachment: (id) => this.setAttachments(attachmentsOf(editor().getJSON()).filter((a) => a.id !== id)),
       attachPicked: (files) => this.readBatch(async () => {
-        if (this.busy || !this.live) return;
+        // The native picker may already be open while a previous submission is settling. Hold this
+        // batch through its selection, at the same editor epoch, and judge availability on return.
         const epoch = this.attachmentEpoch;
+        const picked = Array.isArray(files) ? files : await files;
+        if (this.busy) await submissions.get(this.inputs.appSessionId)?.done;
+        if (!this.taking(epoch) || picked.length === 0) return;
         const { terminalMedia } = this.inputs;
         if (terminalMedia && !terminalMedia.available) return warn(terminalMedia.reason);
-        const picked = Array.isArray(files) ? files : await files;
         for (const file of picked) {
-          if (!this.live || this.busy || this.attachmentEpoch !== epoch) return;
+          if (!this.taking(epoch)) return;
           if (terminalMedia) {
             const action = terminalFile({ name: file.name, type: file.mediaType ?? '', size: file.bytes });
             if (action.kind === 'refused' || file.data === null) {

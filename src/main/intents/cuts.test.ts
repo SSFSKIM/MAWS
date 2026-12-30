@@ -269,6 +269,23 @@ describe('a remote terminal upload under its press', () => {
     expect(machine.ran).toEqual(['sminos.mediaCommit']);
   });
 
+  it('the window owes a caption after the files arrived and cannot send it automatically through a later long cut', async () => {
+    const { app, machine, result } = await upload();
+    app.cut();
+    await pass(100);
+    app.back();
+    await pass(100);
+    expect(await result).toMatchObject({ ok: true, value: { state: 'done' } });
+    expect(app.said.get(id)).toMatchObject({ less: true, stands: 'out' });
+    app.cut();
+    await pass(5001);
+    app.back();
+    void app.book.send(id, 1, 'laneA.send', { appSessionId: TO, shown: 'L', text: 'read' }, app.page);
+    await pass(100);
+    expect(machine.ran).toEqual(['sminos.mediaCommit']);
+    expect(app.said.get(id)).toMatchObject({ less: true, stands: 'not-sent', why: expect.stringMatching(/connection was interrupted/i) });
+  });
+
   it.each([5000, 5001])('checks the commit after %i ms away but permits the caption only within grace', async (ms) => {
     const { app, machine, result } = await upload();
     app.cut();

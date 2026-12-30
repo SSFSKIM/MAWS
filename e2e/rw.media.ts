@@ -27,7 +27,7 @@ for (const carrier of ['direct', 'relay']) {
     let scene: RemoteScene | undefined;
     let client: MawsLaunch | undefined;
     try {
-      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { prepare: (paths) => {
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { env: { HOME: root }, prepare: (paths) => {
         trust(cwd)(paths);
         seedTranscript(paths.claudeConfigDir, cwd, engine, [row]);
       } } });
@@ -53,7 +53,7 @@ for (const carrier of ['direct', 'relay']) {
       const editor = main.getByRole('textbox', { name: 'Message' });
       await expect(editor).toBeEditable({ timeout: 60_000 });
       const theme = carrier === 'relay' ? 'dark' : 'light';
-      await page.evaluate((t) => window.maws.invoke('settings.set', { theme: t }), theme);
+      await page.evaluate((t: 'light' | 'dark') => window.maws.invoke('settings.set', { theme: t }), theme);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await main.getByRole('button', { name: 'Add files, photos or commands' }).click();
       await expect(page.getByRole('menuitem', { name: 'Images and PDFs…' })).toBeEnabled({ timeout: 30_000 });
@@ -79,8 +79,11 @@ for (const carrier of ['direct', 'relay']) {
           if (!result.ok) throw new Error(`${command}: ${result.error?.message}`);
           return result.value as T;
         }
-        const { binding } = await ask<{ binding: string }>('folder.open', { path });
+        const opened = await ask<{ binding: string; status: string; reason?: string }>('folder.open', { path });
+        if (opened.status !== 'open') throw new Error('folder.open: ' + JSON.stringify(opened));
+        const { binding } = opened;
         const { ptyId } = await ask<{ ptyId: string }>('pty.spawnIn', { binding, chat: 'test-chat', label: 'typing', cols: 80, rows: 24 });
+        if (!ptyId) throw new Error('the typing terminal did not start');
         await ask('pty.attach', { ptyId });
         const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
         await wait(3000);

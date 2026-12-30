@@ -1838,6 +1838,21 @@ describe('attachments to a remote terminal', () => {
     expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
   });
 
+  it('a closed upload control accepts queued text, but never discards a queued drawing', async () => {
+    report([]);
+    mount([{ index: 0, id: R }]);
+    const text = { files: [], text: 'read this' };
+    const drawing = { files: [new File(['drawing'], 'drawing.png', { type: 'image/png' })], text: 'Drawing A' };
+    act(() => {
+      queueComposerAttachment(R, text);
+      queueComposerAttachment(R, drawing);
+    });
+    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/update MAWS on mini/i)));
+    await act(async () => {});
+    expect(useComposerStore.getState().attachmentQueue.get(R)).toEqual([drawing]);
+    expect(editorOf().editor.getText().trim()).toBe('read this');
+  });
+
   it('blocks a partial send until both a dropped batch and an open picker finish reading', async () => {
     const picker = fakeClient();
     const bridge = window.maws!;
@@ -1883,6 +1898,24 @@ describe('attachments to a remote terminal', () => {
     expect(fake.machines('laneA.media')).toEqual([OTHER_MACHINE]);
     expect([...invoked('session.acquire'), ...invoked('files.upload'), ...invoked('laneA.send')]).toEqual([]);
   }
+
+  it('takes the picker’s selection when the prior send settles while the picker is open', async () => {
+    const picker = fakeClient();
+    const bridge = window.maws!;
+    window.maws = { ...bridge, invoke: ((name, input, target) => name === 'layout.pickFiles'
+      ? picker.client.invoke('layout.pickFiles', input as never)
+      : bridge.invoke(name, input, target)) as PreloadBridge['invoke'] };
+    await attachAndSend();
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /Images and PDFs/i }));
+    await waitFor(() => expect(picker.pending('layout.pickFiles')).toBe(1));
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1' } }));
+    await waitFor(() => expect(invoked('laneA.send')).toHaveLength(1));
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: null }));
+    await act(() => picker.reply('layout.pickFiles', { files: [{ path: '/picked.pdf', name: 'picked.pdf', bytes: 5, mediaType: 'application/pdf', data: 'JVBERi0=' }] }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('picked.pdf'));
+  });
 
   it('sends no words after an unconfirmed remote upload and keeps both on its line', async () => {
     await attachAndSend();

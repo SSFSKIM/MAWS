@@ -237,6 +237,25 @@ describe('a message still on its way at 300 ms', () => {
     expect(lines()[0]).toMatchObject({ stands: 'unknown', why: 'they may have reached it' });
   });
 
+  it('a caption retry cannot take a launch first learned while main answers', async () => {
+    const to = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities: ['rl2.terminal-media'] }]);
+    fake.intents.add({ id: 'one', to, stands: 'not-sent', less: true, ...words('read') });
+    try {
+      const sent = sendMessageAgain(fake.client, intentOf('one')!);
+      useSessions.setState({ listed: new Map([[to, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: to }]]) });
+      applyLaneAState(to, laneAState(to, { launch: 'next' }));
+      await Promise.all([sent, pass(1)]);
+      expect(fake.invoked('laneA.send')).toHaveLength(0);
+      expect(fake.invoked('session.send')).toHaveLength(0);
+    } finally {
+      resetLaneAWatches();
+      resetLaneAStore();
+      useSessions.setState({ listed: new Map() });
+      useMachines.getState().applyRoster([]);
+    }
+  });
+
   it.each([false, true])('Send again binds files and remaining captions to the terminal shown before asking main (less: %s)', async (less) => {
     const to = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities: ['rl2.terminal-media'] }]);
