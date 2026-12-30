@@ -102,7 +102,7 @@ describe('the blocked calls of a launch that isn’t all here', () => {
     expect(listed(entry)).toEqual(listed(entryOf(events)));
     expect(listed(entry)).toHaveLength(2);
   });
-  it('says which call isn’t here whole, and that the grant of all of it approved it', () => {
+  it('says which call isn’t here whole, a grant that begins as it does no answer to whether it was approved', () => {
     const b = builder();
     const command = `make ${'a very long target '.repeat(200)}`;
     blockedTurn(b, 'u1', [{ id: 't1', command }]);
@@ -113,7 +113,10 @@ describe('the blocked calls of a launch that isn’t all here', () => {
     expect(block!.cut).toBe(placed(b.events).find(({ kind }) => kind === 'tool.use')!.id);
     expect(command.startsWith(block!.call.subject) && block!.call.subject.length < command.length).toBe(true);
     b.end(['u2']);
-    grant(b, 'u3', command);
-    expect(listed(cut(b.events))).toEqual([]);
+    grant(b, 'u3', `${command.slice(0, -2)}x `);
+    expect(blockedCallsOf(cut(b.events)).unapproved.map(({ cell, cut: event }) => [cell, event])).toEqual([[block!.cell, block!.cut]]);
+    expect(listed(heldFrom(placed(b.events), first + 1)), 'once it is whole').toHaveLength(1);
+    grant(b, 'u4', command);
+    expect(listed(heldFrom(placed(b.events), first + 1))).toEqual([]);
   });
 });

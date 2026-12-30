@@ -584,7 +584,15 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       for (const listener of [...resets]) listener();
     }),
   );
-  const launch = launchPages(pager, client, appSessionId); // RW5
+  const launch = launchPages(pager, client, appSessionId, (rows) => { // RW5; RW10 G13: those a launch told from its start had no room for
+    const known = new Set([...appAside, ...pager.history].map(({ id }) => id));
+    appAside = [...appAside, ...rows.filter(({ id }) => !known.has(id))].sort((a, b) => atOf(a) - atOf(b));
+    const first = pager.history.find((event) => event.seq !== null);
+    const placed = first === undefined ? [] : appAside.filter((event) => atOf(event) >= atOf(first));
+    if (placed.length === 0) return;
+    appAside = appAside.filter((event) => !placed.includes(event));
+    pager.remade(withAppEvents(placed, [...pager.history]), pager.cursor, pager.state.getState().olderMessage === true, true); // its beginning is said next
+  });
   // The session's history as `session.events` answers it: of one nobody runs, its transcript; of one on an older host, all
   // of its launch.
   const readHistory = async (subscription: Subscription | null): Promise<{ answer: Pick<CommandOutput<'session.events'>, 'events' | 'earlier' | 'olderMessage' | 'cronHistory' | 'provisional'>; app: SessionEvent[] }> => {

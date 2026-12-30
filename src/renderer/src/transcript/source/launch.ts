@@ -33,6 +33,7 @@ import { presentationOf } from '../model/classify';
 import { asHead, asShort, cutLength, isHead } from '../model/cut';
 import { historyGapEvent, LAUNCH_OMITTED } from '../model/gap';
 import { rowNamesOf } from '../model/partly';
+import { readContent, readRecent } from '../../lane-b/launch-reads';
 import { readEarlier, readSeam, samePlaces, type OpenedLaunch, type Opening, type PartLaunch, type Seam } from '../../lane-b/open-launch';
 import { withAppEvents, type HistoryPager } from './older';
 import type { OlderPages, OlderPagesState, SeekResult, WholeResult } from './types';
@@ -46,7 +47,9 @@ export type ReadRecent = () => Promise<{ launchId: string; page: ContentPage } |
 /** The launch before what is held of it, which every reader of the session hears; and the transcript before the launch. */
 export interface LaunchParts {
   earlier(enough: ((launch: PartLaunch) => boolean) | null): Promise<'read' | 'none' | 'gone'>;
-  seam(opening: Opening): Promise<Seam>;
+  seam(opening: Opening, soFar: (earlier: EventId) => void): Promise<Seam>;
+  /** The app's rows that no opening of a launch told from its start had room for. */
+  rows?(rows: SessionEvent[]): void;
 }
 
 /** The bar that says how many events nothing could be sent of, where they were: before `at`. */
@@ -55,6 +58,7 @@ export type OmittedBar = (omitted: number, at: SessionEvent) => SessionEvent;
 /** Where the transcript before an opening's launch ends, still to be read, with the read on its way. */
 interface OpenSeam {
   readonly opening: Opening;
+  cursor: EventId | null; // the pages' in the transcript, which stands for its end while the host still reads that
   read: Promise<Seam> | null;
 }
 
@@ -136,7 +140,7 @@ export class LaunchPages implements OlderPages {
   opened({ opening, of, revision }: Exclude<OpenedLaunch, { part: PartLaunch }>): SessionEvent[] | null {
     if (samePlaces(of, this.unreadable)) return null;
     this.goOnFrom(of, revision);
-    if (of.build !== null && opening.earlier === undefined) this.seam = { opening: of, read: null };
+    if (of.build !== null && opening.earlier === undefined) this.seam = { opening: of, cursor: null, read: null };
     const events = this.taken(opening);
     const first = events.find((event) => event.seq !== null);
     this.begin();
@@ -174,7 +178,7 @@ export class LaunchPages implements OlderPages {
     this.goOnFrom(part.opening, part.revision);
     this.part = part;
     if (stands ? this.seam !== null : !part.seamRead && (part.beginning || part.olderMessage === null)) {
-      if (this.seam?.opening !== part.opening) this.seam = { opening: part.opening, read: null };
+      if (this.seam?.opening !== part.opening) this.seam = { opening: part.opening, cursor: stands ? this.pager.cursor : (part.earlier ?? null), read: null };
     } else this.seam = null;
     this.launch = part.events;
     this.parts = part.parts.map(({ at }) => at.seq);
@@ -258,7 +262,13 @@ export class LaunchPages implements OlderPages {
   private async readSeam(): Promise<void> {
     const { seam } = this;
     if (seam === null || this.launchParts === null) return;
-    seam.read ??= this.launchParts.seam(seam.opening).finally(() => (seam.read = null));
+    const isAtEnd = () => this.seam === seam && (this.part === null || this.part.beginning) && this.pager.cursor === seam.cursor;
+    // each that comes while the host still reads may end the one before it
+    seam.read ??= this.launchParts.seam(seam.opening, (earlier) => {
+      if (seam.cursor === null || !isAtEnd()) return;
+      seam.cursor = earlier;
+      this.pager.goesOnAt(earlier);
+    }).finally(() => (seam.read = null));
     const answer = await seam.read;
     if (this.seam !== seam) throw STALE;
     if (answer.is === 'unread') throw new Error(answer.why);
@@ -266,9 +276,11 @@ export class LaunchPages implements OlderPages {
       this.pager.refresh();
       throw STALE;
     }
+    const begins = isAtEnd();
     this.seam = null;
-    if (this.part === null || (this.part.beginning && this.pager.cursor === null)) this.pager.began(answer.earlier, answer.olderMessage === true);
-    else this.pager.holdsOlder(answer.olderMessage === true || this.part.olderMessage === true);
+    if (this.part === null) this.launchParts.rows?.(answer.rows);
+    if (begins) this.pager.began(answer.earlier, answer.olderMessage === true);
+    else this.pager.holdsOlder(answer.olderMessage === true || this.part?.olderMessage === true);
     this.tell();
   }
 
@@ -653,16 +665,16 @@ function bytesOf(event: LightEvent): number {
 }
 
 /** The pages of an app session. */
-export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invoke' | 'on' | 'onSessionEvents'>, appSessionId: AppSessionId): LaunchPages =>
+export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invoke' | 'on' | 'onSessionEvents'>, appSessionId: AppSessionId, rows: (rows: SessionEvent[]) => void = () => {}): LaunchPages =>
   new LaunchPages(pager, async (range) => {
-    const result = await client.invoke('session.content', { appSessionId, ...range, after: range.after < 0 ? null : range.after });
-    if (result.ok) return result.value.page;
-    if (result.error.code === 'unknown_command') return null; // an engine host of an older build took the session over: it opens as one does there
-    throw new Error(result.error.message);
+    const read = await readContent(client, appSessionId, range);
+    if (read.is === 'failed') throw new Error(read.why);
+    return read.is === 'read' ? read.answer : null;
   }, CONTENT_STEP, async () => {
-    const result = await client.invoke('session.recentContent', { appSessionId, maxBytes: CONTENT_STEP });
-    return result.ok ? result.value.recent : null; // the reader's own step asks as ever
+    const read = await readRecent(client, appSessionId, CONTENT_STEP);
+    return read.is === 'read' ? read.answer : null; // the reader's own step asks as ever
   }, {
     earlier: (enough) => readEarlier(client, appSessionId, enough),
-    seam: (opening) => readSeam(client, appSessionId, opening),
+    seam: (opening, soFar) => readSeam(client, appSessionId, opening, soFar),
+    rows,
   }, (omitted, at) => historyGapEvent(bareOf(appSessionId), `omitted:${at.id}`, at.at, at.sessionId, LAUNCH_OMITTED(omitted)));
