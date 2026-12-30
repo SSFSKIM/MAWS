@@ -122,7 +122,6 @@ import type { RequestAnswer } from '@shared/engine/answers';
 import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
-import { addressOf } from '@shared/machine/address';
 import { ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WENT_ON, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
@@ -930,7 +929,6 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (lane.session.state.record !== null) recordsChanged(); // the Peers spec's M1: its record goes with it
   }
 
-  const answeringCards = new Set<{ address: string }>(); // a card before any tab, only to learn the live launch
   const interest = createRemoteInterest({
     layout: deps.layout,
     local: deps.local,
@@ -938,7 +936,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     isLaneA: (machine, session) => deps.laneOf?.(machine, session) === 'A',
     lingerMs: timing.unsubscribeLingerMs,
     ...(deps.starting !== undefined && { starting: deps.starting }), // RW9 F6
-    showing: () => [...(deps.showing?.() ?? []), ...[...answeringCards].map(c => c.address)],
+    ...(deps.showing !== undefined && { showing: deps.showing }), // RW10 G10
     ...(deps.replying !== undefined && { replying: deps.replying }), // RW10 G3
     open,
     close,
@@ -1237,7 +1235,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
 
   type ActedBy = { pending?: () => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef; /** RW10 G2: what the window it was pressed in showed. */ shown?: Shown };
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
-  function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: ActedBy = {}): Promise<CommandResult<CommandName>> {
+  function engineAct(link: RemoteLink, lane: Lane | null, name: CommandName, asked: Fields, deadline: number, by: ActedBy = {}): Promise<CommandResult<CommandName>> {
     if (name !== 'session.interrupt' && name !== 'session.answer' && REMOTE_NEEDS[name] !== COMPOSER_ACTS_CAPABILITY) return engineActOn(link, lane, name, asked, deadline, by, null);
     // RW6: a Stop and an answer wait for no connection: what a person saw as they pressed may not stand a moment later
     const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
@@ -1245,15 +1243,16 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     return onThisChannel(link, (held) => engineActOn(link, lane, name, asked, deadline, by, held), offline);
   }
   // `held`: a Stop's or an answer's, whether the channel it was pressed on is still the current one
-  async function engineActOn(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: ActedBy, held: (() => boolean) | null): Promise<CommandResult<CommandName>> {
-    const app = lane.session.state.app;
+  async function engineActOn(link: RemoteLink, lane: Lane | null, name: CommandName, asked: Fields, deadline: number, by: ActedBy, held: (() => boolean) | null): Promise<CommandResult<CommandName>> {
+    const app = lane?.session.state.app ?? String(asked.appSessionId);
     const { pending, attempt } = by;
+    if (!lane && name !== 'session.answer') return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     const pressed = held !== null;
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
     // here first and goes with it, for the engine host to judge again (`stopContext`)
     const { resume, presented: shown, ...unbound } = asked as Fields & { resume?: Resume; presented?: PresentedStop };
     let presented = shown;
-    if (name === 'session.interrupt' && shown?.message !== undefined) {
+    if (lane && name === 'session.interrupt' && shown?.message !== undefined) {
       // RW8: Stop pressed on a message on its way means the turn that opens for it, and no other. What it waits here is
       // within the press's own channel (`onThisChannel`), and the context below is judged after it
       const { launchId, message } = shown;
@@ -1262,9 +1261,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       presented = { launchId, turnId: turnId as PresentedStop['turnId'] };
     }
     const fields: Fields = name === 'session.interrupt' && presented !== undefined ? { ...unbound, presented } : unbound;
-    let context = lane.session.context();
-    const resuming = context === null;
-    if (name === 'session.interrupt') {
+    let context = lane?.session.context() ?? null;
+    const resuming = context === null && lane !== null;
+    if (lane && name === 'session.interrupt') {
       const stopped = await stopContext(link, lane, presented, deadline);
       if ('ok' in stopped) return stopped;
       context = stopped;
@@ -1275,8 +1274,20 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const answering = name === 'session.answer';
     const namesMode = answering && namesPlanMode(fields.answer as RequestAnswer); // RW10 G10
     if (answering) {
-      if (context === null) return failure('internal', `Not answered: the session isn’t ready on ${link.name}`, { refusal: 'not-live' });
       if (typeof fields.presentedEventId !== 'string' || !fields.presentedEventId) return failure('invalid_input', 'Not answered: open the request to review it again', { refusal: 'not-presented' });
+      if (!lane) {
+        // A card can be answered before a tab. Read only the launch on this channel: no transcript
+        // or subscription slot, and the time spent learning it counts against the press.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), Math.max(0, deadline - now()))));
+        const read = await Promise.race([callOverLink(link, 'session.status', { appSessionId: app }, { oneChannel: true }), late]).finally(() => clearTimeout(timer));
+        if (!read || !read.ok) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
+        const status = read.value as CommandOutput<'session.status'>;
+        if (status.process === 'ready' && status.launchId && status.engineSessionId) {
+          context = { launchId: status.launchId, engineSessionId: status.engineSessionId };
+        }
+      }
+      if (context === null) return failure('internal', `Not answered: the session isn’t ready on ${link.name}`, { refusal: 'not-live' });
       if (liveEventIdOf(fields.presentedEventId)?.launchId !== context.launchId) return requestChanged(link);
       const peers = link.peerCapabilities();
       if (peers !== null && !peers.includes(namesMode ? RUN_ACTS_CAPABILITY : REQUEST_BOUND_ANSWER_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
@@ -1291,21 +1302,22 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const mayWake = WAKES_AT_REST.has(name) && fields.dryRun !== true;
     const wakes = mayWake && view?.launch === null && view.conversation !== null;
     const gone = () => failure('internal', notPressedWords(name, `the session isn’t running on ${link.name}`), { refusal: 'not-live' });
-    if (wakes && context === null && !lane.session.launching() && cantCheck(link)) return unchecked(link, name);
-    if (launchBound && context === null && !wakes && !(mayWake && view?.launch != null && lane.session.launching())) return gone();
+    if (lane && wakes && context === null && !lane.session.launching() && cantCheck(link)) return unchecked(link, name);
+    if (lane && launchBound && context === null && !wakes && !(mayWake && view?.launch != null && lane.session.launching())) return gone();
     // Peers: this act's own resume, refused before it starts; the read of a standing may span a launch another act began
-    if (context === null && !lane.session.launching() && lane.acquiring === null) {
+    if (lane && context === null && !lane.session.launching() && lane.acquiring === null) {
       const refusal = await resumeRefusal(link, app, resume, deadline);
       if (refusal !== null) return refusal;
       context = lane.session.context();
     }
     // Peers' own rule was asked of no start but this one's: beside another's it only joins that
-    if (context === null && sends && !lane.session.launching() && (resume === undefined || lane.acquiring === null)) {
+    if (lane && context === null && sends && !lane.session.launching() && (resume === undefined || lane.acquiring === null)) {
       const sent = await wakingSend(link, lane, name, fields, deadline, by);
       if (sent !== null) return sent;
       context = lane.session.context();
     }
     if (context === null) {
+      if (!lane) return gone();
       if (sends && !lane.session.launching() && now() >= startsBy(deadline, attempt?.pressedAt ?? by.pressedAt ?? now())) return tooLate(link, name);
       // A launch already on its way is waited for; one that ended (its row kept, `exited`) or none is resumed first.
       const pressedAt = attempt?.pressedAt ?? by.pressedAt ?? now();
@@ -1336,7 +1348,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const event = (read.value as { event: SessionEvent | null }).event;
       if (event === null) return { ok: true, value: { outcome: 'not_pending' } } as CommandResult<CommandName>;
       // The read spans a round trip. Do not rebind to the newly current event or launch.
-      const current = lane.session.context();
+      const current = lane ? lane.session.context() : context; // no stream: the host checks this same launch at the claim
       if (event.id !== fields.presentedEventId || current?.launchId !== context!.launchId || current.engineSessionId !== context!.engineSessionId) {
         return requestChanged(link);
       }
@@ -1361,7 +1373,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const uploads = name === 'session.send' && fields.uploads !== undefined;
     const blocks = uploads && (link.peerCapabilities() === null || peerLists(link, 'rl2.upload-blocks'));
     if (uploads && !blocks) deps.log(`lane B: session.send on ${link.name}/${app}: its endpoint lists no rl2.upload-blocks; the uploads go as their mentions alone`);
-    const since = lane.session.openings(); // the opening the act is made under: a receipt heard after a later one is asked of the machine
+    const since = lane?.session.openings() ?? 0; // the opening the act is made under: a receipt heard after a later one is asked of the machine
     // U9: judged at each transmission, as the uploads' capability is; RW1: a bound Stop's, so a channel's
     // older endpoint after a reconnect or a rollback refuses it `not-offered` rather than run it unbound
     const bound = name === 'session.interrupt' && presented !== undefined;
@@ -1401,14 +1413,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       refusal = refusedAs(result);
     }
     // RW10 G2: the launch it was sealed for ended on the way, and nothing ran. A send is the conversation's.
-    if (sends && refusal === 'context' && (attempt === undefined || attempt.open())) {
+    if (lane && sends && refusal === 'context' && (attempt === undefined || attempt.open())) {
       const refused = resume === 'never' ? null : await resumeRefusal(link, app, resume, deadline);
       const sent = refused ?? (resume === 'never' ? null : await wakingSend(link, lane, name, fields, deadline, by));
       if (sent !== null) return sent;
     }
     if (name === 'session.memoryAppend' && refusal === 'grade' && record(fields.target)?.kind === 'user') return failure('internal', `Not saved: you need to own this session and administer ${link.name} to change user memory`, { refusal });
     if (answering && refusal === 'grade' && managesSession(fields.answer as RequestAnswer)) return failure('internal', 'Not answered: only the session’s owners can do that', { refusal });
-    if (launchBound && refusal === 'context') return launchGone(link, lane, name, context.launchId);
+    if (lane && launchBound && refusal === 'context') return launchGone(link, lane, name, context.launchId);
     // RW1: a bound Stop the engine host refused at its claim (`context`) or a step of its stop (`stale-stop`), after this
     // device's check: nothing written to the engine, the turn not known to have ended (`unconfirmedStop`)
     if (bound && (refusal === 'context' || refusal === STALE_STOP)) return unconfirmedStop(link.name, refusal);
@@ -1426,7 +1438,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       result = await make(withoutUploads(fields), false);
     } else if (blocks && refusal === 'malformed') return failure('invalid_input', REMOTE_UPLOAD_REFUSED_WORDS, { refusal: 'malformed', uploads: 'refused' });
     const opId = result.ok && OPERATIONS.has(name) ? record(result.value)?.opId : undefined;
-    if (typeof opId === 'string') lane.session.awaitOperation(opId, name as OperationCommand, since);
+    if (typeof opId === 'string') lane?.session.awaitOperation(opId, name as OperationCommand, since);
     return result;
   }
 
@@ -1804,30 +1816,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2
     if (name !== 'session.addDirectory' && MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
-    const app = String(fields.appSessionId);
-    const lane = lanesOf(link).get(app);
+    const lane = lanesOf(link).get(String(fields.appSessionId));
     if (name === 'session.answer' && (!lane?.open || !lane.session.state.status)) {
-      // Fleet, a notification or a card can answer before the session has a tab. Follow just long enough
-      // to learn its live launch, on this channel only. engineActOn checks the event shown, never resumes.
-      const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
-      if (link.peerCapabilities() === null) return offline();
-      if (!fields.presentedEventId) return failure('invalid_input', 'Not answered: open the request to review it again', { refusal: 'not-presented' });
-      const until = Math.min(deadline, now() + PRESSED_WAITS_MS);
-      return onThisChannel(link, async (held) => {
-        const card = { address: addressOf(link.machine, app) };
-        answeringCards.add(card);
-        try {
-          interest.refresh();
-          const followed = laneNow(link, app);
-          if (!followed?.open) return offline();
-          await followed.session.whenContext(until, now);
-          if (laneNow(link, app) !== followed || !followed.open) return offline();
-          return engineActOn(link, followed, name, fields, until, { client: ctx.client, shown: ctx.shown }, held);
-        } finally {
-          answeringCards.delete(card);
-          interest.refresh();
-        }
-      }, offline);
+      return engineAct(link, null, name, fields, Math.min(deadline, now() + PRESSED_WAITS_MS), { client: ctx.client });
     }
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
