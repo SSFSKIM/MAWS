@@ -2,11 +2,12 @@
 // loads nothing by path, so picked files reach it through main). The client port's pick (OX4); an image up to 20 MiB or a PDF
 // up to 32 MiB comes back with its bytes (base64) for an attachment (PNG, JPEG, GIF and WebP only), anything else by path alone (the renderer mentions
 // it). `kind: 'directory'` answers the chosen directory's path and never reads what is in it. E11: `pathsOnly` answers
-// every file by path alone (the Question sheet's file question, which keeps only paths), reading no bytes.
+// every file by path alone. Uploads to another machine take the bytes of regular files up to the upload limit.
 import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import type { ClientPort, PickRequest } from '@shared/client/port';
 import type { ClientRef } from '@shared/ipc/client';
+import { UPLOAD_FILE_MAX_BYTES } from '@shared/ipc/schema/files';
 import type { PickedFile, PickFilesInput } from '@shared/ipc/schema/layout';
 
 export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
@@ -36,12 +37,18 @@ export async function pickFiles(input: PickFilesInput, client: ClientRef | null,
     }
     let bytes: number;
     try {
-      bytes = (await stat(path)).size;
+      const info = await stat(path);
+      if (info.isDirectory()) {
+        files.push({ path, name: basename(path), bytes: 0, mediaType: 'inode/directory', data: null });
+        continue;
+      }
+      if (!info.isFile()) continue;
+      bytes = info.size;
     } catch {
       continue; // gone between the dialog and the read
     }
     const mediaType = MEDIA_TYPES[extname(path).toLowerCase()] ?? null;
-    const cap = input.pathsOnly === true ? -1 : mediaType === 'application/pdf' ? PDF_MAX_BYTES : mediaType !== null && ATTACHABLE_IMAGES.has(mediaType) ? (deps.imageMaxBytes ?? IMAGE_MAX_BYTES) : -1;
+    const cap = input.pathsOnly === true ? -1 : input.upload ? UPLOAD_FILE_MAX_BYTES : mediaType === 'application/pdf' ? PDF_MAX_BYTES : mediaType !== null && ATTACHABLE_IMAGES.has(mediaType) ? (deps.imageMaxBytes ?? IMAGE_MAX_BYTES) : -1;
     const data = bytes <= cap ? (await readFile(path)).toString('base64') : null;
     files.push({ path, name: basename(path), bytes, mediaType, data });
   }

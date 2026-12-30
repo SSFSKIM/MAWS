@@ -41,7 +41,7 @@ let farHeight: (id: string) => number = () => 40; // a row's height in a far win
 const rowIdOf = (element: Element) => element.closest('[data-row-id]')?.getAttribute('data-row-id') ?? '';
 // Find loads only on first use. Keep the compiler’s cold transform out of the seam test’s wait for the bar.
 beforeAll(async () => {
-  await Promise.all([chunksSettled, import('../view/find/index')]);
+  await Promise.all([chunksSettled, import('../view/find/index'), import('./find')]);
 }, 60_000);
 function layout() {
   const heightOf = (element: Element) => (element.closest('[data-far]') === null ? 40 : farHeight(rowIdOf(element)));
@@ -175,10 +175,10 @@ describe('a far window over its tab', () => {
     await screen.findByText('answer 72');
     await settle();
     const scroller = scrollerIn(document.body);
-    await wheel(document.body, 300 - scroller.scrollTop);
+    await wheel(document.body, 1_200 - scroller.scrollTop); // more than two screens from its beginning: nothing older is asked for yet
     const asked = history.asked.length;
     history.restart();
-    await wheel(document.body, 135 - scroller.scrollTop); // the first message of the window is out of view
+    await wheel(document.body, 500 - scroller.scrollTop); // the first message of the window is out of view
     await settle();
     const renewed = history.asked.flatMap(({ ask }) => 'around' in ask.from ? [ask.from.around] : []);
     expect(renewed).toHaveLength(1);

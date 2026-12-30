@@ -6,8 +6,8 @@
 // nothing. An app from before this says nothing of its press; the machine then starts a session only where no act on
 // something that ended can be behind the request (src/services/sessions/waking.ts).
 //
-// The tab and Peers read one answer. A terminal session's is its own sminos's to give (G8); until then its press is refused
-// `no-wake`. The words are RW10's X11's (./fate.ts): `undelivered`, and why.
+// The tab and Peers read one answer. A stopped terminal's is its own sminos's to give (G8), under the engine session
+// alone. The words are RW10's X11's (./fate.ts): `undelivered`, and why.
 import * as z from 'zod';
 import type { AcquireOutcome } from './setup';
 import { ConversationPointSchema } from './conversation';
@@ -16,6 +16,8 @@ import { fateWords, type FateWhy } from './fate';
 /** An endpoint lists it that takes `session.send.waking`, and `pressed` on `session.acquire`. */
 export const PRESSED_WAKES_CAPABILITY = 'rl2.pressed-wakes';
 export const WAKING_SEND = 'session.send.waking';
+export const TERMINAL_WAKES_CAPABILITY = 'rl2.terminal-wakes';
+export const TERMINAL_WAKING_SEND = 'sminos.send.waking';
 /** The sends a machine starts the session for before any ledger of its claims them: from its receipt on, one asked about is in progress. */
 export const WAKES_FIRST: ReadonlySet<string> = new Set(['session.send.waited', WAKING_SEND]);
 
@@ -27,9 +29,10 @@ export const WAKES_FIRST: ReadonlySet<string> = new Set(['session.send.waited', 
  *   `relay`, its model's relay doesn't answer; `start-failed`, it was tried (`said`: the machine's own sentence);
  * - `busy`: nothing was decided and nothing was done;
  * - `older`: the app that asked is from before `pressed`, and what it asked for can't be told from an act on what has ended;
- * - `no-wake`: that session is not this app's to start.
+ * - `no-wake`: that session is not this app's to start;
+ * - a terminal: `ended-unexplained` asks like `stopped`. Its settings, history, protected folder or mode may prevent a start.
  */
-export const WAKING_WHY = ['stopped', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake'] as const satisfies readonly FateWhy[];
+export const WAKING_WHY = ['stopped', 'ended-unexplained', 'config', 'transcript', 'protected', 'mode', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake'] as const satisfies readonly FateWhy[];
 export type WakingWhy = (typeof WAKING_WHY)[number];
 export const isWakingWhy = (value: unknown): value is WakingWhy => (WAKING_WHY as readonly unknown[]).includes(value);
 
@@ -39,7 +42,7 @@ export type Undelivered = { step: 'undelivered'; why: WakingWhy; said?: string }
 export const isUndelivered = (value: unknown): value is z.infer<typeof UndeliveredSchema> => typeof value === 'object' && value !== null && (value as { step?: unknown }).step === 'undelivered';
 
 /** What a setting or a command was pressed on: the conversation, and where it stood where the machine had said so. */
-export const PressedOnSchema = z.strictObject({ conversation: z.string().min(1), point: ConversationPointSchema.optional() });
+export const PressedOnSchema = z.strictObject({ conversation: z.string().min(1), point: ConversationPointSchema.optional(), host: z.string().min(1).max(64).optional() });
 export type PressedOn = z.infer<typeof PressedOnSchema>;
 
 /** The person's sentence for `why`, after "Not sent: " and its like: X11's (./fate.ts). `machine`, the session's. */
@@ -54,6 +57,9 @@ export const undeliveredWhy = (status: unknown): WakingWhy => (typeof status ===
 
 /** What wasn't done, of the acts that belong to a launch or to a conversation at rest. */
 const NOT: Readonly<Record<string, string>> = {
+  'session.addDirectory': 'Not added',
+  'session.bash': 'Not run', 'session.memoryAppend': 'Not saved',
+  'connectors.signInDynamicServer': 'Not signed in',
   'session.acquire': 'Not started', 'session.send': 'Not sent', 'session.steer': 'Not sent', 'session.stopTask': 'Not stopped',
   'maws.ask.answer': 'Not answered', 'maws.pane.answer': 'Not answered', 'session.sideQuestion': 'Not asked', 'side.question.clear': 'Not cleared',
   'session.rewind': 'Not rewound', 'session.rewindFiles': 'Files not restored', 'session.reloadPlugins': 'Not reloaded', 'session.reloadSkills': 'Not reloaded', 'session.tellAgent': 'Not sent', 'session.mcpReconnect': 'Not reconnected',
@@ -75,13 +81,13 @@ export const REWIND_ACTS: ReadonlySet<string> = new Set(['session.rewind', 'sess
  */
 export const WAKES_AT_REST: ReadonlySet<string> = new Set([
   'session.setModel', 'session.setEffort', 'session.setThinking', 'session.setPermissionMode', 'session.sideQuestion',
-  'session.mcpToggle', 'session.mcpReconnect', 'session.reloadPlugins', 'session.reloadSkills', 'session.applyFlagSettings', ...REWIND_ACTS,
+  'session.mcpToggle', 'session.mcpReconnect', 'session.reloadPlugins', 'session.reloadSkills', 'session.applyFlagSettings', 'session.bash', 'session.memoryAppend', 'session.addDirectory', ...REWIND_ACTS,
 ]);
 /** Those that belong to the launch they were pressed on: with it gone they start nothing, and touch no successor. */
 export const LAUNCH_ACTS: ReadonlySet<string> = new Set([
   'session.queue.edit', 'session.queue.promote', 'session.queue.setPaused', 'session.queue.hold', 'session.queue.remove',
   'session.steer.cancel', 'session.steer.sendNow', 'session.stopTask', 'maws.ask.answer', 'maws.pane.answer', 'side.question.clear',
-  'session.forget', 'session.setKeep', 'session.generateTitle', 'session.tellAgent',
+  'session.forget', 'session.setKeep', 'session.generateTitle', 'session.tellAgent', 'connectors.signInDynamicServer',
 ]);
 /**
  * The acts a window says what it showed for. A Stop and an answer carry their own, and a person's message is its record's

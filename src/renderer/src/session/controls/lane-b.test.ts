@@ -284,6 +284,19 @@ describe('lane B on another machine', () => {
     expect(fake.invoked('session.steer')).toEqual([]);
   });
 
+  it('asks the session’s machine to add only the new folder, not to replace its list', async () => {
+    onTestFinished(leaveRl2);
+    remoteRecord();
+    const fake = fakeClient({ 'session.addDirectory': { saved: true } });
+    const folders = () => laneBControls(record(REMOTE), remoteInputs(fake.client)).bindings().directories;
+    overRl2(REMOTE, { capabilities: [] });
+    expect(folders().disabled).toMatch(/Update MAWS/);
+    overRl2(REMOTE, { capabilities: ['rl2.add-directory'], owner: true });
+    expect(await folders().set(['/work/other'])).toEqual({ ok: true });
+    expect(fake.invoked('session.addDirectory')).toEqual([{ appSessionId: REMOTE, directory: '/work/other' }]);
+    expect(fake.invoked('session.applyFlagSettings')).toEqual([]);
+  });
+
   it('closes the chips with the overlay’s reasons, and changes a released session’s model without acquiring it', async () => {
     remoteRecord();
     const reason = 'mini refused this device (grade)';
@@ -292,7 +305,7 @@ describe('lane B on another machine', () => {
     expect([shut.model.disabled, shut.mode.disabled]).toEqual([reason, reason]);
     expect(await shut.model.set({ model: 'haiku', effort: null })).toEqual({ ok: false, error: reason });
     expect(await shut.mode.set('plan')).toEqual({ ok: false, error: reason });
-    expect(shut.directories.disabled).toMatch(/another machine/);
+    expect(shut.directories.disabled).toBe(reason);
 
     const fake = fakeClient({ 'session.setModel': { ok: true, error: null, code: null }, 'session.setPermissionMode': { refusal: null, error: null } });
     const open = laneBControls(record(REMOTE), remoteInputs(fake.client)).bindings();

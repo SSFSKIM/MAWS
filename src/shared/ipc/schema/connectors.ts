@@ -33,7 +33,7 @@ import { OperationReceiptSchema } from '../../engine/operations'; // P4-AGG M4
 import { isMcpName, isMcpUrl, MCP_ENTRY_BOUNDS, MCP_TRANSPORTS, mcpEntryProblem } from '../../plugins/cli'; // P4-AGG M4; UX wave U11g: the entry's bounds and its rule
 import { isReservedServerName } from '../../engine/app-mcp-servers'; // UX wave U11g
 import { PluginsBinarySchema, PluginsCwdSchema, PluginsScopeSchema } from './plugins'; // P4-AGG M4
-import { JsonValueSchema, type CommandSpec } from './common';
+import { JsonValueSchema, LaunchContextSchema, type CommandSpec } from './common';
 import { MachineRefSchema } from '../../machine/ref'; // P5 O7 M5c
 
 const machine = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ input, output, owner: 'machine' as const }); // P5 O4 M2
@@ -479,13 +479,13 @@ export const commands = {
   // dynamic connector, one a plugin brings or one of MAWS's own list, which the session's mcp_status lists with scope
   // `dynamic` and no configuration file names. The services sign in the session's own server of the name; a press from a
   // row of MAWS's own list also names that entry by the revision of the configuration the row was drawn with
-  // (`customization.serverEndpoints`' `revision`), refused if the entry is no longer that one. No remote caller sends
-  // `callback` until U11f.
+  // (`customization.serverEndpoints`' `revision`), refused if the entry is no longer that one.
   'connectors.signInDynamicServer': machine(z.strictObject({
     name: z.string().min(1).max(128), // as the session's mcp_status reports it
     appSessionId: AppSessionIdSchema,
+    pressed: LaunchContextSchema.optional(), // required over the link
     entry: z.strictObject({ revision: z.string().min(1).max(64) }).optional(), // the press came from a row of MAWS's own list: the revision that row was drawn with
-    ...Callback, // a remote asker's port: no caller sends it until U11f
+    ...Callback, // a remote asker's port
   }), OperationReceiptSchema),
   // P4-AGG M4 end
   // P5 O4 M2 start (Interfaces §C, §F; D8, D23): main's alone, never bridged.

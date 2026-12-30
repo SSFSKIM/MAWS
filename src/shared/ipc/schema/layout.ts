@@ -839,13 +839,13 @@ export const BtwSizeSchema = z.strictObject({ version: z.literal(1), w: z.number
 export type BtwSize = z.infer<typeof BtwSizeSchema>;
 
 // C7 start: the composer's file picker and the near-limit banners' dismissals (C7 execution document, Interfaces "X2
-// additions"). A picked file carries its bytes (base64) only for an image up to 20 MiB or a PDF up to 32 MiB; anything
+// additions"). Unless picked for upload, a file carries its bytes (base64) only for an image up to 20 MiB or a PDF up to 32 MiB; anything
 // else is answered by path alone (the renderer then mentions it). `kind: 'directory'` answers the chosen directory with
 // mediaType `inode/directory` and no data. Key `usage.banners`: the dismissed banner keys, newest last.
 export const PickedFileSchema = z.strictObject({ path: z.string(), name: z.string(), bytes: z.number().int(), mediaType: z.string().nullable(), data: z.string().nullable() });
 export type PickedFile = z.infer<typeof PickedFileSchema>;
 // E11: `pathsOnly` answers every file by path alone, its bytes never read (the Question sheet keeps only paths)
-export const PickFilesInputSchema = z.strictObject({ kind: z.enum(['files', 'photos', 'directory']), directory: z.string().nullable(), multiple: z.boolean(), pathsOnly: z.boolean().optional() });
+export const PickFilesInputSchema = z.strictObject({ kind: z.enum(['files', 'photos', 'directory']), directory: z.string().nullable(), multiple: z.boolean(), pathsOnly: z.boolean().optional(), upload: z.boolean().optional() });
 export type PickFilesInput = z.infer<typeof PickFilesInputSchema>;
 const c7Commands = {
   'layout.pickFiles': { input: PickFilesInputSchema, output: z.strictObject({ files: z.array(PickedFileSchema) }), owner: 'main' },

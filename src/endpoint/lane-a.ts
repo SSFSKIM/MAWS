@@ -23,6 +23,7 @@
 // list stops counting the request before the bridge's settlement. A telling that fails is logged; the `done` still goes.
 import { KEPT_S, type Action, type RefusalReason } from 'org-protocol';
 import type { AcceptedAt } from '@shared/ipc/schema/lane-a';
+import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import type { MediaPart, TerminalMedia } from './media';
 import type { DrawRefusal, QueryAnswer, Rl10, RpcResult } from './rl10/link';
@@ -35,8 +36,9 @@ export type HandRefusal = RefusalReason | DrawRefusal;
 export const LANE_A_MAX = 100_000;
 
 export type LaneAContext = {
-  rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
+  rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'> & { members?: Pick<Rl10['members'], 'knows'> };
   media?: TerminalMedia;
+  ranks?(member: string): Promise<SessionRanks>;
   hold(reason: string): () => void;
   now(): number;
   /** The cap on held copies (LANE_A_MAX). */
@@ -49,7 +51,7 @@ export type LaneAContext = {
 type Sender = { member: string; fingerprint: string };
 /** A copy handed down: its op, its sender, its channel (and that channel's close listener), the hold while awaited; for
  * an answer, the request its digest names (UC-1). */
-type Copy = Sender & { opId: string; channel: RemoteChannel; until: number; off(): void; release: (() => void) | null; answers: Answered | null };
+type Copy = Sender & { waking?: string; opId: string; channel: RemoteChannel; until: number; off(): void; release: (() => void) | null; answers: Answered | null };
 type Answered = { session: string; request: string; at?: AcceptedAt };
 
 /** The ops that answer a request: their copies tell the spine when sminos's result is `done` (UC-1). */
@@ -114,6 +116,21 @@ export class LaneA {
     return this.#turn(action.opId, () => this.#hand(channel, action, who, fingerprint, stands, target));
   }
 
+  /** Only the original operation can authorize a handover. Its launch has
+   * just come up in a fresh member frame. Re-read standing for this frame,
+   * in the step the decision goes back; never trust the old decision. */
+  async wake(frame: Record<string, unknown>): Promise<() => boolean> {
+    const { session, nonce, opId, launch } = frame;
+    if (typeof nonce !== 'string') return () => false;
+    const copy = this.#copies.get(nonce);
+    if (!copy || typeof session !== 'string' || copy.waking !== session || opId !== copy.opId ||
+        typeof launch !== 'string' || !launch) return () => false;
+    const ranks = await this.ctx.ranks?.(copy.member);
+    return () => !copy.channel.closed && this.#copies.get(nonce) === copy && this.ctx.rl10.members?.knows(session) === true &&
+      ranks?.terminal?.(session)?.launch === launch &&
+      ranks.holds({ target: { lane: 'A', session } }, 'converse');
+  }
+
   /** sminos's result: `done` to the open channels of the copies it answers. */
   result(result: RpcResult): void {
     const copy = this.#copies.get(result.nonce);
@@ -125,7 +142,20 @@ export class LaneA {
       this.#letGo(nonce, held);
       if (held.channel.closed || told.has(held.channel)) continue;
       told.add(held.channel);
-      held.channel.send({ t: 'done', opId: copy.opId, outcome: outcomeFor(result.outcome) });
+      const tell = (outcome: unknown) => held.channel.send({ t: 'done', opId: copy.opId, outcome });
+      const session = held.waking;
+      if (session === undefined) tell(outcomeFor(result.outcome));
+      else {
+        // Even a refusal can name the session's folder or mode. Withholding
+        // the outcome cannot tell the caller it is safe to send again.
+        const unknown = { state: 'unknown', reason: 'unavailable' };
+        if (!this.ctx.ranks) { tell(unknown); continue; }
+        void this.ctx.ranks(held.member).then((ranks) => {
+          if (held.channel.closed) return;
+          if (!this.ctx.rl10.members?.knows(session)) return tell(unknown);
+          tell(ranks.holds({ target: { lane: 'A', session } }, 'view') ? outcomeFor(result.outcome) : { state: 'unknown', reason: 'grade' });
+        }, () => { if (!held.channel.closed) tell(unknown); });
+      }
     }
   }
 
@@ -176,6 +206,7 @@ export class LaneA {
     const sent = this.ctx.rl10.rpc(action, who, fingerprint, target);
     if (!sent.ok) return sent.reason;
     const copy: Copy = { ...sender, opId: action.opId, channel, until: now + KEPT_S * 1000, off: () => {}, release: this.ctx.hold('op'), answers: answeredBy(action) };
+    if (action.action === 'sminos.send.waking' && target?.lane === 'A') copy.waking = target.session;
     copy.off = channel.onClose(() => {
       copy.release?.();
       copy.release = null;

@@ -65,6 +65,21 @@ describe('storedFolds', () => {
     const OLDEST = '11111111-1111-4111-8111-111111111111';
     const EARLIER = '22222222-2222-4222-8222-222222222222';
 
+    it('keeps a remote read to its authorized conversation, and answers unchanged without the runs', async () => {
+      continuedFrom = [EARLIER];
+      put(shape2([['secret', 'secret', 'Private conversation']]), `${EARLIER}.json`);
+      put(shape2([['a', 'b', 'Read the notes']]));
+      const read = await storedFolds(deps(), APP, { conversation: ENGINE });
+      expect(read.runs).toEqual([{ first: 'a', last: 'b', summary: 'Read the notes' }]);
+      expect(read.version).toBeTruthy();
+      expect(await storedFolds(deps(), APP, { conversation: ENGINE, known: read.version })).toEqual({ runs: null, version: read.version });
+      put(shape2([['a', 'b', 'The file changed']]));
+      expect((await storedFolds(deps(), APP, { conversation: ENGINE, known: read.version })).runs?.[0].summary).toBe('The file changed');
+      engineSessionId = EARLIER;
+      expect((await storedFolds(deps(), APP, { conversation: ENGINE })).runs).toEqual([]);
+      expect(opened).toEqual(Array(3).fill(join(folds(), `${ENGINE}.json`)));
+    });
+
     it('reads the current id\'s file, then each earlier one\'s, newest first, and answers the runs oldest first', async () => {
       continuedFrom = [OLDEST, EARLIER];
       put(shape2([['a1', 'a2', 'Before the first move']]), `${OLDEST}.json`);

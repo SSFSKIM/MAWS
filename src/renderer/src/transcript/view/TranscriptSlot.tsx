@@ -277,17 +277,12 @@ const NO_RUNS: readonly StoredRun[] = [];
 /** What the record lines of a session on another machine read: no stored summary, each growing line its newest call. */
 export const LIVE_LINE_ALONE: { stored: readonly StoredRun[] } = { stored: NO_RUNS };
 
-// UX wave U2b (M7; §M, "The reads"; decisions 28 and 32): what a session's record lines read. This machine's session
-// reads the mod's stored summaries while the mirror is in force for the tab (the reads end when it is not), and starts
-// a round at each close of a stretch and end of a turn; a session on another machine reads its live line alone (no
-// summary is read from another machine in this landing); a child's transcript reads none.
+// The mirror reads fold summaries on the session’s own machine. A child’s transcript reads none.
 function useSummaries(appSessionId: AppSessionId | null, storeKey: string): { stored: readonly StoredRun[]; moved?: () => void } | undefined {
-  const elsewhere = appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
   const mirrored = useWhileShown(transcriptStore, (state) => mirrorsView(state.entries[storeKey]?.state.ui));
-  const stored = useStoredFolds(elsewhere ? null : appSessionId, mirrored);
+  const stored = useStoredFolds(appSessionId, mirrored);
   return useMemo(() => {
     if (appSessionId === null) return undefined;
-    if (elsewhere) return LIVE_LINE_ALONE;
     return { stored: stored ?? NO_RUNS, moved: () => foldsMoved(appSessionId) };
-  }, [appSessionId, elsewhere, stored]);
+  }, [appSessionId, stored]);
 }

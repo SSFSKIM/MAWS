@@ -113,7 +113,7 @@ export function aboveCeiling(mode: unknown, policy: Policy, settingsMode: () => 
 }
 
 /** The setup rows that name a directory, held to `setupRefusal`. */
-export const SETUP_DIRECTORY_COMMANDS: ReadonlySet<string> = new Set(['session.projects.addFolder', 'session.trust.check', 'session.projects.relocate', 'session.projects.resolve']);
+export const SETUP_DIRECTORY_COMMANDS: ReadonlySet<string> = new Set(['session.addDirectory', 'session.projects.addFolder', 'session.trust.check', 'session.projects.relocate', 'session.projects.resolve']);
 export type SetupRefusal = HomeRefusal;
 /** A setup row's checked directory (its real path, as the kernel resolves it and its folders list its names), which its executor acts on. */
 export type SetupCheck = { ok: true; directory: string } | { ok: false; reason: SetupRefusal };

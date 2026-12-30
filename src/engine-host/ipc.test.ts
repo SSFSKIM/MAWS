@@ -390,6 +390,31 @@ describe('engine host X2 surface', () => {
     expect((await ofLaunch(secondLaunch)).map((e) => e.kind)).toEqual(['process.exited']);
   });
 
+  it('adds folders one at a time to what this launch holds, never to another launch', async () => {
+    const folders = [join(userData, 'one'), join(userData, 'two')].map((path) => { mkdirSync(path); return realpathSync(path); });
+    let held = ['/already'];
+    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder({
+      list_permission_rules: () => ({ response: { state: { workspaceDirectories: held.map((path) => ({ path })), rules: [], originalCwd: '/work', managedOnly: false } } }),
+      apply_flag_settings: (request) => {
+        held = (request as { settings: { permissions: { additionalDirectories: string[] } } }).settings.permissions.additionalDirectories;
+        return { response: {} };
+      },
+    })) });
+    const host = engineHost({ spawn: () => transport, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
+    const appSessionId = 'app-ipc' as AppSessionId;
+    await host.call('session.launch', { spec: spec() });
+    await until(() => host.statuses(appSessionId).at(-1)?.process === 'ready', 'ready');
+    const { launchId, engineSessionId } = host.statuses(appSessionId).at(-1)!;
+    const add = (directory: string, launch = launchId) => host.call('session.applyDirectory', { appSessionId, directory, context: { launchId: launch, engineSessionId } });
+    await expect(add(folders[0], 'earlier')).rejects.toThrow(/session/);
+    expect(transport.requestsOf('list_permission_rules')).toHaveLength(0);
+    await Promise.all(folders.map((dir) => add(dir)));
+    expect(held).toEqual(['/already', ...folders]);
+    await add(folders[0]);
+    expect(transport.requestsOf('apply_flag_settings')).toHaveLength(2);
+    transport.kill('SIGTERM');
+  });
+
   it('mutations report what the engine said: a refused mode with its code and the status requested/refusal, a model error, void setters', async () => {
     const transport: ScriptedTransport = scriptedTransport({
       onWrite: (frame, t) => {
@@ -1707,4 +1732,56 @@ describe('a stream’s reads of a session held for adoption (P5 O16 M4)', () => 
     expect(ADOPTION_READ_WAIT_MS).toBeGreaterThan(SHELL_CAPTURE_TIMEOUT_MS + SHELL_CAPTURE_GRACE_MS);
     expect(ADOPTION_READ_WAIT_MS).toBeLessThanOrEqual(FORWARD_TIMEOUT_MS - 2_000);
   });
+});
+
+it('first:true does not touch the transcript, binds pages and resumes to the build, and leaves the old ask alone', async () => {
+  const appSessionId = 'first' as AppSessionId;
+  const seam = 'before' as EventId;
+  let discovered = false;
+  const diskSeam = vi.fn(async (_id: AppSessionId, held: () => Promise<readonly string[] | null>, read?: 'first' | 'older') => {
+    expect(await held()).toContain('first-prompt');
+    if (read === 'first' && !discovered) {
+      discovered = true; // the previous look found no file; this one sees a new one
+      return SEAM_READING;
+    }
+    return discovered ? seam : null;
+  });
+  let transport!: ScriptedTransport;
+  const host = engineHost({
+    buildId: 'build', diskSeam, diskMessageBefore: () => true, ringSize: 2,
+    checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
+    spawn: () => (transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) })),
+  });
+  await host.call('session.launch', { spec: spec({ appSessionId }) });
+  await until(() => host.statuses(appSessionId).some((s) => s.process === 'ready'), 'ready');
+  for (const uuid of ['first-prompt', 'u2', 'u3', 'u4']) {
+    transport.push({ type: 'user', message: { role: 'user', content: 'prompt' }, session_id: LONG_SESSION, parent_tool_use_id: null, uuid, isReplay: true });
+  }
+  await until(() => host.events(appSessionId).some((e) => e.kind === 'user.message' && e.messageUuid === 'u4'), 'the last prompt');
+  const { opening } = await host.call('session.opening', { appSessionId, first: true });
+  expect(opening).toMatchObject({ kind: 'whole', build: 'build', olderMessageKnown: false });
+  expect(opening!.earlier).toBeUndefined();
+  expect(diskSeam).not.toHaveBeenCalled();
+  const { launchId, lastIdx: idx, lastSeq: seq } = opening!;
+  const after = { launchId, seq, idx: idx! };
+  expect((await host.call('session.opening', { appSessionId, first: true, after, build: 'old' })).opening!.kind).toBe('whole');
+  expect((await host.call('session.opening', { appSessionId, first: true, after, build: 'build' })).opening).toMatchObject({ kind: 'after', events: [] });
+  const ask = { appSessionId, launchId, before: { seq: 0, idx: -1 }, maxBytes: 4096, build: 'build' };
+  expect((await host.call('session.earlier', { ...ask, build: 'old' })).page).toBeNull();
+  expect((await host.call('session.earlier', { ...ask, launchId: 'other' })).page).toBeNull();
+  diskSeam.mockRejectedValueOnce(new Error('not bound'));
+  await expect(host.call('session.earlier', ask)).rejects.toThrow('not bound');
+  const reading = (await host.call('session.earlier', ask)).page!;
+  expect(reading).toMatchObject({ beginning: true, olderMessageKnown: false });
+  diskSeam.mockRejectedValueOnce(new Error('temporarily unreadable'));
+  const older = { appSessionId, before: reading.earlier!, afterSeq: null, limit: null };
+  await expect(host.call('session.events', older)).rejects.toThrow('temporarily unreadable');
+  expect((await host.call('session.earlier', { ...ask, retry: true })).page).toMatchObject({ beginning: true, earlier: seam, olderMessage: true, olderMessageKnown: true });
+  await host.call('session.opening', { appSessionId, first: true });
+  await host.call('session.earlier', ask);
+  expect(diskSeam.mock.calls.map(([, , read]) => read)).toEqual(['first', 'first', 'older', 'older', 'first']);
+  expect((await host.call('session.opening', { appSessionId })).opening).toMatchObject({ earlier: seam, olderMessage: true, text: expect.any(String) });
+  expect((await host.call('session.tally', { appSessionId })).tally).toMatchObject({ launchId });
+  transport.exit(0);
+  await host.ipc.table.get(appSessionId)!.exited;
 });

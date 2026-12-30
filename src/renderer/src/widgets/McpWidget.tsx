@@ -17,8 +17,7 @@
 // P569 and P570 draw the quiet spinner on the knob or beside Reconnect while either works (on the line of a row folded
 // meanwhile), and nothing under the row after a success.
 // U11a M8 (§A): a dynamic connector that needs a sign-in, a plugin's or one of MAWS's own list, offers Sign in too, by its
-// name (`connectors.signInDynamicServer`); for a session on another machine it is greyed with U9's sentence, keeping Tab, until
-// U11f, a file-scope row beside it keeping its own.
+// name (`connectors.signInDynamicServer`).
 // U11a (§D, l8-settings-03): before the first message on this Mac the dialog lists the folder's configured connectors,
 // one row per name (the entry the engine will use) with its scope in place of a status, and no switch, Reconnect or Sign
 // in; for a tab set to another machine it says the list shows once the chat starts there.
@@ -34,7 +33,7 @@ import { serverKey, signInViewOf, usedEntries } from '../customize/connectors/pr
 import { useCustomizationInventory } from '../customize/inventory';
 import { InventoryState } from '../customize/InventoryState';
 import type { CustomizationServer } from '@shared/ipc/schema/customization';
-import { signInKeyOf, signInMachineOf, signsInDynamic, startSignInByName, startSignInDynamic, useSignIns, type SignInServer } from '../customize/connectors/sign-in';
+import { cancelSignIn, signInKeyOf, signInMachineOf, signsInDynamic, startSignInByName, startSignInDynamic, useSignIns, type SignInServer } from '../customize/connectors/sign-in';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M5
 import { useSessions } from '../stores/sessions';
 import { useCommand } from '../ipc/query';
@@ -46,6 +45,7 @@ import { McpDriven } from './McpDriven'; // P5 O9 M5
 import { RowNote, useRowNote } from '../ui/row-note';
 import { QuietSpinner, WaitingWords } from '../ui/spinner';
 import { UnavailableButton, UNAVAILABLE_LOOK } from '../ui/tip';
+import { useIsRemoteLaneB } from '../lane-b/remote-session';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { BEFORE_START, MCP, MCP_ACTIONS, WIDGET_TITLE } from './copy';
 import { operationLine, outcomeWords, useOperation } from './operation';
@@ -200,16 +200,18 @@ function useSignIn({ server, appSessionId, cwd, readAt }: { server: McpServerVie
   const unavailable = useRemoteUnavailable(appSessionId, target?.scope === 'dynamic' ? 'connectors.signInDynamicServer' : 'connectors.signInServer');
   if (target === null) return { button: null, line: null };
   const live = { status: server.status, error: server.error };
-  const line = record === null ? null : (signInViewOf({ live, liveRead: readAt === null ? null : { appSessionId, at: readAt }, posture: null, last: record, transport: null })?.text ?? null);
+  const view = record === null ? null : signInViewOf({ live, liveRead: readAt === null ? null : { appSessionId, at: readAt }, posture: null, last: record, transport: null });
   const button =
-    server.status === 'needs-auth' ? (
+    target.scope === 'dynamic' && view?.cancel && record ? (
+      <TextButton onClick={() => cancelSignIn(record.event.opId, record.appSessionId)}>{CONNECTORS.cancel}</TextButton>
+    ) : server.status === 'needs-auth' ? (
       <UnavailableButton reason={unavailable}>
         <button type="button" aria-label={CONNECTORS.signInName(server.name)} onClick={() => void (target.scope === 'dynamic' ? startSignInDynamic({ name: target.name }, null, appSessionId) : startSignInByName({ ...target, scope: target.scope }, appSessionId))} className={SIGN_IN}>
           {CONNECTORS.signIn}
         </button>
       </UnavailableButton>
     ) : null;
-  return { button, line: line || null };
+  return { button, line: view?.text || null };
 }
 const SIGN_IN = `shrink-0 rounded-sm px-1 text-ui-sm text-accent outline-accent hover:bg-bg-hover focus-visible:outline-2 ${UNAVAILABLE_LOOK}`;
 
@@ -435,7 +437,12 @@ function McpBeforeStart({ appSessionId, place, close }: { appSessionId: AppSessi
 }
 
 function McpEngine({ appSessionId, close }: { appSessionId: AppSessionId; args: string; close(): void }) {
-  const read = useEngineRead('session.mcpStatus', { appSessionId }, { refreshOn: MOVES_MCP });
+  const remote = useIsRemoteLaneB(appSessionId);
+  const scope = useSessions((s) => {
+    const status = s.engine.get(appSessionId);
+    return remote ? JSON.stringify([status?.launchId, status?.engineSessionId]) : undefined;
+  });
+  const read = useEngineRead('session.mcpStatus', { appSessionId }, { refreshOn: MOVES_MCP, scope });
   const ready = useSessions((s) => s.engine.get(appSessionId)?.process === 'ready');
   const cwd = useSessions((s) => s.engine.get(appSessionId)?.cwd ?? s.records.get(appSessionId)?.directory ?? null); // P5 O7 M8: a server's identity, with its name and scope
   const place = useSwitchPlace(appSessionId, cwd);

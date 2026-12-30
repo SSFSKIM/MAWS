@@ -47,7 +47,8 @@
 // B's spawned sessions and its M6 session run on journals of their own, the next fixtures on B's replay list.
 // No wall-clock bound beyond Playwright's own timeouts: the measured numbers are remote-latency.spec.ts's.
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
-import { randomUUID } from 'node:crypto';
+import { heardCalls, installedStandIn, seedStore, stageStep, TASK_BOARD_FIXTURES } from '../test/support/task-board-records';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -77,7 +78,7 @@ import { FULL_CAPABILITIES } from '../test/support/fake-bridge'; // RW10 G3
 import { rowOf as fleetRow } from './support/fleet-scene'; // RW10 G1
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
 import { FINISHED_TURN_LINE } from './support/turn-line';
-import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
+import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, sidebarRow, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C6.2
@@ -107,7 +108,8 @@ const IMAGE_REPLY = 'B saw the picture.';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='; // 1×1
 // M4: a text file dropped into the composer, which goes up to B; the message A sends with it, and B's answer
 const DROPPED = { name: 'dropped-notes.txt', content: 'Dropped on A, uploaded to B.\n' };
-const UPLOAD_TEXT = 'Read the file I dropped.';
+const PICKED = { name: 'picked-notes.txt', content: 'Selected on A, uploaded to B.\n' };
+const UPLOAD_TEXT = 'Read the two files.';
 const UPLOAD_REPLY = 'B read the dropped file.';
 // M4: B's checkout, a git repository whose `.smns` names sminos's project (so its org project is `smns:<PROJECT>`)
 const A_PROJECT = 'remote-project'; // the org project's name, and the directory name of A's own checkout of it
@@ -425,6 +427,9 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await scene.sminos.list({ ...listing, state: 'idle' }); // the turn over, restated idle
     await expect(row.getByRole('img', { name: 'Open, nothing running', exact: true }), `B's row says nothing runs once its listing does\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
 
+    // Prompt recall is B's own, independent of the transcript that A also uses for ArrowUp.
+    await expect.poll(async () => (await b.request<{ entries: { display: string }[] }>('session.history.list', { appSessionId: app, limit: 10 })).entries.map((entry) => entry.display)).toContain(SECOND);
+
     // A permission B's engine asks for, answered in A's pane: the replay goes on only on the `allow` it holds at.
     await composerOf(page).click();
     await page.keyboard.type(THIRD);
@@ -450,21 +455,31 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect(chatText(page, IMAGE_REPLY).first()).toBeVisible({ timeout: 60_000 });
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
 
-    await test.step('M4: a dropped text file goes up to B’s desk-uploads, and the message names its path there', async () => {
+    await test.step('A dropped and a picked file arrive as bytes on B, and the message names their paths there', async () => {
       await composerOf(page).click();
       await dropTextFile(page, DROPPED);
+      const path = join(root, PICKED.name);
+      writeFileSync(path, PICKED.content);
+      await a!.app.evaluate((_electron, file) => void (process.env.MAWS_E2E_PICK_PATHS = file), path);
+      await main(page).getByRole('button', { name: 'Add files, photos or commands' }).click();
+      await page.getByRole('menuitem', { name: 'Files…' }).click();
+      await expect(main(page).getByRole('list', { name: 'attachments' }).getByText(PICKED.name)).toBeVisible();
+      await a!.app.evaluate(() => void delete process.env.MAWS_E2E_PICK_PATHS);
+      await composerOf(page).click();
       await page.keyboard.type(UPLOAD_TEXT);
       await page.keyboard.press('Enter');
-      let mention: string | null = null;
       await expect
-        .poll(async () => (mention = (await writtenOnB()).map((content) => uploadMention(content, app)).find((m) => m !== null) ?? null), {
+        .poll(async () => (await writtenOnB()).map((content) => uploadMention(content, app)).find((m) => m !== null) ?? null, {
           timeout: 60_000,
           message: `B's transcript records a message naming the upload's path on B\n${mainSaid(page)}`,
         })
         .not.toBeNull();
       expect(JSON.stringify(await writtenOnB()), 'the text went with it').toContain(UPLOAD_TEXT);
-      expect(uploadedFiles(checkout, app), 'one file under B’s desk-uploads for the session').toHaveLength(1);
-      expect(readFileSync(join(checkout, mention!), 'utf8'), 'the named path holds the dropped bytes').toBe(DROPPED.content);
+      const files = uploadedFiles(checkout, app).map((name) => join('.claude', 'desk-uploads', app, name));
+      const sent = JSON.stringify(await writtenOnB());
+      expect(sent).not.toContain(path);
+      expect(files.map((file) => readFileSync(join(checkout, file), 'utf8')).sort()).toEqual([DROPPED.content, PICKED.content]);
+      for (const file of files) expect(sent).toContain('@' + file);
       await expect(chatText(page, UPLOAD_REPLY).first()).toBeVisible({ timeout: 60_000 });
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     });
@@ -3261,6 +3276,136 @@ function terminalRow(n: number, type: 'user' | 'assistant', text: string, cwd: s
   return { ...base, message: { id: `msg_c1${String(n).padStart(6, '0')}`, role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } };
 }
 
+// G8: a real app and endpoint with a scripted local sminos listing. Hold B's signed listing
+// back until A has read the SpawnThread result, then open the projected peer on its own host.
+for (const direct of [false, true]) {
+  test(`RW10 G8: a remote spawn waits in Peers and opens once B lists it, ${direct ? 'direct' : 'relay'}`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-spawn-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-g8-a-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const checkout = join(root, 'imports');
+      mkdirSync(checkout);
+      const lead = randomUUID();
+      const { engine, launch } = PANEL_TERMINAL;
+      const reply = 'I found two rows with a missing date.';
+      const rows = [terminalRow(1, 'user', 'Check the imported rows.', checkout), terminalRow(2, 'assistant', reply, checkout)];
+      const scene = (held.scene = await startRemoteScene({
+        scratch: join(root, 'scene'), aUserData, directPipe: direct, terminalWakes: true,
+        b: { prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, engine, rows) },
+      }));
+      const launcher = join(root, 'bin', 'sminos');
+      mkdirSync(dirname(launcher));
+      mkdirSync(join(root, '.claude-plugin'));
+      writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: '1.99.0' }));
+      writeFileSync(launcher, `#!/bin/sh\n[ "$1" = list ] && exec /bin/cat "${join(root, 'rows.json')}"\nexit 1\n`, { mode: 0o755 });
+      const name = 'Check the import';
+      writeFileSync(join(root, 'rows.json'), JSON.stringify([
+        { session: lead, machine: 'A', local: true, state: 'idle', alias: 'Planner', by_machine: null },
+        { session: engine, machine: B_NAME, local: false, state: 'stopped', alias: name, charge: 'Checking the dates', thread: 'worker', origin: { kind: 'sminos-spawn', spawnerSession: lead }, by_machine: 'A' },
+      ]));
+      const target = addressOf(scene.b.ref, engine);
+      // Exercise both forms of the result: synchronously and as a later sminos message.
+      const short = engine.slice(0, 8);
+      const request = 'acbd123456789abc';
+      const hint = `[sminos: started ${target}]`;
+      const output = direct ? `Accepted thread spawn request ${request} for "${name}" (launch still in progress; @${name} is not yet confirmed).`
+        : `Started thread ${name} (session ${short} on ${B_NAME}): a persistent background Claude session with its own permissions. Address: @acme/${short} — reach it with MessageAgent.\n${hint}`;
+      const prompt = 'Check the imported rows on the other machine.';
+      const call = 'toolu_spawn';
+      const first = 'I started a session to check the dates.';
+      const late = `<cross-session-message from-name="Planner">\n[sminos chat acme ${lead.slice(0, 8)}:1 from Planner → @you]\n[sminos] SpawnThread\nsminos: the thread you started with SpawnThread runs: @acme/${short} (session ${short} on ${B_NAME}). Reach it with MessageAgent to "@acme/${short}". [sminos: thread request ${request}]\n${hint}\n</cross-session-message>`;
+      const leadRows: PlaneRow[] = [
+        terminalRow(1, 'user', prompt, checkout), terminalRow(2, 'assistant', '', checkout), terminalRow(3, 'user', '', checkout),
+        ...(direct ? [{ ...terminalRow(4, 'user', late, checkout), origin: { kind: 'peer', from: 'unknown' } }] : []),
+        terminalRow(direct ? 5 : 4, 'assistant', first, checkout),
+      ].map((row, n) => ({ ...row, entrypoint: 'cli', sessionId: lead, timestamp: new Date(Date.now() - 5_000 + n * 1_000).toISOString() }));
+      Object.assign(leadRows[1]!.message as object, { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: call, name: 'SpawnThread', input: { name, host: B_NAME, prompt } }] });
+      Object.assign(leadRows[2]!.message as object, { content: [{ type: 'tool_result', tool_use_id: call, content: output, is_error: false }] });
+      const a = (held.a = await launchMaws({
+        userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_SMINOS_CLI: launcher, MAWS_SESSION_SOURCE: 'index' },
+        prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, lead, leadRows),
+      }));
+      const { page } = a;
+      const shots = join(REPO_ROOT, 'test-results', 'rw10-g8-rows');
+      const shoot = async (phase: string) => {
+        if (direct) return;
+        for (const theme of ['light', 'dark']) {
+          await invoke(page, 'settings.set', { theme });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await page.screenshot({ path: join(shots, `${phase}-${theme}.png`) });
+        }
+      };
+      const app = async () => (await invoke<{ sessions: SessionRecord[] }>(page, 'session.list', {})).sessions.find((s) => s.engineSessionId === lead)?.appId;
+      await expect.poll(app, { timeout: 60_000 }).toBeDefined();
+      await (await sidebarRow(page, { appSessionId: (await app())! })).click();
+      await expect(chatText(page, first).first()).toBeVisible({ timeout: 30_000 });
+      await openSurface(page, 'Peers');
+      const pending = page.locator('[data-pending-spawn]');
+      await expect(pending).toContainText(name);
+      await expect(pending).toContainText('Starting');
+      await expect(pending.getByRole('button')).toHaveCount(0);
+      await expect(page.getByText('No peer sessions')).toHaveCount(0);
+      await shoot('waiting');
+      const start = Date.now();
+      const sent: Array<{ rpc: string; args: Record<string, unknown> }> = [];
+      const plane = scene.sminos.laneA(PROJECT, {
+        engine, title: name, cwd: checkout, owners: [scene.member], launch, main: rows, agents: {}, subagents: [],
+        rpc({ rpc, args }) {
+          sent.push({ rpc, args });
+          if (sent.length === 2) return { state: 'done', result: { step: 'undelivered', why: 'stopped' } };
+          const row = terminalRow(rows.length + 1, 'user', String(args.text), checkout);
+          rows.push(row, terminalRow(rows.length + 2, 'assistant', sent.length === 1 ? 'The rows are marked.' : 'Both dates are fixed.', checkout));
+          return { state: 'done', result: { entered: true, uuid: row.uuid } };
+        },
+      });
+      plane.presence(null);
+      const peer = page.locator(`[data-peer-row="${target}"]`);
+      await expect(peer).toBeVisible({ timeout: 60_000 });
+      await expect(pending).toHaveCount(0);
+      const listed = Date.now();
+      await shoot('ready');
+      const opening = Date.now();
+      await peer.locator('[data-part="open"]').click();
+      await expect(page.locator(`[data-view="peer"][data-peer="${target}"]`)).toContainText(reply, { timeout: 30_000 });
+      console.log(`[RW10 G8] ${direct ? 'direct' : 'relay'}: list to ready ${listed - start} ms, press to transcript ${Date.now() - opening} ms`);
+      await shoot('open');
+
+      const detail = page.locator(`[data-view="peer"][data-peer="${target}"]`);
+      const field = detail.getByRole('textbox', { name: /to wake it/ });
+      const words = 'Mark those rows.';
+      await field.fill(words);
+      await field.press('Enter');
+      await expect(detail).toContainText('The rows are marked.');
+      expect(sent).toEqual([{ rpc: 'send.waking', args: { session: engine, text: words } }]);
+
+      await detail.getByRole('button', { name: 'Go to session' }).click();
+      const box = composerOf(page);
+      await expect(box).toBeEditable({ timeout: 30_000 });
+      await box.click();
+      const text = 'Fix both dates.';
+      await page.keyboard.type(text);
+      await page.keyboard.press('Enter');
+      const resume = main(page).getByRole('button', { name: 'Resume & send' });
+      await expect(resume).toBeVisible();
+      await expect(main(page).locator('[data-intent]').filter({ hasText: text })).toContainText('the session was stopped');
+      await shoot('resume');
+      await resume.click();
+      await expect(chatText(page, 'Both dates are fixed.').first()).toBeVisible();
+      expect(sent.slice(1)).toEqual([
+        { rpc: 'send.waking', args: { session: engine, text } },
+        { rpc: 'send.waking', args: { session: engine, text, resume: true } },
+      ]);
+      await shoot('answered');
+    } finally {
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
 async function terminalPanel(opts: { root: string; aUserData: string }, held: Held) {
   const checkout = join(opts.root, 'b-terminal');
   mkdirSync(checkout);
@@ -4748,6 +4893,79 @@ test('U6f: a file outside the session’s folders on B opens in A, is edited, an
   }
 });
 
+test('RW10 G10: a task on B takes a picture from the Tasks page and offers Done in the chat', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-task-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-task-'));
+  const held: Held = { scene: null, a: null };
+  try {
+    const cwd = join(root, 'b-tasks');
+    mkdirSync(cwd);
+    const cli = installedStandIn(join(root, 'door'), 12);
+    const log = join(root, 'heard.jsonl');
+    writeFileSync(cli, readFileSync(cli, 'utf8').replace('exec ', `FAKE_SMINOS_BOARD_HEARD='${log}' exec `));
+    const step = 'comment-by-the-human-with-a-file';
+    const id = '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7';
+    const file = readFileSync(join(TASK_BOARD_FIXTURES, step, 'before', 'tasks', 'files', id + '.png'));
+    const session = { ...sheetSession('terminal', 'Release checks'), engine: '5eed0000-0000-4000-8000-0000000000a1' };
+    const rows = sheetTerminalRows(session, cwd);
+    const scene = (held.scene = await startRemoteScene({
+      scratch: join(root, 'scene'), aUserData,
+      b: {
+        env: { MAWS_SMINOS_CLI: cli, MAWS_TASK_BOARD: '1', MAWS_STORE_TASKS: '1', MAWS_TASK_BOARD_WAKE: '0' },
+        prepare: ({ claudeConfigDir, sminosHome }) => {
+          seedTranscript(claudeConfigDir, cwd, session.engine, rows);
+          seedStore(sminosHome, step);
+          // Start without the pin's placeholder attachments: only the picture chosen on A should be here.
+          const state = join(sminosHome, 'tasks', 'state.json');
+          const board = JSON.parse(readFileSync(state, 'utf8'));
+          board.tasks.t1.files = [];
+          writeFileSync(state, JSON.stringify(board));
+          rmSync(join(sminosHome, 'tasks', 'files', id + '.png'));
+          stageStep(sminosHome, step);
+        },
+      },
+    }));
+    const { b } = scene;
+    scene.sminos.laneA(PROJECT, { engine: session.engine, title: session.title, cwd, owners: [scene.member], launch: 'L-press', main: rows, agents: {}, subagents: [] });
+    const a = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+    keepMainLines(a);
+    const { page } = a;
+    const said = async () => `${mainSaid(page)}\n${await page.locator('body').innerText()}\n${b.log().slice(-2700)}\n${JSON.stringify(heardCalls(log).slice(-6))}`;
+    const address = addressOf(b.ref, session.engine);
+    const needs = await waitingRowOnA(page, address);
+    await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), said);
+    await needs.click();
+    const waiting = (await showSessionCards(page)).getByRole('region', { name: 'Waiting for you', exact: true });
+    await quoting(expect(waiting.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 }), said);
+    const shots = async (what: string) => {
+      for (const theme of ['dark', 'light'] as const) {
+        await invoke(page, 'settings.set', { theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: join(REPO_ROOT, 'test-results', 'rw10-g10', `${what}-${theme}.png`) });
+      }
+    };
+    await shots('done');
+    await waiting.getByRole('button', { name: 'Open', exact: true }).click();
+    const card = page.locator('[data-task-card="t1"]');
+    await quoting(expect(card.getByRole('button', { name: 'Attach' })).toBeVisible({ timeout: 30_000 }), said);
+    await card.getByRole('textbox').fill('this is what I see');
+    await card.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: file });
+    await expect(card.getByText('shot.png', { exact: true })).toBeVisible();
+    await shots('task-file');
+    await card.getByRole('button', { name: 'Comment', exact: true }).click();
+    const calls = () => heardCalls(log).filter(({ argv }) => ['kept', 'stage', 'act'].includes(argv[1] ?? ''));
+    await quoting(expect.poll(() => calls().map(call => call.argv[1]), { timeout: 60_000 }).toEqual(['kept', 'stage', 'act']), said);
+    expect(JSON.parse(calls()[2]!.stdin)).toMatchObject({ task: 't1', act: 'comment', files: [{ name: 'shot.png', id }] });
+    expect(readFileSync(join(b.sminosHome, 'tasks', 'files', id + '.png')).equals(file)).toBe(true);
+    await quoting(expect.poll(() => readFileSync(join(b.sminosHome, 'tasks', 'state.json'), 'utf8'), { timeout: 30_000 }).toContain('this is what I see'), said);
+  } finally {
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, M4, Z19) ----------
 // The acceptance in the app (B1, B2), for a session of B's of each kind: a terminal session (listed by sminos as lane A, its
 // transcript served from the fake's plane and written in B's engine store before B starts, so B's index binds its engine
@@ -4788,7 +5006,7 @@ function sheetDoorOnB(dir: string): string {
   return cli;
 }
 
-type InboxLine = { kind: string; id?: string; key: string; by: string; picks?: string[]; text?: string; target?: string };
+type InboxLine = { images?: string[]; kind: string; id?: string; key: string; by: string; picks?: string[]; text?: string; target?: string };
 /** The lines B's door appended to a session's record (`<B's sminos home>/sheet/<engine session>/inbox.jsonl`). */
 function inboxOnB(b: RemoteScene['b'], engine: string): InboxLine[] {
   const file = join(b.sminosHome, 'sheet', engine, 'inbox.jsonl');
@@ -4817,7 +5035,7 @@ const SHEET_QUEUED = new RegExp(`^(${escaped(SHEET_WORDS.queued)}|${escaped(SHEE
  * the fixture checked on B (Z19: each session bound in B's index, `open` its questions B's `attention.list` holds); then A
  * launched over the relay, its link to B up and every session a row of A's.
  */
-async function sheetScene(opts: { root: string; aUserData: string; sessions: readonly SheetSession[]; open: readonly string[] }, held: Held) {
+async function sheetScene(opts: { root: string; aUserData: string; sessions: readonly SheetSession[]; open: readonly string[]; direct?: boolean }, held: Held) {
   const terminalCwd = join(opts.root, 'b-terminal');
   const runCwd = join(opts.root, 'b-checkout');
   const journals = join(opts.root, 'journals');
@@ -4843,7 +5061,14 @@ async function sheetScene(opts: { root: string; aUserData: string; sessions: rea
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [runCwd]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
         for (const [engine, written] of rows) seedTranscript(claudeConfigDir, terminalCwd, engine, written); // B's index binds each terminal session
-        for (const s of opts.sessions) seedRecord(sminosHome, 'batch', 'before', s.engine); // three open questions, a subagent's among them
+        for (const s of opts.sessions) {
+          const image = readFileSync(join(REPO_ROOT, 'test/fixtures/task-board/files/console.png'));
+          const sha256 = createHash('sha256').update(image).digest('hex');
+          seedRecord(sminosHome, 'batch', 'before', s.engine, state => {
+            Object.assign(state.questions[2]!, { context: '![The example](example.png)', references: [{ kind: 'image', path: 'example.png', abs: '/example.png', bytes: image.length, size: image.length, mtimeMs: 1, mediaType: 'image/png', sha256 }] });
+            return state;
+          }, { [`refs/${sha256}`]: image });
+        } // three open questions, a subagent's among them
       },
     },
   }));
@@ -4871,7 +5096,7 @@ async function sheetScene(opts: { root: string; aUserData: string; sessions: rea
   for (const s of runs) await scene.sminos.list({ engine: s.engine, app: apps.get(s.engine)!, owners: [scene.member], project: bProject, title: s.title, cwd: runCwd });
   for (const s of opts.sessions) await sheetOnB(b, s.engine, opts.open); // before anything of A's is asserted
 
-  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct ?? false), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
   const said = () => `${mainSaid(page)}\nB's endpoint to sminos:\n${scene.sminos.said().split('\n').slice(-30).join('\n')}\nB's log:\n${b.log().slice(-3000)}`;
@@ -4883,13 +5108,13 @@ async function sheetScene(opts: { root: string; aUserData: string; sessions: rea
   return { b, a, page, address, said };
 }
 
-test('the question sheet of a session on B (C6.2), a terminal’s and one MAWS runs: its row under Needs attention opens the side sheet at its question, the waiting card lists the three, one Send of two answers and a typed one reaches B’s record by MAWS, and a take-back reaches it too', async () => {
+for (const direct of [false, true]) test((direct ? 'Direct: ' : 'Relay: ') + 'the question sheet of a session on B (C6.2), a terminal’s and one MAWS runs: its row under Needs attention opens the side sheet at its question, the waiting card lists the three, one Send of two answers and a typed one reaches B’s record by MAWS, and a take-back reaches it too', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-sheet-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-sheet-'));
   const held: Held = { scene: null, a: null };
   try {
     const sessions = [sheetSession('terminal', 'terminal sheet'), sheetSession('run', 'run sheet')];
-    const s = await sheetScene({ root, aUserData, sessions, open: ['q1', 'q2', 'q3'] }, held);
+    const s = await sheetScene({ root, aUserData, direct, sessions, open: ['q1', 'q2', 'q3'] }, held);
     const { page, b } = s;
     for (const one of sessions) {
       await test.step(one.title, async () => {
@@ -4912,9 +5137,29 @@ test('the question sheet of a session on B (C6.2), a terminal’s and one MAWS r
         await sheet.locator('[data-sheet-question="q1"]').getByRole('radio', { name: 'Passkeys', exact: true }).click();
         await sheet.locator('[data-sheet-question="q2"]').getByRole('radio', { name: 'Yes', exact: true }).click();
         await sheet.getByRole('textbox', { name: SHEET_WORDS.answerName('q3'), exact: true }).fill('Nothing here yet.');
+        await expect(sheet.locator('[data-sheet-question="q3"] [data-attached-file] img')).toBeVisible();
+        await sheet.getByRole('textbox', { name: SHEET_WORDS.answerName('q3'), exact: true }).evaluate((target, base64) => {
+          const data = new DataTransfer();
+          data.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'proof.png', { type: 'image/png' }));
+          target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }, PNG);
+        const preview = sheet.locator('[data-sheet-upload] img');
+        await sheet.locator('[data-sheet-scroll]').evaluate(el => el.scrollTop = el.scrollHeight);
+        await expect(preview).toBeVisible();
+        const sentImage = Buffer.from((await preview.getAttribute('src'))!.split(',')[1]!, 'base64');
+        if (one.kind === 'run') {
+          for (const theme of ['dark', 'light'] as const) {
+            await invoke(page, 'settings.set', { theme });
+            await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+            await page.screenshot({ path: join(REPO_ROOT, 'test-results', 'rw10-g10', `sheet-${direct ? 'direct' : 'relay'}-${theme}.png`) });
+          }
+        }
         await sheet.getByRole('button', { name: SHEET_WORDS.send(3), exact: true }).click();
         await quoting(expect.poll(() => inboxOnB(b, one.engine).length, { timeout: 60_000, message: 'B’s inbox holds the Send' }).toBe(3), s.said);
         const lines = inboxOnB(b, one.engine);
+        const path = `uploads/store-${createHash('sha256').update(sentImage).digest('hex')}.png`;
+        expect(lines[2]!.images).toEqual([path]);
+        expect(readFileSync(join(b.sminosHome, 'sheet', one.engine, path)).equals(sentImage)).toBe(true);
         expect(lines.map((l) => [l.kind, l.id, l.by, l.picks ?? [], l.text ?? ''])).toEqual([
           ['answer', 'q1', 'maws', ['Passkeys'], ''],
           ['answer', 'q2', 'maws', ['Yes'], ''],

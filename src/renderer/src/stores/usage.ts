@@ -15,7 +15,7 @@ import { createFreshness } from './freshness';
 import { useLayout } from './layout';
 import { openSessions } from './spaces-stored';
 import { useSessions } from './sessions';
-import { machineOf } from '@shared/machine/address';
+import { isAddress, machineOf } from '@shared/machine/address';
 import { throughClaudeUsage } from '../gateway/observed-route'; // P5 O7 M9
 // C7 end
 
@@ -113,7 +113,7 @@ export const useUsage = createUsageStore(); // C7: built by the factory
 
 // C7 start
 export interface SessionWindows {
-  source: 'direct' | 'pinned' | 'drain';
+  source: 'direct' | 'pinned' | 'drain' | 'unknown';
   account: AccountUsage | null; // the account the windows belong to; null for a direct session or without data
   windows: Windows | null;
   readAt: string | null; // when the newest of these windows was recorded
@@ -143,6 +143,8 @@ export function windowsFor(state: Pick<UsageState, 'windows' | 'snapshot' | 'pin
     const reading = state.direct.get(record.appId);
     return { source: 'direct', account: null, windows: reading?.windows ?? null, readAt: reading?.readAt ?? null };
   }
+  // The relay’s pins and accounts are this Mac’s. Only a direct reading above belongs to another machine.
+  if (isAddress(record.appId) && machineOf(record.appId) !== ipc.localMachine) return { source: 'unknown', account: null, windows: null, readAt: null };
   const snapshot = state.snapshot?.available ? state.snapshot : null;
   const pinned = pinOf(state.pinsFor, record);
   const account = pinned === undefined ? undefined : snapshot?.accounts.find((a) => a.uuid === pinned);

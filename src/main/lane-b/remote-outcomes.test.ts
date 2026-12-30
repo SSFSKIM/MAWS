@@ -12,6 +12,15 @@ const up = { state: 'up' as const, carrier: 'direct' as const, refusal: null, me
 const state = (over: Partial<RemoteSessionState> = {}): RemoteSessionState => ({ machine: MINI, app: 'app-1', status: null, record: record('app-1'), stream: 'live', launch: 'L1', sends: 0, ended: null, ...over });
 
 describe('outcomeAsResult', () => {
+  it('a shell write may have reached the engine, but a ledgered memory read timeout never appended', () => {
+    expect(outcomeAsResult('session.bash', 'mini', { state: 'failed', error: { code: 'internal', message: 'journal failed', issues: { unknown: 'write' } } })).toMatchObject({
+      error: { message: 'mini can’t say whether the command ran', issues: { unknown: 'write' } },
+    });
+    expect(outcomeAsResult('session.memoryAppend', 'mini', { state: 'failed', error: { code: 'timeout', message: 'nothing was written' } })).toEqual({
+      ok: false, error: { code: 'internal', message: 'Not saved: nothing was written' },
+    });
+  });
+
   it('answers `done` with the command’s output, checked, and a malformed one `internal`', () => {
     expect(outcomeAsResult('session.send', 'mini', { state: 'done', result: { messageUuid: null, disposition: 'sent', queueId: 'q1' } })).toEqual({ ok: true, value: { messageUuid: null, disposition: 'sent', queueId: 'q1' } });
     expect(outcomeAsResult('session.setEffort', 'mini', { state: 'done', result: undefined })).toEqual({ ok: true, value: undefined });

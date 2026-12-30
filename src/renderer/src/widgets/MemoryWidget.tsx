@@ -6,6 +6,7 @@
 import * as z from 'zod';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GetMemoryDialogResponse } from '@shared/wire/control';
+import { useRemoteUnavailable } from '../lane-b/remote-unavailable';
 import { prefillComposer } from '../composer';
 import { MEMORY, SHARED, WIDGET_TITLE } from './copy';
 import { Group, Mono, RevealButton, Row, Rows, TextButton } from './parts';
@@ -32,6 +33,7 @@ export function present(dialog: GetMemoryDialogResponse): MemoryView {
 }
 
 export function MemoryBody({ view, appSessionId, close }: { view: MemoryView; appSessionId: AppSessionId; close(): void }) {
+  const unavailable = useRemoteUnavailable(appSessionId, 'session.memoryAppend');
   const addNote = () => {
     close();
     prefillComposer(appSessionId, { text: '# ' });
@@ -84,7 +86,7 @@ export function MemoryBody({ view, appSessionId, close }: { view: MemoryView; ap
       )}
       {view.autoMemory && <p className="m-0 mt-2 text-ui-sm text-fg-muted">{MEMORY.autoMemory(view.autoMemory)}</p>}
       <div className="mt-2">
-        <TextButton onClick={addNote}>{MEMORY.addNote}</TextButton>
+        <TextButton onClick={addNote} unavailable={unavailable}>{MEMORY.addNote}</TextButton>
       </div>
     </div>
   );

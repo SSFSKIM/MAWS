@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -38,6 +38,21 @@ async function session() {
 }
 
 describe('memoryAppend (#)', () => {
+  it('on the link, only the user target can append to the user file, even through another listed name or a hard link', async () => {
+    const s = await session();
+    const user = join(root, 'home', '.claude', 'CLAUDE.md');
+    const project = join(root, 'project', 'CLAUDE.md');
+    const alias = join(root, 'auto-memory', 'alias');
+    await mkdir(join(root, 'auto-memory'));
+    await symlink(user, project);
+    await link(user, alias);
+    for (const target of [{ kind: 'project', path: null }, { kind: 'path', path: user }, { kind: 'path', path: project }, { kind: 'path', path: alias }] as const) {
+      await expect(memoryAppend(s.session, { text: 'x', target }, { overLink: true })).rejects.toThrow(/user memory/i);
+    }
+    expect(await readFile(user, 'utf8')).toBe('# user\n');
+    await memoryAppend(s.session, { text: 'yes', target: { kind: 'user', path: null } }, { overLink: true });
+    expect(await readFile(user, 'utf8')).toBe('# user\n\n- yes\n');
+  });
   it('creates the project file listed with exists: false, appends the note, and appends again after', async () => {
     const s = await session();
     expect(await memoryAppend(s.session, { text: 'MAWS live test note', target: { kind: 'project', path: null } })).toEqual({ path: join(root, 'project', 'CLAUDE.md'), created: true });

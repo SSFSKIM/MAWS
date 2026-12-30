@@ -5,7 +5,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { AccountUsage, UsageSnapshot } from '@shared/usage/types';
 import type { GetUsageResponse } from '@shared/wire/control';
 import { record, status } from '../../../../test/support/builders';
-import { at } from '../../../../test/support/machine';
+import { addressOf } from '@shared/machine/address';
+import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { useSessions } from '../stores/sessions';
 import { connectUsage, useUsage } from '../stores/usage';
 import { useLayout } from '../stores/layout';
@@ -72,6 +73,16 @@ describe('UsageBody on a routed session', () => {
     useSessions.setState({ records: new Map([[ROUTED, record(ROUTED)]]), engine: new Map() });
     return render(<UsageBody view={present(ANSWER)} answer={ANSWER} appSessionId={ROUTED} />);
   };
+
+  it('does not show this Mac’s routing account for a remote session', () => {
+    const remote = addressOf(OTHER_MACHINE, 'app-there' as AppSessionId);
+    useSessions.setState({ records: new Map([[remote, record(remote)]]), engine: new Map() });
+    useUsage.getState().applySnapshot(snapshot([account('drain', new Date(Date.now() + 60_000).toISOString())]));
+    render(<UsageBody view={present(ANSWER)} answer={ANSWER} appSessionId={remote} />);
+    expect(screen.queryByText(USAGE.routing)).toBeNull();
+    expect(screen.queryByText(/drain@example/)).toBeNull();
+    expect(screen.getByText(USAGE.session)).toBeTruthy();
+  });
 
   it('reads a window just past its reset as 0% alone', () => {
     useUsage.getState().applySnapshot(snapshot([account('drain', new Date(Date.now() - 60_000).toISOString())]));

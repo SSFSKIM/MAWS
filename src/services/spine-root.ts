@@ -27,6 +27,7 @@ import { claudeConfigDir } from '@shared/engine/config-dir';
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import { OpLedger } from '@shared/host/op-ledger';
+import { ENGINE_PINNED_SIGN_IN_CAPABILITY } from '@shared/host/socket-protocol';
 import type { HandlerContext } from '@shared/ipc/client'; // P5 O7 M5c
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import { exportHeldFor } from '@shared/delivery/export-hold'; // P5 O7 M5c
@@ -687,9 +688,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
   }));
   if (spineRuns) {
-    bus.register('session.history.list', async ({ appSessionId, limit }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit) }));
-    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project }) => {
-      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)));
+    bus.register('session.history.list', async ({ appSessionId, limit }, { reader }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit, reader) }));
+    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project, conversation }) => {
+      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)), conversation);
     });
   }
 
@@ -1125,6 +1126,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const connectors = startConnectors({ hosts, bus, view: spineView.view, port: deps.clientPort, custody: fileKeyCustody(oauthDirectory), directory: oauthDirectory, listen, relayed });
   const signIn = startSignIn({
     bus,
+    hostPinsSignIn: () => hosts.snapshot('engine-host').state === 'ready' && hosts.peer?.('engine-host')?.capabilities.includes(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true,
     host: { call: (name, input) => hosts.dispatch('engine-host', name, input) as never },
     onSessionStatus: (listener) => hosts.onEvent('session.status', (payload) => listener(payload)),
     onHostLost: (listener) => hosts.onState('engine-host', (state) => (state.state === 'ready' ? undefined : listener())),

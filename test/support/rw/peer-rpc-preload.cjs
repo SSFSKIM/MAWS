@@ -32,11 +32,11 @@ function start({bundle,hub,ref,socket}) {
     }
   }
   const hook = install({bundle,host:url.hostname,socket,peerDial(tls,host,port,path) {
-    // Recovery may redial the same target. It must be a new pool call, and
-    // cannot turn a broken generation into verified success.
+    // Only the foreground call beside a verified blocker may add a second live socket.
+    // Recovery may redial the same target, but cannot restore a broken generation.
     check(dialedAt!==calls && tls===secure && host===url.hostname && port===Number(url.port||443) &&
       path==='/machine/peer/'+encodeURIComponent(ref));
-    if (dialedAt!==undefined) broken = true;
+    if (dialedAt!==undefined && !(dialedAt===1 && calls===3 && overlap)) broken = true;
     dialedAt = calls;
   }});
 
@@ -46,7 +46,7 @@ function start({bundle,hub,ref,socket}) {
     if (typeof event === 'function') {
       if (dialedAt===undefined) return poison();
       if (calls===1 && !send) send = event;
-      else broken = true;
+      else if (!(calls===3 && dialedAt===3 && overlap)) broken = true;
     } else if (event==='enter') {
       if (pending || (probes && probes<5)) return poison();
       calls++;

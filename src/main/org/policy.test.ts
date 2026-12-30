@@ -100,6 +100,13 @@ async function world(options: { confirm?: Confirm; lanes?: Record<string, 'A' | 
 }
 
 describe('the record acts', () => {
+  it.each([MINI, LOCAL])('asks for co-owners on a named read on %s only when requested', async (machine) => {
+    const w = await world();
+    w.reading(machine, answer('app-2', 4));
+    await w.policies.get({ address: `${machine}/app-2`, coOwners: true });
+    expect(w.calls).toEqual([{ machine, input: { session: 'app-2', coOwners: true } }]);
+  });
+
   it('name a lane A target by its session and a lane B one by its appSessionId, the access first, then each share in order', async () => {
     const w = await world({ lanes: { 'eng-1': 'A', 'app-2': 'B' } });
     w.reading(MINI, answer('eng-1', 4));

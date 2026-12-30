@@ -57,7 +57,7 @@ import { FirstMessageSchema, ForkTargetSchema, LocationSchema, SetupIntentPatchS
 import { AcquireOutcomeSchema, SetupEventSchema, SetupResourcesSchema, StartOutcomeSchema } from '../../sessions/setup'; // P2-A: AcquireOutcomeSchema
 import { TrustStateSchema } from '../../sessions/trust';
 // C10 end
-import { SetupOpenedSchema, type CommandSpec } from './common';
+import { LaunchContextSchema, SetupOpenedSchema, type CommandSpec } from './common';
 import { FolderAskerSchema } from './folder'; // RW9 F6
 import { SendUploadsSchema } from './files'; // P5 O7 M8: a send's uploads
 import { PtyIdSchema } from './pty'; // P5 O6 M1: takeOverPane's ptyId, branded for the address codec (loose, so its JSON Schema is the plain string's)
@@ -143,11 +143,44 @@ export type EventsSnapshot = z.infer<typeof EventsSnapshotSchema>;
 // `text`: a whole launch as one text, in place of `events` and `light` (then empty), so that who passes it on reads none of
 // it; its reader spells it out (`spelled`, src/shared/graph/light-event.ts) before the events are checked.
 export const LaunchPlaceSchema = z.strictObject({ seq: z.number().int().nonnegative(), idx: z.number().int().min(-1) });
+// RW10 G13: a count is the number of things of that sort, not the number left out.
+// 'omitted' alone counts events skipped because even their scalar ids alone exceed the bound. Absence
+// before 'from' is never evidence against a thing, even when all the open things fit.
+const count = z.number().int().nonnegative();
+const ShortSchema = z.strictObject({ turns: count, waits: count, work: count, now: count, jobs: count, blocked: count, teammates: count, last: count, names: count, omitted: count }).partial();
+export type OpeningShort = z.infer<typeof ShortSchema>;
+const outcomes = z.strictObject({ running: count, completed: count, failed: count, stopped: count, exited: count, unknown: count });
+/** Replaced whole, never added to by a reader. Tasks excludes agents. */
+export const LaunchTallySchema = z.strictObject({
+  launchId: z.string().min(1), agents: outcomes, tasks: outcomes, reviews: z.strictObject({ evaluated: count, flagged: count }), blocked: count, prompts: count,
+});
+export type LaunchTally = z.infer<typeof LaunchTallySchema>;
+
+/**
+ * A first:true ask alone gets kind and build. 'after' continues exactly at after; 'whole' and
+ * 'first' replace everything, even on a reconnect. In a 'first', events strictly before from
+ * are witnesses: fold them, don't draw them. short names incomplete sorts. For either replacement,
+ * olderMessage is yes when present, no when absent and olderMessageKnown, else still unknown:
+ * read session.earlier before {seq:0,idx:-1} after paint for the transcript's answer. The opening
+ * never waits for that read. An old ask still has neither kind nor build and uses RW5's cursor.
+ */
 export const OpeningSchema = z.strictObject({
+  kind: z.enum(['whole', 'after', 'first']).optional(), build: z.string().min(1).optional(), from: LaunchPlaceSchema.optional(), short: ShortSchema.optional(), olderMessageKnown: z.boolean().optional(),
   launchId: z.string().min(1), events: z.array(SessionEventSchema), light: z.array(z.strictObject({ at: z.number().int().nonnegative(), cuts: z.array(z.tuple([z.string(), z.number().int().positive()])).min(1) })), text: z.string().max(OPENING_MAX_BYTES).optional(),
   lastSeq: z.number().int(), lastIdx: z.number().int().min(-1).optional(), after: LaunchPlaceSchema.optional(), lightThrough: z.number().int().nullable(), earlier: EventIdSchema.optional(), olderMessage: z.literal(true).optional(),
 });
 export type OpeningAnswer = z.infer<typeof OpeningSchema>;
+/**
+ * [from, before), plus witnesses strictly before from. Content travels in place of light
+ * events. At beginning there are no more launch events; earlier and olderMessage are then
+ * the transcript's. olderMessageKnown=false at the seam means it is still being read: retry
+ * that seam alone, using the RW4 reading cursor meanwhile. Asking before {seq:0,idx:-1} reads just that seam. rows are the app's
+ * own events for the same times, added by the services front or main.
+ */
+export const EarlierPageSchema = OpeningSchema.pick({ events: true, light: true, lightThrough: true, earlier: true, olderMessage: true }).extend({
+  from: LaunchPlaceSchema, beginning: z.boolean(), short: ShortSchema, olderMessageKnown: z.boolean().optional(), rows: z.array(SessionEventSchema).optional(),
+});
+export type EarlierPage = z.infer<typeof EarlierPageSchema>;
 export const CONTENT_MAX_BYTES = 16 * 1024 * 1024; // the most one content read may ask for: an event past it is not carried whole
 export const ContentPageSchema = EventsSnapshotSchema.pick({ events: true, lastSeq: true, complete: true, historyUnavailable: true, omitted: true });
 export type ContentPage = z.infer<typeof ContentPageSchema>;
@@ -209,8 +242,12 @@ const c3Commands = {
   // the reader opened is not the one here. Asked only of a host that lists `engine.opening`. `session.recentContent`, the
   // newest of what an opening leaves light, up to `maxBytes` of it: asked with the opening, before its places are known, so
   // that a short first screen fills with no further exchange. Null where there is none; an older host doesn't know it.
-  'session.opening': host(input({ after: LaunchPlaceSchema.extend({ launchId: z.string().min(1) }).optional() }), z.strictObject({ opening: OpeningSchema.nullable() })),
-  'session.content': host(input({ launchId: z.string().min(1), after: z.number().int().nonnegative().nullable(), through: z.number().int().positive(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: ContentPageSchema.nullable() })),
+  'session.opening': host(input({ first: z.literal(true).optional(), build: z.string().min(1).optional(), after: LaunchPlaceSchema.extend({ launchId: z.string().min(1) }).optional() }), z.strictObject({ opening: OpeningSchema.nullable() })),
+  // Only a retry of a seam still being read reuses the previous look. The
+  // first look of each opening must notice a newly written transcript.
+  'session.earlier': host(input({ retry: z.literal(true).optional(), launchId: z.string().min(1), build: z.string().min(1), before: LaunchPlaceSchema, maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: EarlierPageSchema.nullable() })),
+  'session.tally': host(input({}), z.strictObject({ tally: LaunchTallySchema.nullable() })),
+  'session.content': host(input({ build: z.string().min(1).optional(), launchId: z.string().min(1), after: z.number().int().nonnegative().nullable(), through: z.number().int().positive(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: ContentPageSchema.nullable() })),
   'session.recentContent': host(input({ maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ recent: z.strictObject({ launchId: z.string().min(1), page: ContentPageSchema }).nullable() })),
   // W7: `ifIdle` stops only while the process could end without losing work (`canYield`, decided in the host in the same
   // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
@@ -245,13 +282,17 @@ const c3Commands = {
   // only while the request pending under the id is that event's; one sent over a link also only while the event is the
   // request's latest at its `host.op` claim (ops.ts). An answer without it is the unbound answer it was before
   'session.answer': host(input({ requestId: RequestIdSchema, answer: RequestAnswerSchema, presentedEventId: EventIdSchema.optional() }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending', 'write_failed']) })),
-  'session.bash': host(input({ command: z.string().min(1) }), z.strictObject({ commandUuid: MessageUuidSchema })),
+  'session.bash': host(input({ command: z.string().min(1), cwd: z.string().min(1).optional() }), z.strictObject({ commandUuid: MessageUuidSchema })),
   'session.memoryAppend': host(input({ text: z.string().min(1).max(65_536) /* 64 KiB: the synchronous commit stays bounded (M5 re-review) */, target: MemoryTargetSchema }), z.strictObject({ path: z.string(), created: z.boolean() })),
   // mutations
   'session.setPermissionMode': host(input({ mode: PermissionModeSchema }), z.strictObject({ effective: PermissionModeSchema, refusal: AutoModeRefusalCodeSchema.nullable(), error: z.string().nullable() })),
   'session.setModel': host(input({ model: z.string().nullable() }), z.strictObject({ ok: z.boolean(), error: z.string().nullable(), code: z.string().nullable() })),
   'session.setEffort': host(input({ effort: EffortSchema.nullable() }), z.void()),
   'session.setThinking': host(input({ maxThinkingTokens: z.number().int().nonnegative().nullable(), display: z.enum(['summarized', 'omitted', 'highlights']).nullable() }), z.void()),
+  'session.applyDirectory': host(input({
+    directory: z.string().min(1),
+    context: z.strictObject({ launchId: z.string().min(1), engineSessionId: z.string().min(1).nullable() }).nullable(),
+  }), z.void()),
   'session.applyFlagSettings': host(input({ settings: z.record(z.string(), z.unknown()) }), z.void()),
   'session.stopTask': host(input({ taskId: TaskIdSchema }), z.void()),
   'session.rewind': host(input({ targetMessageUuid: MessageUuidSchema, lastSeenMessageUuid: MessageUuidSchema, files: z.boolean() }), RewindOutcomeSchema),
@@ -262,7 +303,7 @@ const c3Commands = {
   // operations: a receipt at the flushed write, completion through session.operation
   'session.generateTitle': host(input({ description: z.string(), persist: z.boolean() }), OperationReceiptSchema),
   'session.reloadPlugins': host(input({}), OperationReceiptSchema),
-  'session.mcpReconnect': host(input({ serverName: z.string() }), OperationReceiptSchema),
+  'session.mcpReconnect': host(input({ serverName: z.string(), pressed: LaunchContextSchema.optional() }), OperationReceiptSchema),
   'session.mcpToggle': host(input({ serverName: z.string(), enabled: z.boolean() }), OperationReceiptSchema),
   'session.sideQuestion': host(input({ question: z.string(), retryOf: z.string().optional() }), OperationReceiptSchema), // E11: retryOf, the failed log entry a Retry asks again
   // structured reads
@@ -282,8 +323,8 @@ const c3Commands = {
   // sign-in, main's alone (never bridged: the authorization URL stays in main, which opens it). Bounded: the engine
   // answers `mcp_authenticate` once its client is registered (134 to 234 ms against the fixture, spikes/p4-aggregator/
   // findings-m4.txt 8), `mcp_oauth_callback_url` once the code is exchanged. An engine refusal is the error's message.
-  'session.mcpAuthenticate': host(input({ serverName: z.string(), redirectUri: z.string().nullable() }), z.union([z.strictObject({ ok: z.literal(true), answer: McpAuthenticateResponseSchema }), EngineRefused])),
-  'session.mcpOAuthCallback': host(input({ serverName: z.string(), callbackUrl: z.string() }), z.union([z.strictObject({ ok: z.literal(true) }), EngineRefused])),
+  'session.mcpAuthenticate': host(input({ serverName: z.string(), redirectUri: z.string().nullable(), pressed: LaunchContextSchema.optional() }), z.union([z.strictObject({ ok: z.literal(true), answer: McpAuthenticateResponseSchema }), EngineRefused])),
+  'session.mcpOAuthCallback': host(input({ serverName: z.string(), callbackUrl: z.string(), pressed: LaunchContextSchema.optional() }), z.union([z.strictObject({ ok: z.literal(true) }), EngineRefused])),
   'session.listModels': read(ListModelsResponseSchema),
   'session.getSessionCost': read(GetSessionCostResponseSchema),
   'session.getBinaryVersion': read(GetBinaryVersionResponseSchema),
@@ -296,6 +337,7 @@ const c3Events = {
     appSessionId: AppSessionIdSchema, entries: z.array(QueueEntrySchema), paused: z.boolean(), pauseReason: QueuePauseReasonSchema.nullable().optional(), // C7: pauseReason
     steers: z.array(PendingSteerSchema).optional(), withdrawn: z.array(MessageUuidSchema).optional(), // W1
   }),
+  'session.tally': z.strictObject({ appSessionId: AppSessionIdSchema, tally: LaunchTallySchema }),
   'session.brokerItems': z.strictObject({ appSessionId: AppSessionIdSchema, items: z.array(AttentionItemSchema) }), // internal: main's attention service
   'session.operation': OperationEventSchema,
   'session.forgotten': z.strictObject({ appSessionId: AppSessionIdSchema }), // internal (M5 review): archived or forgotten, live or exited; main's attention service retires the session
@@ -634,7 +676,7 @@ const c7Commands = {
   'session.history.append': {
     // project: the directory an unstarted session will run in (its setup intent's location); main files the row under it
     // only when the session has no record yet, so the first prompt of a new session is recalled there once it starts
-    input: z.strictObject({ appSessionId: AppSessionIdSchema, display: z.string().min(1).max(65_536) /* a prompt as typed; the bodies ride in pastedContents */, pastedContents: z.record(z.string(), PastedContentSchema), project: z.string().nullable().optional() }),
+    input: z.strictObject({ appSessionId: AppSessionIdSchema, display: z.string().min(1).max(65_536) /* a prompt as typed; the bodies ride in pastedContents */, pastedContents: z.record(z.string(), PastedContentSchema), conversation: z.string().min(1).optional(), project: z.string().nullable().optional() }),
     output: z.void(),
     owner: 'machine',
   },
@@ -781,6 +823,12 @@ const c10Commands = {
   'session.worktree.preview': { input: appSessionC10, output: RemovalPreviewSchema, owner: 'machine' },
   'session.worktree.remove': { input: appSessionC10.extend({ shown: RemovalPreviewSchema, discard: z.boolean() }), output: z.strictObject({ removed: z.literal(true) }), owner: 'machine' },
   'session.delete': { input: z.strictObject({ appSessionId: AppSessionIdSchema, stopIfLive: z.boolean(), shown: DeleteShownSchema.optional() }), output: DeleteOutcomeSchema, owner: 'machine' },
+  // Only the endpoint supplies opened, after it checked the folder.
+  'session.addDirectory': {
+    input: input({ directory: z.string().min(1).max(4096), opened: SetupOpenedSchema.optional() }),
+    output: z.strictObject({ saved: z.boolean() }),
+    owner: 'machine',
+  },
   // validators never transform: the service trims; a title that is only whitespace is refused here
   'session.rename': {
     input: z.strictObject({ appSessionId: AppSessionIdSchema, title: z.string().max(200).refine((title) => title.trim().length > 0, 'a title is not empty') }),
@@ -1000,7 +1048,9 @@ const p5o2Commands = {
 // `mawsd`'s services front, and the visible set for main's mirror of the spine's view. Main-only (`internal`): main and a
 // second local client send them over `machine.sock`, never a window.
 // A position in a session's stream (RL3's): the launch, and the last delivered event's `seq` and `idx` in it.
-export const StreamCursorSchema = z.strictObject({ launchId: z.string().min(1), seq: z.number().int(), idx: z.number().int() });
+// A build names an opening's places. Null: an older host opened it without a build;
+// absent: a plain follow with no window opening to replace, as on a pre-G13 front.
+export const StreamCursorSchema = z.strictObject({ launchId: z.string().min(1), build: z.string().min(1).nullable().optional(), seq: z.number().int(), idx: z.number().int() });
 export type StreamCursor = z.infer<typeof StreamCursorSchema>;
 const o3dCommands = {
   // The client's whole set, replacing its last, each from its cursor (null: from the snapshot); `live: true` also streams
@@ -1014,7 +1064,7 @@ const o3dCommands = {
   // session's launch, asked for by a window that opens it and told as `session.opened` in the order of the session's
   // events; `opened` says that it was. Otherwise there is none to tell, and `session.events` answers as ever. The
   // services front answers for this Mac's sessions, main for another machine's, from what it holds of its stream.
-  'session.open': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ opened: z.boolean() }), owner: 'machine' },
+  'session.open': { input: z.strictObject({ appSessionId: AppSessionIdSchema, first: z.literal(true).optional() }), output: z.strictObject({ opened: z.boolean() }), owner: 'machine' },
   // The sessions some client shows (session.setVisible's union), the mirror's snapshot of `visibleSessions`
   'session.visible': { input: z.void(), output: z.strictObject({ sessions: z.array(AppSessionIdSchema) }), owner: 'machine' },
   // M5b fix round 6: the engine statuses the spine's read model holds, for the mirror of a launch in mode `scenario`,

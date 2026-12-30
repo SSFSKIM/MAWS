@@ -12,6 +12,9 @@
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E, D5): `create` seeds a new intent's
 // set of MAWS's tools from the machine's default; `patch` refuses a set on a fork and drops the key at the full set.
 import { NO_USER_DEFAULTS } from '../settings/user-engine-defaults'; // W3
+import { realpath } from 'node:fs/promises';
+import { checkSetupDirectory, thisGuard } from '../machine/setup';
+import type { Action } from 'org-protocol';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { AppSessionId, MessageUuid, ProjectId } from '@shared/graph/ids';
@@ -25,8 +28,7 @@ import type { FirstMessage, ForkTarget, Location, SetupIntent, SetupIntentPatch 
 import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import { isNoClient, NO_CLIENT_REASON } from '@shared/client/port';
-import type { ClientRef, Reader } from '@shared/ipc/client';
-import { ENGINE_DELETE_CAPABILITY } from '@shared/host/socket-protocol';
+import type { ClientRef, HandlerOp, Reader } from '@shared/ipc/client';
 import type { ArchiveOutcome, DeleteOutcome, DeleteShown, StartOptions } from '@shared/ipc/schema/session';
 import { emptyProgress, HostError, hostCall, STOP_WAIT_MS, WATCHDOG_MS, type SessionServiceDeps } from './context';
 import { DeletionManifests, type DeletionManifest } from './delete-manifest';
@@ -55,7 +57,7 @@ import { trustKeyOf, trustStateOf, type TrustDeps } from './trust';
 import { awaitedChatFolder, awaitsChatFolder } from '@shared/machine/chat-folder';
 import { findPane, paneCall, readProcesses } from './pane-holder';
 import { pauseTakeOver, until } from './pause-take-over';
-import { holderAuthority } from './holders';
+import { canonicalPath, holderAuthority } from './holders';
 import { reservationOf } from './context';
 import type { SetupEvent } from '@shared/sessions/setup';
 import { releaseHolder, type TakeOverDeps } from './take-over'; // W7
@@ -81,7 +83,8 @@ import type { PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { RewindNotes, type ConversationAct } from './rewind-note'; // P5 O3-D M4
 import { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
 import { untilLaunching } from './until-launching'; // U9 (M2)
-import { ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
+import { HostCommandError } from '@shared/host/runtime';
+import { ENGINE_DELETE_CAPABILITY, ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
 import { PrestartRequests, prestartLaunch, prestartShapeRefusal, skipped, type PrestartAnswer } from './prestart'; // ticket 851, M3
 import type { LaunchSpec } from '@shared/engine/launch-spec'; // ticket 851, M3's review
 
@@ -1133,6 +1136,10 @@ export class SessionService {
   async acquireFromAnotherMachine(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, pressed?: PressedOn): Promise<AcquireOutcome> {
     this.log(`acquire ${appSessionId} (${reason}, from another machine${pressed === undefined ? ', which names no press' : ''})`);
     const mayStart = async (record: SessionRecord) => {
+      // A command must not start the chat before discovering that the host cannot take it.
+      if (pressed?.host !== undefined && (![ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_ADD_DIRECTORY_CAPABILITY].includes(pressed.host) || !(await this.hostLists(pressed.host)))) {
+        throw new HostCommandError({ code: 'host_unavailable', message: 'The engine host is finishing an update.', issues: { refusal: 'host-older' } });
+      }
       if (pressed !== undefined) return pressedWake(this.s, this.deps.userData, record, pressed, false);
       if (this.deps.released?.(appSessionId) !== true) throw new WakeRefused('older');
     };
@@ -1497,6 +1504,38 @@ export class SessionService {
   // U9 (R9): `reader`, a remote rename's (the endpoint's), whose own reading of the record is the answer
   rename(appSessionId: AppSessionId, title: string, reader?: Reader): Promise<{ record: SessionRecord; via: 'engine' | 'override' }> {
     return this.serial(appSessionId, async () => renameRecord(await this.ready(), appSessionId, title, reader));
+  }
+
+  async addDirectory(input: CommandInput<'session.addDirectory'>, op?: HandlerOp): Promise<CommandOutput<'session.addDirectory'>> {
+    const appSessionId = input.appSessionId as AppSessionId;
+    const sealed = (op?.action as Action | undefined)?.context;
+    if (op && sealed?.lane !== 'B') throw new Error('The session the folder was chosen for isn’t known.');
+    const context = sealed?.lane === 'B' ? { launchId: sealed.launchId, engineSessionId: sealed.engineSessionId } : null;
+    const directory = op ? input.directory : await realpath(input.directory);
+    return this.serial(appSessionId, async () => {
+      const s = await this.ready();
+      if (op) await checkSetupDirectory(directory, input.opened ?? [], thisGuard(), { trustFiles: false });
+      // A fork checks canonical paths, and refuses a repeated directory or the chat’s own.
+      const record = s.sessions.get(appSessionId);
+      if (record) {
+        const [chosen, ...held] = await Promise.all([directory, record.directory, ...record.additionalDirectories].map(canonicalPath));
+        if (held.includes(chosen)) return { saved: true };
+      }
+      try {
+        await hostCall(s.dispatch, 'session.applyDirectory', { appSessionId, directory, context });
+      } catch (error) {
+        if (error instanceof HostError && error.code === 'unknown_command') throw new Error('The engine host is finishing an update. Try again once it has handed the session over.', { cause: error });
+        throw error;
+      }
+      try {
+        if (op) await checkSetupDirectory(directory, input.opened ?? [], thisGuard(), { trustFiles: false });
+        s.sessions.addDirectory(appSessionId, directory);
+        return { saved: true };
+      } catch (error) {
+        this.log(`The engine added a folder but the session record could not keep it: ${String(error)}`);
+        return { saved: false };
+      }
+    });
   }
 
   async revealPath(path: string, client: ClientRef | null): Promise<void> {

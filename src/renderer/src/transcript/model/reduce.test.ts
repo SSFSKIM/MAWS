@@ -886,3 +886,37 @@ describe('the shape of a state (perf-under-load M5a)', () => {
     expect(shapeOf(next(completed, b, at))).not.toBe(completed);
   });
 });
+
+describe('a sparse launch', () => {
+  it('does not close the current turn on a late end naming only missing prompts', () => {
+    const b = builder();
+    b.turn('new');
+    b.end(['old']);
+    const live = applyEvents(createState(null, null, { seq: 0, idx: 0 }), b.events);
+    expect(live.current).toBe(turnId.ofMessage(uuid('new')));
+    b.end(['new']);
+    expect(applyEvents(live, [b.events.at(-1)!]).current).toBeNull();
+  });
+
+  it('folds but never draws witnesses and withholds totals even if all texts are whole', () => {
+    const b = builder();
+    b.turn('old');
+    b.toolUse('a', 'Read', { file_path: '/old' });
+    b.end(['old']);
+    b.emit('notice.posted', { level: 'notice', key: null, text: 'before' });
+    b.turn('now');
+    b.toolUse('b', 'Read', { file_path: '/before' });
+    b.result('b', 'before');
+    const from = { seq: b.events.length, idx: 0 };
+    b.toolUse('c', 'Read', { file_path: '/here' });
+    b.result('c', 'here');
+    b.end(['now']);
+    const state = applyEvents(createState(null, null, from), b.events);
+    expect(state.index.toolUses.has(tool('a'))).toBe(true);
+    const drawn = rowsOf(withAllExpanded(state));
+    expect(drawn.some((row) => row.turnId === turnId.ofMessage(uuid('old')))).toBe(false);
+    expect(drawn.some((row) => row.kind === 'user' || row.kind === 'notice')).toBe(false);
+    expect(find(drawn, 'divider')).toMatchObject({ partial: expect.anything(), toolCalls: 0, startedAt: state.turns.get(turnId.ofMessage(uuid('now')))!.startedAt });
+    expect(drawn.flatMap((row) => row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []).map((cell) => cell.toolUseId)).toEqual(['c']);
+  });
+});

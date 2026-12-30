@@ -270,6 +270,11 @@ const PRESTART_WORDS: ReadonlySet<string> = new Set(['hidden', 'committed', 'end
  * generated title or a tool's is a title the record holds.
  */
 export type RecordSays = { archived: boolean; title: string | null };
+/**
+ * Whether a held member that has an id to be listed under is listed: a lane B session's listing follows its record, as the
+ * one the hub keeps (U9: none while it is archived), and a lane A member's state word may withdraw its own.
+ */
+export const isListed = (member: Member, says: RecordSays | null): boolean => says?.archived !== true && !listingWithdrawn(member);
 const recordSaysOf = (record: Record<string, unknown>): RecordSays => {
   const held = isObject(record.title) ? record.title : null;
   const title = held !== null && held.source !== 'none' && isText(held.text) && held.text !== '' ? held.text : null;

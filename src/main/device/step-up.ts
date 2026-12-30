@@ -360,6 +360,10 @@ function sentenceOf(action: string): string | null {
       return 'Start a terminal session on';
     case 'session.fork':
       return 'Fork a session on';
+    case 'session.bash':
+      return 'Run a shell command on';
+    case 'session.memoryAppend':
+      return 'Add a note to user memory on';
     case 'session.projects.addFolder':
       return 'Add a project folder on';
     case 'session.projects.link':
@@ -375,6 +379,8 @@ function sentenceOf(action: string): string | null {
     case 'record.shares':
     case 'record.owners':
       return 'Change who can reach a session on';
+    case 'machine.restart':
+      return 'Restart a part of MAWS on';
     case 'forward.open':
       return 'Forward a port from';
     case 'artifacts.grantConnectorTool':

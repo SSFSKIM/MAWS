@@ -3,6 +3,7 @@
 // is named by its first call alone, and one side can hold a call the other took back. The first, at which the present
 // takes over, is finished on both sides. What follows need not be: a result, or the rest of a text, that the window has
 // not read yet is the present's to have, which is what is drawn from there on.
+import { beforePlace } from '@shared/graph/event-id';
 import type { EventId } from '@shared/graph/ids';
 import { isRanThen } from '../model/cut';
 import { lightFrom } from '../model/derive';
@@ -31,6 +32,7 @@ export function listOf(state: TranscriptState, part?: ReadonlyMap<EventId, unkno
       else if (event.kind === 'tool.result' && !isRanThen(event)) results.add(event.toolUseId);
     }
     for (const event of turn.events) {
+      if (state.from !== undefined && beforePlace(event, state.from)) continue; // RW10 G13: a witness is no row to join at
       if (!('messageUuid' in event) || (event.messageUuid !== null && back.has(event.messageUuid))) continue;
       const whole = !(part?.has(event.id) ?? false);
       if (event.kind === 'user.message') {
