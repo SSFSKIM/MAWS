@@ -27,6 +27,7 @@ export const connectorsToRead = ({ connectors }: Beside, of?: Thing): string[] =
 
 /** Null: this Mac's own changed since it was shown, or the one thing asked for is another one now. */
 export function connectorLines({ key, beside, here, there, own, home }: ShownConnectors, of?: Thing): ConnectorLine[] | null {
+  if (of !== undefined && !of.do.startsWith('connector-')) return []; // a marketplace can be called the same
   const mark = marksUnder(key);
   const lines: ConnectorLine[] = [];
   for (const row of beside.connectors.rows) {
@@ -40,7 +41,7 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
       continue;
     }
     if (mine === undefined || (of === undefined && row.is !== 'absent' && row.is !== 'different')) continue;
-    const act = theirs === undefined ? 'connector-add' as const : row.address ? 'connector-put' as const : 'connector-set' as const;
+    const act = theirs === undefined ? 'connector-add' as const : row.address && of?.do !== 'connector-set' ? 'connector-put' as const : 'connector-set' as const;
     if (act === 'connector-set' && row.names.length === 0) continue; // it is only that its program isn't there
     if (of !== undefined && of.do !== act) return null;
     const group = of !== undefined ? 'asked' : act === 'connector-add' ? 'added' : 'otherwise';
@@ -57,14 +58,18 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     /** What is set there may stay where the entry that goes leads to the same server. A program's line that is another one is another program. */
     const stays = (address: string): boolean => act === 'connector-put' && entry.type !== 'stdio' && theirs !== undefined && (theirs.transport === 'http' || theirs.transport === 'sse') && sameServer(address, { host: theirs.host });
     const same = entry.type !== 'stdio' && stays(entry.url);
+    /** Its values alone are asked for, and it leads somewhere else there: nothing of this Mac's is meant for that. */
+    const elsewhere = act === 'connector-set' && row.address && !(entry.type !== 'stdio' && theirs?.host != null && theirs.host === mine.host);
+    const line = entry.type === 'stdio' ? [entry.command, ...entry.args] : null;
+    const plain = entry.type === 'stdio' ? plainCommand(line!) : plainAddress(entry.url);
     const values: Record<string, string> = {};
     const options: Option[] = [];
     for (const { name, value } of pairs) {
       const other = others.find((each) => sameName(field, each.name, name));
       const alike = other !== undefined && other.mark === marks.find((each) => each.name === name)?.mark;
-      if (alike && (same || act === 'connector-set')) continue;
-      values[nameOf(field, name)] = value;
-      options.push({ name: nameOf(field, name), title: name, is: 'either', value: null, required: false, ...(same && other !== undefined && { kept: true as const }) });
+      if (alike && (act === 'connector-set' || (same && plain))) continue; // where another address can be typed, it may not stay
+      if (!elsewhere) values[nameOf(field, name)] = value;
+      options.push({ name: nameOf(field, name), title: name, is: elsewhere ? 'typed' : 'either', value: null, required: false, ...(same && other !== undefined && { kept: true as const }) });
     }
     /** What goes of them, and which of the variables were typed for the machine and not this Mac's. */
     const givenOf = (chosen: Readonly<Record<string, string>>) => {
@@ -80,8 +85,6 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
       } });
       continue;
     }
-    const line = entry.type === 'stdio' ? [entry.command, ...entry.args] : null;
-    const plain = entry.type === 'stdio' ? plainCommand(line!) : plainAddress(entry.url);
     if (!plain) {
       const [name, title, is] = entry.type === 'stdio' ? [COMMAND, 'Its command', 'chosen' as const] : [ADDRESS, 'Its address', 'either' as const];
       values[name] = entry.type === 'stdio' ? line!.join(' ') : entry.url;

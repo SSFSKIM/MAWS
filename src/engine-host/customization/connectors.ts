@@ -94,13 +94,16 @@ export async function doConnector({ key, folder }: { key: string; folder: string
 
   const now = async (): Promise<string> => word((await look()).row);
   /** Null: it did it. `be`: what it must be right before. */
+  let begun = false; // Claude Code was started for the last run
   const run = async (json: string | null, be: string, stoppable = true): Promise<End | null> => {
+    begun = false;
     if (stoppable && work.stopped()) return { is: 'stopped' };
     let halted: End | null = null;
     const outcome = await deps.mcp(item.id, json, cwd, path, async () => {
       const at = await look();
       halted = at.folder === folder && word(at.row) === be ? null : { is: 'changed' };
-      return halted === null ? null : work.halted;
+      begun = halted === null;
+      return begun ? null : work.halted;
     }, (opId) => { if (stoppable) work.ref(opId); });
     work.ref(null);
     return halted ?? (outcome.ok ? null : work.endOf(outcome));
@@ -118,7 +121,7 @@ export async function doConnector({ key, folder }: { key: string; folder: string
       const is = await now();
       return is === 'absent' ? { is: 'done' } : is === item.was ? (end ?? refused('claude')) : { is: 'changed' };
     }
-    if (end !== null) return end.is === 'changed' ? end : back(end);
+    if (end !== null) return begun ? back(end) : end; // one that was stopped as it waited took nothing away
   }
   if (goal === null) return { is: 'done' };
   const wanted = word(first.rowOf(goal));

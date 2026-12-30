@@ -75,7 +75,8 @@ test('what stays there is decided by where the entry finally leads', () => {
   const at = { do: 'connector-put', id: 'a' } as const;
   const keyed = 'https://a.example/mcp?key=1';
   const [line] = lines({ a: http(keyed, { Authorization: '1', Same: 's' }) }, { a: http('https://a.example/v2', { authorization: '2', Same: 's', 'X-Own': 'o' }) }, at)!;
-  expect(line!.given.options).toMatchObject([{ name: 'address' }, { name: 'header Authorization', kept: true }]);
+  expect(line!.given.options).toMatchObject([{ name: 'address' }, { name: 'header Authorization', kept: true }, { name: 'header Same', kept: true }]); // an equal one too, since another address can be typed
+  expect(line!.make({ address: 'https://b.example/mcp', 'header Same': 's' })).toMatchObject({ entry: { headers: [{ name: 'Same', value: 's' }] } });
   expect(line!.make({ address: keyed })).toMatchObject({ keep: ['Same', 'X-Own', 'authorization'] }); // one that only the machine has too
   expect(line!.make({ address: keyed, 'header Authorization': '1' })).toMatchObject({ keep: ['Same', 'X-Own'] });
   for (const address of ['https://b.example/mcp', 'http://a.example/mcp', 'https://a.example:8443/mcp']) expect(line!.make({ address }), address).not.toHaveProperty('keep');
@@ -89,9 +90,19 @@ test('what stays there is decided by where the entry finally leads', () => {
 
 test('a press for one that is another thing by now makes no list, and values keep this Mac’s home beside them', () => {
   const [mine, theirs] = [{ a: http('https://a.example/mcp') }, { a: http('https://b.example/mcp') }];
-  for (const act of ['connector-add', 'connector-set'] as const) expect(lines(mine, theirs, { do: act, id: 'a' }), act).toBeNull();
+  expect(lines(mine, theirs, { do: 'connector-add', id: 'a' })).toBeNull();
+  expect(lines(mine, theirs, { do: 'marketplace-update', id: 'a' }), 'a marketplace of that name is none of these').toEqual([]);
   const [line] = lines({ a: { command: 'x', env: { P: '/Users/ann/data', Q: 'q' } } }, { a: { command: 'x' } })!;
   expect(line!.make({ 'variable P': '/Users/ann/data', 'variable Q': '/Users/ann/typed' })).toMatchObject({ do: 'connector-set', home: '/Users/ann', literal: ['Q'] });
+});
+
+test('what was left out is filled in where it leads elsewhere there too: this Mac’s for the same host, else only as it is typed', () => {
+  const at = { do: 'connector-set', id: 'a' } as const;
+  const [same] = lines({ a: http('https://a.example/mcp?key=1', { K: '1' }) }, { a: http('https://a.example/mcp?key=2') }, at)!;
+  expect([same!.thing.do, same!.given.options, same!.own]).toMatchObject(['connector-set', [{ name: 'header K', is: 'either' }], { 'header K': '1' }]);
+  const [other] = lines({ a: http('https://a.example/mcp?key=1', { K: '1' }) }, { a: http('https://b.example/mcp?key=2') }, at)!;
+  expect([other!.given.options, other!.own, other!.given.from]).toMatchObject([[{ name: 'header K', is: 'typed' }], {}, 'b.example']);
+  expect(other!.make({ 'header K': 'theirs' })).toMatchObject({ do: 'connector-set', values: [{ name: 'K', value: 'theirs' }] });
 });
 
 test('where only values differ, those alone are set; and what changed here since is none to send', () => {

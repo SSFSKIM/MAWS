@@ -79,13 +79,14 @@ export const plainAddress = (address: string): boolean => hostOf(address) !== nu
 const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|webhook|\b(?:pin|pat|otp|pwd|psk|jwt)\b/i;
 /** Read in words: `device_pin` and `accessPin` have a `pin` in them. */
 export const namesAKey = (name: string): boolean => NAMED_KEY.test(name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[\W_]+/g, ' '));
-/** Whether a program and what it is given may be said: every word, and none that is given for something called a key. */
+/** Whether a program and what it is given may be said: every word, and none that is given for something called a key. A word with a space in it can be a line of its own (`sh -c '…'`), so only a path has one. */
 export const plainCommand = (words: readonly string[]): boolean =>
   words.every((word, at) => {
     const own = /^-{0,2}([\w.-]+)=(?=.)/.exec(word)?.[1];
     const before = /^--?[A-Za-z]/.test(word) ? undefined : /^--?([A-Za-z][\w.-]*)$/.exec(words[at - 1] ?? '')?.[1];
     const addresses = [...(/^[a-z][a-z\d+.-]*:/i.test(word) ? [word] : []), ...(word.match(/[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi) ?? [])];
-    return plainText(word) !== null && !/[?&][\w.-]+=/.test(word) && addresses.every(plainAddress) && [own, before].every((name) => name === undefined || !namesAKey(name));
+    const line = /\s/.test(word) && (before !== undefined || !/^(?:\/|~\/|[A-Za-z]:\\)[^"'`$;&|<>=]*$/.test(word) || /\s-/.test(word));
+    return plainText(word) !== null && !line && !/[?&][\w.-]+=/.test(word) && addresses.every(plainAddress) && [own, before].every((name) => name === undefined || !namesAKey(name));
   });
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);

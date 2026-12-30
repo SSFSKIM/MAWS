@@ -127,6 +127,14 @@ test('a run that was ended after it did its work: the old one is given back, and
   expect(servers()).toEqual({});
 });
 
+test('one that was stopped as it waited gives nothing back that somebody else took away', async () => {
+  set({ linear: { type: 'http', url: 'https://old.example/mcp' } });
+  const was = await wordOf('linear');
+  const waiting: ConnectorDeps = { ...deps, mcp: (_name, _json, _cwd, _binary, _check, ref) => { ref('op'); set({}); return Promise.resolve({ ok: false, error: { code: 'cancelled', message: '', failureCode: null, shownCommand: null } }); } };
+  expect(await doConnector({ key: KEY, folder: join(home, '.claude') }, { do: 'connector-put', id: 'linear', was, entry: HTTP }, { ok: true, path: '/claude', version: '2.1.358' } as never, { ...work(), endOf: () => ({ is: 'stopped' }) }, waiting)).toEqual({ is: 'stopped' });
+  expect([servers(), runs]).toEqual([{}, []]);
+});
+
 test('it is done only where what stands there is what was asked', async () => {
   set({});
   const theirs = { type: 'http', url: 'https://theirs.example/mcp' };

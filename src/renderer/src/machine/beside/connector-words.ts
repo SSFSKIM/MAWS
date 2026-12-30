@@ -37,7 +37,7 @@ export function connectorLine(thing: Listed & { do: ConnectorDo }, machine: stri
   switch (thing.do) {
     case 'connector-add': said.push(starts === null ? `Connector at ${from ?? 'an address'}` : 'Connector'); break;
     case 'connector-put': said.push(starts === null ? `${from ?? 'This Mac’s address'} in place of the address there` : 'This Mac’s command in place of the one there'); break;
-    case 'connector-set': said.push('It leads to the same place, and what it is given there is otherwise'); break;
+    case 'connector-set': said.push('Where it leads stays. What it is given there is otherwise'); break;
     case 'connector-signin': case 'connector-remove': said.push(from === null ? 'Connector' : `Connector at ${from}`); break;
   }
   if (thing.group === 'otherwise' && from !== null) said.push(`It is added anew there, so if it was signed in on ${machine}, it has to be signed in again`);
