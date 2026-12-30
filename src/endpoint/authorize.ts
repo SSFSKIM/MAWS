@@ -490,7 +490,7 @@ export class Authorizer {
       const before = this.#stamp();
       const current = () => sameStamp(before, this.#stamp());
       const owners = org === null || ref === null ? [] : await machineOwnerMembers(org.head, org.certificates, ref, new Date(now));
-      const alone = history && org && !org.tooOld ? await this.ctx.alone?.(member, now) : undefined;
+      const alone = history && org ? await this.ctx.alone?.(member, now) : undefined;
       const rights = await this.ctx.rights(member); // P5 O7 M5c: the owners' and the grants', each in the stamp
       if (!current()) continue;
       const records = this.ctx.records;
