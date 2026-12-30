@@ -174,10 +174,10 @@ export const ENDPOINT_CAPABILITIES = [
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
-  // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
-  // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
   'rl2.terminal-media',
   'rl2.save-parts', // X10
+  // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
+  // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
   // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
@@ -189,6 +189,7 @@ export const ENDPOINT_CAPABILITIES = [
   // RW10 G3 (docs/protocol/session-summaries.md): the machine's `summaries` feed: what each session the member views says of
   // itself, for a Mac that shows it in a list. A device opens it only where the endpoint's `h2` listed it.
   'rl2.summaries', // SUMMARIES_CAPABILITY
+  'rl2.search-ended', // SEARCH_ENDED_CAPABILITY: with a pre-search statement of ownership
   'rl2.search-places', // SEARCH_PLACES_CAPABILITY: session.search can name the message it quotes
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, X12): this endpoint says what the machine's
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`

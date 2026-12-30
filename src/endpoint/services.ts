@@ -81,6 +81,7 @@ export interface EndpointServices {
    */
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
   engineHostLists(capability: string): boolean;
+  engineParked?(): boolean; // Search must not wake a resting host to ask if it runs a process.
   /**
    * RW10 X9: whether a request for `capability` finds an engine host that lists it: the one on the link, else (parked,
    * starting) the next one, which starts as `mawsd`'s own build. For what may wake it; one already running of an older

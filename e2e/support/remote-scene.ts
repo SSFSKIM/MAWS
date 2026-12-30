@@ -183,7 +183,7 @@ export async function startRemoteScene(opts: {
   attach?: (binding: Binding) => Promise<Producer>;
   elsewhere?: Elsewhere;
   route?: { direct: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
-  scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */; name?: string /* RW9 F2: what B is called; `B` */ }; directPipe?: boolean }): Promise<RemoteScene> {
+  scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */; name?: string /* RW9 F2: what B is called; `B` */ }; directPipe?: boolean; ended?: string }): Promise<RemoteScene> {
   const { scratch, aUserData, elsewhere } = opts;
   const name = opts.b?.name ?? B_NAME;
   mkdirSync(scratch, { recursive: true });
@@ -255,7 +255,7 @@ export async function startRemoteScene(opts: {
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
       claudeConfigDir: daemon.claudeConfigDir, machine: name, member: org.admin.member,
     });
-    const attachFake = (open?: 'open') => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name, open);
+    const attachFake = (open?: 'open') => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name, open, opts.ended ? { session: opts.ended, owner: org.admin.member } : undefined);
     let fake = producer ? undefined : await attachFake();
     const plane = (): FakeSminos => {
       if (!fake) throw new Error('fake plane not available with X2');

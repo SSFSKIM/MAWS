@@ -77,7 +77,7 @@ import { LegacyKey } from './legacy';
 import { localPolicy, digestOf, withdrawnBy, type AudienceContext } from './audiences';
 import { LogRelay, type RelayContext } from './log-relay';
 import { Members, memberChannels, type MembersContext } from './members';
-import { OwnershipReads } from './ownership';
+import { OwnershipReads, type OwnershipGroup } from './ownership';
 import { PolicyCache } from './policy-cache';
 import { decideReach } from './reach';
 import { Rebuild } from './rebuild';
@@ -480,6 +480,10 @@ export class Rl10 {
 
   ownership(session: string, afterPacking = false) {
     return this.#ownership.ask(session, afterPacking);
+  }
+
+  ownerships(sessions: readonly string[]): Promise<OwnershipGroup | null> {
+    return this.#sminos.includes('ownerships') ? this.#ownership.askMany(sessions) : Promise.resolve(null);
   }
 
   /** Whether RL10 is wanted served (the last `serve` or `unserve` called); the socket follows, one change at a time. */
@@ -1007,7 +1011,8 @@ export class Rl10 {
           else this.#tellRemote(frame.session); // one given to another machine: what that machine says of it from here on
         }
         return this.#tellProjects();
-      case 'ownership': return this.#ownership.answer(frame);
+      case 'ownership':
+      case 'ownerships': return this.#ownership.answer(frame);
       case 'restated': {
         this.#ownership.reset();
         const held = this.members.sessions();
