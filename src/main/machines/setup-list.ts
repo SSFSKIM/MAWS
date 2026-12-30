@@ -148,10 +148,11 @@ export function planOf({ key, beside, here, there, markets, home, options, conne
     const theirs = there.marketplaces.rows.find((each) => each.name === name);
     // Discover lists a locator without its branch. Only where there is no marketplace here is that the whole source.
     const own = markets.find((each) => each.name === name);
-    const local = route.present || own !== undefined || here.marketplaces.rows.some((each) => each.name === name);
-    const from = !local ? listedAt(marketplaceSource) : own?.locator === marketplaceSource ? source(name) : { no: 'source' as const };
-    const at = 'no' in from || theirs === undefined ? from : marksOfSource(mark, name, from.from).includes(theirs.mark)
-      ? { market: marketplaceWord(mark, theirs) } : { no: 'other-marketplace' as const };
+    const mine = here.marketplaces.rows.find((each) => each.name === name);
+    const absent = !route.present && here.marketplaces.read && mine === undefined && own === undefined;
+    const from = absent ? listedAt(marketplaceSource) : own?.locator === marketplaceSource && still(of.id) ? source(name) : { no: 'source' as const };
+    const same = theirs !== undefined && (mine !== undefined ? mine.mark === theirs.mark : 'from' in from && marksOfSource(mark, name, from.from).includes(theirs.mark));
+    const at = 'no' in from || theirs === undefined ? from : same ? { market: marketplaceWord(mark, theirs) } : { no: 'other-marketplace' as const };
     line(of, 'no' in at ? null : { do: 'plugin-add', id: of.id, was: 'absent', ...at, ...accept }, { runs: runsOf(catalog!), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) });
   }
   for (const { id, is, withPlugin } of beside.marketplaces.rows) {
