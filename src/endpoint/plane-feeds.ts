@@ -75,6 +75,7 @@ import { ChannelFeeds, type ChannelFeedsContext } from './channel-feed';
 import { FolderFeeds, type FolderFeedsContext } from './folder-feed';
 import { InventoryFeeds, type InventoryFeedsContext } from './inventory-feed';
 import type { RemoteChannel } from './channels';
+import { describedBy, recordStep } from './earlier';
 import { readerOf, withReading } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
 import type { MachineSaysFeeds } from './machine-says';
@@ -89,6 +90,8 @@ export type PlaneFeedsContext = {
   bounds: CheckoutBounds;
   /** The member's ranks on the machine's sessions, for the `attention` and `artifacts` feeds' cuts (P5 O7 M6, M5a). */
   ranks: AttentionFeedsContext['ranks'];
+  /** RW10 X8 (earlier.ts): for the `attention` feeds, and what a session's record says. */
+  ended?: AttentionFeedsContext['ended'];
   /** The `artifact` rule's placements, per channel (P5 O7 M5a). */
   artifacts: ArtifactRanks;
   /** P5 O7 M5c: the leases each channel holds (the `artifacts` feed's watch updates). */
@@ -206,7 +209,7 @@ export class PlaneFeeds implements Plane {
     this.#ctx = ctx;
     // the question sheet's C6.1: the sheet's resolver, one each, for both feeds that carry a sheet
     const sheet = { sheetListed: (channel: RemoteChannel) => ctx.sheetListed?.(channel) === true, bindings: ctx.bindings ?? NO_SHEET_BINDINGS, records: ctx.records ?? NO_RECORDS, recheckRetryMs: ctx.recheckRetryMs };
-    this.#attention = new AttentionFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
+    this.#attention = new AttentionFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, ended: ctx.ended, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#sheet = new SheetFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#artifacts = new ArtifactsFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, artifacts: ctx.artifacts, leases: ctx.leases, log: ctx.log, backlogBytes: ctx.backlogBytes });
     this.#inventory = new InventoryFeeds({ browser: ctx.browser, backlogBytes: ctx.backlogBytes });
@@ -504,20 +507,21 @@ export class PlaneFeeds implements Plane {
    */
   async #tellNow(open: Open, changed: Changed | null, owners: OwnersRead | null): Promise<void> {
     const member = open.sub.channel.member;
+    const said = changed === null ? null : await recordStep(changed.record, member, this.#ctx);
     for (let read = owners, attempt = 0; changed !== null && read !== null && attempt < 2; read = this.#owners(), attempt++) {
       const held = await read.owners;
       if (!this.#live(open)) return;
       if (readerOf(member, held) !== 'owner') break;
       const standing = read;
-      if (standing.stands()) return this.#told(open, changed, () => standing.stands());
+      if (standing.stands()) return this.#told(open, changed, said!, (record) => record, () => standing.stands());
     }
     if (!this.#live(open)) return;
     const reading = await this.#record(open, dispatchAs(this.#ctx.dispatch, open.sub.channel.client, member)).catch((error: unknown) => {
       this.#ctx.log(`endpoint: a member's reading of ${open.sub.session.id.slice(0, 64)} could not be read for its checkout feed: ${(error as Error).message}`);
       return null;
     });
-    if (changed !== null) return this.#told(open, { ...changed, record: withReading(changed.record, reading) });
-    if (reading !== null) this.#told(open, { record: reading, cause: 'update', revision: this.#revision });
+    if (changed !== null) return this.#told(open, changed, said!, (record) => withReading(record, reading));
+    if (reading !== null) this.#told(open, { record: reading, cause: 'update', revision: this.#revision }, await recordStep(reading, member, this.#ctx));
   }
 
   /** Whether `open` is still this plane's and its subscription goes on. */
@@ -525,8 +529,12 @@ export class PlaneFeeds implements Plane {
     return this.#open.get(open.sub) === open && !open.sub.ended;
   }
 
-  #told(open: Open, changed: Changed, stands?: () => boolean): void {
-    if (this.#live(open)) this.#send(open, 'session.changed', changed, stands);
+  /** `said`: the record as the member may read it now (earlier.ts): with what is of the conversation before, only while that stands. */
+  #told(open: Open, changed: Changed, said: () => Record<string, unknown>, as = (record: Record<string, unknown>) => record, stands?: () => boolean): void {
+    if (!this.#live(open)) return;
+    const record = said();
+    const whole = describedBy(changed.record) !== null && record === changed.record;
+    this.#send(open, 'session.changed', { ...changed, record: as(record) }, whole ? () => said() === changed.record && (stands?.() ?? true) : stands);
   }
 
   /**

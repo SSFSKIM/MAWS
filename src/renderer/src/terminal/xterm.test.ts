@@ -205,6 +205,50 @@ describe('xterm adapter', () => {
     renderer.dispose();
   });
 
+  // A tab shown again is given its size before the screen is in view, and xterm draws it at that size only then. Output
+  // that came in between was measured against the taller screen, which reads as a person scrolling up.
+  it('goes on following its output when it was made shorter out of view while a program was writing', async () => {
+    const renderer = createXtermRenderer(options);
+    const terminal = instances.at(-1)!;
+    interface Internals {
+      _charSizeService: { width: number; height: number; measure(): void };
+      _renderService: { _handleIntersectionChange(entry: { isIntersecting: boolean }): void };
+    }
+    const { _charSizeService: char, _renderService: service } = (terminal as unknown as { _core: Internals })._core;
+    Object.assign(char, { width: 10, height: 20, measure() {} }); // nothing is laid out here
+    renderer.resize(80, 25);
+    const frames = () => new Promise((resolve) => setTimeout(resolve, 60));
+    const output = (from: number) => write(renderer, Array.from({ length: 40 }, (_, i) => `line ${from + i}\r\n`).join(''));
+    const above = () => terminal.buffer.active.baseY - terminal.buffer.active.viewportY;
+    await output(0);
+    await frames();
+    expect(above()).toBe(0);
+
+    service._handleIntersectionChange({ isIntersecting: false });
+    renderer.resize(80, 10);
+    await output(40);
+    service._handleIntersectionChange({ isIntersecting: true });
+    await frames();
+    expect(above(), 'in view again').toBe(0);
+    await output(80);
+    expect(above(), 'as more comes').toBe(0);
+
+    // a person who scrolls before the new size is drawn is not taken back
+    renderer.resize(80, 9);
+    renderer.element.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+    terminal.scrollLines(-5);
+    await frames();
+    expect(above()).toBe(5);
+    // and who had scrolled up to read stays there
+    service._handleIntersectionChange({ isIntersecting: false });
+    renderer.resize(80, 8);
+    await output(120);
+    service._handleIntersectionChange({ isIntersecting: true });
+    await frames();
+    expect(above()).toBeGreaterThan(5);
+    renderer.dispose();
+  });
+
   // Every query xterm 6.0.0 answers with what the pty would read as typing: device attributes, status and cursor
   // reports, mode and setting requests, colours.
   const QUERIES = ['\x1b[c', '\x1b[>c', '\x1b[5n', '\x1b[6n', '\x1b[?6n', '\x1b[?2004$p', '\x1b[4$p', '\x1bP$qm\x1b\\', '\x1b]4;1;?\x07', '\x1b]10;?\x07', '\x1b]11;?\x07', '\x1b]12;?\x07'];

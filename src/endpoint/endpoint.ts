@@ -111,7 +111,9 @@ import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import { ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { Statements } from './earlier';
+import { theirsAlone } from './whose-session';
+import { ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -883,12 +885,14 @@ export class Endpoint implements EndpointModule {
     const recordSource = authorization.records ?? this.rl10.members;
     const sheetBindings = options.sheetBindings ?? NO_SHEET_BINDINGS;
     const ranks = (member: string) => this.authorizer.ranks(member, this.deps.now());
+    const ended = new Statements({ given: () => this.rl10.statesOwners, ask: (session) => this.rl10.ownership(session) }); // RW10 X8
     // N20: an endpoint whose `rl2.sheet` is withheld offers none of the sheet's rows and not its feed, as a build without it
     const offers = this.#withheld.has('rl2.sheet') ? withoutSheet(authorization.offers ?? OFFERS) : authorization.offers;
     const sheetListed = (channel: RemoteChannel) => this.sheetListed(channel);
     const sheetCardsListed = (channel: RemoteChannel) => this.sheetCardsListed(channel);
     let folderAsker: (member: string) => Promise<FolderAsker | null> = () => Promise.resolve(null);
     this.authorizer = new Authorizer({
+      alone: async (member, now) => this.#state ? theirsAlone(this.#state, member, now) : () => false,
       folderAsker: (member) => folderAsker(member).catch(() => null),
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
@@ -1057,6 +1061,7 @@ export class Endpoint implements EndpointModule {
       recordSource.onChange((target) => {
         this.artifactRanks.dropSession(target);
         this.streams.accessMoved();
+        ended.moved(target.session); // RW10 X8
         this.calls.accessChanged(); // the question sheet's C7: a history read's sheet verdicts taken before it are none
       }),
     );
@@ -1146,7 +1151,8 @@ export class Endpoint implements EndpointModule {
       says: this.says,
       dispatch,
       bounds: this.checkoutBounds,
-      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      ranks: (member, earlier) => this.authorizer.ranks(member, this.deps.now(), earlier),
+      ended,
       artifacts: this.artifactRanks,
       leases: this.leases,
       browser: () => this.#services?.browser ?? null, // P5 O17 M9a: a session's `browser.inventory` feed
@@ -1187,6 +1193,23 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      ownership: (session, afterPacking) => this.rl10.ownership(session, afterPacking),
+      watchEngine: (session, changed) => {
+        const services = this.#services;
+        if (!services) { changed(); return () => {}; }
+        const off = services.onEvent((owner, message) => {
+          if (owner !== 'engine-host' || message.name !== 'session.status') return;
+          const status = (message.payload as { status?: { engineSessionId?: string | null; process?: string } })?.status;
+          if (status?.process !== 'exited' && (!status?.engineSessionId || status.engineSessionId === session)) changed();
+        });
+        // mawsd reports the current generation synchronously on attachment.
+        let generation: number | undefined;
+        const link = services.onUpstream(status => {
+          if (!status.connected || (generation !== undefined && generation !== status.generation)) changed();
+          generation = status.generation;
+        });
+        return () => { off(); link(); };
+      },
       stillAdmitted: (channel) => this.channels.stillAdmitted(channel),
       standings, waits,
       dispatch,
@@ -1199,7 +1222,8 @@ export class Endpoint implements EndpointModule {
       machineOwners: () => this.#machineOwners(),
       recordFor: (report) => this.listings.recordFor(report),
       recordSays: (listingId) => this.rl10.members.recordSays(listingId), // U9: a lane B listing follows its record
-      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      ranks: (member, earlier) => this.authorizer.ranks(member, this.deps.now(), earlier),
+      ended,
       sessionSafe,
       leases: this.leases, // P5 O7 M5c
       artifacts: this.artifactRanks,
@@ -1493,6 +1517,11 @@ export class Endpoint implements EndpointModule {
     return endpointStatus(this.#state, this.#headHash, links, { endpoint: this.own.closed, engineHost: this.#engineHostLedger });
   }
 
+  async historyEnded(conversation: string): Promise<boolean> {
+    const held = await this.rl10.ownership(conversation);
+    return !!held?.current() && (held.statement.standing === 'never' || held.statement.standing === 'ended');
+  }
+
   /** The enrollment held (`machine.identity`'s project id, P5 O3-D D38); null while unenrolled, a pending provisioning included. */
   enrollment(): EnrollmentState | null {
     return this.#state?.enrolled ? current(this.#state) : null;
@@ -1748,6 +1777,8 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;
+    if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends

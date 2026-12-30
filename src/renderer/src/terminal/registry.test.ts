@@ -422,6 +422,13 @@ describe('terminal registry reattaches without a gap', () => {
     ]);
   });
 
+  it('says nothing was lost, and drops no first line, when the ring still holds all the shell ever wrote', async () => {
+    const all = bytes('$ make\r\nbuilt\r\n$ ');
+    const { handle, renderer } = await adoptHeld({ checkpoint: null, replay: all, replayFrom: 0, nextOffset: 132 });
+    expect(renderer.writes).toEqual([new TextDecoder().decode(all), 'live']);
+    expect(handle.info.reconnect).toBe('exact');
+  });
+
   it('finishes a lossy repaint at the pane size fitted after adoption', async () => {
     const { registry, id, renderer } = await adoptHeld({ checkpoint: null, replay: bytes('x\r\ny\r\n'), replayFrom: 0, nextOffset: 132 });
     renderer.fitSize = { cols: 120, rows: 40 };
@@ -1148,7 +1155,7 @@ describe('terminal registry for another machine’s session', () => {
     expect(ipc.targets('pty.listFor'), 'the session’s address names its machine').toEqual([undefined]);
     expect(ipc.inputs('pty.list')).toEqual([]);
     expect(ipc.inputs('pty.attach')).toEqual([{ ptyId: mine.ptyId }]);
-    expect(registry.get(ids[0]!)!.info).toMatchObject({ appSessionId: R, label: 'terminal:r', status: 'running', reconnect: 'lossy' });
+    expect(registry.get(ids[0]!)!.info).toMatchObject({ appSessionId: R, label: 'terminal:r', status: 'running', reconnect: 'exact' });
     await registry.adopt();
     expect(ipc.inputs('pty.list')).toHaveLength(1);
     expect(ipc.inputs('pty.listFor')).toHaveLength(1);
@@ -1270,7 +1277,7 @@ describe('terminal registry for another machine’s session', () => {
     const PTY = addressOf(OTHER_MACHINE, 'pty-c' as PtyId);
     const before = (rest: object = {}) => ({ ptyId: PTY, appSessionId: null, chat: CHAT, label: 'terminal:c', pid: 77, cwd: '/srv/site', shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '', alive: true, paused: false, exit: null, offset: 2, process: 'node', idle: false, ...rest });
     let says: string[];
-    const holder = (start: Holder['start'] = async () => ({ machine: OTHER_MACHINE, binding: 'f1.b', refused: (reason) => (says.push(reason), `words of ${reason}`) })): Holder => ({ appSessionId: CHAT, machine: OTHER_MACHINE, chat: CHAT, start });
+    const holder = (start: Holder['start'] = async () => ({ machine: OTHER_MACHINE, cwd: '/srv/site', binding: 'f1.b', refused: (reason) => (says.push(reason), `words of ${reason}`) })): Holder => ({ appSessionId: CHAT, machine: OTHER_MACHINE, chat: CHAT, start });
     const openThere = async (registry: TerminalRegistry, h = holder()) => {
       const id = registry.open({ appSessionId: CHAT, holder: h, label: 'terminal:c', cwd: '~/site' });
       registry.mount(id, parent());
@@ -1297,6 +1304,14 @@ describe('terminal registry for another machine’s session', () => {
       (registry.get(id)!.renderer as FakeRenderer).clickLink('http://localhost:5173/', { metaKey: true });
       expect(forwarded).toEqual([OTHER_MACHINE]);
       expect(ipc.targets('pty.openLink')).toEqual([OTHER_MACHINE]);
+    });
+
+    it('keeps the requested machine and directory together even while that host has not yet answered', async () => {
+      const registry = makeRegistry();
+      ipc.handlers['pty.spawnIn'] = () => new Promise(() => {});
+      const id = await openThere(registry, holder(async () => ({ machine: OTHER_MACHINE, cwd: '/srv/new', binding: 'f1.new', refused: String })));
+      expect(ipc.inputs('pty.spawnIn')).toHaveLength(1);
+      expect(registry.get(id)!.info).toMatchObject({ status: 'starting', machine: OTHER_MACHINE, cwd: '/srv/new' });
     });
 
     it('says a refusal of the folder in words, and asks for the folder again at the next start', async () => {

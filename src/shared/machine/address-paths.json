@@ -81,6 +81,7 @@
 "commands.fs.unfollow.input":[".appSessionId AppSessionId"],
 "commands.fs.workflows.input":[".appSessionId AppSessionId"],
 "commands.git.worktree.status.output":[".occupancy.idleAppSessionIds[] AppSessionId",".occupancy.liveAppSessionIds[] AppSessionId"],
+"commands.history.find.input":[".of.appSessionId AppSessionId"],
 "commands.history.window.input":[".of.appSessionId AppSessionId"],
 "commands.history.window.output":[".events[]<kind=maws.delivery.artifact>.ownerAppSessionId AppSessionId",".events[]<kind=side.thread.opened>.childAppSessionId AppSessionId",".events[]<kind=side.thread.summarised>.childAppSessionId AppSessionId",".session.appSessionId AppSessionId"],
 "commands.host.browserWork.input":[".held[] AppSessionId"],

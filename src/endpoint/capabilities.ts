@@ -3,9 +3,11 @@
 // `executor`, a new optional field an older endpoint would find malformed, or a stream, only to an endpoint whose `h2`
 // listed it, since an older one would close the channel; each milestone that adds one appends it here and moves
 // `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
-import { PLACES_CAPABILITY } from '@shared/graph/history-place';
+import { PLACES_CAPABILITY, PLACES_ENDED_CAPABILITY, PLACES_FIND_CAPABILITY } from '@shared/graph/history-place';
 
 export const ENDPOINT_CAPABILITIES = [
+  PLACES_ENDED_CAPABILITY,
+  PLACES_FIND_CAPABILITY,
   PLACES_CAPABILITY, // RW10 X9: with an engine host that serves history.window
   // M2: `query.executor` may be `machine`, the services' ledger (`machine.op`, `machine.opQuery`).
   'rl2.executor.machine',

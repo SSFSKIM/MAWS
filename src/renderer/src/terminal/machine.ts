@@ -7,7 +7,7 @@ import type { MachineRef } from '@shared/machine/ref';
 export const terminalMachine = (appSessionId: AppSessionId, local: MachineRef): MachineRef => (isAddress(appSessionId) ? machineOf(appSessionId) : local);
 
 /** RW9 F5: the folder a chat's next terminal starts in, or why there is none, in words. */
-export type StartIn = { machine: MachineRef; binding: string; /** The machine's refusal, told to the chat; in words. */ refused(reason: string): string } | { words: string };
+export type StartIn = { machine: MachineRef; cwd: string; binding: string; /** The machine's refusal, told to the chat; in words. */ refused(reason: string): string } | { words: string };
 
 /** Whose terminals a machine is asked for: a session's, or those of a chat that hasn't started (`chat`), which starts another through `start`. */
 export interface Holder {

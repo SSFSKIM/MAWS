@@ -61,7 +61,7 @@ const MAX_PAGES = 1000;
 type Options = { log: (line: string) => void; now?: () => number; maxPages?: number };
 
 /** Where a view keeps its org file: the endpoint's state, or an attempt's file (attempt.ts). */
-export type OrgKept = Pick<EndpointState, 'org' | 'setOrg'>;
+export type OrgKept = Pick<EndpointState, 'org' | 'adoptOrg'>;
 
 export class EndpointOrg implements OrgView {
   #queue: Promise<unknown> = Promise.resolve();
@@ -301,13 +301,12 @@ export class EndpointOrg implements OrgView {
       const refused = await this.#refusal(org.head, org.highWater, states, served);
       if (refused !== null) this.#log(`endpoint: org state refused: ${refused}`);
       if (certificates !== null && JSON.stringify(certificates) !== JSON.stringify(org.certificates)) {
-        this.#state.setOrg({ ...org, certificates });
-        this.#tell(this.#certificateListeners, undefined);
+        await this.#state.adoptOrg({ ...org, certificates }, undefined, () => this.#tell(this.#certificateListeners, undefined));
       }
       return { adopted: 0, rewound: false, ...(refused === null ? {} : { refused: refused.split(' ')[0] }) };
     }
     const below = adopted[0].state.version - 1;
-    this.#commit(org, {
+    await this.#commit(org, {
       previous: org.head,
       head: run.head,
       hashes: [...org.hashes.slice(0, below), ...(await hashesOf(adopted))],
@@ -327,7 +326,7 @@ export class EndpointOrg implements OrgView {
       this.#log(`endpoint: org state refused: ${verdict.code} (the first sync's chain is not the org the enrollment code pinned)`);
       return { adopted: 0, rewound: false, refused: verdict.code };
     }
-    this.#commit(org, {
+    await this.#commit(org, {
       previous: null,
       head: verdict.head,
       hashes: await hashesOf(verdict.adopted),
@@ -389,11 +388,11 @@ export class EndpointOrg implements OrgView {
     return verdict.ok ? null : `${verdict.code} (version ${version + 1})`;
   }
 
-  #commit(org: OrgFile, next: { previous: SignedOrgState | null; head: SignedOrgState; hashes: string[]; states: SignedOrgState[]; transitions: Signed<RootTransition>[]; accepted: RootTransition[]; certificates: Certificates; rewound: boolean }): void {
+  async #commit(org: OrgFile, next: { previous: SignedOrgState | null; head: SignedOrgState; hashes: string[]; states: SignedOrgState[]; transitions: Signed<RootTransition>[]; accepted: RootTransition[]; certificates: Certificates; rewound: boolean }): Promise<void> {
     const chain = windowEntries(next.states, next.transitions, next.head, this.#now());
-    this.#state.setOrg({ ...org, head: next.head, chain, hashes: next.hashes, certificates: next.certificates, acceptedTransitions: next.accepted, highWater: next.head.state.version });
     const change: OrgChange = { previous: next.previous, head: next.head, rewound: next.rewound, removed: removals(next.previous?.state ?? null, next.head.state) };
-    this.#tell(this.#listeners, change);
+    const value = { ...org, head: next.head, chain, hashes: next.hashes, certificates: next.certificates, acceptedTransitions: next.accepted, highWater: next.head.state.version };
+    await this.#state.adoptOrg(value, next.states, () => this.#tell(this.#listeners, change));
   }
 
   #tell<T>(listeners: Set<(value: T) => void>, value: T): void {

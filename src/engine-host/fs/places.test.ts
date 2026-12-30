@@ -4,6 +4,7 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { askSteerText } from '@shared/maws/ask';
 import { SessionEventSchema } from '@shared/graph/events';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { endableClientRef, type ClientRef } from '@shared/ipc/client';
 import { Follow } from './follow';
 import { PageCache } from './page-cache';
 import { Places } from './places';
@@ -18,14 +19,14 @@ const place = (message: string, words?: string, block?: number): HistoryFrom => 
 const messages = (page: HistoryStretch) => page.events.flatMap((e) => e.kind === 'user.message' || e.kind === 'assistant.block.complete' ? [e.messageUuid] : []);
 const last: HistoryFrom = { end: true };
 
-function setup(file: MemoryFileReader, live?: Follow) {
+function setup(file: MemoryFileReader, live?: Follow, ended?: true, client?: ClientRef) {
   const cache = new PageCache(64 * 1024 * 1024);
   const places = new Places(120000);
   const read = async (from: HistoryFrom, maxBytes = 8192) => {
-    const answer = await places.window({ of: { conversation }, from, maxBytes }, {
+    const answer = await places.window({ of: { conversation }, from, maxBytes, ended }, {
       conversation, appSessionId, path: file.path, open: () => file, live,
       options: { sessionId: conversation, appSessionId, agent: null, holders: () => 1, cache },
-    });
+    }, client);
     expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThanOrEqual(maxBytes);
     return HistoryAnswerSchema.parse(answer);
   };
@@ -88,6 +89,44 @@ describe('history.window', () => {
     client.stop();
   });
 
+  it('the first ask returns a window when the cold reading finishes promptly', async () => {
+    const client = setup(new MemoryFileReader(lines(user('a', null))));
+    expect(await client.read(place('a'))).toMatchObject({ is: 'window' });
+    client.stop();
+  });
+
+  it.each(['stop', 'disconnect', 'lost file'])('ends the cold wait at once on %s', async cause => {
+    const file = new MemoryFileReader(lines(user('a', null)));
+    const ref = endableClientRef('window');
+    const client = setup(file, undefined, undefined, ref);
+    let block!: () => void;
+    let resume!: () => void;
+    const blocked = new Promise<void>(resolve => { block = resolve; });
+    const released = new Promise<void>(resolve => { resume = resolve; });
+    const read = file.read.bind(file);
+    file.read = async (...args) => {
+      block();
+      await released;
+      return read(...args);
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const answer = client.read(place('a'));
+      await blocked;
+      if (cause === 'stop') client.stop();
+      if (cause === 'disconnect') ref.end();
+      if (cause === 'lost file') {
+        file.remove();
+        expect(await client.read(last)).toEqual({ is: 'gone', why: 'cleaned' });
+      }
+      expect(await answer).toEqual({ is: 'stale' });
+    } finally {
+      resume();
+      client.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('reports the part already read while a cold range is blocked, and lets go after the last ask', async () => {
     const file = new MemoryFileReader(lines(user('a', null, 'a'.repeat(2 * 1024 * 1024))));
     let pause!: () => void;
@@ -103,9 +142,9 @@ describe('history.window', () => {
       return read(offset, length);
     };
     const client = setup(file);
-    expect(await client.read(place('a'))).toEqual({ is: 'reading', share: 0 });
+    const pending = client.read(place('a'));
     await paused;
-    expect(await client.read(place('a'))).toEqual({ is: 'reading', share: 1024 * 1024 / file.size });
+    expect(await pending).toEqual({ is: 'reading', share: 1024 * 1024 / file.size });
     resume();
     const first = await client.page(place('a'));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -235,6 +274,52 @@ describe('history.window', () => {
     stop();
   });
 
+  it('takes the heading from the transcript, not the requested page, abandoned branch or later bookkeeping', async () => {
+    const first = '2026-11-10T00:00:00Z';
+    const lastMessage = '2026-11-10T00:01:00Z';
+    const file = new MemoryFileReader(lines(
+      { ...user('a', null, 'x'.repeat(40000)), timestamp: first },
+      { type: 'custom-title', customTitle: 'The title' },
+      { ...assistant('b','a','y'.repeat(60000)), timestamp: lastMessage },
+      { type: 'ai-title', aiTitle: 'Generated' },
+      { type: 'system', subtype: 'turn_duration', uuid: 'end', parentUuid: 'b', durationMs: 1234, timestamp: '2026-11-10T00:04:00Z' },
+    ));
+    const { page, stop } = setup(file, undefined, true);
+    const opening = await page(place('a'));
+    expect(opening.session).toEqual({ is: 'ended', at: lastMessage, title: 'The title' });
+    file.append(lines({ type: 'custom-title', customTitle: '' }, { type: 'last-prompt', rewound: true, leafUuid: 'a' }));
+    expect((await page(last)).session).toEqual({ is: 'ended', at: first, title: 'Generated' });
+    file.replace(lines(user('c', null)));
+    expect((await page(last)).session).toEqual({ is: 'ended', at: null, title: 'c' });
+    stop();
+  });
+
+  it('names an untitled ended conversation by the session list’s first prompt, even off the page', async () => {
+    const file = new MemoryFileReader(lines(
+      { ...user('meta', null, 'bookkeeping'), isMeta: true },
+      user('u', 'meta', '@src/widget.ts  Make the first six  words count and omit the rest'),
+      assistant('a', 'u', 'x'.repeat(90000)),
+      user('later', 'a', 'Another prompt'),
+    ));
+    const { page, stop } = setup(file, undefined, true);
+    const end = await page(last);
+    expect(messages(end)).not.toContain('u');
+    expect(end.session).toEqual({ is: 'ended', at: null, title: 'Make the first six words count' });
+    file.replace(lines(user('empty', null, '(no content)')));
+    expect((await page(last)).session).toEqual({ is: 'ended', at: null, title: null });
+    stop();
+  });
+
+  it('leaves room for an ended heading even in a full middle piece', async () => {
+    const title = '신기'.repeat(80);
+    const { page, stop } = setup(new MemoryFileReader(lines(user('u', null, 'x'.repeat(99000)), { type: 'custom-title', customTitle: title })), undefined, true);
+    let piece = await page(place('u'));
+    for (let i = 0; i < 4; i++) piece = await page(after(piece));
+    expect(piece.session).toEqual({ is: 'ended', at: null, title });
+    expect(Buffer.byteLength(JSON.stringify(piece))).toBeLessThanOrEqual(8192);
+    stop();
+  });
+
   it('opens on an edge inside a long prompt with words on both sides, but not on another reading', async () => {
     const file = new MemoryFileReader(lines(user('a', null, 'a'.repeat(70000))));
     const { page, ask, stop } = setup(file);
@@ -355,8 +440,7 @@ describe('history.window', () => {
   it('reads through a 9 MiB prompt from a middle place without rereading its row for every piece', async () => {
     const text = 'a'.repeat(4*1024*1024) + 'needle' + 'z'.repeat(5*1024*1024);
     const file = new MemoryFileReader(lines(user('a', null, text)));
-    const { read, page, stop } = setup(file);
-    expect(await read(place('a'))).toMatchObject({ is: 'reading' });
+    const { page, stop } = setup(file);
     const middle = await page(place('a','needle'), 512*1024);
     expect(middle.events.some(e => pieceText(e)?.includes('needle'))).toBe(true);
     const parts = middle.events.map(pieceText);
