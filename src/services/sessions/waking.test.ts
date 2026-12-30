@@ -82,6 +82,15 @@ it('a start that fails says so and leaves no words behind for a later one', asyn
   expect(h.host.calledWith('session.send')).toEqual([]);
 });
 
+it.each(['engine.composerActs', 'engine.addDirectory'])('an older engine host leaves a chat at rest without %s', async (host) => {
+  const { appId, sessionId } = await resting();
+  h.host.capabilities = [];
+  await expect(h.service.acquireFromAnotherMachine(appId, 'send', {}, { conversation: sessionId, host })).rejects.toMatchObject({
+    ipcError: { issues: { refusal: 'host-older' } },
+  });
+  expect(launches()).toBe(0);
+});
+
 it('a setting wakes the conversation it was pressed on, where it stood, and never one a person stopped', async () => {
   const { appId, sessionId, transcript, left, point } = await resting();
   const press = (pressed: Parameters<typeof h.service.acquireFromAnotherMachine>[3]) => h.service.acquireFromAnotherMachine(appId, 'chip', {}, pressed);

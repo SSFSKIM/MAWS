@@ -8,6 +8,8 @@ import { expect, it, vi } from 'vitest';
 import { isHead } from '../model/cut';
 import { builder, tool } from '../model/test-events';
 import { CONTENT_STEP } from '@shared/graph/light-event';
+import { basisOf } from '@shared/graph/opening-basis';
+import type { Opening, Seam } from '../../lane-b/open-launch';
 import { launchPages, LaunchPages, type ReadContent, type ReadRecent } from './launch';
 import { HistoryPager } from './older';
 
@@ -22,7 +24,8 @@ function opened(recent: ReadRecent | null = null, launch: SessionEvent[] = [text
   const read = vi.fn<ReadContent>(async ({ after, through }) => ({ events: [...events].filter(([seq]) => seq > after && seq <= through).map(([, event]) => event), lastSeq: through, complete: true }));
   const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), read, step, recent);
   const known = (event: SessionEvent) => (events.set(event.seq!, event), event);
-  pages.opened(told(launch.map(known), 'block.text', {}));
+  const opening = told(launch.map(known), 'block.text', {});
+  pages.opened({ opening, rows: [], of: basisOf('app', { launchId: opening.launchId }), revision: 1 });
   return { pages, known, reading: read, whole: () => [...events.values()], ranges: () => read.mock.calls.map(([{ after, through }]) => [after, through]) };
 }
 
@@ -44,7 +47,7 @@ it('recovers a remote launch result from its exact disk call when even a one-row
     ? { ok: true, value: { page: { events: [], lastSeq: 50, complete: true } } }
     : { ok: true, value: { is: 'part', length: whole.length, content: whole, offset: 0, bytes: whole.length, version: 'v', truncated: false } });
   const pages = launchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), { invoke, localMachine: 'LocalMachine00000000' } as never, 'OtherMachineRef0000000/app' as never);
-  pages.opened(told([text(1)], 'block.text', {}));
+  pages.opened({ opening: told([text(1)], 'block.text', {}), rows: [], of: basisOf('app', { launchId: 'l' }), revision: 1 });
   pages.heard([made(() => b.toolUse('t1', 'Bash', { command: 'pnpm test' }), 40)]);
   pages.goesOn(told([source], 'content', { after: { seq: 45, idx: 0 }, lightThrough: null }));
   const now: SessionEvent[] = [];
@@ -105,4 +108,36 @@ it('gives what was asked with the opening before it reads on ahead of the reader
   pages.ahead(new Set(whole().map(({ id }) => id)));
   await vi.waitFor(() => expect(reading).toHaveBeenCalled());
   expect(brought).toEqual([newest.id]);
+});
+
+// RW10 G13: where the transcript before a launch ends is read once it is on screen
+it('says that there is more until the transcript before the launch was read, whatever became of the first try, and takes no other launch’s answer', async () => {
+  const asked: { of: Opening; answer(seam: Seam): void }[] = [];
+  const pager = new HistoryPager(async () => ({ events: [], earlier: null }) as never, (page) => page, () => {});
+  const pages = new LaunchPages(pager, async () => null, CONTENT_STEP, null, { earlier: async () => 'none', seam: (of) => new Promise((answer) => asked.push({ of, answer })) });
+  const open = (launchId: string) => {
+    const events = [at(newest, 2)];
+    pages.forget();
+    pages.opened({ opening: { launchId, build: 'b', events, light: [], lastSeq: 2, lightThrough: null }, rows: [], of: basisOf('app', { launchId, build: 'b' }), revision: 1 });
+    pager.started(events, null, [], false, pages.behind);
+    pages.ahead(new Set()); // painted
+  };
+  const more = () => pages.state.getState().more;
+  open('one');
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  asked[0]!.answer({ is: 'unread', why: 'no link' });
+  await new Promise((done) => setTimeout(done));
+  expect(more()).toBe(true);
+  pages.loadOlder(); // the reader gets there
+  await vi.waitFor(() => expect(asked).toHaveLength(2));
+
+  open('two');
+  await vi.waitFor(() => expect(asked).toHaveLength(3));
+  expect(asked[2]!.of.launchId).toBe('two');
+  asked[1]!.answer({ is: 'read', earlier: null, olderMessage: false, rows: [] }); // the first launch's, late
+  await new Promise((done) => setTimeout(done));
+  expect(more()).toBe(true);
+  asked[2]!.answer({ is: 'read', earlier: 'cursor' as EventId, olderMessage: true, rows: [] });
+  await vi.waitFor(() => expect(pager.cursor).toBe('cursor'));
+  expect(pages.state.getState()).toMatchObject({ more: true, olderMessage: true });
 });

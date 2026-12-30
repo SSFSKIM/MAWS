@@ -3,6 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { sendFate } from './remote-outcomes';
 
 describe('a remote act’s outcome', () => {
+  it.each([
+    ['config', /settings folder/], ['transcript', /conversation/], ['cwd', /folder/], ['protected', /macOS/],
+    ['mode', /approval/], ['busy', /busy/], ['moved', /moved/], ['no-wake', /start it/],
+  ] as const)('does not mistake a wake refused for %s for handing the message over', (why, reason) => {
+    const fate = sendFate({ state: 'done', result: { step: 'undelivered', why } }, 'mini');
+    expect(fate).toMatchObject({ state: 'refused', code: why, reason: expect.stringMatching(reason) });
+    expect(fate.reason).toContain('mini');
+  });
+
   it('reads a send’s fate: entered with its row, handed to the terminal past sminos’s bound, not known, refused with its words', () => {
     expect(sendFate({ state: 'done', result: { entered: true, uuid: 'row-1' } }, 'mini')).toEqual({ state: 'entered', uuid: 'row-1' });
     expect(sendFate({ state: 'done', result: { submitted: true } }, 'mini')).toEqual({ state: 'unconfirmed', code: 'handed-over' });

@@ -945,6 +945,17 @@ describe('a drop on a session on another machine', () => {
     expect(notices().join(' ')).toMatch(/attachments/i); // that it can't be, or that it is asked
   });
 
+  it('takes ordinary picker bytes like a drop on a remote chat and explains why a folder stays here', async () => {
+    const handle = await mountRemote();
+    await act(async () => handle.current!.attachPicked([
+      { path: '/Users/me/log', name: 'log', mediaType: null, bytes: 3, data: 'YWJj' },
+      { path: '/Users/me/myfolder', name: 'myfolder', mediaType: 'inode/directory', bytes: 0, data: null },
+    ]));
+    expect(handle.current!.doc().attrs?.attachments).toMatchObject([{ name: 'log', kind: 'file', bytes: 3, data: 'YWJj' }]);
+    expect(JSON.stringify(handle.current!.doc())).not.toContain('/Users/me');
+    expect(notices()).toEqual([expect.stringMatching(/folder.*mini/i)]);
+  });
+
   it('refuses a file past the upload bound and a picked file answered by its path alone, saying why', async () => {
     const handle = await mountRemote();
     const huge = new File(['x'], 'huge.zip', { type: 'application/zip' });

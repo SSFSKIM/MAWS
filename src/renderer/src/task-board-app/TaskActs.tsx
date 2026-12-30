@@ -75,7 +75,8 @@ export function useTaskDone(block: RefObject<HTMLElement | null>, task: BoardTas
   const key = task === null ? '' : taskKey(mac, task.id);
   const kept = useTaskBoard((s) => taskMemory(s.memory, key));
   const current = useTaskBoard((s) => mac !== null || (cardOf(s, key)?.current ?? false));
-  const wakesMaws = useTaskBoard(wakesMawsOf);
+  const here = useTaskBoard(wakesMawsOf);
+  const wakesMaws = mac === null ? here : otherMacHost(mac).wakesMawsSessions;
   const steady = useSteadyPress(block, `${key}\n${task?.revision ?? ''}`);
   const { pending } = kept;
   const unsent = pending !== null && pending.state !== 'sending';
@@ -95,13 +96,13 @@ export function useTaskDone(block: RefObject<HTMLElement | null>, task: BoardTas
       {BOARD_WORDS.sendAgain}
     </CardButton>
   ) : null;
-  return { button, trouble: refusedWords(kept), wakes: done && mac === null && wakeChoice(task, kept, wakesMaws).wake === true };
+  return { button, trouble: refusedWords(kept), wakes: done && wakeChoice(task, kept, wakesMaws).wake === true };
 }
 
 /** `task` null: the board has not been read yet, so there is nothing to mark done. */
-export function TaskActs({ task, onOpen }: { task: BoardTask | null; onOpen(): void }) {
+export function TaskActs({ task, onOpen, mac = null }: { task: BoardTask | null; onOpen(): void; mac?: string | null }) {
   const block = useRef<HTMLDivElement>(null);
-  const { button, trouble, wakes } = useTaskDone(block, task);
+  const { button, trouble, wakes } = useTaskDone(block, task, mac);
   return (
     <div ref={block} data-decision-buttons="" className="flex min-w-0 flex-col gap-1.5 px-2.5 pt-1">
       {trouble !== null && <p role="alert" className="m-0 text-ui-sm text-danger">{trouble}</p>}

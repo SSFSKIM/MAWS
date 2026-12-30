@@ -27,11 +27,17 @@
 // `browser.screencast` open names it (streams.ts reads it back through `query`), so it is idempotent (the same binding
 // gives the same grant, and nothing is held), and it dies with its epoch, a restarted `mawsd` minting new ones: a done op
 // still held after a restart validates nothing then. An orphan answers `expired`, as every act here does.
-// Its claim's target is null, as the other acts': a query by the same member reads it whatever their standing on the
+//
+// RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): `machine.restart {part, start, chats?}`,
+// `machine-admin` with its step-up: a part of the machine started, handed over or asked to exit, if it stands as the
+// `start` says it was shown (machine-restart.ts). It isn't idempotent, so it is never run a second time: one its process
+// ended under answers `expired`, and whether it was done is read from what the machine says of itself.
+// `machine.browserControl`'s claim has a null target, as the other acts': a query by the same member reads it whatever their standing on the
 // session, which tells them only of their own act.
 import type { Action } from 'org-protocol';
 import { TerminalMedia, type MediaPart } from './media';
 import { OpLedger, type OpAnswer, type OpQueryAnswer } from '@shared/host/op-ledger';
+import { MACHINE_RESTART_ACT, type RestartArgs } from '@shared/machine/restart';
 import type { RemoteChannel } from './channels';
 
 /** What an effect answers: the command's own answer, as the engine host's ledger keeps one. */
@@ -50,11 +56,13 @@ export type EndpointActionsContext = {
   holdForward(device: string, forward: string, channel: RemoteChannel): void;
   /** P5 O17 M9a: the session's agent-browser inventory now (`EndpointServices.browser.inventory`), its epoch the grant's test. */
   browserInventory(appSessionId: string): { epoch: string; state: 'ready' | 'unavailable' };
+  /** RW11 H5: a part of the machine restarted for the member (machine-restart.ts). */
+  restart(member: string, args: RestartArgs): Promise<EffectResult>;
   now(): number;
   log(line: string): void;
 };
 
-export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.mediaPart', 'endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl']);
+export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.mediaPart', 'endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl', MACHINE_RESTART_ACT]);
 
 export class EndpointActions {
   #ledger: OpLedger | null = null;
@@ -113,6 +121,7 @@ export class EndpointActions {
       if (action.action === 'endpoint.grant') return await this.ctx.grant(action.args.grant);
       if (action.action === 'forward.open') return await this.ctx.openForward(who, action.args.port as number);
       if (action.action === 'machine.browserControl') return this.#browserControl(action.args.appSessionId as string, action.args.epoch as string);
+      if (action.action === MACHINE_RESTART_ACT) return await this.ctx.restart(who.member, action.args as RestartArgs);
       return await this.ctx.deliver(action.args.states, action.args.transitions);
     } catch (error) {
       return { ok: false, error: { code: 'internal', message: (error as Error).message } };

@@ -21,6 +21,13 @@ const dialogAnswering = (paths: string[], cancelled = false) => vi.fn<ClientPort
 const pick = (input: Parameters<typeof pickFiles>[0], port: ReturnType<typeof dialogAnswering>, imageMaxBytes?: number) => pickFiles(input, CLIENT, { port: { pick: port }, ...(imageMaxBytes !== undefined && { imageMaxBytes }) });
 
 describe('layout.pickFiles', () => {
+  it('reads a regular file selected for upload and never treats a folder as file data', async () => {
+    const path = join(dir, 'notes.txt');
+    writeFileSync(path, 'abc');
+    const { files } = await pick({ kind: 'files', directory: null, multiple: true, upload: true }, dialogAnswering([path, dir]));
+    expect(files).toMatchObject([{ name: 'notes.txt', data: 'YWJj', bytes: 3 }, { mediaType: 'inode/directory', data: null }]);
+  });
+
   it('opens files with multiSelections at the directory and reads bytes only for images and PDFs under their caps', async () => {
     const png = join(dir, 'shot.png');
     const pdf = join(dir, 'spec.pdf');

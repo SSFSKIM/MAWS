@@ -262,11 +262,12 @@ export class SealedChannel implements Channel {
     if (json.length > MESSAGE_MAX_BYTES) return Promise.reject(new ChannelError('too-large'));
     const { scheduler } = this;
     if (scheduler !== null && (json.length > AT_ONCE_BYTES || (as !== undefined && (as.stream === true || scheduler.waits(as.flow))))) {
-      return scheduler.push(json, as?.flow ?? `-${this.unnamed++}`, as?.as ?? 'live').then(() => this.sending).then(
+      return scheduler.push(json, as?.flow ?? `-${this.unnamed++}`, as?.as ?? 'live', as?.start).then(() => this.sending).then(
         () => (this.closed ? Promise.reject(new ChannelError('closed')) : undefined),
         (error: Error) => Promise.reject(new ChannelError(error.message === 'dropped' ? 'dropped' : 'closed')),
       );
     }
+    if (as?.start?.() === false) return Promise.reject(new ChannelError('dropped'));
     return this.write(json.length + 1 <= FRAME_PLAINTEXT_MAX ? [framed(json)] : this.parts(json));
   }
 

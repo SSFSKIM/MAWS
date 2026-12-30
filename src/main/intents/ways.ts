@@ -9,7 +9,7 @@ import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { IntentSend } from '@shared/ipc/schema/intent';
 import type { LaneADelivery } from '@shared/ipc/schema/lane-a';
-import { failureWords, unsureWords } from '@shared/ipc/remote-unavailable';
+import { failureWords, REMOTE_NEEDS, unsureWords } from '@shared/ipc/remote-unavailable';
 import { STALE_STOP } from '@shared/ipc/schema/session';
 import { TURN_ENDED } from '@shared/lane-a/presented';
 import { CLEARED_WORDS, noAnswerWords, notSentWords, unknownWords, UNRECORDED_WORDS } from '@shared/intent/words';
@@ -18,7 +18,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { controlOf, sendFate } from '../lane-a/remote-outcomes';
 import { outcomeAsResult, unconfirmedStop } from '../lane-b/remote-outcomes';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
-import { isUndelivered, WAKING_SEND, wakingWords } from '@shared/sessions/waking'; // RW10 G2
+import { isUndelivered, TERMINAL_WAKING_SEND, WAKING_SEND, wakingWords } from '@shared/sessions/waking'; // RW10 G2
 import type { MainContext } from '../ipc/router';
 import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
@@ -61,7 +61,7 @@ export function fateOfAct(name: string, outcome: ActOutcome, machine: string): F
   if (outcome.state === 'unknown' && outcome.reason === 'closed') return { is: 'later' };
   if (name === WAITED_SEND) return fateOfWaited(outcome, machine);
   if (name === WAKING_SEND) return fateOfWaking(outcome, machine);
-  if (name === 'laneA.send') return fateOfDelivery({ key: null, ...sendFate(outcome, machine) }, machine);
+  if (name === 'laneA.send' || name === TERMINAL_WAKING_SEND) return fateOfDelivery({ key: null, ...sendFate(outcome, machine) }, machine);
   if (name === 'laneA.command' || name === 'laneA.media') return fateOf(name, { ok: true, value: controlOf(outcome, machine, name === 'laneA.media' ? 'media' : 'command') } as CommandResult<CommandName>, machine);
   if (name === 'laneA.interrupt' || name === 'laneA.answer') {
     const answer = name === 'laneA.answer';
@@ -196,6 +196,10 @@ export function remoteWay(deps: RemoteWayDeps, to: string): Way {
       const handle = link.act({ action: WAITED_SEND, args: { appSessionId: app, ...waited }, executor: 'engine-host', stepUp: 'never', atOnce: true, requires: WAITED_SENDS_CAPABILITY, ...attempt.hooks(WAITED_SEND) });
       attempt.made(handle);
       return fateOfWaited(await handle.outcome, link.name);
+    },
+    rememberWaited(conversation, display) {
+      const action = 'session.history.append';
+      deps.remote(machine)?.act({ action, args: { appSessionId: app, conversation, display, pastedContents: {} }, executor: 'machine', atOnce: true, stepUp: 'never', requires: REMOTE_NEEDS[action] });
     },
     async send(command, input, attempt, client) {
       if (plain && !(await attempt.out({ plain: true, name: command }))) return withdrawn();

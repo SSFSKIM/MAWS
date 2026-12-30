@@ -3,6 +3,7 @@
 // shown or not, so a session that rests keeps the lines of the engine that has gone; the next engine's take their place
 // once it is attached. A window opened later learns a running session's status lines from its transcript (`seedStatus`).
 import { create } from 'zustand';
+import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { listenToLaunch } from '../lane-b/open-launch'; // RW5
@@ -65,16 +66,19 @@ export function seedStatus(appSessionId: AppSessionId, status: ReadonlyMap<strin
 }
 
 export function connectModSaid(client: MawsBridge): () => void {
-  return listenToLaunch(client, { kinds: ['plugin.status', 'plugin.log'] }, { events({ how, appSessionId, events }) {
-    const id = appSessionId as AppSessionId;
-    // a whole launch tells what was said before this window heard the session; of one that is over, nothing is its mods' now
-    const process = useSessions.getState().engine.get(id)?.process;
-    if (how === 'whole' && (process === undefined || process === 'exited')) return;
+  // a launch told tells what was said before this window heard the session; of one that is over, nothing is its mods' now
+  const over = (id: AppSessionId) => [undefined, 'exited'].includes(useSessions.getState().engine.get(id)?.process);
+  const hear = (id: AppSessionId, events: readonly SessionEvent[]) => {
     for (const event of events) {
       if (event.kind === 'plugin.status') change(id, (said) => ({ ...said, status: put(said.status, event.plugin, event.text === '' ? null : { text: event.text, at: event.at }) }));
       else if (event.kind === 'plugin.log') change(id, (said) => ({ ...said, log: put(said.log, event.plugin, cut(event.text)) }));
     }
-  }, readAgain() {} /* the whole launch tells the lines that stand */ });
+  };
+  return listenToLaunch(client, { kinds: ['plugin.status', 'plugin.log'] }, {
+    events: ({ how, appSessionId, events }) => void ((how === 'whole' && over(appSessionId)) || hear(appSessionId, events)),
+    part: ({ appSessionId, launch }) => void (over(appSessionId) || hear(appSessionId, launch.events)), // each mod's newest line is among what it has of before
+    readAgain() {}, // the launch, told next, tells the lines that stand
+  });
 }
 
 export interface ModLine {

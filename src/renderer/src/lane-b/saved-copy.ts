@@ -10,6 +10,7 @@
 //   under as it was read (`remote.keeps`). Main decides whether it is kept.
 import { useEffect } from 'react';
 import { create } from 'zustand';
+import { beforePlace } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import { utf8Length } from '@shared/graph/history-window';
@@ -214,6 +215,7 @@ export function savedText(state: TranscriptState): string {
   let bytes = 2;
   let said = false;
   for (const event of newestFirst(state)) {
+    if (state.from !== undefined && beforePlace(event, state.from)) break; // RW10 G13: of what is older, only some is here
     if (state.cut !== null && (state.cut.unread.has(event.id) || state.cut.heads.has(event.id)) && isWords(event)) break;
     const made = reducedOf(event);
     if (made === null) continue;

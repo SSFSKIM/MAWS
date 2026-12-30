@@ -8,6 +8,8 @@
 // Ticket 733a (docs/doperpowers/plans/2026-11-17-ticket-733a-composed-forms.md, Design 3): the output is a command's, so
 // the echo carries each stream inside a pasted segment (`bashEcho`), its tag id the session's, read off the replayed
 // output frame (`session_id`; four random digits where a frame carries none).
+import { HostCommandError } from '@shared/host/runtime';
+import { NotWritten } from './transport';
 import { randomUUID } from 'node:crypto';
 import { pastedTagId } from '@shared/composer/pasted-framing'; // ticket 733a
 import { bashEcho } from '@shared/engine/host-prompts'; // UX wave U6e: the echo's one copy
@@ -56,18 +58,22 @@ export class BashMode {
   }
 
   // Writes `bash_command` and answers at the flush; the echo follows from `observe`.
-  async run(command: string): Promise<{ commandUuid: MessageUuid }> {
+  async run(command: string, expectedCwd?: string): Promise<{ commandUuid: MessageUuid }> {
     if (!this.deps.canWrite()) throw new Error('the session is not ready');
+    const cwd = this.deps.cwd();
+    if (expectedCwd !== undefined && expectedCwd !== cwd) throw new Error('The working folder changed. Check it before running the command.');
     const uuid = randomUUID() as MessageUuid;
     const entry: Pending = { uuid, command, inputSeen: false, timer: null };
     const live: Running = { uuid, command, inputSeen: false }; // C12
     this.pending.push(entry); // before the write: the replayed frames may be read while it is in flight
     this.running.push(live); // C12
     try {
-      await this.deps.write({ type: 'bash_command', command, cwd: this.deps.cwd(), uuid });
+      await this.deps.write({ type: 'bash_command', command, cwd, uuid });
     } catch (error) {
       this.drop(entry);
-      this.finish(live); // C12: never written, never run
+      this.finish(live);
+      // A failed flush can follow a successful transport write (for example, the journal failed).
+      if (expectedCwd !== undefined && !(error instanceof NotWritten)) throw new HostCommandError({ code: 'internal', message: 'It’s unclear whether the command ran', issues: { unknown: 'write' } });
       throw error;
     }
     if (this.pending.includes(entry) && entry.timer === null) {

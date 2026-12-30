@@ -2,7 +2,7 @@
 // `../schema/session.ts`, pinned at compile time in `../schema.ts` and per namespace in `../schema.test.ts`: an entry
 // added there adds its name here.
 export const commands = [
-  'session.launch', 'session.status', 'session.events', 'session.content', 'session.recentContent' /* RW5 */, 'session.stop', 'session.pendingRequest', 'session.catalog',
+  'session.launch', 'session.status', 'session.events', 'session.earlier', 'session.tally', 'session.content', 'session.recentContent' /* RW5 */, 'session.stop', 'session.pendingRequest', 'session.catalog',
   'session.send', 'session.steer', 'session.queue.hold' /* W1 */, 'session.queue.list', 'session.queue.edit', 'session.queue.remove',
   'session.queue.promote', 'session.queue.setPaused', 'session.interrupt', 'session.answer', 'session.bash',
   'session.memoryAppend', 'session.setPermissionMode', 'session.setModel', 'session.setEffort', 'session.setThinking',
@@ -19,7 +19,7 @@ export const commands = [
   'session.setVisible', 'session.launchMode', 'session.appEvents', 'session.history.list', 'session.history.append', 'session.trust.check',
   'session.forget', 'session.create', 'session.intent.get', 'session.intent.list', 'session.intent.patch',
   'session.intent.release', 'session.intent.discard', 'session.intent.resolveWorktree', 'session.start',
-  'session.fork', 'session.archiveOlder', 'session.archive', 'session.takeOverPane' /* W14 */, 'session.takeOver' /* W7 */, 'session.delete', 'session.rename', 'session.revealPath',
+  'session.fork', 'session.archiveOlder', 'session.archive', 'session.takeOverPane' /* W14 */, 'session.takeOver' /* W7 */, 'session.delete', 'session.addDirectory', 'session.rename', 'session.revealPath',
   'session.deletions.list', 'session.deletions.keep', 'session.deletions.preview', 'session.projects.addFolder' /* New chat */,
   // R2: the engine's remote surface
   'session.ui.render', 'session.ui.press', 'session.ui.input', 'session.ui.select', 'session.ui.focus', 'session.ui.scroll',
@@ -52,10 +52,10 @@ export const commands = [
 // P5 O3-D: a client's session streams on mawsd's services front and the mirror's visible set, main's and mawsd's clients'
 // Ticket 851, M2: the spine's prestarts, from its engine-host link alone
 // RW5: what `session.open` and lane B's streams are made from, `mawsd`'s to read
-export const mainOnlyCommands = ['session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.summaries' /* RW10 G3: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
+export const mainOnlyCommands = ['session.applyDirectory', 'session.opening', 'session.mcpAuthenticate', 'session.mcpOAuthCallback', 'session.follow', 'session.visible', 'session.engineStatuses' /* M5b fix round 6 */, 'session.point' /* RW6: the endpoint's */, 'session.summaries' /* RW10 G3: the endpoint's */, 'session.prestart', 'session.prestart.withdraw', 'session.prestart.release'] as const;
 
 export const events = [
-  'session.eventBatch', 'session.status', 'session.queue', 'session.brokerItems', 'session.operation',
+  'session.eventBatch', 'session.status', 'session.queue', 'session.tally', 'session.brokerItems', 'session.operation',
   'session.forgotten', 'session.changed', 'session.removed', 'session.projects.changed', 'session.replay.progress',
   'session.digest', 'session.catalogChanged', 'session.setup', 'session.intent.changed',
   'session.visibleChanged', // P5 O3-D

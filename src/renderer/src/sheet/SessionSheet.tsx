@@ -48,7 +48,7 @@ import type { PartCopy, Pressed, StoreMachine, StorePress } from '@shared/store-
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
-import type { SheetHost, SheetSendResult, StoreSheetHost } from './host';
+import type { DraftPicture, SheetHost, SheetSendResult, StoreSheetHost } from './host';
 import { CloseIcon } from './icons';
 import { attach, carryHold, closeNote, closeStoreNote, editDraft, letGoLost, putOfPressed, reconcileLink, reconcileStore, settle, startSend, triedLines, type SentAct, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
@@ -275,7 +275,7 @@ export function SessionSheet(props: SessionSheetProps) {
   // A pasted image, saved: it joins the draft of the question it was pasted on, in this session's memory, as that is when it lands.
   const attachTo = (question: SheetQuestion) => {
     const land = onMemory;
-    return (path: string) => land((current) => attach(current, question, path));
+    return (path: string, picture?: DraftPicture) => land((current) => attach(current, question, path, picture));
   };
 
   const markOf = (question: SheetQuestion) =>
@@ -437,6 +437,7 @@ export function SessionSheet(props: SessionSheetProps) {
           ))}
         </div>
       )}
+      {!compact && !inline && host.elsewhereName && <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">Earlier questions are shown on {host.elsewhereName}.</p>}
       {previous && <PreviousQuestions model={model} host={door!} inView={inView} />}
     </>
   );

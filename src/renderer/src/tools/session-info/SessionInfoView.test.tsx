@@ -35,7 +35,6 @@ import { useMachines } from '../../stores/machines';
 import { useUsage } from '../../stores/usage';
 import { sessionInfoTool } from '.';
 import { RouteSwitch } from './RouteSwitch';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import { heldModel, resetModelRequests, useModelRequests, type HeldModel } from '../../widgets/model';
 import { liveBindings } from '../../composer/frame/bindings';
 import { accessibleText } from '../../test-support/accessible-text';
@@ -111,6 +110,16 @@ const unfold = () => {
 };
 
 describe('session info renders the six sections', () => {
+  it('does not label a remote gateway with this Mac’s pin for an identically named engine session', () => {
+    const remote = addressOf(OTHER_MACHINE, READY_BARE);
+    const session = { ...record, appId: remote };
+    useSessions.setState({ records: new Map([[remote, session]]), engine: new Map([[remote, { ...pageStatus(), appSessionId: remote }]]) });
+    mount({ ...ctxOf(remote, false), session });
+    unfold();
+    expect(valueOf('Route')).toContain('Gateway');
+    expect(screen.queryByText('Account', { selector: 'dt' })).toBeNull();
+  });
+
   it('Engine, Model, Gateway, Permissions, Usage, Hooks and MCP over a routed scenario session', async () => {
     mount(ctxOf(READY));
     unfold();
@@ -352,7 +361,7 @@ describe('the route switch and the Direct poll, re-homed from the status line', 
     useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, READY_BARE), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
     try {
       render(<RouteSwitch appSessionId={remote} targets={['direct']} />);
-      const button = screen.getByRole('button', { name: 'Switch to Direct…', description: REMOTE_UNAVAILABLE['session.stop'] });
+      const button = screen.getByRole('button', { name: 'Switch to Direct…', description: /route is switched on .+session starts again/i });
       expect([button.getAttribute('aria-disabled'), button.hasAttribute('disabled')]).toEqual(['true', false]);
       fireEvent.click(button);
       expect(useGateway.getState().switching.get(remote)).toBeUndefined();

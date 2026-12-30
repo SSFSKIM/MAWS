@@ -22,6 +22,9 @@ import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { headingOf } from '@shared/attention/headings';
 import { localTaskOf, taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { AttentionSymbol } from '../ui/AttentionSymbol';
+import { machineOf } from '@shared/machine/address';
+import { awaited } from '@shared/task-board/presses';
+import { useOtherMacs } from '../task-board-app/other-macs';
 import { useOtherBoard } from '../attention/other-board'; // the hosted store's H8
 import { boardOpenOf } from '../attention/BoardLine'; // the Task Board's B3 M3
 import { ipc } from '../ipc/client';
@@ -162,14 +165,27 @@ function SheetLine({ item, from, age, onChoose }: { item: AttentionItem; from: s
 }
 
 // A task's line (N10): the mark, the title and its age; choosing it shows this machine's board at
-// the task, and under it stand Open and, for this machine's, Done. Where there is no board to open (another machine's task
+// the task, and under it stand Open and Done where the board can take it. Where there is no board to open (another machine's task
 // not here, or a mount that registers no opener) it is drawn the same, as no control.
 function TaskItem({ item, age }: { item: AttentionItem; age: string }) {
   const heading = headingOf(item);
   const open = boardOpenOf(useRegisteredActions(), item.id, ipc.localMachine, useOtherBoard(item.id));
   const id = localTaskOf(item.id, ipc.localMachine);
   useHoldsWhileShown(open === null || id === null ? [] : ['board'], () => taskBoard.watch());
-  const task = useTaskBoard((s) => s.open.find((one) => one.id === id)) ?? null;
+  const local = useTaskBoard((s) => s.open.find((one) => one.id === id)) ?? null;
+  const mac = id === null ? machineOf(item.id) : null;
+  const there = useOtherMacs(({ macs, connection }) => {
+    if (!mac || connection.state !== 'up') return null;
+    const part = macs.find(m => m.ref === mac);
+    if (!part || part.loading || part.copy.readOnly || part.copy.gone || !part.copy.on) return null;
+    const read = part.read.card(taskOfItem(item.id)!);
+    if (read === 'none' || !('task' in read)) return null;
+    const { task } = read;
+    // A link and a hub copy can disagree: the line above Done must still describe that task.
+    if (task.state !== 'open' || task.title !== item.summary || task.target.session !== item.sessionId) return null;
+    if (part.presses.some(p => p.record === task.id && p.standing.state === 'unknown') || awaited(part.presses, [task]).has(task.id)) return null;
+    return task;
+  });
   const body = <Says item={item} title={item.summary} age={age} />;
   if (open === null) return <div className={LINE} title={item.summary} data-waiting-card-line={item.id}>{body}</div>;
   return (
@@ -177,7 +193,7 @@ function TaskItem({ item, age }: { item: AttentionItem; age: string }) {
       <button type="button" className={LINE} title={item.summary} aria-label={`${heading.text}: ${item.summary}, waiting ${age}`} data-waiting-card-line={item.id} onClick={open}>
         {body}
       </button>
-      <TaskActs task={task} onOpen={open} />
+      <TaskActs task={local ?? there} mac={mac} onOpen={open} />
     </Item>
   );
 }

@@ -42,7 +42,7 @@ export interface LocalPolicyDoor {
   /** `endpoint.local.act`: the act's outcome as `done` carries it, or its refusal. */
   act(action: Action): Promise<unknown>;
   /** `endpoint.local.call` for `record.policy`. */
-  call(input: { session: string } | null): Promise<{ ok: true; output: unknown } | { ok: false; code: string }>;
+  call(input: { session: string; coOwners?: true } | null): Promise<{ ok: true; output: unknown } | { ok: false; code: string }>;
 }
 
 export interface OrgPoliciesDeps {
@@ -61,7 +61,7 @@ export interface OrgPoliciesDeps {
 }
 
 export interface OrgPolicies {
-  get(input: { machine: MachineRef } | { address: string }): Promise<OrgPolicy>;
+  get(input: { machine: MachineRef } | { address: string; coOwners?: true }): Promise<OrgPolicy>;
   set(input: OrgPolicySetInput): Promise<OrgPolicySetResult>;
   /** M5b's. */
   addOwner(input: { address: string; member: string }): Promise<OrgPolicySetResult>;
@@ -71,7 +71,7 @@ export interface OrgPolicies {
 type Target = { machine: MachineRef; session: string; args: { session: string } | { appSessionId: string } };
 /** A machine's way in: its policies' read, and a save's acts signed under one confirmation, each sent when asked. */
 type Door = {
-  read(session: string | null): Promise<{ ok: true; answer: RecordPolicyAnswer } | { ok: false; reason: string }>;
+  read(session: string | null, coOwners?: true): Promise<{ ok: true; answer: RecordPolicyAnswer } | { ok: false; reason: string }>;
   sign(acts: readonly { action: RecordAct['action']; args: Record<string, unknown> }[]): Promise<{ ok: true; sends: Array<() => Promise<unknown>> } | { ok: false; reason: string }>;
 };
 /** One line of a save: its act, the change its args carry beside the target, and the line the sheet showed. */
@@ -135,11 +135,11 @@ export function createOrgPolicies(deps: OrgPoliciesDeps): OrgPolicies {
       if (!parsed.success) log(`${machine}'s record.policy answer is not a policy read`);
       return parsed.success ? { ok: true as const, answer: parsed.data } : refused('malformed');
     };
-    const input = (session: string | null) => (session === null ? null : { session });
+    const input = (session: string | null, coOwners?: true) => (session === null ? null : { session, ...(coOwners && { coOwners }) });
     if (machine === deps.local) {
       return {
-        async read(session) {
-          const result = await deps.door.call(input(session));
+        async read(session, coOwners) {
+          const result = await deps.door.call(input(session, coOwners));
           return result.ok ? parse(result.output) : refused(result.code);
         },
         async sign(acts) {
@@ -154,8 +154,8 @@ export function createOrgPolicies(deps: OrgPoliciesDeps): OrgPolicies {
     const link = deps.remote(machine);
     if (link === null) return null;
     return {
-      async read(session) {
-        const result = await link.call('record.policy', input(session));
+      async read(session, coOwners) {
+        const result = await link.call('record.policy', input(session, coOwners));
         return result.ok ? parse(result.output) : refused(result.error.code);
       },
       async sign(acts) {
@@ -177,12 +177,12 @@ export function createOrgPolicies(deps: OrgPoliciesDeps): OrgPolicies {
   }
 
   /** Reads the machine's policies whole and tells them, or reads one session's. */
-  async function read(machine: MachineRef, session: string | null): Promise<OrgPolicy> {
+  async function read(machine: MachineRef, session: string | null, coOwners?: true): Promise<OrgPolicy> {
     const at = signIn();
     if (at.reader === null) return { ok: false, machine, reason: 'signed-out' };
     const door = doorOf(machine);
     if (door === null) return { ok: false, machine, reason: 'offline' };
-    const result = await door.read(session);
+    const result = await door.read(session, coOwners);
     if (!stands(at)) return { ok: false, machine, reason: 'signed-out' };
     if (!result.ok) return { ok: false, machine, reason: result.reason };
     const policy: OrgPolicy = result.answer.supported ? { ok: true, machine, supported: true, policies: result.answer.policies } : { ok: true, machine, supported: false };
@@ -250,7 +250,7 @@ export function createOrgPolicies(deps: OrgPoliciesDeps): OrgPolicies {
     get(input) {
       if ('machine' in input) return read(input.machine, null);
       if (!isAddress(input.address)) return Promise.resolve<OrgPolicy>({ ok: false, machine: deps.local, reason: 'malformed' });
-      return read(machineOf(input.address), bareOf(input.address));
+      return read(machineOf(input.address), bareOf(input.address), input.coOwners);
     },
     set(input) {
       const acts: RecordAct[] = [];

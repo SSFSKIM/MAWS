@@ -8,7 +8,7 @@ import { MAWS_SERVER_NAME, ShowPaneResultSchema } from '@shared/maws/tools'; // 
 import { ArtifactScreenshotResultSchema } from '@shared/maws/tools'; // E2
 import * as z from 'zod'; // P3-A
 import { isWebFetch, webFetchUrl } from '@shared/engine/web-fetch'; // UX wave U3b
-import { classifyTool, HISTORICAL_ARTIFACT_UPDATE_TOOL_USE, MAWS_TOOL_USE, MCP_TOOL, stoppedMember, tableRowOf, type ClassifyContext } from './classify';
+import { classifyTool, MAWS_TOOL_USE, MCP_TOOL, stoppedMember, tableRowOf, type ClassifyContext } from './classify';
 import { baseName, cellLabel, descriptionLabel, hostOf, PANE_CELL, STOPPED_COMMAND, stoppedLabel } from './copy';
 import { ARTIFACT_CELL } from './copy'; // E2
 import { ARTIFACT_TITLE, type ArtifactCallWords } from './copy'; // UX wave U2
@@ -102,28 +102,8 @@ export const engineRefusalOf = (text: string): string | null => TOOL_USE_ERROR.e
 export const toolErrorText = (text: string): string => engineRefusalOf(text) ?? text.trim();
 // E1 end
 
-// E2 start (Design §9, Decision Log 23): a `maws` result's JSON from the first text block that parses as a JSON object,
-// null when none does. Beside an image block the engine adds a text block of its own pointing at the saved original
-// (M0: `[image, "[Image: source: …]", <server JSON>]`), which `resultJson`'s joined text would not parse.
-export function firstJsonBlock(content: string | ContentBlock[]): unknown {
-  const texts = typeof content === 'string' ? [content] : content.filter((block) => block.type === 'text').map((block) => str(block.text));
-  for (const text of texts) {
-    const value = jsonObjectOf(text);
-    if (value !== null) return value;
-  }
-  return null;
-}
-
-// A text block's JSON object, null when the text is not JSON or not an object (E4c's `textAfterJson` asks the same).
-export function jsonObjectOf(text: string): object | null {
-  try {
-    const value: unknown = JSON.parse(text);
-    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-// E2 end
+import { artifactRef, firstJsonBlock } from '@shared/maws/artifact-titles';
+export { artifactTitlesOf, firstJsonBlock, jsonObjectOf } from '@shared/maws/artifact-titles';
 
 const imageBlocks = (content: string | ContentBlock[]) => (typeof content === 'string' ? [] : content.filter((block) => block.type === 'image'));
 
@@ -289,34 +269,6 @@ export type ArtifactTitles = (ref: string) => string | null;
 const noTitles: ArtifactTitles = () => null;
 
 const ARTIFACT_PREFIX = `mcp__${MAWS_SERVER_NAME}__`;
-const TITLE_GIVING = new Set<string>([
-  MAWS_TOOL_USE.artifact_create, MAWS_TOOL_USE.artifact_publish, HISTORICAL_ARTIFACT_UPDATE_TOOL_USE, MAWS_TOOL_USE.artifact_read,
-  MAWS_TOOL_USE.artifact_list, MAWS_TOOL_USE.artifact_search, MAWS_TOOL_USE.artifact_screenshot,
-]);
-
-// What a run of events' results named: each id and handle a result gave a title to, the latest result's title kept.
-// Read leniently (any result of a tool that names artifacts, by the keys its JSON carries), so a result written by an
-// older build still names what it named. A screenshot's and a delivery's result carry the artifact's id as
-// `deliverableId` and may carry its handle as `id`.
-export function artifactTitlesOf(events: readonly SessionEvent[]): Map<string, string> {
-  const titles = new Map<string, string>();
-  const tools = new Map<ToolUseId, string>();
-  const named = (value: unknown) => {
-    const item = record(value);
-    if (typeof item.title !== 'string' || item.title === '') return;
-    for (const key of [item.artifactId, item.deliverableId, item.id, item.handle]) if (typeof key === 'string' && key !== '') titles.set(key, item.title);
-  };
-  for (const event of events) {
-    if (event.kind === 'tool.use') tools.set(event.toolUseId, event.toolName);
-    else if (event.kind === 'tool.result' && !event.isError && TITLE_GIVING.has(tools.get(event.toolUseId) ?? '')) {
-      const json = record(firstJsonBlock(event.content));
-      named(json);
-      for (const list of [json.artifacts, json.hits]) if (Array.isArray(list)) list.forEach(named);
-    }
-  }
-  return titles;
-}
-
 export const artifactTitleOf = (ref: string, titles: ArtifactTitles): string => titles(ref) ?? ref;
 
 // The plain artifact calls a cell's label names, by their tool name under the `maws` server
@@ -332,8 +284,8 @@ function artifactCallOf(toolName: string): ArtifactCall | null {
 function artifactSubjectOf(rec: ToolRecord, titles: ArtifactTitles): string | null {
   const call = artifactCallOf(rec.use.toolName);
   if (call === null || call === 'artifact_list' || call === 'artifact_search' || call === 'artifact_describe_type') return null;
-  const ref = record(rec.use.input)[call === 'artifact_screenshot' ? 'id' : 'artifact'];
-  return typeof ref === 'string' && ref !== '' ? ARTIFACT_TITLE(artifactTitleOf(ref, titles)) : null;
+  const ref = artifactRef(rec.use.toolName, rec.use.input);
+  return ref !== null ? ARTIFACT_TITLE(artifactTitleOf(ref, titles)) : null;
 }
 
 // An artifact call's row: what it did, while it runs, or that it could not; null where its input does not say what it

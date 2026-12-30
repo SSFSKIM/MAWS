@@ -24,6 +24,7 @@ import { endorseDevice, signOrgState, signTransition, stateHash } from '../src/o
 import { VECTOR_KEYS, VECTORS } from '../vectors/index.ts';
 import type { OrgState, RootTransition, Signed, SignedOrgState } from '../src/types.ts';
 import { readMessage } from '../src/messages.ts';
+import * as older from '../test-support/older/channel-1.47.js';
 import { duplexPair, TamperRelay } from '../test-support/tamper-relay.ts';
 import { buildRemoteOrg, KEY_NAMES, REF_MINI, type Keys, type RemoteOrg } from '../vectors/scenario.ts';
 
@@ -169,6 +170,53 @@ describe('a channel', () => {
     const io = duplexPair();
     const accepting = acceptChannel(io[1], machine(), view('r3'), options({ timeoutMs: 20 }));
     expect(refusal((await Promise.allSettled([accepting]))[0])).toBe('timeout');
+  });
+});
+
+describe('capabilities past the 64 an older build reads', () => {
+  const eighty = (of: string) => Array.from({ length: 80 }, (_, i) => `${of}.${i}`);
+  /** One channel, each end of today's build or of RL2 1.47's, and what each read of the other. */
+  async function read(ends: { device: Pick<typeof older, 'openChannel' | 'memoryOrgView'>; machine: Pick<typeof older, 'acceptChannel' | 'memoryOrgView'> }, lists: { device: string[]; machine: string[] }) {
+    const io = duplexPair();
+    const accepting = ends.machine.acceptChannel(io[1], { ...machine(), capabilities: lists.machine }, ends.machine.memoryOrgView({ chain: chain('r3') }), options()).then(async (accepted) => {
+      await accepted.channel.send({ t: 'caps' });
+      return accepted;
+    });
+    const opening = ends.device.openChannel(io[0], { ...device('a1'), capabilities: lists.device }, ends.device.memoryOrgView({ chain: chain('r3') }), { ...options(), machine: REF_MINI });
+    const [accepted, opened] = await Promise.allSettled([accepting, opening]);
+    if (accepted.status !== 'fulfilled' || opened.status !== 'fulfilled') return 'refused';
+    return { ofDevice: accepted.value.peer.capabilities, ofMachine: opened.value.peer.capabilities };
+  }
+  const today = { acceptChannel, openChannel, memoryOrgView };
+
+  it('are read whole between two of today’s', async () => {
+    expect(await read({ device: today, machine: today }, { device: eighty('d'), machine: eighty('m') })).toEqual({ ofDevice: eighty('d'), ofMachine: eighty('m') });
+  });
+
+  it('cost an older device those names alone', async () => {
+    expect(await read({ device: older, machine: today }, { device: ['d.0'], machine: eighty('m') })).toEqual({ ofDevice: ['d.0'], ofMachine: eighty('m').slice(0, 64) });
+  });
+
+  it('cost an older machine those names alone', async () => {
+    expect(await read({ device: today, machine: older }, { device: eighty('d'), machine: ['m.0'] })).toEqual({ ofDevice: eighty('d').slice(0, 64), ofMachine: ['m.0'] });
+  });
+
+  it('are what an older build is refused for when it reads them in one list', async () => {
+    expect(await read({ device: older, machine: older }, { device: ['d.0'], machine: eighty('m') })).toBe('refused');
+    expect(await read({ device: older, machine: older }, { device: ['d.0'], machine: ['m.0'] })).toEqual({ ofDevice: ['d.0'], ofMachine: ['m.0'] });
+  });
+
+  it('are part of what each side signs', async () => {
+    const io = duplexPair();
+    const sent = io[1].send.bind(io[1]);
+    io[1].send = (bytes) => {
+      const text = new TextDecoder().decode(bytes);
+      if (!text.includes('"moreCapabilities"')) return sent(bytes);
+      const message = JSON.parse(text) as { moreCapabilities: string[] };
+      sent(utf8(canonicalize({ ...message, moreCapabilities: message.moreCapabilities.slice(1) })));
+    };
+    const { opened } = await connect(io, { m: { ...machine(), capabilities: eighty('m') } });
+    expect(refusal(opened)).toBe('bad-mac');
   });
 });
 

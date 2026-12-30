@@ -59,7 +59,11 @@ describe('session.mcpStatus through the engine host', () => {
     const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
     const on: HostOn = (name, handler) => void handlers.set(name, handler as (input: unknown) => Promise<unknown>);
     let asked = 0;
-    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder({ mcp_status: () => ({ response: answer(++asked) }) })) });
+    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder({
+      mcp_status: () => ({ response: answer(++asked) }),
+      mcp_authenticate: () => ({ error: 'the engine was asked' }),
+      mcp_oauth_callback_url: () => ({ error: 'the engine was asked' }),
+    })) });
     const ipc = registerEngineIpc(on, () => true, {
       userData, replayEnabled: false, cwd: REPO_ROOT, spawn: () => transport, log: () => {} /* the scripted engine refuses the ready context sample */, captureEnv: async () => ({ PATH: '/usr/bin' }),
       binaryProbe: async () => ({ path: '/x/claude', testedVersion: TESTED_ENGINE_VERSION, version: TESTED_ENGINE_VERSION, ok: true, error: null }),
@@ -86,6 +90,25 @@ describe('session.mcpStatus through the engine host', () => {
     expect(s.servers()).toEqual(listed(servers(['notes', 'failed'])));
     s.transport.exit(0);
     await s.ipc.table.get(s.id)!.exited;
+  });
+
+  it('never authenticates, submits consent or reconnects on a successor launch or conversation', async () => {
+    const { handlers, transport, ipc, id } = await readySession(() => servers(['notes', 'needs-auth']));
+    const { launchId, engineSessionId } = ipc.table.get(id)!.status();
+    try {
+      for (const pressed of [{ launchId: 'previous', engineSessionId }, { launchId, engineSessionId: 'before-clear' }]) {
+        const server = { appSessionId: id, serverName: 'notes', pressed };
+        const stale = { ipcError: { issues: { refusal: 'context' } } };
+        await expect(handlers.get('session.mcpAuthenticate')!({ ...server, redirectUri: null })).rejects.toMatchObject(stale);
+        await expect(handlers.get('session.mcpOAuthCallback')!({ ...server, callbackUrl: 'http://localhost/callback' })).rejects.toMatchObject(stale);
+        await expect(handlers.get('session.mcpReconnect')!(server)).rejects.toMatchObject(stale);
+      }
+      for (const subtype of ['mcp_authenticate', 'mcp_oauth_callback_url', 'mcp_reconnect']) expect(transport.requestsOf(subtype)).toHaveLength(0);
+      await expect(handlers.get('session.mcpAuthenticate')!({ appSessionId: id, serverName: 'notes', pressed: { launchId, engineSessionId }, redirectUri: null })).resolves.toMatchObject({ ok: false, message: 'the engine was asked' });
+    } finally {
+      transport.exit(0);
+      await ipc.table.get(id)!.exited;
+    }
   });
 
   it('answers the renderer-safe status', async () => {
