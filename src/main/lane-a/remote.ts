@@ -126,7 +126,7 @@ export interface RemoteLaneADeps {
   shown?(machine: MachineRef, session: string): boolean; // RW4: whether a window shows the session now: it goes first
   /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
   record?: RecordAct;
-  stated?: Pick<StatedSessions, 'streamed'>; // RW6: what the machine states of a session, held in one place
+  stated?: Pick<StatedSessions, 'streamed'> & Partial<Pick<StatedSessions, 'last'>>; // RW6: what the machine states of a session, held in one place
   kept?: KeptSessions; // RW5: what is kept of the sessions no window watches any more
   timing?: Partial<RemoteLaneATiming>;
   now?(): number;
@@ -388,6 +388,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     }
   }
 
+  /** RW10 G2: a session it no longer has a machine refuses as one this member may not act on; the session was theirs, so it is the former. */
+  const toldGone = (s: Session, outcome: ActOutcome): ActOutcome => (outcome.state === 'refused' && outcome.reason === 'grade' && deps.stated?.last?.(s.machine, s.id)?.standing?.yours === true ? { state: 'refused', reason: 'gone' } : outcome);
+
   /** The act, sealed by the link; a control's (`target`: what it names, if anything) is in the state until its outcome. */
   function act(live: { s: Session; launch: string }, rpc: string, args: Fields, options: { target?: string; requestDigest?: ActRequest['requestDigest']; progress?: (progress: ActProgress) => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef; appearance?: string | null } = {}): Promise<ActOutcome> {
     const { s, launch } = live;
@@ -399,11 +402,12 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const kept = name === null ? undefined : deps.record?.(name, s.machine, s.id, name === 'laneA.answer' ? { request: target ?? '', appearance: options.appearance ?? null } : null, options.client ?? null);
     const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS, atOnce: true as const }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
     attempt?.made(handle);
-    if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, s.link.name));
+    const outcome = handle.outcome.then((ended) => toldGone(s, ended));
+    if (kept !== undefined) void outcome.then((outcome) => kept.ended(outcome, s.link.name));
     if (rpc === 'send') {
       // a send's progress is its delivery
       const heard = options.progress === undefined ? () => {} : handle.onProgress(options.progress);
-      return handle.outcome.finally(heard);
+      return outcome.finally(heard);
     }
     const shown: LaneAAct = { id: handle.opId, control: rpc, ...(target !== undefined && { target }), progress: handle.progress(), at: new Date(now()).toISOString() };
     s.acts.set(shown.id, shown);
@@ -412,7 +416,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       shown.progress = progress;
       changed(s);
     });
-    return handle.outcome.then((outcome) => {
+    return outcome.then((outcome) => {
       off();
       s.acts.delete(shown.id);
       changed(s);

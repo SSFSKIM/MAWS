@@ -288,6 +288,38 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     expect(await l.cmd('laneA.interrupt', { appSessionId: 'la-b' })).toMatchObject({ state: 'refused', code: 'no-bridge' });
   });
 
+  // RW10 G2: the machine knows what this device has not heard yet: the terminal's session ran again, or `/background` took it
+  // to its background host, whose successor is another session (MAWS issue 943)
+  it.each([
+    ['started again', [laneAMember({ launch: 'L2' })]],
+    ['moved to its background host', [laneAMember({ gone: true }), laneAMember({ session: 'la-2', launch: 'L2', origin: { kind: 'background_job' } })]],
+  ])('an act made on a launch that %s before it arrived reaches nothing, and says so', async (_what, members) => {
+    const l = await lab();
+    runsTurn(l);
+    await watched(l);
+    l.plane.raise(permission);
+    await until(() => stateNow(l)?.pending.length === 1, 'the request');
+    const pressed = stateNow(l)!;
+    l.stated.fed(l.machine, 'la-1', 'A', { appSessionId: 'la-1', standing: { yours: true, mark: 'm-1' } }); // as the session's own feed says it
+    for (const m of members) l.f.sminos!.send({ t: 'member', ...m });
+    await until(() => l.f.endpoint.rl10.members.get(members.at(-1)!.session as string)?.launch === 'L2' && l.f.endpoint.rl10.members.get('la-1')?.launch !== 'L1', 'the successor');
+    const rpcs = l.plane.rpcs.length;
+    const acts: Array<[CommandName, Record<string, unknown>]> = [
+      ['laneA.interrupt', { presented: { launch: pressed.launch, turn: 't1' } }],
+      ['laneA.command', { name: 'rename', args: 'x' }], ['laneA.btw', { prompt: 'why?' }], ['laneA.compact', {}], ['laneA.model', { model: 'haiku' }],
+      ['laneA.stopAgent', { agentId: 'a1' }], ['laneA.tell', { agentId: 'a1', text: 'x' }],
+      ['laneA.answer', { request: 'toolu_p1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } }],
+    ];
+    const sending = l.cmd('laneA.send', { appSessionId: 'la-1', text: 'hello' });
+    const said = await Promise.all(acts.map(async ([name, input]) => [name, (await l.cmd(name, { appSessionId: 'la-1', ...input })) as { state?: string; outcome?: string; message: string }] as const));
+    for (const [name, result] of said) {
+      expect(result.state ?? result.outcome, name).toBe('refused');
+      expect(result.message, name).toMatch(/has started again since|had already ended|restarted since|has ended or moved/);
+    }
+    expect(await sending).toMatchObject({ state: 'refused', reason: expect.stringMatching(/restarted since|has ended or moved/) });
+    expect(l.plane.rpcs.slice(rpcs)).toEqual([]);
+  });
+
   it('answers and decides with DX6’s request digest over the raised input; a scope names the one suggestion by its hash; what lane A can’t carry goes nowhere', async () => {
     const l = await lab();
     const watch = await watched(l);

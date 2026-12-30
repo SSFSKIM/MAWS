@@ -67,7 +67,7 @@ it('nothing starts for another conversation, an archived session, or one whose f
 it('a start that fails says so and leaves no words behind for a later one', async () => {
   const { appId, sessionId } = await resting();
   h.host.script = () => ({ exit: { error: 'no such model', code: 'init_failed' } });
-  expect(await h.service.wakePressed(appId, sessionId, false)).toMatchObject({ step: 'undelivered', why: 'failed', said: expect.stringContaining('no such model') });
+  expect(await h.service.wakePressed(appId, sessionId, false)).toMatchObject({ step: 'undelivered', why: 'start-failed', said: expect.stringContaining('no such model') });
   h.host.script = () => ({});
   expect(await h.service.wakePressed(appId, sessionId, false)).toBeNull();
   expect(h.host.calledWith('session.send')).toEqual([]);

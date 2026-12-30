@@ -23,12 +23,12 @@ export const WAKES_FIRST: ReadonlySet<string> = new Set(['session.send.waited', 
  * - `stopped`: a person stopped it; it starts for a press that says so (`resume`);
  * - `moved`: another conversation is there now, or this one went on since;
  * - `archived`; `elsewhere`, a terminal or a job has it; `cwd`, its folder is gone; `trust`, the folder asks to be trusted there;
- *   `relay`, its model's relay doesn't answer; `failed`, it was tried (`said`: the machine's own sentence);
+ *   `relay`, its model's relay doesn't answer; `start-failed`, it was tried (`said`: the machine's own sentence);
  * - `busy`: nothing was decided and nothing was done;
  * - `older`: the app that asked is from before `pressed`, and what it asked for can't be told from an act on what has ended;
  * - `no-wake`: that session is not this app's to start.
  */
-export const WAKING_WHY = ['stopped', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'failed', 'busy', 'older', 'no-wake'] as const;
+export const WAKING_WHY = ['stopped', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake'] as const;
 export type WakingWhy = (typeof WAKING_WHY)[number];
 export const isWakingWhy = (value: unknown): value is WakingWhy => (WAKING_WHY as readonly unknown[]).includes(value);
 
@@ -64,7 +64,7 @@ export function wakingWords(why: string, machine: string, said?: string): string
       return `MAWS on this Mac is older than on ${machine}, and can’t start this session there. Update MAWS here`;
     case 'no-wake':
       return `the session isn’t running on ${machine}, and a terminal’s session can’t be started from here yet`;
-    case 'failed':
+    case 'start-failed':
       return said === undefined ? `${machine} couldn’t start the session` : `${machine} couldn’t start the session: ${said}`;
     default:
       return `${machine} didn’t take it`;
@@ -72,10 +72,10 @@ export function wakingWords(why: string, machine: string, said?: string): string
 }
 
 const WHY_OF: Readonly<Record<Exclude<AcquireOutcome['status'], 'ready'>, WakingWhy>> = {
-  needs_trust: 'trust', relay_unreachable: 'relay', held: 'elsewhere', archived: 'archived', missing_directory: 'cwd', refused: 'failed', invalid: 'failed', failed: 'failed',
+  needs_trust: 'trust', relay_unreachable: 'relay', held: 'elsewhere', archived: 'archived', missing_directory: 'cwd', refused: 'start-failed', invalid: 'start-failed', failed: 'start-failed',
 };
 /** Why an acquisition that ended with `status` left the session as it was. */
-export const undeliveredWhy = (status: unknown): WakingWhy => (typeof status === 'string' && Object.hasOwn(WHY_OF, status) ? WHY_OF[status as keyof typeof WHY_OF] : 'failed');
+export const undeliveredWhy = (status: unknown): WakingWhy => (typeof status === 'string' && Object.hasOwn(WHY_OF, status) ? WHY_OF[status as keyof typeof WHY_OF] : 'start-failed');
 
 /** What wasn't done, of the acts that belong to a launch or to a conversation at rest. */
 const NOT: Readonly<Record<string, string>> = {

@@ -35,5 +35,5 @@ export function undeliveredOf(outcome: AcquireOutcome): Undelivered | null {
   if (outcome.status === 'ready') return null;
   if (outcome.status === 'refused' && outcome.reason === 'no_engine_session') return { step: 'undelivered', why: 'moved' };
   const why = undeliveredWhy(outcome.status);
-  return { step: 'undelivered', why, ...(why === 'failed' && 'message' in outcome && { said: outcome.message }) };
+  return { step: 'undelivered', why, ...(why === 'start-failed' && 'message' in outcome && { said: outcome.message }) };
 }
