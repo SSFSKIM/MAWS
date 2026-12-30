@@ -4,7 +4,7 @@
 // straight. What a look starts there is read from that machine's own log.
 //
 // MAWS_MACHINE_PAGE_OLD_ROOT: another build's checkout for the machine of the last test. MAWS_MACHINE_PAGE_REST_S: how long
-// the wire is counted at rest.
+// the wire is counted at rest. MAWS_MACHINE_PAGE_PICTURES: a folder that gets the pictures as files.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -112,7 +112,8 @@ const picture = async (page: Page, name: string) => {
   for (const theme of ['light', 'dark'] as const) {
     value(await invoke(page, 'settings.set', { theme }));
     await page.waitForTimeout(250);
-    await test.info().attach(`${name}-${theme}`, { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+    const path = process.env.MAWS_MACHINE_PAGE_PICTURES === undefined ? undefined : join(process.env.MAWS_MACHINE_PAGE_PICTURES, `${name}-${theme}.png`);
+    await test.info().attach(`${name}-${theme}`, { body: await page.screenshot({ animations: 'disabled', path }), contentType: 'image/png' });
   }
 };
 /** What New chat's menu says of the machine, read as a person opens it. */
