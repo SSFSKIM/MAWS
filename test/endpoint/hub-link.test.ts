@@ -4,7 +4,8 @@
 // against a hub that stops reading.
 import { CHANNEL_CLOSE, decodeChannelFrame, encodeChannelFrame, RL1_PROTOCOL } from 'org-protocol';
 import { toWire } from 'desk-hub/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
 import { HubLink, reconnectDelay, RECONNECT_MAX_MS, STEADY_MS, type ChannelHandler, type HubLinkOptions, type HubStop } from '../../src/endpoint/hub-link';
 import type { SendLimits } from '../../src/endpoint/send-buffer';
 import { SheetReachBeat, type SheetReach } from '../../src/endpoint/sheet-reach';
@@ -396,8 +397,16 @@ describe('the socket’s send buffer, against a hub that stops reading', () => {
     // Acknowledgements the hub never read a heartbeat for: they keep the heartbeat's own check satisfied.
     const acks = setInterval(() => first.send(JSON.stringify({ t: 'hb-ack', generation: 1 })), 20);
     try {
-      await fill(link);
-      // Not `writable()`: a kernel that grows its buffers meanwhile can take the socket back under its soft cap.
+      // A paused peer's kernel can still absorb every frame. Leave one write unfinished and another queued behind it.
+      const send = vi.spyOn(WebSocket.prototype, 'send').mockImplementationOnce(() => {});
+      try {
+        expect(link.sendChannel(1, payload)).toBe(true);
+        expect(link.sendChannel(1, payload)).toBe(true);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(link.buffered).toBeGreaterThan(0);
+      } finally {
+        send.mockRestore();
+      }
       await until(() => lines.some((line) => line.includes('written nothing')), 'the stall');
       expect(lines.some((line) => line.includes('heartbeats went unanswered') || line.includes('nothing heard'))).toBe(false);
     } finally {

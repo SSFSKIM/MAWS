@@ -1,5 +1,7 @@
 # Add a machine with a code
 
+Already enrolled and switching Staging builds? [Update or roll back without enrolling again](staging-swap.md).
+
 On the Mac you’ll work from, open **Settings › Org › Machines › Enroll a machine…**. Choose **Enroll with a code…**, name the machine and make a code. Leave that window open. Only share the code with the person at the machine.
 
 ## On the machine you’re adding

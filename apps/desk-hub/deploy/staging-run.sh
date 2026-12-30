@@ -292,6 +292,7 @@ case $step in
     before=$(header $PROD) || exit 3
     say "production before: $before"
     ran=1 finished=0
+    # Keep the two exits exclusive: zsh 5.8 can continue past an exit inside an EXIT trap.
     finish() {
       (( finished )) && return; finished=1
       after=$(header $PROD) || after="unread"
@@ -302,8 +303,7 @@ case $step in
       unset T
       rm -f $SCAN
       say "files holding the Access token or a secret the run handled: $leaked; log $LOG"
-      (( ran == 0 && leaked == 0 )) && [[ $after == "$before" ]] && exit 0
-      exit $(( ran ? ran : 1 ))
+      if (( ran == 0 && leaked == 0 )) && [[ $after == "$before" ]]; then exit 0; else exit $(( ran ? ran : 1 )); fi
     }
     trap finish EXIT
     trap 'exit 130' INT TERM
@@ -350,8 +350,7 @@ case $step in
       unset T
       rm -f $SCAN
       say "files holding the Access token or a secret the run handled: $leaked; log $LOG"
-      (( ran == 0 && leaked == 0 )) && [[ $after == "$before" ]] && exit 0
-      exit $(( ran ? ran : 1 ))
+      if (( ran == 0 && leaked == 0 )) && [[ $after == "$before" ]]; then exit 0; else exit $(( ran ? ran : 1 )); fi
     }
     trap finish EXIT
     trap 'exit 130' INT TERM
@@ -384,8 +383,7 @@ case $step in
       unset T
       rm -f $SCAN
       say "files holding the Access token or a secret the run handled: $leaked; log $LOG"
-      (( ran == 0 && leaked == 0 )) && exit 0
-      exit $(( ran ? ran : 1 ))
+      if (( ran == 0 && leaked == 0 )); then exit 0; else exit $(( ran ? ran : 1 )); fi
     }
     trap finish EXIT
     trap 'exit 130' INT TERM
@@ -421,8 +419,7 @@ case $step in
       unset T
       rm -f $SCAN
       say "files holding the Access token or a secret the run handled: $leaked; log $LOG"
-      (( ran == 0 && leaked == 0 )) && [[ $after == "$before" ]] && exit 0
-      exit $(( ran ? ran : 1 ))
+      if (( ran == 0 && leaked == 0 )) && [[ $after == "$before" ]]; then exit 0; else exit $(( ran ? ran : 1 )); fi
     }
     trap finish EXIT
     trap 'exit 130' INT TERM
@@ -458,8 +455,7 @@ case $step in
       unset T
       rm -f $SCAN
       say "files holding the Access token or a secret the run handled: $leaked; log $LOG"
-      (( ran == 0 )) && [[ $leaked == 0 ]] && exit 0
-      exit $(( ran ? ran : 1 ))
+      if (( ran == 0 )) && [[ $leaked == 0 ]]; then exit 0; else exit $(( ran ? ran : 1 )); fi
     }
     trap finish EXIT
     trap 'exit 130' INT TERM
@@ -544,8 +540,7 @@ case $step in
       unset T
       rm -rf $SCAN $PROFILE $PGF
       say "files holding the Access token or a secret the run handled: $leaked; log $LOG"
-      (( ran == 0 && swept == 0 && leaked == 0 )) && [[ $after == "$before" ]] && exit 0
-      exit $(( ran ? ran : 1 ))
+      if (( ran == 0 && swept == 0 && leaked == 0 )) && [[ $after == "$before" ]]; then exit 0; else exit $(( ran ? ran : 1 )); fi
     }
     trap finalize EXIT
     trap 'exit 130' INT TERM
