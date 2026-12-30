@@ -4,7 +4,7 @@
 // session binds to C10's setup intent, every chip writing through the hook's `patch` and all of them disabled with one
 // reason while the first send is starting or C10 holds the message. A live session binds to C3: model and effort
 // through `session.setModel` and `session.setEffort`, the mode through the shared mode menu's binding (M5), additional
-// directories through `session.applyFlagSettings` (`/add-dir` is gated to remote entrypoints headless, SPEC 28 §22);
+// directories through `session.addDirectory` (`/add-dir` is gated to remote entrypoints headless, SPEC 28 §22);
 // location and branch are read-only under a live engine: where a session runs is fixed once it starts (§19, the C8
 // recomposition entry). New chat (2026-10-01, the owner's ruling after Codex's new-thread composer): an unstarted
 // tab chooses where it runs in the project row above the box (the project chip with its read-only branch, and the
@@ -21,6 +21,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ListModelsResponse } from '@shared/wire/control';
 import { ipc } from '../../ipc/client';
+import { untilKnown } from '../../lane-b/late-outcome';
 import { branchLabel, type GitBranchAnswer } from '../../sessions/branch-label'; // W9 (H2)
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { liveModeBinding, MODE_OPTIONS, MODE_REFUSAL_WORDS, type ModeBinding } from '../../statusline';
@@ -145,7 +146,7 @@ export function intentBindings(hook: SetupIntentHook, gate: { starting: boolean 
       autoUnavailable: chosen !== undefined && chosen.supportsAutoMode !== true ? MODE_REFUSAL_WORDS.auto_mode_model : null, // W3: absent is not auto
       set: through((permissionMode) => ({ permissionMode })),
     },
-    directories: { value: intent.additionalDirectories, options: [], disabled: gated, set: through((additionalDirectories: string[]) => ({ additionalDirectories })) },
+    directories: { value: intent.additionalDirectories, options: [], disabled: gated, set: through((additionalDirectories: string[]) => ({ additionalDirectories: [...new Set(additionalDirectories)] })) },
     // a set chosen and then left behind by choosing another machine stays on the intent, for when the person comes back
     tools:
       intent.kind === 'create' && tools.honoured && !tools.elsewhere
@@ -175,10 +176,7 @@ export interface LiveReads {
   asked?: HeldAsk | null;
 }
 
-// `list_permission_rules`'s workspace directories as paths (the wire types them loosely: a path, or an object naming one).
-export function workspaceDirectoriesOf(raw: readonly unknown[]): string[] {
-  return raw.flatMap((d) => (typeof d === 'string' ? [d] : typeof d === 'object' && d !== null && typeof (d as { path?: unknown }).path === 'string' ? [(d as { path: string }).path] : []));
-}
+export { workspaceDirectoriesOf } from '@shared/sessions/directories';
 
 // P2-A (2026-10-09; the execution document §5.6): a record with no ready process is writable by its availability: a
 // model, effort, mode or directory choice starts the session (`chip`) and then applies as a live one's does; only a
@@ -217,7 +215,7 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
   const shownEffort = reads.effort !== undefined ? reads.effort : status ? status.effort : (EffortSchema.safeParse(record?.effort).data ?? null);
   // UX wave U4a (decision 19): Fast while the engine's status says fast mode is on; a record alone says none
   const named = (id: string | null) => modelName(id, names, { effort: shownEffort, fast: status?.fastMode.state === 'on' });
-  const directories = [...(reads.directories ?? record?.additionalDirectories ?? [])];
+  const directories = [...new Set([...(reads.directories ?? []), ...(record?.additionalDirectories ?? [])])];
   return {
     // W9 (H2): the recorded branch only until git has answered; then git's, "detached", or none for a non-repository.
     // UX wave U8c-2 (M4 decisions 1, 3 and 10): the checkout the agent works in and the branch recorded for it, from the
@@ -253,23 +251,25 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
       value: directories,
       options: [],
       disabled: writable,
-      // The engine's own list is read at the moment of the change (the chip's value may be the record's, or stale), and
-      // the new directories are added to it: flag settings replace the list, so nothing the engine holds is dropped.
       set: async (next, progress) => {
         const refused = await acquired(progress); // P2-A
         if (refused) return refused;
-        const rules = await client.invoke('session.listPermissionRules', { appSessionId });
-        if (!rules.ok) return { ok: false, error: rules.error.message };
-        const held = workspaceDirectoriesOf(rules.value.state.workspaceDirectories);
-        const additionalDirectories = [...held, ...next.filter((d) => !held.includes(d))];
-        const result = await client.invoke('session.applyFlagSettings', { appSessionId, settings: { permissions: { additionalDirectories } } });
-        if (!result.ok) return { ok: false, error: result.error.message };
-        reads.refresh?.();
-        return { ok: true };
+        return addOneDirectory(client, appSessionId, next, reads);
       },
     },
     tools: null, // board ticket 421: a started session keeps the set it started with (D1)
   };
+}
+
+async function addOneDirectory(client: MawsBridge, appSessionId: EngineSessionStatus['appSessionId'], next: string[], reads: LiveReads): Promise<HookResult> {
+  // A folder already in the live rules may not have made it to the record.
+  const directory = next.at(-1);
+  if (!directory) return { ok: true };
+  const result = await untilKnown(client, await client.invoke('session.addDirectory', { appSessionId, directory }));
+  if (!result.ok) return { ok: false, error: result.error.message };
+  reads.refresh?.();
+  if (!result.value.saved) return { ok: false, error: 'The folder was added, but couldn’t be saved. It’s available until this chat next starts.' };
+  return { ok: true };
 }
 
 // A session's chips over what it last ran (`useLastRun`, ../../sessions/observed.ts), where neither its record nor its bridge

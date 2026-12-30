@@ -1,6 +1,6 @@
-// A single serial exchange at a time per authenticated target. RL2 replies carry opId but not attempt nonce:
-// after a timeout or protocol failure retire that channel, so a late reply cannot satisfy the next exchange.
-import { channel as diagnosticChannel, type Channel as Diagnostic } from 'node:diagnostics_channel';
+// A target can run a spawn, a stop and a ledger exchange concurrently, each on its own authenticated channel.
+// RL2 replies carry opId but not attempt nonce: serialize on each channel and retire it on failure or timeout,
+// so a late reply cannot satisfy the next exchange. Sequential calls of any kind reuse a warm channel.
 import { WebSocket } from 'ws';
 import {
   connectPeerChannel,
@@ -51,8 +51,9 @@ export async function bounded<T>(work: Promise<T>, { signal }: PeerDeadline): Pr
 
 type Target = { ref: string; hub: HubTarget; identity: PeerMachineIdentity; org: OrgView; now: () => Date };
 type Session = { identity: PeerMachineIdentity; channel: OutboundPeerChannel; next(ms: number): Promise<PeerMessage>; capabilities: string[] };
+type Lane = 'spawn' | 'stop' | 'ledger';
 type Slot = {
-  busy: boolean;
+  busy?: Lane;
   waiting: Set<() => void>;
   idle?: ReturnType<typeof setTimeout>;
   socket?: WebSocket;
@@ -60,11 +61,16 @@ type Slot = {
 };
 
 export class PeerRelayPool {
-  readonly #slots = new Map<string, Slot>();
+  readonly #slots = new Map<string, Set<Slot>>();
   readonly #sockets = new Set<WebSocket>();
 
+  #remove(ref: string, slot: Slot): void {
+    const slots = this.#slots.get(ref);
+    if (slots?.delete(slot) && slots.size === 0) this.#slots.delete(ref);
+  }
+
   closeAll(reason: string): void {
-    for (const slot of this.#slots.values()) {
+    for (const slots of this.#slots.values()) for (const slot of slots) {
       clearTimeout(slot.idle);
       slot.session?.channel.close(reason);
       for (const wake of slot.waiting) wake();
@@ -74,22 +80,21 @@ export class PeerRelayPool {
   }
 
   recheck(authorize: (ref: string, identity: PeerMachineIdentity, pub: string) => Promise<unknown>): void {
-    for (const [ref, { session }] of this.#slots) {
+    for (const [ref, slots] of this.#slots) for (const { session } of slots) {
       if (!session) continue; // A pending handshake is authorized against its resulting head before dispatch.
       void authorize(ref, session.identity, session.channel.responderPub).catch(() => session.channel.close('removed'));
     }
   }
 
-  async use<T>(target: Target, budget: PeerDeadline, exchange: (session: Session) => Promise<T>): Promise<T> {
+  async use<T>(target: Target, lane: Lane, budget: PeerDeadline, exchange: (session: Session) => Promise<T>): Promise<T> {
     remaining(budget);
-    // The private RW rig observes entry before any queue, distinct from starting the exchange.
-    const meter = process.env.MAWS_E2E_PEER_METER === '1' && process.env.MAWS_E2E === '1' &&
-      process.argv[1]?.endsWith('/mawsd.js') && !/\.asar[/\\]/.test(process.argv[1]) &&
-      process.argv[2] === 'run' && process.argv[3] === '--private' ? diagnosticChannel('maws.rw.peer-rpc') : undefined;
-    meter?.publish('enter');
     const { ref } = target;
-    const slot: Slot = this.#slots.get(ref) ?? { busy: false, waiting: new Set() };
-    this.#slots.set(ref, slot);
+    const slots = this.#slots.get(ref) ?? new Set<Slot>();
+    this.#slots.set(ref, slots);
+    // Queue behind our own lane even if another is idle: a burst of spawns must not consume the stop lane.
+    const candidates = [...slots];
+    const slot: Slot = candidates.find(s => s.busy === lane) ?? candidates.find(s => !s.busy) ?? { waiting: new Set() };
+    slots.add(slot);
     clearTimeout(slot.idle);
     slot.idle = undefined;
     const { signal } = budget;
@@ -109,40 +114,38 @@ export class PeerRelayPool {
         signal.addEventListener('abort', cancel, { once: true });
       });
     }
-    slot.busy = true;
+    slot.busy = lane;
     const retire = () => {
       slot.session?.channel.close('closed');
       slot.socket?.terminate();
       slot.session = undefined;
     };
     try {
-      if (this.#slots.get(ref) !== slot) throw new PeerCallError('removed', 'peer relay cancelled');
+      if (this.#slots.get(ref) !== slots) throw new PeerCallError('removed', 'peer relay cancelled');
       remaining(budget);
       signal.addEventListener('abort', retire, { once: true });
       if (!slot.session || slot.session.channel.closed || slot.socket?.readyState !== WebSocket.OPEN) {
         slot.socket?.terminate();
-        const session = await bounded(this.#open(slot, target, budget, meter), budget);
-        if (this.#slots.get(ref) !== slot || session.channel.closed) throw new PeerCallError('closed', 'peer relay closed');
+        const session = await bounded(this.#open(slot, target, budget), budget);
+        if (this.#slots.get(ref) !== slots || session.channel.closed) throw new PeerCallError('closed', 'peer relay closed');
         slot.session = session;
       }
       remaining(budget);
-      meter?.publish('exchange');
       return await bounded(exchange(slot.session), budget);
     } catch (error) {
       retire();
       throw error;
     } finally {
-      meter?.publish('finish');
       signal.removeEventListener('abort', retire);
       const next = slot.waiting.values().next().value;
       if (next) next();
-      else if (this.#slots.get(ref) === slot) {
-        slot.busy = false;
-        if (!slot.session || slot.session.channel.closed) this.#slots.delete(ref);
+      else if (this.#slots.get(ref) === slots) {
+        slot.busy = undefined;
+        if (!slot.session || slot.session.channel.closed) this.#remove(ref, slot);
         else {
           slot.idle = setTimeout(() => {
-            if (this.#slots.get(ref) !== slot || slot.busy) return;
-            this.#slots.delete(ref);
+            if (this.#slots.get(ref) !== slots || slot.busy) return;
+            this.#remove(ref, slot);
             slot.session?.channel.close('idle');
             slot.socket?.close();
           }, IDLE_MS);
@@ -152,7 +155,7 @@ export class PeerRelayPool {
     }
   }
 
-  async #open(slot: Slot, target: Target, budget: PeerDeadline, meter?: Diagnostic): Promise<Session> {
+  async #open(slot: Slot, target: Target, budget: PeerDeadline): Promise<Session> {
     const timeout = Math.min(OPEN_MS, remaining(budget));
     const { hub, ref, identity, org, now } = target;
     const url = new URL('/machine/peer/' + encodeURIComponent(ref), hub.hub);
@@ -274,31 +277,23 @@ export class PeerRelayPool {
     };
     const channel = await connectPeerChannel(dial, identity, org, { machine: ref, timeoutMs: Math.min(OPEN_MS, remaining(budget)), now });
     channel.onClose(() => {
-      meter?.publish('closed');
       ws.close();
       if (slot.session?.channel === channel) {
         slot.session = undefined;
-        if (slot.idle && this.#slots.get(ref) === slot) {
+        if (slot.idle) {
           clearTimeout(slot.idle);
-          this.#slots.delete(ref);
+          this.#remove(ref, slot);
         }
       }
     });
-    const next = replies(channel, meter);
+    const next = replies(channel);
     const ready = await next(Math.min(OPEN_MS, remaining(budget)));
     if (ready.t !== 'peer-ready' || ready.ref !== ref) throw new PeerCallError('protocol', 'expected peer-ready for target');
-    // Only an empty application ping on this idle, authenticated session. No channel, identity,
-    // target or messages cross the diagnostic boundary; the RPC's reply queue is untouched.
-    if (meter && ready.capabilities.includes('peer-rpc')) meter.publish(() => {
-      if (slot.busy || slot.session?.channel !== channel || channel.closed) return false;
-      void channel.send({ t: 'ping' }).catch(() => meter.publish('failed'));
-      return true;
-    });
     return { identity, channel, next, capabilities: ready.capabilities };
   }
 }
 
-function replies(channel: Channel, meter?: Diagnostic): Session['next'] {
+function replies(channel: Channel): Session['next'] {
   const queue: PeerMessage[] = [];
   let failure: Error | undefined;
   let waiter: { resolve(message: PeerMessage): void; reject(error: Error): void } | undefined;
@@ -310,7 +305,7 @@ function replies(channel: Channel, meter?: Diagnostic): Session['next'] {
       void channel.send({ t: 'pong' }).catch(() => channel.close('closed'));
       return;
     }
-    if (parsed.message.t === 'pong') return meter?.publish('pong');
+    if (parsed.message.t === 'pong') return;
     if (waiter) waiter.resolve(parsed.message);
     else if (queue.length < 2) queue.push(parsed.message);
     else channel.close('protocol');

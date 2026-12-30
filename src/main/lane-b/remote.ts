@@ -117,11 +117,12 @@ import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventPayload, Shown } from '@shared/ipc/schema';
 import { PROJECT_ACTS_CAPABILITY, REQUEST_BOUND_ANSWER_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
-import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY, COMPOSER_ACTS_CAPABILITY, ADD_DIRECTORY_CAPABILITY, WORKTREE_FORK_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { RequestAnswer } from '@shared/engine/answers';
 import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
+import { ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WENT_ON, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { BUILTIN_MODELS } from '@shared/sessions/models';
@@ -174,6 +175,7 @@ import { createRemoteSheets, SHEET_OVER_LINK, type RemoteSheets } from './remote
 import { createRemoteForwards, REMOTE_FORWARDS_TIMING, type RemoteForwards, type RemoteForwardsTiming } from './remote-forward';
 import { createRemotePty, PTY_NAMES, REMOTE_PTY_TIMING, type RemotePtyTiming } from './remote-pty';
 import { saveAcross } from './remote-save';
+import { previewHere, threadForThere } from './remote-side'; // RW10 G10
 import { uploadInParts } from './remote-upload';
 
 export interface RemoteLaneBTiming extends RemoteSessionTiming, RemoteCheckoutTiming, RemotePtyTiming, RemoteForwardsTiming, Omit<RemotePortTiming, 'consentActMs'> {
@@ -239,6 +241,8 @@ export interface RemoteLaneBDeps {
   layout: Pick<LayoutFileStore, 'get' | 'onChange'>;
   /** RW9 F6: the chats started on other machines whose first message is still to go; `refresh` reads them again. */
   starting?(): readonly string[];
+  /** RW10 G10: the side threads drawn beside their chats (./replying.ts). */
+  showing?(): readonly string[];
   /** RW10 G3: those a reply field is in (./replying.ts). */
   replying?(): readonly string[];
   /** Machines.remote. */
@@ -284,6 +288,8 @@ export interface RemoteLaneBDeps {
    * resume of a send whose rule is `standing`; without it every such resume is refused, its standing unread.
    */
   standing?(machine: MachineRef, session: string): Promise<'live' | 'stopped' | 'ended' | 'unknown'>;
+  /** RW10 G10: `<userData>`, the one folder a comment's screenshot is read from; none is without it. */
+  pictures?: string;
   /** RW6: a Stop's or an answer's own record, so a quit doesn't forget it (src/main/intents/); none is kept without it. */
   record?: RecordAct;
   /** RW6: what each machine states of a session, held in one place (../sessions/stated.ts). */
@@ -358,10 +364,12 @@ export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'maws.ask.answer', 'side.question.clear', 'session.reloadPlugins', // P5 O7 M8 (§U)
   'session.steer.cancel', 'maws.pane.answer', // the UX wave (U9): behind `rl2.session-acts`; a pane's answer never resumes a session
   'session.steer.sendNow', // the UX wave (U4b): behind `rl2.send-now`
+  'session.bash', 'session.memoryAppend',
   'session.tellAgent', 'session.applyFlagSettings', 'session.reloadSkills', // RW10 G10: behind `rl2.run-acts`
 ]);
 /** The `machine` acts §L offers for lane B: placed by their args (or, a spawn, on the machine), neither a session nor a context. */
 export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
+  'session.addDirectory', // also carries a launch: the engine changes first, then the services keep the folder
   'session.acquire',
   // P5 O7 M4: the checkout's writes, an upload's parts and the spawn
   'files.write', 'files.writePart', 'files.writeOutsidePart', 'files.upload', 'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
@@ -372,14 +380,18 @@ export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'delivery.send', 'delivery.cancel',
   'connectors.servers', 'connectors.connect', 'connectors.reconnect', 'connectors.disconnect', 'connectors.signIn', 'connectors.signInCancel',
   'artifacts.grantConnectorTool', 'artifacts.revokeConnectorTool',
+  'connectors.signInDynamicServer',
   'connectors.signInServer', // P5 O7 M8: the session's MCP widget's Sign in, the entry read on the machine
   'session.projects.addFolder', // P5 O7 M9: the remote setup's registration (`machine-admin`, the machine's owners')
   'session.projects.link', 'session.projects.relocate', 'session.projects.update', 'session.projects.remove', // the project registry (M9, §I's acts): the machine's owners' (`machine-admin`)
   'session.terminalDraft.set',
+  'session.history.append',
   'session.drafts.set', // P5 O8 M6a: the caller's own draft, kept per member on the machine (`converse`)
   // the UX wave (U9): behind `rl2.session-acts`; archive, unarchive and rename `manage`, a dismissal `converse`; M2: a fork
   // in place, the machine's owners', stepped up and answered within its command's budget, never through the spawn table
-  'session.archive', 'session.update', 'session.rename', 'attention.acknowledge', 'session.fork',
+  'session.worktree.remove',
+  'session.delete', 'session.archive', 'session.update', 'session.rename', 'attention.acknowledge', 'session.fork',
+  'side.thread.open', // RW10 G10, behind `rl2.side-threads`: a comment's pictures in it (./remote-side.ts), by a fork's right
   // the UX wave (U6f): behind `rl2.outside-files`; a file outside a session's folders opened, listed, chosen and saved
   ...OUTSIDE_ACTS,
 ]);
@@ -399,19 +411,28 @@ const PROJECT_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.p
  * capability as `requires` for the channel it goes on to judge. The archived sessions' read (`session.list`) is the
  * adapter's to send for that reason, a call by name on the channel it was checked on. RW10 G7: so is `session.fates`.
  */
-const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get']);
+const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.list', 'session.fates', 'session.terminalDraft.get', 'ownerChannel.folds', 'session.worktree.preview', 'session.deletions.preview']);
 /**
  * The UX wave (U5b-2, M8): git's reads behind `rl2.git-reads` (REMOTE_NEEDS), the adapter's to send for the same reason as
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
  */
 const GIT_READ_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['git.branchCommits', 'git.commitDiff', 'git.changesSince']);
+// The newer field on a waking press goes only to an endpoint offering the act itself.
+function pressedCapability(pressed: unknown): string {
+  const host = record(pressed)?.host;
+  if (host === ENGINE_ADD_DIRECTORY_CAPABILITY) return ADD_DIRECTORY_CAPABILITY;
+  return host === ENGINE_COMPOSER_ACTS_CAPABILITY ? COMPOSER_ACTS_CAPABILITY : PRESSED_WAKES_CAPABILITY;
+}
+
 /** The capability an act carries as `requires`: the project registry's, else the one REMOTE_NEEDS names. */
 // board 951: and the keystroke's speculative acquisition, the capability of an endpoint that reads `speculative`
+const offeredBy = (name: CommandName, fields: Fields): string | undefined =>
+  name === 'session.fork' && record(fields.target)?.kind === 'newWorktree' ? WORKTREE_FORK_CAPABILITY : REMOTE_NEEDS[name];
 const requiredBy = (name: CommandName, fields: Fields): string | undefined =>
-  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? PRESSED_WAKES_CAPABILITY : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
+  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? pressedCapability(fields.pressed) : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : offeredBy(name, fields);
 // `needsProjectActs` (../machines/project-acts-peer.ts) names what needs the capability; this Mac's daemon is checked by it too
 /** Acts the endpoint always asks a step-up of, signed before the first copy goes (no round trip to be asked). */
-const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork']);
+const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork', 'side.thread.open']);
 /**
  * The UX wave (U9, M2): `machine` acts whose work on the machine outlasts the pending bound, answered up to their
  * command's budget past it (`answerMs`): a fork answers once its setup reached `launching`, as a spawn's bound has it.
@@ -606,8 +627,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   const timing: RemoteLaneBTiming = { ...REMOTE_LANE_B_TIMING, ...deps.timing };
   const now = deps.now ?? Date.now;
   const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane>; off(): void }>();
-  const shown = shownSessions(deps.layout, deps.local);
+  const shown = shownSessions(deps.layout, deps.local, deps.showing);
   let revision = 0;
+  const nextRevision = () => (revision = Math.max(revision + 1, now()));
   const sessionOf = (machine: MachineRef, app: string) => machines.get(machine)?.lanes.get(app)?.session;
   const recordListeners = new Set<() => void>(); // the Peers spec's M1
   const recordsChanged = () => {
@@ -640,6 +662,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     remote: deps.remote,
     emit: deps.emit,
     timing,
+    recordRemoved(machine, app) {
+      sessionOf(machine, app)?.stop('removed', true);
+      deps.emit(machine, 'session.removed', { appSessionId: app as EventPayload<'session.removed'>['appSessionId'], revision: nextRevision() });
+    },
     recordChanged(machine, app, record) {
       terminals.recordChanged(machine, app, record);
       sessionOf(machine, app)?.recordChanged(record);
@@ -837,7 +863,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           deps.stated?.streamed(machine, app, { ...stream });
         },
         timing,
-        revision: () => (revision = Math.max(revision + 1, now())),
+        revision: nextRevision,
         subscribed: () => streamFeed.open(link, app), // P5 O7 M4: the checkout feed beside the stream
         followed: () => checkout.follows(machine, app), // its record, which an idle stream waits for
         attentionStanding: () => attention.standing(machine), // RW4
@@ -910,6 +936,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     isLaneA: (machine, session) => deps.laneOf?.(machine, session) === 'A',
     lingerMs: timing.unsubscribeLingerMs,
     ...(deps.starting !== undefined && { starting: deps.starting }), // RW9 F6
+    ...(deps.showing !== undefined && { showing: deps.showing }), // RW10 G10
     ...(deps.replying !== undefined && { replying: deps.replying }), // RW10 G3
     open,
     close,
@@ -1047,8 +1074,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   async function resumed(link: RemoteLink, app: string, lane: Lane, deadline: number, wakes: Wakes): Promise<Context | CommandResult<CommandName>> {
     const not = (why: string, issues?: unknown) => failure('host_unavailable', notPressedWords(wakes.name, why), issues);
     if (lane.acquiring === null) {
-      const { pressed, sendBy = deadline } = wakes;
-      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send', ...(pressed && { pressed }) }, deadline, { sendBy }); // RW6: nothing is started later for a message that then doesn't go
+      const { sendBy = deadline } = wakes;
+      const host = wakes.name === 'session.addDirectory' ? ENGINE_ADD_DIRECTORY_CAPABILITY : REMOTE_NEEDS[wakes.name] === COMPOSER_ACTS_CAPABILITY ? ENGINE_COMPOSER_ACTS_CAPABILITY : undefined;
+      const pressed = wakes.pressed && host ? { ...wakes.pressed, host } : wakes.pressed;
+      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send', ...(pressed && { pressed }) }, deadline, { sendBy, ...(host && { atOnce: true }) }); // RW6: nothing is started later for a message that then doesn't go
       lane.acquiring = acquiring;
       void acquiring.then(() => {
         if (lane.acquiring === acquiring) lane.acquiring = null;
@@ -1207,7 +1236,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   type ActedBy = { pending?: () => void; pressedAt?: number; attempt?: Attempt; client?: ClientRef; /** RW10 G2: what the window it was pressed in showed. */ shown?: Shown };
   /** An engine-host act on the session's live launch, resuming it first when it has none. */
   function engineAct(link: RemoteLink, lane: Lane, name: CommandName, asked: Fields, deadline: number, by: ActedBy = {}): Promise<CommandResult<CommandName>> {
-    if (name !== 'session.interrupt' && name !== 'session.answer') return engineActOn(link, lane, name, asked, deadline, by, null);
+    if (name !== 'session.interrupt' && name !== 'session.answer' && REMOTE_NEEDS[name] !== COMPOSER_ACTS_CAPABILITY) return engineActOn(link, lane, name, asked, deadline, by, null);
     // RW6: a Stop and an answer wait for no connection: what a person saw as they pressed may not stand a moment later
     const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
     if (link.peerCapabilities() === null) return Promise.resolve(offline());
@@ -1338,9 +1367,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const make = async (args: Fields, requires: boolean) => {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
       if (held !== null && !held()) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
-      const kept = pressed ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
+      const kept = pressed && (answering || name === 'session.interrupt') ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
       const pressedAt = attempt?.pressedAt ?? by.pressedAt;
-      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: 'engine-host', sendBy: pressed ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: name === 'session.addDirectory' ? 'machine' : 'engine-host', sendBy: pressed && needs !== COMPOSER_ACTS_CAPABILITY ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       attempt?.made(handle);
       if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, link.name));
       const accepted = acceptance(handle);
@@ -1356,7 +1385,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       }
       // RW1: likewise a bound Stop the endpoint accepted and then would not hand to its engine host, which
       // does not check the binding (`unavailable`), or that an older engine host refused for the field (`malformed`)
-      const older = (name === 'session.steer.sendNow' && refused === 'unavailable') || (bound && (refused === 'unavailable' || refused === 'malformed'));
+      const older = ((name === 'session.steer.sendNow' || needs === COMPOSER_ACTS_CAPABILITY) && refused === 'unavailable') || (bound && (refused === 'unavailable' || refused === 'malformed'));
       return older && accepted.seen() ? refusalResult(name, link.name, 'host-older') : result;
     };
     let result = await make(blocks || !uploads ? fields : withoutUploads(fields), blocks);
@@ -1375,6 +1404,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const sent = refused ?? (resume === 'never' ? null : await wakingSend(link, lane, name, fields, deadline, by));
       if (sent !== null) return sent;
     }
+    if (name === 'session.memoryAppend' && refusal === 'grade' && record(fields.target)?.kind === 'user') return failure('internal', `Not saved: you need to own this session and administer ${link.name} to change user memory`, { refusal });
     if (answering && refusal === 'grade' && managesSession(fields.answer as RequestAnswer)) return failure('internal', 'Not answered: only the session’s owners can do that', { refusal });
     if (launchBound && refusal === 'context') return launchGone(link, lane, name, context.launchId);
     // RW1: a bound Stop the engine host refused at its claim (`context`) or a step of its stop (`stale-stop`), after this
@@ -1668,11 +1698,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
     if (folders.handles(name)) return folders.dispatch(link, name, fields, ctx.client); // RW9 F1: with its own gate
     if (outside.handles(name)) return outside.dispatch(link, name, fields, ctx.client); // the UX wave (U6f): its own module's
-    const needs = REMOTE_NEEDS[name];
+    const needs = offeredBy(name, fields);
     if (needs !== undefined) {
       const peers = link.peerCapabilities();
       if (peers !== null && !peers.includes(needs)) return refusalResult(name, link.name, 'not-offered');
       if (name === 'history.window' || name === 'history.find' || name === 'history.result') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
+      if (name === 'session.history.append') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : machineAct(link, name, fields, deadline, { atOnce: true });
       if (SESSION_CALLS.has(name)) return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(link, name, fields, { oneChannel: true });
       if (GIT_READ_CALLS.has(name)) {
         if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
@@ -1744,18 +1775,37 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (answer.ok) laneNow(link, app)?.session.read({ app: answer.value as CommandOutput<'session.appEvents'> });
       return answer;
     }
+    // Consent is a machine-admin act, but the server comes from this launch. Keep the pin through the browser round trip.
+    if (name === 'connectors.signInDynamicServer') {
+      const pressed = laneNow(link, String(fields.appSessionId))?.session.context();
+      if (!pressed || ctx.shown?.launch == null) return failure('internal', notPressedWords(name, ENDED_SINCE(link.name)), { refusal: 'not-live' });
+      if (pressed.launchId !== ctx.shown.launch) return startedAgain(link, name);
+      if (pressed.engineSessionId !== ctx.shown.conversation) return failure('internal', notPressedWords(name, wakingWords('moved', link.name)), { refusal: 'moved' });
+      return connectors.dispatch(link, name, { ...fields, pressed }, ctx.client);
+    }
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
+    if (name === 'session.delete' || name === 'session.worktree.remove') return answered(link, name, (pending) => machineAct(link, name, fields, deadline, { atOnce: true, pending, answerMs: budgetedMs(link.budgets, name) ?? 0 }));
     if (BUDGETED_ACTS.has(name)) return machineAct(link, name, fields, deadline, { answerMs: budgetedMs(link.budgets, name) ?? 0 });
     if (name === 'files.write') return save(link, name, fields);
+    if (name === 'side.screenshot.preview') return previewHere(fields as CommandInput<'side.screenshot.preview'>, deps.pictures ?? null);
+    if (name === 'side.thread.open') { // RW10 G10: one operation, on the channel it was pressed on or not at all
+      const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
+      if (link.peerCapabilities() === null) return offline();
+      return answered(link, name, (pending) =>
+        onThisChannel(link, async (held) => {
+          const there = await threadForThere(fields as CommandInput<'side.thread.open'>, deps.pictures ?? null);
+          if (!there.ok) return there;
+          return held() ? machineAct(link, name, there.input, deadline, { pending, atOnce: true }) : offline();
+        }, offline));
+    }
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2
-    if (MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
+    if (name !== 'session.addDirectory' && MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
-    if (name === 'session.interrupt') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client }));
-    if (name === 'session.tellAgent') return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown })); // RW10 G10: words, so never said twice
+    if (name === 'session.interrupt' || name === 'session.tellAgent' || name === 'session.addDirectory' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
     return engineAct(link, lane, name, fields, deadline, { client: ctx.client, shown: ctx.shown });
   }
 
@@ -1772,7 +1822,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => name === 'history.window' || name === 'history.find' || name === 'history.result' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
+    handles: (name) => name === 'side.screenshot.preview' || name === 'history.window' || name === 'history.find' || name === 'history.result' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);

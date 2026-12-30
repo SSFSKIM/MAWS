@@ -52,28 +52,18 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   // the record's acts, from controls a session on another machine is not offered
   'sessions/record-ops.ts': [
     {
-      commands: ['session.delete', 'session.intent.get'],
+      commands: ['session.intent.get'],
       guard:
-        'delete: its dialog opens from "Delete conversation…", which remoteSessionActions never offers, and from the archived dialog’s Delete…, which reads the helper; intent.get: adoptFork, which a fork on another machine skips (forkThere) and the side thread reaches behind side/comment-form.ts and side/BtwView.tsx',
+        'adoptFork, which a fork on another machine skips (forkThere) and the side thread reaches behind side/comment-form.ts and side/BtwView.tsx',
     },
     {
       commands: ['session.takeOver'],
       guard: 'takeOverSession: reached from sessions/HolderActions.tsx, whose Take over here reads the helper and is drawn disabled before any confirmation, and from the session menu’s Take over in MAWS, which remoteSessionActions never offers (ticket 627)',
     },
   ],
-  'sessions/DeleteDialog.tsx': { commands: ['session.deletions.preview'], guard: 'the delete dialog: opened only as record-ops.ts’ entry says' },
   'sessions/SessionDialogs.tsx': { commands: ['session.deletions.keep'], guard: 'a manifest’s notice; manifests come from session.deletions.list, which this Mac answers' },
-  // the composer's extras, behind the composer's own reads of the helper
-  'composer/modes/bash.ts': { commands: ['session.bash'], guard: 'only through composer/editor/submit.ts’ dispatchByMode, behind composer/Composer.tsx’s read of the helper (button and Enter)' },
-  'composer/modes/memory.ts': { commands: ['session.memoryAppend'], guard: 'as composer/modes/bash.ts' },
   // the direct tell (ticket 862): lane B's port closes `tell` for any session on another machine, before main's first word too
   'session/controls/lane-b.ts': { commands: ['session.tellAgent'], guard: 'the tell capability reads remoteUnavailableOf for a remote session, and tell() refuses before invoking while it is closed' },
-  'composer/frame/bindings.ts': { commands: ['session.applyFlagSettings'], guard: 'liveBindings serve this Mac’s sessions; a session on another machine takes remoteBindings or lane A’s controls, which refuse the added directories (session/controls/lane-b.ts, lane-a.ts)' },
-  'customize/connectors/sign-in.ts': {
-    commands: ['connectors.signInDynamicServer'],
-    guard:
-      'startSignInDynamic’s callers: widgets/McpWidget.tsx’s Sign in reads the helper for this command; customize/connectors/ConnectorsSection.tsx signs in through ownSignInSessionOf, whose sessions are the ready ones of this Mac (machineOf === localMachine) (UX wave U11a)',
-  },
   'widgets/SkillsWidget.tsx': { commands: ['session.reloadSkills'], guard: 'through widgets/operation.ts’ useOperation, which reads the helper and greys the control' },
   'widgets/plugins/reload.tsx': { commands: ['session.reloadSkills'], guard: 'through widgets/operation.ts’ useOperation, which reads the helper; its controls take that answer' },
   'side/actions.ts': { commands: ['side.thread.open'] /* UX wave U5a: side.sendToMain has no window caller (charter X10) */, guard: 'called only behind side/comment-form.ts’ canSend and side/BtwView.tsx’s canPromote, which read the helper' },
@@ -95,11 +85,6 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   },
   'tools/code/follow.ts': { commands: ['files.follow'], guard: 'sent only for a session on this Mac (the module’s own test of the session’s machine), as a read asks by name only there (UX wave U6b-4c)' },
   'test-support/code-disk.ts': { commands: ['files.openExternal', 'files.follow'], guard: 'a test double of main’s files commands for component tests: answers the commands, issues none (UX wave U6c, U6e, U6b-4c)' },
-  'stores/folds.ts': { commands: ['ownerChannel.folds'], guard: 'UX wave U2b (M7): read only while transcript/view/TranscriptSlot.tsx enables it, which it does for this Mac’s sessions alone (a session on another machine is given no key)' },
-  'composer/editor/submit.ts': {
-    commands: ['session.history.append'],
-    guard: 'appendHistory returns early on isOverRl2: a session on another machine over RL2, lane B’s or a terminal’s (lane A), keeps its own prompt history (ticket 627)',
-  },
 };
 
 /**

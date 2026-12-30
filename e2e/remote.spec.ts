@@ -78,7 +78,7 @@ import { FULL_CAPABILITIES } from '../test/support/fake-bridge'; // RW10 G3
 import { rowOf as fleetRow } from './support/fleet-scene'; // RW10 G1
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
 import { FINISHED_TURN_LINE } from './support/turn-line';
-import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
+import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, sidebarRow, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C6.2
@@ -426,6 +426,9 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     await scene.sminos.list({ ...listing, state: 'idle' }); // the turn over, restated idle
     await expect(row.getByRole('img', { name: 'Open, nothing running', exact: true }), `B's row says nothing runs once its listing does\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
+
+    // Prompt recall is B's own, independent of the transcript that A also uses for ArrowUp.
+    await expect.poll(async () => (await b.request<{ entries: { display: string }[] }>('session.history.list', { appSessionId: app, limit: 10 })).entries.map((entry) => entry.display)).toContain(SECOND);
 
     // A permission B's engine asks for, answered in A's pane: the replay goes on only on the `allow` it holds at.
     await composerOf(page).click();
@@ -3271,6 +3274,136 @@ function terminalRow(n: number, type: 'user' | 'assistant', text: string, cwd: s
   const base = { parentUuid: n === 1 ? null : uuid(n - 1), isSidechain: false, type, uuid: uuid(n), timestamp: new Date(Date.parse('2026-11-06T09:00:00.000Z') + n * 1000).toISOString(), sessionId: PANEL_TERMINAL.engine, cwd, version: '2.1.312' };
   if (type === 'user') return { ...base, message: { role: 'user', content: text } };
   return { ...base, message: { id: `msg_c1${String(n).padStart(6, '0')}`, role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } };
+}
+
+// G8: a real app and endpoint with a scripted local sminos listing. Hold B's signed listing
+// back until A has read the SpawnThread result, then open the projected peer on its own host.
+for (const direct of [false, true]) {
+  test(`RW10 G8: a remote spawn waits in Peers and opens once B lists it, ${direct ? 'direct' : 'relay'}`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-spawn-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-g8-a-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const checkout = join(root, 'imports');
+      mkdirSync(checkout);
+      const lead = randomUUID();
+      const { engine, launch } = PANEL_TERMINAL;
+      const reply = 'I found two rows with a missing date.';
+      const rows = [terminalRow(1, 'user', 'Check the imported rows.', checkout), terminalRow(2, 'assistant', reply, checkout)];
+      const scene = (held.scene = await startRemoteScene({
+        scratch: join(root, 'scene'), aUserData, directPipe: direct, terminalWakes: true,
+        b: { prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, engine, rows) },
+      }));
+      const launcher = join(root, 'bin', 'sminos');
+      mkdirSync(dirname(launcher));
+      mkdirSync(join(root, '.claude-plugin'));
+      writeFileSync(join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: '1.99.0' }));
+      writeFileSync(launcher, `#!/bin/sh\n[ "$1" = list ] && exec /bin/cat "${join(root, 'rows.json')}"\nexit 1\n`, { mode: 0o755 });
+      const name = 'Check the import';
+      writeFileSync(join(root, 'rows.json'), JSON.stringify([
+        { session: lead, machine: 'A', local: true, state: 'idle', alias: 'Planner', by_machine: null },
+        { session: engine, machine: B_NAME, local: false, state: 'stopped', alias: name, charge: 'Checking the dates', thread: 'worker', origin: { kind: 'sminos-spawn', spawnerSession: lead }, by_machine: 'A' },
+      ]));
+      const target = addressOf(scene.b.ref, engine);
+      // Exercise both forms of the result: synchronously and as a later sminos message.
+      const short = engine.slice(0, 8);
+      const request = 'acbd123456789abc';
+      const hint = `[sminos: started ${target}]`;
+      const output = direct ? `Accepted thread spawn request ${request} for "${name}" (launch still in progress; @${name} is not yet confirmed).`
+        : `Started thread ${name} (session ${short} on ${B_NAME}): a persistent background Claude session with its own permissions. Address: @acme/${short} — reach it with MessageAgent.\n${hint}`;
+      const prompt = 'Check the imported rows on the other machine.';
+      const call = 'toolu_spawn';
+      const first = 'I started a session to check the dates.';
+      const late = `<cross-session-message from-name="Planner">\n[sminos chat acme ${lead.slice(0, 8)}:1 from Planner → @you]\n[sminos] SpawnThread\nsminos: the thread you started with SpawnThread runs: @acme/${short} (session ${short} on ${B_NAME}). Reach it with MessageAgent to "@acme/${short}". [sminos: thread request ${request}]\n${hint}\n</cross-session-message>`;
+      const leadRows: PlaneRow[] = [
+        terminalRow(1, 'user', prompt, checkout), terminalRow(2, 'assistant', '', checkout), terminalRow(3, 'user', '', checkout),
+        ...(direct ? [{ ...terminalRow(4, 'user', late, checkout), origin: { kind: 'peer', from: 'unknown' } }] : []),
+        terminalRow(direct ? 5 : 4, 'assistant', first, checkout),
+      ].map((row, n) => ({ ...row, entrypoint: 'cli', sessionId: lead, timestamp: new Date(Date.now() - 5_000 + n * 1_000).toISOString() }));
+      Object.assign(leadRows[1]!.message as object, { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: call, name: 'SpawnThread', input: { name, host: B_NAME, prompt } }] });
+      Object.assign(leadRows[2]!.message as object, { content: [{ type: 'tool_result', tool_use_id: call, content: output, is_error: false }] });
+      const a = (held.a = await launchMaws({
+        userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_SMINOS_CLI: launcher, MAWS_SESSION_SOURCE: 'index' },
+        prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, lead, leadRows),
+      }));
+      const { page } = a;
+      const shots = join(REPO_ROOT, 'test-results', 'rw10-g8-rows');
+      const shoot = async (phase: string) => {
+        if (direct) return;
+        for (const theme of ['light', 'dark']) {
+          await invoke(page, 'settings.set', { theme });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await page.screenshot({ path: join(shots, `${phase}-${theme}.png`) });
+        }
+      };
+      const app = async () => (await invoke<{ sessions: SessionRecord[] }>(page, 'session.list', {})).sessions.find((s) => s.engineSessionId === lead)?.appId;
+      await expect.poll(app, { timeout: 60_000 }).toBeDefined();
+      await (await sidebarRow(page, { appSessionId: (await app())! })).click();
+      await expect(chatText(page, first).first()).toBeVisible({ timeout: 30_000 });
+      await openSurface(page, 'Peers');
+      const pending = page.locator('[data-pending-spawn]');
+      await expect(pending).toContainText(name);
+      await expect(pending).toContainText('Starting');
+      await expect(pending.getByRole('button')).toHaveCount(0);
+      await expect(page.getByText('No peer sessions')).toHaveCount(0);
+      await shoot('waiting');
+      const start = Date.now();
+      const sent: Array<{ rpc: string; args: Record<string, unknown> }> = [];
+      const plane = scene.sminos.laneA(PROJECT, {
+        engine, title: name, cwd: checkout, owners: [scene.member], launch, main: rows, agents: {}, subagents: [],
+        rpc({ rpc, args }) {
+          sent.push({ rpc, args });
+          if (sent.length === 2) return { state: 'done', result: { step: 'undelivered', why: 'stopped' } };
+          const row = terminalRow(rows.length + 1, 'user', String(args.text), checkout);
+          rows.push(row, terminalRow(rows.length + 2, 'assistant', sent.length === 1 ? 'The rows are marked.' : 'Both dates are fixed.', checkout));
+          return { state: 'done', result: { entered: true, uuid: row.uuid } };
+        },
+      });
+      plane.presence(null);
+      const peer = page.locator(`[data-peer-row="${target}"]`);
+      await expect(peer).toBeVisible({ timeout: 60_000 });
+      await expect(pending).toHaveCount(0);
+      const listed = Date.now();
+      await shoot('ready');
+      const opening = Date.now();
+      await peer.locator('[data-part="open"]').click();
+      await expect(page.locator(`[data-view="peer"][data-peer="${target}"]`)).toContainText(reply, { timeout: 30_000 });
+      console.log(`[RW10 G8] ${direct ? 'direct' : 'relay'}: list to ready ${listed - start} ms, press to transcript ${Date.now() - opening} ms`);
+      await shoot('open');
+
+      const detail = page.locator(`[data-view="peer"][data-peer="${target}"]`);
+      const field = detail.getByRole('textbox', { name: /to wake it/ });
+      const words = 'Mark those rows.';
+      await field.fill(words);
+      await field.press('Enter');
+      await expect(detail).toContainText('The rows are marked.');
+      expect(sent).toEqual([{ rpc: 'send.waking', args: { session: engine, text: words } }]);
+
+      await detail.getByRole('button', { name: 'Go to session' }).click();
+      const box = composerOf(page);
+      await expect(box).toBeEditable({ timeout: 30_000 });
+      await box.click();
+      const text = 'Fix both dates.';
+      await page.keyboard.type(text);
+      await page.keyboard.press('Enter');
+      const resume = main(page).getByRole('button', { name: 'Resume & send' });
+      await expect(resume).toBeVisible();
+      await expect(main(page).locator('[data-intent]').filter({ hasText: text })).toContainText('the session was stopped');
+      await shoot('resume');
+      await resume.click();
+      await expect(chatText(page, 'Both dates are fixed.').first()).toBeVisible();
+      expect(sent.slice(1)).toEqual([
+        { rpc: 'send.waking', args: { session: engine, text } },
+        { rpc: 'send.waking', args: { session: engine, text, resume: true } },
+      ]);
+      await shoot('answered');
+    } finally {
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 }
 
 async function terminalPanel(opts: { root: string; aUserData: string }, held: Held) {

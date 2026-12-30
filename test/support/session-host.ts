@@ -351,6 +351,8 @@ export class FakeEngineHost {
         // C3's normaliser derives `boundary.rewind` from a successful answer, as the host's event log then holds it
         if (this.rewound) this.batch(id, [{ kind: 'boundary.rewind', targetMessageUuid: input.targetMessageUuid, precedingAssistantUuid: null, prefillText: null }]);
         return { rewound: this.rewound, reason: this.rewound ? null : 'not found', error: null, prefillText: null, precedingAssistantUuid: null, files: null };
+      case 'session.applyDirectory':
+        return undefined;
       case 'session.renameSession':
         if (this.renameError !== null) throw new Error(this.renameError);
         return undefined;

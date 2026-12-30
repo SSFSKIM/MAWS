@@ -18,6 +18,7 @@ import { openSideThread } from './actions';
 import { dropSession, openCard, useCommentCard } from './card/store';
 import { openComposer } from './CommentComposer';
 import { BtwCardFoot } from './BtwCard';
+import { followShownThreads } from './shown-threads';
 import { sideTool } from './SideTool';
 import { onSideOperation, onSideReopened } from './store';
 import { useSessions } from '../stores/sessions';
@@ -45,7 +46,9 @@ export function connectSide(client: MawsBridge = ipc): () => void {
     if ((state.records === previous.records && state.listed === previous.listed) || useCommentCard.getState().passes.size === 0) return;
     for (const id of new Set([...previous.records.keys(), ...previous.listed.keys()])) if (!state.records.has(id) && !state.listed.has(id)) dropSession(id);
   });
+  const offShown = followShownThreads(client); // RW10 G10
   return () => {
+    offShown();
     offComposer();
     offActions();
     offOperations();

@@ -22,6 +22,7 @@ import { CONFIGURE_WAIT_MS } from './settings/engine-configure';
 import { EXIT_WAIT_MS, STOP_WAIT_MS, WATCHDOG_MS } from './sessions/context';
 import { CLEAR_WAIT_MS, PAUSE_WAIT_MS } from './sessions/pause-take-over';
 import { PAUSED_READY_MS } from './sessions/resume';
+import { REMOVAL_GIT_MS, REMOVAL_SCAN_MS } from './sessions/remove-worktree';
 import { STOP_TIMEOUT_MS, TAKE_OVER_WAIT_MS } from './sessions/take-over';
 
 // Over a command's named waits: the inner host calls around them (milliseconds each while the hosts answer), a git
@@ -42,6 +43,9 @@ const GIT = GIT_TIMEOUT_MS;
 const GH = GH_READ_TIMEOUT_MS;
 const STATUS = 3 * GIT; // GitService.status: rev-parse, then status beside stash list, then the remote's URL
 const TRUST = GIT; // trustedKeyOf's rev-parse (the store read is a file's)
+// Two worktree listings (rev-parse, list and the older Git fallback; holders and rev-list beside
+// the second), two trusted index/status reads and both filesystem passes over ignored files too.
+const REMOVAL_PREVIEW_MS = 2 * (3 * GIT + TRUST + GIT) + 2 * REMOVAL_SCAN_MS + MARGIN_MS;
 const KEYS = GIT; // ScmService.keysOf's rev-parse
 const PROBE = GH; // gh --version beside gh auth status
 const MUTATION = (commands: number, timeoutMs: number) => SCM_ADMIT_MS + TRUST + STATUS + commands * timeoutMs + STATUS;
@@ -150,6 +154,8 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   'session.spawn': CONFIGURE_WAIT_MS + GIT_TIMEOUT_MS + 2 * WATCHDOG_MS + STOP_WAIT_MS + MARGIN_MS, // RW9 F6: or once its engine is ready, after the trust bootstrap's own launch and stop
   // the UX wave (U9, M2): a fork from another machine answers at its setup's `launching` as a spawn does, with no git call
   'session.fork': CONFIGURE_WAIT_MS + WATCHDOG_MS + MARGIN_MS,
+  'session.worktree.preview': REMOVAL_PREVIEW_MS,
+  'session.worktree.remove': REMOVAL_PREVIEW_MS + REMOVAL_GIT_MS,
   'settings.engineApplied': CONFIGURE_WAIT_MS + MARGIN_MS, // the engine host's verdict on the settings
   'laneA.interrupt': BRIDGE_MS + MARGIN_MS,
   'laneA.command': BRIDGE_MS + MARGIN_MS,

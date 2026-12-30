@@ -49,6 +49,14 @@ describe('bash mode echo and receipt', () => {
     expect(run.rebuilt()).toEqual(run.events);
   });
 
+  it('refuses to run in a changed folder and marks a write that could have reached the engine as unknown', async () => {
+    const write = vi.fn(async () => { throw new Error('journal failed'); });
+    const mode = new BashMode({ cwd: () => '/new', write, notice: () => {}, canWrite: () => true, log: () => {} });
+    await expect(mode.run('pwd', '/old')).rejects.toThrow(/folder/);
+    expect(write).not.toHaveBeenCalled();
+    await expect(mode.run('pwd', '/new')).rejects.toMatchObject({ ipcError: { issues: { unknown: 'write' } } });
+  });
+
   it('no replayed output within 30 s: a warning notice and no echo', async () => {
     vi.useFakeTimers();
     const s = scriptedSession();

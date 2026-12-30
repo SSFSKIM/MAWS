@@ -73,7 +73,7 @@ export type OfferRow = {
    * without it the request is refused `not-offered` before anything is read or sent, and with no sminos connected
    * `unavailable` (the machine's condition, asked again later).
    */
-  sminos?: 'record';
+  sminos?: 'record' | 'send.waking';
 };
 
 /**
@@ -238,7 +238,7 @@ const isRecordArgs =
     return keys.length === Object.keys(change).length && keys.every((key) => Object.hasOwn(change, key) && change[key](fields[key]));
   };
 /** `record.policy`'s input: none, or exactly the one session it names. */
-export const isPolicyInput = (input: unknown): boolean => input === null || input === undefined || (isFields(input, ['session']) && (input.session === undefined || isRecordId(input.session)));
+export const isPolicyInput = (input: unknown): boolean => input === null || input === undefined || (isFields(input, ['session', 'coOwners']) && (input.session === undefined ? input.coOwners === undefined : isRecordId(input.session) && (input.coOwners === undefined || input.coOwners === true)));
 const recordAct = (change: Readonly<Record<string, (value: unknown) => boolean>>): OfferRow => ({ kind: 'act', executor: 'sminos', target: 'record', grade: 'manage', accepts: isRecordArgs(change), sminos: 'record' });
 /**
  * The UX wave (U9, UC-7.4; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces §1): `session.update`
@@ -247,11 +247,17 @@ const recordAct = (change: Readonly<Record<string, (value: unknown) => boolean>>
  */
 const isUnarchive = (input: unknown): boolean => isFields(input, ['appSessionId', 'patch']) && isFields(input.patch, ['archived']) && Object.keys(input.patch as object).length === 1 && (input.patch as { archived?: unknown }).archived === false;
 const isArchivedList = (input: unknown): boolean => isFields(input, ['includeArchived']) && (input as { includeArchived?: unknown }).includeArchived === true;
-/**
- * The UX wave (U9, M2): a fork from another machine is in place alone (a new worktree's sheet checks names and branches
- * on the asking Mac); its `rewindTo` and first message are as the schema has them.
- */
-const isInPlaceFork = (input: unknown): boolean => isFields(input, ['appSessionId', 'target', 'message', 'rewindTo']) && isFields(input.target, ['kind']) && (input.target as { kind?: unknown }).kind === 'inPlace';
+// A worktree fork is the sheet's whole conversation only. The schema takes a name and a branch, never a path.
+const isFork = (input: unknown): boolean =>
+  isFields(input, ['appSessionId', 'target', 'message', 'rewindTo']) && isFields(input.target, ['kind', 'name', 'branch']) &&
+  (input.target.kind === 'inPlace' || (input.target.kind === 'newWorktree' && input.rewindTo === null && input.message === null));
+/** RW10 G10: a thread's comments bring their screenshots themselves (`picture`): a path would be another machine's, or name a file here the caller may not have. */
+const namesNoFile = (input: unknown): boolean => {
+  const from = (input as { from?: { kind?: unknown; more?: unknown } } | null)?.from;
+  if (from?.kind !== 'comment') return true;
+  const comments = [from, ...(Array.isArray(from.more) ? from.more : [])] as { screenshot?: unknown; anchor?: { screenshot?: unknown } }[];
+  return comments.every((comment) => comment.screenshot === null && comment.anchor?.screenshot === undefined);
+};
 
 /** P5 O8 M4b: the call that reads the machine's grant ledger back (grants.ts), and its input: none. */
 export const ENDPOINT_GRANTS = 'endpoint.grants';
@@ -309,7 +315,9 @@ export const OFFERS: Offers = {
     'session.drafts.get': laneBMachine('call'),
     'session.drafts.set': laneBMachine('act'),
     'session.appEvents': laneBMachine('call'),
+    'ownerChannel.folds': { ...laneBMachine('call'), accepts: (input) => isFields(input, ['appSessionId', 'known']) },
     'session.history.list': laneBMachine('call'),
+    'session.history.append': { ...laneBMachine('act'), accepts: (input) => isFields(input, ['appSessionId', 'conversation', 'display', 'pastedContents']) && typeof input.conversation === 'string' },
     'session.queue.hold': laneB('act'),
     'session.queue.remove': laneB('act'),
     'session.setModel': laneB('act'),
@@ -434,6 +442,8 @@ export const OFFERS: Offers = {
     'sminos.command': laneA('act', { floor: 'converse', byEffect: true }),
     // A person's message, in either turn state (O9 M1; its Interfaces §E): graded by its text, as `session.send`'s.
     'sminos.send': laneA('act', { floor: 'converse', byEffect: true }),
+    // RW10 G8: no slash commands. This can only start and speak to the conversation it names.
+    'sminos.send.waking': { ...laneA('act', 'converse'), sminos: 'send.waking' },
     'sminos.spawn': { kind: 'act', executor: 'sminos', target: 'machine', grade: 'spawn' },
     'sminos.rows': laneA('call', 'view'),
     'sminos.diff': laneA('call', 'view'),
@@ -516,6 +526,11 @@ export const OFFERS: Offers = {
     // it comes as a call and a machine that takes nothing from others answers it: admitted at `view`, and answered only to
     // who owns the session, as the `checkout` feed tells its changes to them alone (calls.ts, plane-feeds.ts).
     'session.fates': { ...laneBMachine('call'), grade: 'view' },
+    // As for fates, the call also checks session ownership, before and after its read.
+    'session.worktree.preview': { ...laneBMachine('call'), grade: 'view', owners: true },
+    'session.worktree.remove': { ...laneBMachine('act'), owners: true },
+    'session.deletions.preview': { ...laneBMachine('call'), grade: 'view', owners: true },
+    'session.delete': { ...laneBMachine('act'), owners: true, accepts: (input) => isFields(input, ['appSessionId', 'stopIfLive', 'shown']) && input.shown !== undefined },
     // P5 O7 M5b: the read open's rows, both on the `artifact` rule: an artifact page's request (`view`, the artifact from
     // the open's URL), and its document channel, `view` by effect, an `edit` open taking `manage` (by-effect.ts).
     'artifacts.fetch': { kind: 'stream', stream: 'http', executor: 'endpoint', target: 'artifact', grade: 'view', accepts: isHttpOpen },
@@ -546,6 +561,7 @@ export const OFFERS: Offers = {
     'connectors.signInCancel': machineAdmin,
     // P5 O7 M8: Sign in from a session's MCP widget, the server named as the engine reports it (no entry file)
     'connectors.signInServer': machineAdmin,
+    'connectors.signInDynamicServer': { ...machineAdmin, accepts: (input) => isFields(input, ['appSessionId', 'name', 'entry', 'callback', 'pressed']) && input.callback !== undefined && input.pressed !== undefined },
     'artifacts.grantConnectorTool': machineAdmin,
     'artifacts.revokeConnectorTool': machineAdmin,
     // A consent's redirect relayed from this device's loopback listener (`list`), run by the flow its own channel armed
@@ -582,6 +598,9 @@ export const OFFERS: Offers = {
     'session.tellAgent': laneB('act'),
     'session.applyFlagSettings': { ...laneB('act'), grade: { floor: 'converse', byEffect: true }, accepts: isFastAlone },
     'session.reloadSkills': laneB('act'),
+    'session.bash': { ...laneB('act'), accepts: (input) => typeof (input as { cwd?: unknown })?.cwd === 'string' },
+    'session.memoryAppend': laneB('act'),
+    'session.addDirectory': { ...laneBMachine('act'), owners: true, accepts: (input) => isFields(input, ['appSessionId', 'directory']) },
     'fs.subagents': laneB('call'),
     'fs.workflows': laneB('call'),
     'session.operations': laneB('call'),
@@ -617,10 +636,12 @@ export const OFFERS: Offers = {
     // adds only what an interrupt allows, ending the running turn), on the session's live launch; the engine host's queue
     // answers `nothing_waiting` for any uuid that is not a pending steer of that session.
     'session.steer.sendNow': laneB('act'),
-    // M2: a fork in place (graded `spawn`, a right on the machine), the machine's owners' alone, who must also view the
+    // A fork in place or into a worktree (graded `spawn`, a right on the machine), the machine's owners' alone, who must also view the
     // source (authorize.ts): a fork names no starter, so it is the owners'. Composed by the services under the operation,
     // answered at its setup's `launching` and held there to the machine's ceiling on the record it copies its mode from.
-    'session.fork': { kind: 'act', executor: 'machine', target: 'appSessionId', owners: true, accepts: isInPlaceFork },
+    'session.fork': { kind: 'act', executor: 'machine', target: 'appSessionId', owners: true, accepts: isFork },
+    // RW10 G10, behind `rl2.side-threads`: a side thread is a fork of its chat, by the same right and under the same ceiling
+    'side.thread.open': { kind: 'act', executor: 'machine', target: 'appSessionId', owners: true, accepts: namesNoFile },
     // The question sheet's C6.1 (§P5): a session's sheet for a native device, by the one resolver. The view and its
     // lookups and a body at `view`, a put at `converse` whatever its lines say, under the services' ledger with the
     // session as its target; the list admitted at `list` and cut per session (calls.ts). `sheet.read` (the whole model)

@@ -5,6 +5,7 @@
 // (`session.sideQuestion` keeps its name and gains the log's `history`). The text caps are the security caps: what the
 // renderer sends main is text to the model, and the one path main opens is the screenshot's, validated there.
 import * as z from 'zod';
+import { MAX_SEND_IMAGE_BYTES } from '../../engine/session-state-store'; // RW10 G10
 import { AnchorSchema, AnchorScreenshotSchema } from '../../anchor/anchor';
 import { ContentBlockSchema } from '../../graph/events'; // UX wave U5a
 import { AppSessionIdSchema, MessageUuidSchema } from '../../graph/ids';
@@ -25,12 +26,18 @@ export type SideAnsweredExchange = z.infer<typeof SideAnsweredExchangeSchema>;
 // `side.thread.open`'s `more` and `side.comment.content`'s `comments` carry it; a message holds at most twenty
 // (`MESSAGE_COMMENTS_MAX` in src/shared/anchor/message.ts)
 const PassCommentSchema = z.strictObject({ anchor: AnchorSchema, text: CommentTextSchema, screenshot: AnchorScreenshotSchema.nullable() });
+// RW10 G10: a screenshot itself, for a thread on another machine, where this Mac's path names nothing: main puts it in the
+// place of `screenshot` as the thread is asked for there (src/main/lane-b/remote-side.ts), and the machine takes no path
+// (src/endpoint/offers.ts). A window sends none.
+export const SidePictureSchema = z.strictObject({ mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.base64().max(4 * Math.ceil(MAX_SEND_IMAGE_BYTES / 3)) });
+export type SidePicture = z.infer<typeof SidePictureSchema>;
+const ThreadCommentSchema = PassCommentSchema.extend({ picture: SidePictureSchema.optional() });
 
 // What a side thread opens from: a comment on an anchor (the composer's Side thread), or the answered `/btw`
 // exchanges promoted ("Continue as a side thread") with what the human typed beside them. UX wave U5a: a comment's
 // `more`, the pass's later comments, oldest first; absent, the input and the thread's first message are as before.
 export const SideThreadFromSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('comment'), anchor: AnchorSchema, text: CommentTextSchema, screenshot: AnchorScreenshotSchema.nullable(), more: z.array(PassCommentSchema).min(1).max(19).optional() }),
+  ThreadCommentSchema.extend({ kind: z.literal('comment'), more: z.array(ThreadCommentSchema).min(1).max(19).optional() }),
   z.strictObject({ kind: z.literal('btw'), exchanges: z.array(SideAnsweredExchangeSchema).min(1).max(50), text: CommentTextSchema.nullable() }),
 ]);
 export type SideThreadFrom = z.infer<typeof SideThreadFromSchema>;

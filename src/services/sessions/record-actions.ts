@@ -9,16 +9,16 @@ import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { Lineage, SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import type { FirstMessage, ForkTarget, Location, SetupIntent } from '@shared/sessions/intent';
-import type { ArchiveOutcome, DeleteOutcome } from '@shared/ipc/schema/session';
+import type { ArchiveOutcome, DeleteOutcome, DeleteShown } from '@shared/ipc/schema/session';
 import type { CommandOutput } from '@shared/ipc/schema';
 import { isTranscriptMissing } from '@shared/ipc/schema/fs';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import { resolveStorePaths, slugOf } from '../../engine-host/fs/paths';
 import type { ProjectStore } from '../index/projects';
-import { emptyProgress, HostError, hostCall, realOrSelf, reservationOf } from './context';
+import { emptyProgress, HostError, hostCall, isUnknownSession, realOrSelf, reservationOf } from './context';
 import { describeConversation, enumerateConversation, type DeletionManifests } from './delete-manifest';
 import { canonicalPath, holderAuthority } from './holders';
-import type { Setup } from './setup-steps';
+import { messageOf, type Setup } from './setup-steps';
 
 export function recordOf(s: Setup, appSessionId: AppSessionId): SessionRecord {
   const record = s.sessions.get(appSessionId);
@@ -80,14 +80,26 @@ export async function deleteRecord(
   io: { manifests: DeletionManifests; trash: (path: string) => Promise<void> },
   appSessionId: AppSessionId,
   stopIfLive: boolean,
+  shown?: DeleteShown,
 ): Promise<DeleteOutcome> {
   const seen = recordOf(s, appSessionId);
+  if (shown && seen.engineSessionId !== shown.conversation) throw new Error(DELETE_CHANGED);
   let verdict = await authorityOf(s, seen);
+  if (shown) {
+    if ((shown.launch !== null) !== (verdict.live === 'self')) throw new Error(DELETE_CHANGED);
+    const live = await reservationOf(s.dispatch, appSessionId);
+    if ((live?.launchId ?? null) !== shown.launch || (live && live.engineSessionId !== shown.conversation)) throw new Error(DELETE_CHANGED);
+  }
   if (verdict.live === 'foreign') return { status: 'held', holder: verdict.holder };
   if (verdict.live === 'self') {
     if (!stopIfLive) return { status: 'live' };
-    if ((await reservationOf(s.dispatch, appSessionId)) !== null) {
-      const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive' });
+    // A launch shown running must be stopped by this press. If it has gone, the bound stop refuses.
+    if (shown || (await reservationOf(s.dispatch, appSessionId)) !== null) {
+      const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive', ...(shown && { shown }) }).catch((error: unknown) => {
+        if (shown && isUnknownSession(error)) throw new Error(DELETE_CHANGED);
+        throw error;
+      });
+      if (stopped.skipped) throw new Error(DELETE_CHANGED);
       if (!stopped.exited) return { status: 'stop_unconfirmed', detail: 'the session has not exited yet; try again in a moment' };
     }
     verdict = await authorityOf(s, seen);
@@ -97,11 +109,13 @@ export async function deleteRecord(
   if ('held' in settled) return { status: 'held', holder: settled.held };
   if ('unread' in settled) return { status: 'stop_unconfirmed', detail: UNSETTLED };
   const record = settled.record;
+  if (shown && record.engineSessionId !== shown.conversation) throw new Error(DELETE_CHANGED);
   const described = s.sessions.describedSessionOf(appSessionId);
 
   const existing = await io.manifests.get(appSessionId);
   const paths = record.engineSessionId === null ? [] : await enumerateConversation(projectDirOf(s, record), record.engineSessionId);
-  const manifest = { appSessionId, engineSessionId: record.engineSessionId, paths, trashed: existing?.trashed ?? [], createdAt: existing?.createdAt ?? s.now() };
+  const previous = existing?.engineSessionId === record.engineSessionId ? existing.trashed : [];
+  const manifest = { appSessionId, engineSessionId: record.engineSessionId, paths: [...new Set([...previous, ...paths])], trashed: previous, createdAt: existing?.createdAt ?? s.now() };
   await io.manifests.put(manifest);
   // board 940: the record is the one checked, read right before the first move to the Trash (no await between)
   const now = s.sessions.get(appSessionId);
@@ -110,18 +124,29 @@ export async function deleteRecord(
     return { status: 'stop_unconfirmed', detail: UNSETTLED };
   }
   const trashed: string[] = [];
+  const interrupted = async (path: string, error: unknown): Promise<DeleteOutcome> => {
+    const moved = [...new Set([...previous, ...trashed])];
+    try {
+      await io.manifests.put({ ...manifest, trashed: moved });
+    } catch (failure) {
+      s.log(`could not update the deletion of ${appSessionId}: ${messageOf(failure)}`);
+    }
+    return { status: 'partial', trashed: moved, failed: { path, error: messageOf(error) } };
+  };
   for (const path of paths) {
     try {
       await io.trash(path);
     } catch (error) {
-      await io.manifests.put({ ...manifest, trashed: [...manifest.trashed, ...trashed] });
-      return { status: 'partial', trashed, failed: { path, error: error instanceof Error ? error.message : String(error) } };
+      return interrupted(path, error);
     }
     trashed.push(path);
   }
-  await hostCall(s.dispatch, 'session.forget', { appSessionId }); // a failure keeps the manifest: a retry finishes
-  s.sessions.remove(appSessionId);
-  await io.manifests.remove(appSessionId);
+  try {
+    await hostCall(s.dispatch, 'session.forget', { appSessionId });
+    s.sessions.remove(appSessionId);
+  } catch (error) {
+    return interrupted('', error); // no path failed: only retiring the session remains
+  }
   return { status: 'deleted', trashed };
 }
 
@@ -175,9 +200,18 @@ function storeLabel(env: NodeJS.ProcessEnv): string {
 }
 
 // `session.deletions.preview`: what `session.delete` would move, and the store it moves from, for its sheet; nothing moves.
-export async function previewDeletion(s: Setup, appSessionId: AppSessionId): Promise<{ transcript: string | null; subagents: number; recordings: number; paths: number; store: string }> {
+const DELETE_CHANGED = 'The session changed. Close this dialog and check it again.';
+export async function previewDeletion(s: Setup, appSessionId: AppSessionId, remote = false): Promise<CommandOutput<'session.deletions.preview'>> {
   const record = recordOf(s, appSessionId);
   const store = storeLabel(s.env);
+  if (remote) {
+    const conversation = record.engineSessionId;
+    const live = await reservationOf(s.dispatch, appSessionId);
+    if (!conversation || (live && live.engineSessionId !== conversation) || recordOf(s, appSessionId).engineSessionId !== conversation) throw new Error(DELETE_CHANGED);
+    const holder = await authorityOf(s, record);
+    if (holder.live === 'foreign' || (holder.live === 'self' && !live)) throw new Error('Another process is using this conversation. Close it there first.');
+    return { ...(await describeConversation(projectDirOf(s, record), conversation)), store, shown: { conversation, launch: live?.launchId ?? null } };
+  }
   if (record.engineSessionId === null) return { transcript: null, subagents: 0, recordings: 0, paths: 0, store };
   return { ...(await describeConversation(projectDirOf(s, record), record.engineSessionId)), store };
 }

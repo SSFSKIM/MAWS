@@ -6,6 +6,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { ipc } from '../ipc/client';
 import { ArchiveDialog } from './ArchiveDialog';
 import { ArchivedSessionsDialog } from './ArchivedSessionsDialog';
+import { RemoveWorktreeDialog } from './RemoveWorktreeDialog';
 import { CleanupDialog } from './CleanupDialog';
 import { DeleteDialog } from './DeleteDialog';
 import { HiddenProjectsDialog } from './HiddenProjectsDialog'; // W11
@@ -42,6 +43,8 @@ export function SessionDialogs() {
       return <ArchiveDialog key={open.appSessionId} appSessionId={open.appSessionId} />;
     case 'delete':
       return <DeleteDialog key={open.appSessionId} appSessionId={open.appSessionId} />;
+    case 'removeThere':
+      return <RemoveWorktreeDialog key={open.appSessionId} appSessionId={open.appSessionId} />;
     case 'cleanup':
       return <CleanupDialog key={open.target.path} target={open.target} />;
     case 'archived':

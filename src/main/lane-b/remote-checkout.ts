@@ -74,6 +74,7 @@ export interface RemoteCheckoutDeps {
   emit<N extends EventName>(machine: MachineRef, name: N, payload: EventPayload<N>): void;
   timing?: Partial<RemoteCheckoutTiming>;
   /** The session's record as the machine changed it, from its feed. */
+  recordRemoved?(machine: MachineRef, app: string): void;
   recordChanged?(machine: MachineRef, app: string, record: SessionRecord): void;
   /** The session's feed opened (again): what changed before it went untold. */
   following?(machine: MachineRef, app: string): void;
@@ -283,6 +284,13 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
         snapshot: () => {},
         event: (_at, body) => {
           if (!mine() || !isObject(body) || typeof body.name !== 'string') return;
+          if (body.name === 'session.removed') {
+            const read = events.readEventPayload('session.removed', body.payload);
+            if (!read.ok || read.value.appSessionId !== app) return;
+            feed.records += 1;
+            deps.recordRemoved?.(link.machine, app);
+            return;
+          }
           if (body.name === 'session.changed') {
             const read = events.readEventPayload('session.changed', body.payload);
             if (!read.ok) return deps.log(`lane B: ${link.name}/${app}: a session.changed on the checkout feed doesn't read; left out`);

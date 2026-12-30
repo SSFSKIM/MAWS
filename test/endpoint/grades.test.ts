@@ -396,6 +396,34 @@ describe('by effect, through the channel', () => {
     }
   });
 
+  it('takes shell and converse to run a command, with the same presence as a terminal', async () => {
+    const f = await start();
+    const a = await open(f, a1, A);
+    const b = await open(f, b1, B);
+    const run = (who: typeof a, app: string) => laneB(f, who, 'session.bash', app, { command: 'pwd', cwd: CHECKOUT });
+    expect(await send(a, run(a, 'app-own'))).toBe('ok');
+    expect(await send(b, run(b, 'app-shared'))).toBe('grade');
+    await grant(f, B, { version: 1, rights: ['shell'] });
+    expect(await send(b, run(b, 'app-orgview'))).toBe('grade');
+    expect(await send(b, run(b, 'app-shared'))).toBe('step-up');
+    expect(await send(b, await b.device.stepUp(run(b, 'app-shared')))).toBe('ok');
+    await f.endpoint.cli('policy', ['--read-only', 'on']);
+    expect(await send(a, run(a, 'app-own'))).toBe('read-only');
+  });
+
+  it('takes manage for a note and machine administration too for user memory', async () => {
+    const f = await start();
+    const a = await open(f, a1, A);
+    const b = await open(f, b1, B);
+    const note = (who: typeof a, app: string, kind: string) => laneB(f, who, 'session.memoryAppend', app, { text: 'remember this', target: { kind, path: null } });
+    expect(await send(b, note(b, 'app-shared', 'project'))).toBe('grade');
+    expect(await send(b, note(b, 'app-b', 'project'))).toBe('ok');
+    expect(await send(b, note(b, 'app-b', 'user'))).toBe('grade');
+    expect(await send(a, note(a, 'app-b', 'user'))).toBe('grade');
+    expect(await send(a, note(a, 'app-own', 'user'))).toBe('step-up');
+    expect(await send(a, await a.device.stepUp(note(a, 'app-own', 'user')))).toBe('ok');
+  });
+
   it('takes converse for Fast and a word to an agent, manage to reload skills', async () => {
     const f = await start();
     const b = await open(f, b1, B);

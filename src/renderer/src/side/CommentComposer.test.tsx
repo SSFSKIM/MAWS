@@ -11,7 +11,7 @@ import type { Intent } from '@shared/ipc/schema/intent';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { record, remoteRow, status } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
+import type { MachineState } from '@shared/ipc/schema/machines';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { useNotices } from '../stores/notices';
@@ -26,6 +26,7 @@ import { laneAState } from '../lane-a/test-support/lane-a-state';
 import { shownSession } from '../panel/host';
 import { useMachines } from '../stores/machines';
 import { resetPlaceNotes } from './card/store';
+import { sidePaneOf, useSidePane } from './store'; // RW10 G10
 import { T0 } from '../../../../test/support/builders';
 
 // P5 O6 M2: main is asked and answers with the bare id; the page holds its address
@@ -68,30 +69,65 @@ const show = () => {
 };
 
 describe('the comment composer', () => {
-  // P5 O7 M8 ("The offer audit and its contract"): a parent on another machine takes no side thread yet
-  // (REMOTE_UNAVAILABLE). UX wave U5a (A1): the checkbox is ticked and locked there, and the comment goes to its main
-  // conversation through the session's port, as a typed message does
-  it('ticks and locks the checkbox for a parent on another machine, saying why, and sends to its main conversation', async () => {
+  // RW10 G10: beside a chat on another machine a comment opens a side thread there, once; where the machine is away for a
+  // moment it stays in the form, its destination as chosen; and where the session takes none at all (an older build,
+  // another member's machine) the checkbox is ticked and locked, and the comment goes to its main conversation
+  describe('for a parent on another machine', () => {
     const remote = addressOf(OTHER_MACHINE, PARENT_ID);
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: T0, generation: 0 }]);
-    useSessions.setState({ records: new Map([[remote, record(remote)]]), engine: new Map([[remote, status(remote)]]), listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, PARENT_ID), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
-    try {
+    const studio = (over: Partial<MachineState> = {}): MachineState => ({ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: T0, generation: 0, capabilities: ['rl2.side-threads'], owner: true, ...over });
+    const open = (machine: MachineState) => {
+      useMachines.getState().applyRoster([machine]);
+      useSessions.setState({ records: new Map([[remote, record(remote)]]), engine: new Map([[remote, status(remote)]]), listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, PARENT_ID), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
       render(<CommentComposerHost />);
-      act(() => openComposer(ANCHOR, { appSessionId: remote }));
+      act(() => openComposer({ ...ANCHOR, screenshot: SHOT }, { appSessionId: remote }));
+    };
+    const SHOT = { path: '/user-data/browser/crops/one.png', width: 640, height: 480 };
+    afterEach(() => useSessions.setState({ listed: new Map(), listedMachines: new Set() }));
+
+    it('opens a side thread there, its picture drawn from this Mac, and asks for it once however long its end takes', async () => {
+      fake = fakeClient({ ...MAIN_SENDS, 'side.screenshot.preview': { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } });
+      window.maws = fake.client as unknown as PreloadBridge;
+      open(studio());
+      expect([box().checked, fixed(box())]).toEqual([false, false]);
+      await screen.findByRole('img', { name: 'Screenshot · 640 × 480' });
+      await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Why twice?{Enter}{Enter}');
+      expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: PARENT_ID, from: { kind: 'comment', anchor: ANCHOR, text: 'Why twice?', screenshot: SHOT } }]);
+      await act(() => fake.fail('side.thread.open', 'Studio hasn’t confirmed this yet', 'timeout', { pending: 'p1' }));
+      expect(fake.invoked('remote.outcome')).toEqual([{ act: 'p1' }]);
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Comment' }), { key: 'Enter' });
+      await act(() => fake.reply('remote.outcome', { ok: true, value: { status: 'starting', appSessionId: 'thread-1' } })); // named as its machine names it
+      await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(sidePaneOf(useSidePane.getState(), remote).view).toEqual({ kind: 'thread', childAppSessionId: addressOf(OTHER_MACHINE, 'thread-1' as AppSessionId) });
+      expect(fake.invoked('side.thread.open')).toHaveLength(1);
+      expect(fake.invoked('session.intent.get')).toEqual([]);
+    });
+
+    it('keeps the comment and its destination while the machine is away', () => {
+      open(studio());
+      fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Why twice?' } });
+      act(() => useMachines.getState().applyRoster([studio({ state: 'connecting' })]));
+      expect(box().checked).toBe(false);
+      expect(screen.getByText('Connecting to Studio…')).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Comment' }), { key: 'Enter' });
+      expect([fake.invoked('side.thread.open'), fake.invoked('session.send')]).toEqual([[], []]);
+    });
+
+    it.each([
+      ['an older build', { capabilities: ['rl2.session-acts'] }, 'Can’t open a side thread on Studio yet. Update MAWS on Studio and try again.'],
+      ['another member’s machine', { owner: false }, 'Only Studio’s owners can open a side thread there.'],
+    ])('ticks and locks the checkbox on %s, saying why, and sends to its main conversation', async (_, over, words) => {
+      open(studio(over));
       expect(box().checked).toBe(true);
       expect(fixed(box())).toBe(true);
-      expect(titleOf(box())).toBe('A side thread is not available on Studio yet');
+      expect(titleOf(box())).toBe(words);
       fireEvent.click(box()); // board ticket 815: the fixed box keeps Tab, and its tick is swallowed
       expect(box().checked).toBe(true);
-      expect(REMOTE_UNAVAILABLE['side.thread.open']).toBeDefined(); // the window still reads the shared set's row
       await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Why twice?{Enter}');
       await vi.waitFor(() => expect(fake.invoked('session.send')).toHaveLength(1));
-      expect(fake.invoked('side.comment.content')).toEqual([{ comments: [{ anchor: ANCHOR, text: 'Why twice?', screenshot: null }] }]);
+      expect(fake.invoked('side.comment.content')).toEqual([{ comments: [{ anchor: ANCHOR, text: 'Why twice?', screenshot: SHOT }] }]);
       expect(fake.invoked('side.thread.open')).toEqual([]);
       expect(fake.invoked('side.sendToMain')).toEqual([]);
-    } finally {
-      useSessions.setState({ listed: new Map(), listedMachines: new Set() });
-    }
+    });
   });
 
   // UX wave U5a: the send starts the session itself (the port's acquisition); the form acquires nothing of its own

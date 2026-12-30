@@ -40,6 +40,8 @@ export const grades = {
   'session.setModel': 'converse',
   'session.setEffort': 'converse',
   'session.setThinking': 'converse',
+  'session.addDirectory': 'manage',
+  'session.applyDirectory': 'internal',
   'session.applyFlagSettings': { floor: 'manage', byEffect: true }, // graded by the settings it applies (no arbitrary flags)
   'session.stopTask': 'converse',
   'session.rewind': 'manage',
@@ -116,6 +118,8 @@ export const grades = {
   'session.archive': 'manage',
   'session.takeOverPane': 'spawn',
   'session.takeOver': 'spawn',
+  'session.worktree.preview': 'manage',
+  'session.worktree.remove': 'manage',
   'session.delete': 'manage',
   'session.rename': 'manage',
   'session.revealPath': 'view',

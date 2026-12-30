@@ -37,8 +37,8 @@ export const SPINE_COMMANDS = [
   'peers.seen', 'peers.send', // the Peers spec's M4: the wake's guarded send and its receipt, beside the listing
   'scm.commit', 'scm.discard', 'scm.pr.create', 'scm.pr.plan', 'scm.pr.state', 'scm.push', 'scm.push.plan', 'scm.remote.cancel', 'scm.remote.last',
   'scm.stage', 'scm.status', 'scm.unstage',
-  'session.acquire', 'session.appEvents', 'session.archive', 'session.archiveOlder', 'session.create', 'session.delete',
-  'session.deletions.keep', 'session.deletions.list', 'session.deletions.preview', 'session.digests', 'session.drafts.get', 'session.drafts.set',
+  'session.acquire', 'session.addDirectory', 'session.appEvents', 'session.archive', 'session.archiveOlder', 'session.create', 'session.delete',
+  'session.worktree.preview', 'session.worktree.remove', 'session.deletions.keep', 'session.deletions.list', 'session.deletions.preview', 'session.digests', 'session.drafts.get', 'session.drafts.set',
   'session.engineStatuses', // P5 O3-D M5b fix round 6: a scenario's statuses, for main's mirror
   'session.fork', 'session.get', 'session.history.append', 'session.history.list',
   'session.intent.discard', 'session.intent.get', 'session.intent.list', 'session.intent.patch', 'session.intent.prestart', 'session.intent.prestart.withdraw' /* ticket 851, M3 */, 'session.intent.release', 'session.intent.resolveWorktree',

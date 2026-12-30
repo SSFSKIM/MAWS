@@ -7,15 +7,16 @@ runs in a gate but its own unit tests. What it measured is in the design's ledge
 | What | How |
 |---|---|
 | [One journey between two machines](#rw8s-journey), with faults | `pnpm e2e:rw-proof` |
-| [Peers](#functional-checks-no-timing-verdict): delivery, spawn, retire, a query beside held work | `playwright test -c e2e/rw.config.ts -g 'X2:'` |
+| [Peers](#functional-checks-no-timing-verdict): local delivery, loopback spawn and replicated membership | `playwright test -c e2e/rw.config.ts -g 'X2:'` |
+| [A peer’s lifecycle](../../../e2e/rw.life.ts): stop, wake and retire beside a held launch, recover lost answers | `scripts/rw-life.sh` |
 | What became of a message between two machines (RW10 G7): each step, cut links, killed daemons, an older sminos at either end | `pnpm e2e:rw-fate`, its account in `test-results/rw-fate/account.md` |
 | [Two real Macs](#between-two-macs), only with the owner's yes | `scripts/rw-two-macs.sh` |
 
 [scenarios.ts](scenarios.ts) names every cell: an action, its route, what it starts from and what has to be seen.
 [evidence.ts](evidence.ts) says when an attempt counts. `exportCatalog` ([run.ts](run.ts)) is what the pinned sminos producer
 is started with. It refuses a catalog that differs from its own copy, so a changed scenario takes a new `version` there and
-in doperpowers' `sminos/tests/rw2/catalog.json.gz`. So it still lists cells that nothing plays any more (`machine/*` but
-`upload`), and shapes that nothing reads.
+in doperpowers' `sminos/tests/rw2/catalog.json.gz`. So it still lists cells that nothing plays any more (including the
+retired peer RPC cases and `machine/*` except `upload`), and shapes that nothing reads.
 
 ## RW8's journey
 
@@ -65,16 +66,16 @@ They fail if the other source is missing, and give no latency.
 - [Two endpoints](../../../e2e/rw.peer.ts) (`-g 'X2: loopback peer'`): two scratch daemons and their sminos producers
   share a local test hub. It requires a projected checkout, one remote spawn claim, the exact running seat and signed
   membership imported at the opposite endpoint in each direction; a local listing alone cannot establish replication.
-- [Peer RPC](../../../e2e/rw.rpc.ts) (`-g 'X2: loopback RPC'`): retire, a query beside held work and a cold spawn over a
-  shaped peer channel with a real idle gap. `stop` and `busy-stop` need a target whose policy allows a halt, which a fresh
-  profile's doesn't.
 - [Local delivery](../../../e2e/rw.peer-local.ts) (`-g 'X2: local peer'`): one session's message reaches another on this Mac
   and is answered, beside the app with ten tabs and twenty sessions. A separate process, the pinned tree's
   `peer_local.py`, is the peer and the only clock.
 
-`RW_PEER` and `RW_RPC` phase names mark **entry**; only `pass` after teardown and a successful exit establish a check.
+`RW_PEER` phase names mark **entry**; only `pass` after teardown and a successful exit establish a check.
 
 For another build, point `RW_PRODUCT_ROOT` and `RW_PRODUCT_PIN` at its own clean, built MAWS checkout.
+
+[RW10's lifecycle check](../../../scripts/rw-life.sh) runs separately on Linux. It starts two real sminos services,
+holds a competing launch through stop, wake and retirement, and requires recovery by the original ID after lost replies.
 
 ## Who witnesses what
 

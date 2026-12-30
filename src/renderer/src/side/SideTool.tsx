@@ -4,7 +4,8 @@
 // store's, set by whoever opened the pane (`open` re-targets it); with none chosen it shows the newest thread, and with
 // no thread the empty state says how to start one. UX wave U4a (O-20): the pane no longer leads with a `/btw` chip and
 // question view; a session's side questions are its card's (BtwCard.tsx), a thread's own still answer under it.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { Mark } from '../ui/Mark';
@@ -15,6 +16,9 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { SIDE_TOOL_ID, type SideParams } from './actions';
 import { SIDE_COPY } from './copy';
+import { isOverRl2, useIsOverRl2 } from '../lane-b/remote-session'; // RW10 G10
+import { useTranscriptStore } from '../transcript';
+import type { Row } from '../transcript/model/rows';
 import { setSideView, sidePaneOf, useSidePane } from './store';
 import { ThreadView } from './ThreadView';
 
@@ -44,14 +48,34 @@ export function sideThreadsOf(records: ReadonlyMap<AppSessionId, SessionRecord>,
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+type Named = Pick<Extract<Row, { kind: 'side_thread' }>, 'label' | 'openedBy'>;
+const NONE: Extract<Row, { kind: 'side_thread' }>[] = [];
+
+/**
+ * The parent's side threads, newest first, each with what names it. RW10 G10: of a session on another machine a record is
+ * here only while the session is held, so its threads are read from its conversation too, which tells of every one it
+ * opened; one its machine lists no more is gone.
+ */
+function useSideThreads(parent: AppSessionId | null): { id: AppSessionId; record: SessionRecord | null; named: Named | null }[] {
+  const records = useSessions((s) => s.records);
+  const listed = useSessions((s) => s.listed);
+  const elsewhere = useIsOverRl2(parent ?? ('' as AppSessionId));
+  const told = useTranscriptStore(useShallow((s) => (parent === null || !elsewhere ? NONE : (s.entries[parent]?.rows ?? []).filter((row) => row.kind === 'side_thread'))));
+  return useMemo(() => {
+    const held = parent === null ? [] : sideThreadsOf(records, parent).map((record) => ({ id: record.appId, record, named: null as Named | null, at: record.createdAt }));
+    const others = told.filter((row) => !records.has(row.childAppSessionId) && listed.has(row.childAppSessionId)).map((row) => ({ id: row.childAppSessionId, record: null, named: row, at: row.at }));
+    return [...held, ...others].sort((a, b) => b.at.localeCompare(a.at));
+  }, [parent, records, listed, told]);
+}
+
 const CHIP =
   'flex max-w-[220px] min-w-0 items-center gap-1.5 rounded-sm border border-transparent px-2 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-[current=true]:border-border-strong aria-[current=true]:bg-bg-active aria-[current=true]:text-fg';
 
-function ThreadChip({ child, record, selected, onSelect }: { child: AppSessionId; record: SessionRecord | null; selected: boolean; onSelect(): void }) {
+function ThreadChip({ child, record, named, selected, onSelect }: { child: AppSessionId; record: SessionRecord | null; named: Named | null; selected: boolean; onSelect(): void }) {
   const digest = useSessions((s) => s.digests.get(child) ?? null);
   const listing = useSessions((s) => s.listed.get(child)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const pending = useAttention((s) => selectPendingOf(s, child));
-  const label = SIDE_COPY.label(record?.lineage?.anchor?.label ?? null, record?.lineage?.openedBy ?? null);
+  const label = SIDE_COPY.label(record?.lineage?.anchor?.label ?? named?.label ?? null, record?.lineage?.openedBy ?? named?.openedBy ?? null);
   return (
     <button type="button" aria-current={selected ? 'true' : undefined} data-side-chip={child} onClick={onSelect} className={CHIP}>
       {record !== null && <GlyphMark glyph={glyphFor(record, digest, pending, listing)} className="w-[12px] shrink-0" />}
@@ -62,28 +86,32 @@ function ThreadChip({ child, record, selected, onSelect }: { child: AppSessionId
 
 function SideBody({ ctx }: { state: SideToolState; ctx: PanelToolContext }) {
   const parent = ctx.appSessionId;
-  const records = useSessions((s) => s.records);
   const unstarted = useSessions((s) => s.unstarted);
   const view = useSidePane((s) => (parent === null ? null : sidePaneOf(s, parent).view));
-  const threads = useMemo(() => (parent === null ? [] : sideThreadsOf(records, parent)), [records, parent]);
+  const threads = useSideThreads(parent);
+  const wanted = view?.kind === 'thread' ? view.childAppSessionId : null;
+  const there = useSessions((s) => wanted !== null && (s.listed.has(wanted) || s.records.has(wanted)));
+  const [known, setKnown] = useState<AppSessionId | null>(null);
+  if (there && known !== wanted) setKnown(wanted);
   if (parent === null) return <Empty text={COPY.noSession} />;
   // a thread just opened may have no record yet (its setup is running): it is listed from the view until it does; a
-  // viewed thread that is gone (deleted) gives way to the newest
-  const listed = threads.map((record) => record.appId);
-  const wanted = view?.kind === 'thread' ? view.childAppSessionId : null;
-  const viewed = wanted !== null && (listed.includes(wanted) || unstarted.has(wanted)) ? wanted : null;
+  // viewed thread that is gone (deleted) gives way to the newest. RW10 G10: one on another machine has none until it is
+  // drawn, which is what has main follow it: it stays until it has been listed and no more is
+  const listed = threads.map((thread) => thread.id);
+  const viewed = wanted !== null && (listed.includes(wanted) || unstarted.has(wanted) || (isOverRl2(wanted) && (there || known !== wanted))) ? wanted : null;
   const children = viewed !== null && !listed.includes(viewed) ? [viewed, ...listed] : listed;
   const selected = viewed ?? children[0] ?? null;
   return (
     <div data-side-pane={parent} className="flex h-full min-h-0 flex-col bg-bg text-ui text-fg">
       {children.length > 0 && ( // UX wave U4a: with no question chip to lead it, no strip without a thread
         <nav aria-label={COPY.threads} className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-2">
-          {children.map((child) => (
-            <ThreadChip key={child} child={child} record={records.get(child) ?? null} selected={child === selected} onSelect={() => setSideView(parent, { kind: 'thread', childAppSessionId: child })} />
-          ))}
+          {children.map((child) => {
+            const thread = threads.find((each) => each.id === child);
+            return <ThreadChip key={child} child={child} record={thread?.record ?? null} named={thread?.named ?? null} selected={child === selected} onSelect={() => setSideView(parent, { kind: 'thread', childAppSessionId: child })} />;
+          })}
         </nav>
       )}
-      {selected === null ? <Empty text={COPY.empty} /> : <ThreadView key={selected} parent={parent} child={selected} visible={ctx.visible} />}
+      {selected === null ? <Empty text={COPY.empty} /> : <ThreadView key={selected} parent={parent} child={selected} named={threads.find((each) => each.id === selected)?.named ?? null} visible={ctx.visible} />}
     </div>
   );
 }
