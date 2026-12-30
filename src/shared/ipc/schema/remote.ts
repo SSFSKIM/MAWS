@@ -101,7 +101,8 @@ export const RemoteSessionSchema = z.strictObject({
 export type RemoteSession = z.infer<typeof RemoteSessionSchema>;
 
 // P5 O7 M3 ("Forwarding", Interfaces §K): a port of a machine's loopback forwarded to a listener on this Mac's
-// (`127.0.0.1:<localPort>`), over the machine's link, for the in-app browser to load a loopback link of a session there.
+// (`127.0.0.1:<localPort>`), over the machine's link, for a program outside MAWS to load a page there (the in-app browser
+// needs none since RW9 F5: src/main/browser/machine-proxy.ts).
 // Open is idempotent per machine and port (the listener and its forward are kept); close ends the listener and its
 // connections. The renderer names the machine in the input and invokes it on this app (a `client` command).
 const ForwardTargetSchema = z.strictObject({ machine: MachineRefSchema, port: z.number().int().min(1).max(65535) });

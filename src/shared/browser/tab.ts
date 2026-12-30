@@ -45,8 +45,6 @@ export const BROWSER_AGENT_BADGE_MAX_CHARS = 40; // E13: an agent tab's badge te
 const count = z.number().int().min(0);
 
 const port = z.number().int().min(1).max(65535);
-export const BrowserTabForwardSchema = z.strictObject({ machine: MachineRefSchema, port, localPort: port });
-export type BrowserTabForward = z.infer<typeof BrowserTabForwardSchema>;
 
 // U12a (the UX wave's U12, l9-browser-delivery-06; Interfaces §D): the Browser's device sizes, in the page's CSS pixels.
 // A device size is drawn by sizing the page's view, never by emulation (the section's "Why this, not that"); Responsive is
@@ -78,9 +76,10 @@ export const BrowserTabSchema = z.strictObject({
     .nullable(),
   crashed: z.strictObject({ reason: z.string() }).nullable(), // render-process-gone's reason until the next committed navigation
   // the view could not be created, or (RW9 F5, `forward`) its page is on another machine's loopback and could not be brought
-  // here: whose, the port (null: an address no port of that machine can be opened for), and why; Retry clears it
+  // here: whose, the port (null: an address no port of that machine can be opened for), and why; Retry clears it. `unsent`: what a form
+  // sends could not be carried to a page of another machine, or from one
   failed: z
-    .strictObject({ message: z.string(), forward: z.strictObject({ machine: MachineRefSchema, port: port.nullable(), why: z.enum(FORWARD_REFUSALS).nullable() }).optional() })
+    .strictObject({ message: z.string(), forward: z.strictObject({ machine: MachineRefSchema, port: port.nullable(), why: z.enum(FORWARD_REFUSALS).nullable() }).optional(), unsent: z.enum(['part', 'moved']).optional() })
     .nullable(),
   unresponsive: z.boolean(),
   blockedPopups: count, // window.open calls the gate denied since the last navigation
@@ -103,12 +102,6 @@ export const BrowserTabSchema = z.strictObject({
   // Options"). Such a tab is transient: never persisted, never suspended (closed instead), closed with its extension.
   // null for every other tab.
   internal: z.strictObject({ kind: z.literal('extension'), extensionId: z.string().regex(EXTENSION_ID), title: z.string() }).nullable(),
-  // P5 O7 M3 additive: a tab of a session on another machine opened on a forwarded port of that machine (main's
-  // `remote.forward.open`): the machine, its port, and the port of this Mac's listener the tab's URL loads from. Kept
-  // while the tab is; past a relaunch the tab's first load opens the forward again and moves `localPort` to the new
-  // listener (src/main/browser/forwarded.ts). Absent for every other tab. The tab shows a page of the forward while its
-  // URL is `127.0.0.1:<localPort>`.
-  forward: BrowserTabForwardSchema.optional(),
   // RW9 F5 additive: whose `localhost` the tab's addresses mean, given where the tab was opened (its session's machine, or
   // the one a chat not started is set to) and kept with it, whatever the chat is set to later; the person can change it.
   // Absent for a tab of this Mac's own; this Mac's own ref for a tab of another machine's session that means this Mac.

@@ -1,6 +1,6 @@
 // The browser's sessions on another machine (P5 O7 M3, docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md,
 // "Forwarding"; its Decision Log on the in-app browser for a remote session). The in-app browser is this Mac's own
-// surface: a remote session's panel holds local tabs, as the forward's listener is local. The router answers the Browser
+// surface: a remote session's panel holds local tabs, whose pages on that machine come over its link (forwarded.ts). The router answers the Browser
 // tool's commands for such a session here (src/main/ipc/router.ts, `BROWSER_TOOL_HERE_FOR_ANY_MACHINE`), with the bare id
 // its address lowered to and the machine as `ctx.target`.
 //
