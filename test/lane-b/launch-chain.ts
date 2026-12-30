@@ -83,14 +83,15 @@ export const makeChain: MakeChain = (remote, seed) => {
   const launchId = () => 'L' + launch;
   const buildId = () => 'B' + build;
   const transcript = [0, 1].map((i) => ({ ...base, id: 'disk:' + i, kind: 'user.message', messageUuid: 'old-' + i, content: 'before ' + i, at: at(i * 50), isReplay: false, isSynthetic: false, origin: 'human', bash: null }) as unknown as SessionEvent);
-  const sides = Array.from({ length: 12 }, (_, i) => {
+  const side = (i: number) => {
     const childAppSessionId = 'child-' + i;
     const pair = { ...base, childAppSessionId };
     return [
       { ...pair, at: at(i + 1), id: app + ':open:' + i, kind: 'side.thread.opened', openedBy: 'btw', anchor: null, childEngineSessionId: null },
       { ...pair, at: at(i + 20), id: app + ':sum:' + i, kind: 'side.thread.summarised', text: i + 'z'.repeat(6200), isError: false, turns: 1 },
     ] as unknown as SessionEvent[];
-  }).flat();
+  };
+  const sides = Array.from({ length: 12 }, (_, i) => side(i)).flat();
   const emit = (name: string, payload: unknown) => {
     if (name === 'session.opened') openings += 1;
     for (const listener of [...(listeners.get(name) ?? [])]) listener(payload as never, machine);
@@ -100,6 +101,12 @@ export const makeChain: MakeChain = (remote, seed) => {
   // directly so an entire burst can land while a reply is still on the wire.
   const session = () => engine.table.get(app)!;
   const write = (input: Input) => {
+    // Another thread becomes known while a link is down. A replacement must not
+    // reuse the last opening's complete list as proof that it has no more rows.
+    if (input === 'long' && remote) {
+      const at = new Date(Date.now() - 1).toISOString();
+      sides.push(...side(sides.length / 2).map((row) => ({ ...row, at })));
+    }
     const row = (direction: 'meta' | 'in' | 'out', frame: object) => session()['record'](direction, frame);
     const incoming = (frame: object) => row('in', { session_id: spec.sessionId, uuid: 'in-' + ++n, ...frame });
     const assistant = (block: object) => incoming({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg-' + n, model: 'm', role: 'assistant', content: [block] } });
@@ -206,7 +213,7 @@ export const makeChain: MakeChain = (remote, seed) => {
     }
   };
   const host = (name: string, input: unknown) => post(name, async () => {
-    if (name === 'session.appEvents') return yes({ events: sides });
+    if (name === 'session.appEvents') return yes({ events: [...sides] });
     if (name === 'fs.subagents') return yes({ agents: [] });
     if (name === 'fs.workflows') return yes({ runs: [] });
     const handle = handlers.get(name);

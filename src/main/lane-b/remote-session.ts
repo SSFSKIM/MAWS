@@ -975,6 +975,7 @@ export class RemoteSession {
     // RW10 G13: what replaces the launch as it was held has a gap to it, or is of another build's places
     const replaces = after === null && (bounded?.kind === 'first' || (since !== null && (build !== null || held!.basis.build !== null)));
     if (after === null) {
+      this.#olderRows = null; // a replacement, even when the state read itself missed the rows
       const launch = bounded ? LightLaunch.of(bounded) : new LightLaunch();
       if (!bounded) launch.push(opened, lightThrough);
       const messages = bounded?.from ? new HeldMessages(bounded.from, opened) : null;
@@ -1053,6 +1054,9 @@ export class RemoteSession {
 
   /** The app's own rows, whole; the new ones go to the windows as this Mac's do, as a batch: at once, or among what the stream catches up on. */
   #readRows(raw: unknown[], replacement: boolean): void {
+    // Only a suffix came with this state. Even an identical suffix says nothing about
+    // what was written while disconnected before the cut.
+    this.#olderRows = null;
     // The endpoint of a new channel has the cursor, but not the original opening's time. Don't turn history into live rows.
     const since = replacement ? null : this.#held?.rowsSince;
     const rows = raw.flatMap((event) => {

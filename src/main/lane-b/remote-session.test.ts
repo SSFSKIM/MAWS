@@ -938,6 +938,18 @@ describe('the launch held here', () => {
       expect(l.of('session.tally').map(({ tally: said }) => (said as { prompts: number }).prompts)).toEqual([40, 41, 41]);
     });
 
+    it('does not mistake an older opening’s app rows for all the rows before a new cut', async () => {
+      const l = light();
+      const sub = await first(l);
+      expect(await l.session.olderRows(async () => [])).toEqual([]);
+      // Side threads were written off line; none fits beside the new suffix.
+      const row = { ...said(2), id: `${APP}:side:2`, seq: null } as SessionEvent;
+      const at = { epoch: 'L1', seq: 9, idx: 0 };
+      sub.sink.subbed('snapshot', at);
+      sub.sink.snapshot(at, state([], { opening: bounded([1, 8, 9], { from: { seq: 8, idx: 0 } }), rows: [] }));
+      expect(await l.session.olderRows(async () => [row])).toEqual([row]);
+    });
+
     it('reads the app’s older rows once for its pages', async () => {
       const l = light();
       await first(l);
