@@ -26,6 +26,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
+import { daemonPaths } from '@shared/daemon/files';
+import { reachMachine } from '../src/mawsd/machine-client';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput } from '@shared/ipc/schema';
@@ -143,16 +145,33 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
     await expect.poll(() => existsSync(join(s.userData, 'layout.json')) && readFileSync(join(s.userData, 'layout.json'), 'utf8').includes(id), { message: `${keeper.label} stored it` }).toBe(true);
   } else test.info().annotations.push({ type: 'skipped check', description: 'the stored layout: one of the two builds is from before the spaces of tabs' });
   // RW12: the shell and unsent draft live in different places from the engine. Check both after its handover.
-  const resume = process.env.RW_TRANSITION === '1' ? await leaveWork(first.page, id, s) : null;
+  const cut = process.env.RW_TRANSITION === 'cut';
+  const resume = cut || process.env.RW_TRANSITION === '1' ? await leaveWork(first.page, id, s) : null;
   value(await invoke(first.page, 'session.send', { appSessionId: id, content: PROMPT }));
   await expect.poll(async () => (await eventsOf(first.page, id)).length, { message: 'a few rows have streamed' }).toBeGreaterThan(5);
   const engine = (await statusOf(first.page, id)).pid;
   expect(engine, 'the kept session runs a process (the stub, under a session host)').not.toBeNull();
   expect(first.maws.consoleErrors()).toEqual([]);
   await s.quit(first);
-  expect(first.quitLines()).toContainEqual(expect.stringMatching(/^quit-guard: 1 mid-turn, (?:1 busy terminal, )?not asked: they outlive the app$/));
+  if (resume) expect(first.quitLines()).toContainEqual(expect.stringMatching(/^quit-guard: 1 mid-turn, (?:1 busy terminal, )?not asked: they outlive the app$/));
+  else expect(first.quitLines()).toContain('quit-guard: 1 mid-turn, not asked: they outlive the app');
   expect(isAlive(kept.pid), 'the kept supervisor outlives its app').toBe(true);
   const seqAtQuit = Math.max(...s.journal(id).map((r) => r.seq));
+  // The install stopped between services: the old daemon has left, nothing started the new one.
+  // Wait for the pending question in that gap, not just for a live process.
+  if (cut) {
+    const reached = await reachMachine(daemonPaths(s.userData), { build: 'rw12' });
+    if (!reached.ok) throw new Error(reached.why);
+    try {
+      expect(await reached.link.request('daemon.restart', undefined)).toMatchObject({ ok: true });
+    } finally {
+      reached.link.close();
+    }
+    await expect.poll(() => isAlive(keeperDaemon), { timeout: 30_000 }).toBe(false);
+    expect(isAlive(kept.pid)).toBe(true);
+    expect(isAlive(engine!)).toBe(true);
+    said.push('  interrupted: mawsd gone, supervisor and engine still running');
+  }
   await expect.poll(() => s.journal(id).some(isRequestRow), { timeout: 30_000, message: 'the request reaches the journal while no app runs' }).toBe(true);
 
   // the other build's app: the keeper's mawsd restarts onto its build, the kept host hands over, and a host of its build adopts
@@ -164,7 +183,7 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
   expect(served, `${attacher.label} on a supervisor of its own build at once`).toMatchObject({ matches: 'same', supervisor: { buildId: build, exitWhenIdle: false } });
   await expect.poll(() => isAlive(kept.pid), { timeout: 15_000, message: 'the kept supervisor is gone' }).toBe(false);
   await expect.poll(() => isAlive(keeperDaemon), { timeout: 15_000, message: 'the keeper’s mawsd is gone' }).toBe(false);
-  expect(second.output(), `${attacher.label}'s main asks the keeper's mawsd, of another build, to restart`).toMatch(restartAsked(keeperDaemon));
+  if (!cut) expect(second.output(), `${attacher.label}'s main asks the keeper's mawsd, of another build, to restart`).toMatch(restartAsked(keeperDaemon));
   const hello = `client connected: appPid ${served.daemon!.pid} build ${build} wire ${wireOf(attacher)} capabilities [`;
   if (sameWire(keeper, attacher)) skipWireSkew(keeper, "the hello to the kept host across the minor, at the attacher's wire (host.log)");
   else expect(s.log(), 'host.log: the attaching app’s mawsd’s hello to the kept host, at its own minor').toContain(hello);

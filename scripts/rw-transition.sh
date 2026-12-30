@@ -16,8 +16,9 @@ cleanup() { git worktree remove --force "$peer"; rm -rf "$scratch"; }
 trap cleanup EXIT
 export CI=1 MAWS_E2E_FOREGROUND=1 MAWS_ENGINE_REPLAY=1 RW_TRANSITION=1 MAWS_CROSS_BUILD_E2E=1 MAWS_E2E_PEER_ROOT="$peer"
 export NODE_OPTIONS=--max-old-space-size=6144
-unset MAWS_E2E_EXECUTABLE RW_HUB_ROOT RW_MACHINE RW_CLIENT
+unset MAWS_E2E_EXECUTABLE MAWS_E2E_BUILD_CACHE MAWS_E2E_BUILD_KEY MAWS_E2E_BUILD_REQUIRE RW_HUB_ROOT RW_MACHINE RW_CLIENT
 (cd "$peer"; ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile --prefer-offline | tail -4)
+node scripts/rw-transition-stores.mjs "$peer"
 for tree in "$PWD" "$peer"; do
   (cd "$tree"; if [[ ! -x node_modules/electron/dist/electron || ! -f node_modules/electron/path.txt ]]; then
     env -u ELECTRON_SKIP_BINARY_DOWNLOAD node node_modules/electron/install.js
@@ -27,16 +28,27 @@ export CHROME_DEVEL_SANDBOX="$scratch/chrome-sandbox" XDG_CONFIG_HOME="$scratch/
 sudo install -o root -g root -m 4755 node_modules/electron/dist/chrome-sandbox "$CHROME_DEVEL_SANDBOX"
 case ${1:-} in
   '') scripts/e2e-build.sh plain | tail -4; (cd "$peer"; scripts/e2e-build.sh plain | tail -4) ;;
-  --built) cp -R test-results/stage20 "$peer/out" ;;
-  *) echo 'Usage: scripts/rw-transition.sh [--built]' >&2; exit 2 ;;
+  --built)
+    # Reuse only a named product build with no changes to application inputs.
+    current=$(git rev-parse --verify "${2:?supply the product build commit}^{commit}")
+    git diff --exit-code "$current" HEAD -- src native apps mods plugins packaging patches build package.json pnpm-lock.yaml electron.vite.config.ts
+    cp -R test-results/stage20 "$peer/out"
+    grep -qRF "$pin" "$peer/out/main"
+    grep -qRF "$current" out/main
+    echo "RW12 built pair: $pin <-> $current"
+    ;;
+  *) echo 'Usage: scripts/rw-transition.sh [--built <commit>]' >&2; exit 2 ;;
 esac
 
 failed=0
 check() {
   echo "RW12 $1"
-  node_modules/.bin/playwright test e2e/cross-build.spec.ts -g "$2" --reporter=list --retries=0 --workers=1 --output="test-results/transition-$1" || failed=1
+  local report="$scratch/$1.json"
+  PLAYWRIGHT_JSON_OUTPUT_NAME="$report" node_modules/.bin/playwright test e2e/cross-build.spec.ts -g "$2" --reporter=list,json --retries=0 --workers=1 --output="test-results/transition-$1" || failed=1
+  node -e 'const s = require(process.argv[1]).stats; if (s.expected !== Number(process.argv[2]) || s.skipped || s.unexpected || s.flaky) { console.error(s); process.exit(1); }' "$report" "${3:-1}" || failed=1
 }
-check local 'update\)|downgrade\)'
+check local 'update\)|downgrade\)' 2
+RW_TRANSITION=cut check interrupted 'update\)|downgrade\)' 2
 remote='a video, the peer’s app'
 check prior-app "$remote"
 RW_CLIENT=current RW_MACHINE=prior check prior-machine "$remote"
