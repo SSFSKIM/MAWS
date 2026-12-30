@@ -152,7 +152,8 @@ export interface TaskBoardStore {
   // it printed on standard output, one a line, unread. A text that holds a line break runs nothing. `stands` is asked
   // immediately before the door is started, once the command is found (T7: the kind's look, which the waits for the
   // spine and the command must not outlast); false there, and nothing runs, answered `moved`
-  handLine(text: string, stands: () => boolean): Promise<TaskHanded>;
+  handLine(text: string, stands: () => boolean, verb?: 'act' | 'kept'): Promise<TaskHanded>;
+  stageFrom(fd: number, allowed: () => boolean): Promise<BoardStageCommit>;
 }
 
 type Cannot = { ok: false; why: BoardUnreadable; detail: string };
@@ -633,10 +634,11 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
 
     whole,
 
-    async handLine(text, stands) {
+    stageFrom,
+    async handLine(text, stands, verb = 'act') {
       if (/[\r\n]/.test(text)) return { ran: false, why: 'not-one-line' };
       if (stopped) return { ran: false, why: 'stopped' };
-      const ran = await run(['task', 'act'], `${text}\n`, timing.actMs, stands);
+      const ran = await run(['task', verb], `${text}\n`, timing.actMs, stands);
       if (ran === 'not-allowed') return { ran: false, why: 'moved' };
       if ('ok' in ran) return { ran: false, why: ran.why };
       if (ran.timedOut || ran.overflowed) return { ran: true, code: null, printed: [] };

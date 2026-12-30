@@ -210,6 +210,14 @@ describe('what it says of a machine', () => {
     expect(part('works')!.textContent).toContain('Not now: chats');
   });
 
+  it('whose link is on its way: nothing to do or to press for what was wrong before', () => {
+    const { said } = studio(parts({ chats: { is: 'down', why: 'record' } }));
+    roster(studio({ ...DOWN, since: iso(10_000), said: { heard: { ...said!.heard!, live: false } } }));
+    page();
+    expect(head()).toBe('Reconnecting to studio…');
+    expect([document.querySelector('[data-machine-there]'), document.querySelector('[data-machine-acts]')]).toEqual([null, null]);
+  });
+
   it('that says nothing of itself yet: what works there is not known, and nothing is called missing', () => {
     roster(studio({ said: undefined }));
     page();

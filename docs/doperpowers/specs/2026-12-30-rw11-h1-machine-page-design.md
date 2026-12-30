@@ -101,7 +101,7 @@ No surface makes a sentence about a machine's condition beside it. The words for
 | Chats' part stopped | service | The part of MAWS that runs chats on M has stopped | chats have stopped | Check again; what to do |
 | Chats' place is held by another build | service | Another version of MAWS on M still runs chats, and this one waits for it | waits for another MAWS | the same |
 | Chats' part can't be reached | service | The part of MAWS that runs chats on M doesn’t answer it | chats don’t answer | the same |
-| Chats' part can't write down what is asked | service | … takes nothing from here until it is restarted | chats need a restart | the same |
+| Chats' part can't write down what is asked | service | Chats on M need a restart | chats need a restart | the same |
 | The same four for terminals, where they apply | service | … that runs terminals … | terminals … | the same |
 | A part restarting past ten seconds | service | … is restarting | restarting | – |
 | Claude Code not found | service | Claude Code isn’t installed on M | no Claude Code | Check again; the line to run |

@@ -182,7 +182,7 @@ export function connectLooks(client: MawsBridge): () => void {
     if (stale.some((event) => event.instances?.some(({ component }) => component === 'Theme'))) soon(appSessionId as AppSessionId, watch);
     // one that names no instance may be about the look, and is mostly about a drawing that moves
     else if (stale.some((event) => event.instances === undefined)) soon(appSessionId as AppSessionId, watch, UNNAMED_MS);
-  }, readAgain(appSessionId) {
+  }, part() {} /* as the whole */, readAgain(appSessionId) {
     const watch = watched.get(appSessionId);
     if (watch) soon(appSessionId, watch);
   } });

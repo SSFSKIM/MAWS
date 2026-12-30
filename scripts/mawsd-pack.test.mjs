@@ -32,6 +32,7 @@ beforeEach(() => {
   write(join(root, 'out/preload/index.js'), '// not mawsd’s\n');
   write(join(root, 'out/sheet-page/index.html'), '<!doctype html><title>Sheet</title>\n'); // the question sheet's C4: the page's bundle
   write(join(root, 'out/sheet-page/assets/index-a1.js'), '// the page\n');
+  write(join(root, 'mods/maws-tell/index.js'), '// the built-in mod\n');
   pkg('node_modules/zod', { name: 'zod', version: '4.6.5' });
   write(join(root, 'node_modules/zod/index.js'), 'module.exports = {};\n');
   // the SDK: a dependency hoisted, one nested under it (another version), an optional peer missing, a required peer present
@@ -70,6 +71,7 @@ test('the pack holds out/main, the externals’ closure (node-pty’s: zod and t
   // the question sheet's C4 (T23): the page's bundle where mawsd looks for it, one directory above its own entry
   assert.equal(readFileSync(join(at, 'out/main', '..', 'sheet-page', 'index.html'), 'utf8'), '<!doctype html><title>Sheet</title>\n');
   assert.equal(readFileSync(join(at, 'out/sheet-page/assets/index-a1.js'), 'utf8'), '// the page\n');
+  assert.equal(readFileSync(join(at, 'mods/maws-tell/index.js'), 'utf8'), '// the built-in mod\n');
   assert.ok(existsSync(join(at, 'node_modules/node-pty/build/Release/pty.node')));
   assert.ok(existsSync(join(at, 'node_modules/node-addon-api/package.json')));
   assert.equal(readFileSync(join(at, 'bin/maws-session-host'), 'utf8'), hostScript('darwin host')); // P5 O16 M1

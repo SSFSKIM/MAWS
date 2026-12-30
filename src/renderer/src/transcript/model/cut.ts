@@ -6,6 +6,8 @@
 //  - a *head*: a call or a result too large for a page. Its cell is drawn, says how large it is, and fetches the rest
 //    once it is opened. One *left out* is a head with nothing to fetch: what a call was given and gave was not kept in
 //    the copy the row is drawn from (../../lane-b/saved-copy.ts), and the row says so.
+// A light *witness* (RW10 G13: of a launch held from a place on, one before it) is neither: no row waits for it, and who
+// needs all of what it says asks for it by itself.
 // `replaceEvents` (reduce.ts) puts the whole event in a light one's place.
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId } from '@shared/graph/ids';
@@ -14,6 +16,7 @@ import { isLight, isUndrawn, unmarked, type LightEvent, type OpeningEvent } from
 export interface CutEvents {
   unread: ReadonlySet<EventId>;
   heads: ReadonlySet<EventId>;
+  witnesses: ReadonlySet<EventId>;
 }
 
 type Head = LightEvent & { head: true };
@@ -76,10 +79,10 @@ export function headLength(event: OpeningEvent): number {
   return Math.max(0, ...fields.values());
 }
 
-/** The state's cut events with those `added` told apart in it; the same object when none is cut. */
-export function withCut(cut: CutEvents | null, added: readonly SessionEvent[]): CutEvents | null {
-  const unread = added.filter(isUnread);
-  const heads = added.filter(isHead);
-  if (unread.length === 0 && heads.length === 0) return cut;
-  return { unread: new Set([...(cut?.unread ?? []), ...unread.map((event) => event.id)]), heads: new Set([...(cut?.heads ?? []), ...heads.map((event) => event.id)]) };
+/** The state's cut events with those `added` told apart in it; the same object when none is cut. `isWitness`: of the launch before the place it is held from. */
+export function withCut(cut: CutEvents | null, added: readonly SessionEvent[], isWitness: (event: SessionEvent) => boolean): CutEvents | null {
+  const of = { unread: [] as EventId[], heads: [] as EventId[], witnesses: [] as EventId[] };
+  for (const event of added) if (isUnread(event) || isHead(event)) of[isWitness(event) ? 'witnesses' : isHead(event) ? 'heads' : 'unread'].push(event.id);
+  if (of.unread.length + of.heads.length + of.witnesses.length === 0) return cut;
+  return { unread: new Set([...(cut?.unread ?? []), ...of.unread]), heads: new Set([...(cut?.heads ?? []), ...of.heads]), witnesses: new Set([...(cut?.witnesses ?? []), ...of.witnesses]) };
 }
