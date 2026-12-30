@@ -153,7 +153,7 @@ From the survey of `c5cd9af1ed`. "Takes" means: the surface calls the one place 
 
 As drawn (01 to 06, 09). Its address is a destination, `{kind: 'machine', ref}`, so it has a way back and is there after a restart; an older build reads it as no page. From top to bottom: the heading, one or two lines (the reason, the kind of machine, how old this is, with Check again), the presses, Folders, Running now, What works, Versions, Administration.
 
-- **[binding]** It draws at once from what is held here and says how old that is, then asks once: `machine.check` is the page's only exchange of its own. With no link standing the same press asks the link to try now. It asks again when the person presses, or comes back to the page after a minute away, never by a clock, and never while another page or tab covers it. A try of a silent machine's link says what it came to when it is over.
+- **[binding]** It draws at once from what is held here and says how old that is, then asks once: `machine.check` is the page's only exchange of its own. With no link standing the same press asks the link to try now. It asks again when the person presses, comes back to the page after a minute away, or has it open as a MAWS answers that began anew and looked at nothing yet; never by a clock, and never while another page or tab covers it. A try of a silent machine's link says what it came to when it is over.
 - Folders, sessions, terminals and the versions are drawn for nobody whom the machine told that they know nothing of it, whose last right went, or whom it removed, whatever is still held here and whoever the org names as owner; folders only for one who is known to have a right. Folders, sessions and terminals come from the stores that have them, and that there are none is said only once they were read: `session.projects.list` answers any member with every folder's name, which is the host's fault to mend and not the page's to show. "Open" is F2's `openFolder`, New chat today's own way with the machine chosen. A silent machine's sessions stand under "Running at T", grey, with the word that it isn't known whether they still run.
 - What works names all five activities: those that work, those that don't, those not known. Versions name each part; what no host told is "not known", and with an older MAWS once: "The rest needs a newer MAWS there".
 - Administration opens in place and holds what Settings' row has (owners, who may use it, key, re-enroll, drop). It is read only once opened.
@@ -196,9 +196,18 @@ Presses that install, update, restart or sign in (H5, H2). Adding (H2). What a d
 
 ## Progress
 
-- [ ] X12 and the words
-- [ ] The page, the sidebar and the surfaces
+- [x] X12 and the words (#1404, `ef81bbe28e`), and a channel that wakes no resting host (#1409)
+- [x] The page, the sidebar and the surfaces
 
 ## Outcomes & Retrospective
 
-Pending.
+**What there is.** A machine's page answers "can I work there" from what the machine said of itself, and every other surface takes the same words. Opening it costs one exchange of about 3 KB; it is drawn in 27 to 45 ms from what is held. With the page open for a minute no more crossed the link than with it closed. The engine host of a machine that rests stays at rest, with X12 and since #1409 with the channel's own admission too.
+
+**What the played scene found** that no unit test had, with the real app and a real `mawsd` on both routes:
+- A `mawsd` that began anew has looked at nothing, so an open page fell back to "not known yet" and stayed there. The page asks such a one once.
+- The endpoint's handshake named an id of its files where the app reads `<version>+<commit>`: another Mac could tell neither the version of an older MAWS nor whether it ran the same one, and Update MAWS was never offered. It names both now. Of one built before this, the page says "An older MAWS than this Mac's".
+- "None of its folders are projects" was a claim about the machine where this Mac only had not been told. The page now says what is known here, and only once the lists were read.
+
+**What the reviews found.** The first of the page: sessions, terminals and versions could be drawn from older lists for a person the machine tells nothing; one rule (`mayKnowOf`) decides for all of them now. Most of the rest were claims stronger than their evidence: an old look as if it were of now, a permission rebuilt from facts alone. The rule that came out of it, for whoever adds a sentence: ask when it was said and by whom before asking what it says.
+
+**What stays as it is.** Of a machine gone silent the page says what worked when it was last heard, and doesn't say that its last look at Claude Code was older than that. New chat's own list of projects still wakes a resting host, by design. A file of ledger names stays after leaving an org.

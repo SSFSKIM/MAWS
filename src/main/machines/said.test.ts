@@ -256,6 +256,21 @@ describe('a right that was lost', () => {
   });
 });
 
+describe('a machine that says nothing of itself', () => {
+  it('leaves behind that this person has no right there, until its channel gives one', async () => {
+    const l = lab({ peers: ['rl2.feeds'] });
+    const caps = (...grades: Array<'spawn' | 'shell'>) => l.s.link!.setCaps({ ...l.s.link!.caps()!, machine: { grades } });
+    expect(l.heard()).toBeUndefined();
+    caps();
+    l.s.link!.lose();
+    expect(l.heard()).toMatchObject({ live: false, may: { chat: false, terminal: false, folder: false, manage: false } });
+    expect(l.kept()).toBeNull();
+    l.s.link!.relink();
+    caps('spawn');
+    expect(l.heard()).toBeUndefined();
+  });
+});
+
 describe('a person asks', () => {
   const answers = (l: Lab, answer: () => CallResult | Promise<CallResult>) => l.s.link!.answers.set(MACHINE_CHECK_CALL, answer);
 

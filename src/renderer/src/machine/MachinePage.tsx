@@ -1,9 +1,9 @@
 // The page of one of the person's other machines (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, "The
 // page"; the drawings of RW11). Its head answers whether one can work there, with the first thing in the way and at most one
 // press that mends it; under that what is there and what of it works. It is drawn at once from what this Mac holds, with how
-// old that is, and asks the machine once: as it opens, as the person presses, and as they come back to it after a while. By
-// itself, never by a clock.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+// old that is, and asks the machine once: as it opens, as the person presses, as they come back to it after a while, and as
+// a MAWS that began anew there answers. By itself, never by a clock.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { closedNow, endsOlder, looksAfter, type Condition, type Fault, type Press } from '@shared/machine/condition';
 import { lastWord } from '@shared/machine/link-phase';
@@ -40,10 +40,12 @@ const lookedAt = new Map<MachineRef, number>();
 /** Tests only. */
 export const forgetLooks = (): void => lookedAt.clear();
 
-function useLooks(machine: MachineRef, there: boolean): () => Promise<boolean> {
+function useLooks(machine: MachineRef, there: boolean, blank: boolean): () => Promise<boolean> {
+  const out = useRef(0); // those not answered yet
   const look = useCallback(() => {
     lookedAt.set(machine, Date.now());
-    return checkMachine(machine);
+    out.current += 1;
+    return checkMachine(machine).finally(() => void (out.current -= 1));
   }, [machine]);
   const shown = useShown(); // not behind another page or tab, nor in a hidden window: nobody looks there
   useEffect(() => {
@@ -63,6 +65,7 @@ function useLooks(machine: MachineRef, there: boolean): () => Promise<boolean> {
       window.removeEventListener('focus', back);
     };
   }, [machine, there, shown, look]);
+  useEffect(() => void (blank && shown && out.current === 0 && look()), [blank, shown, look]);
   return look;
 }
 
@@ -79,12 +82,18 @@ function useWaiting(entry: MachineState): void {
   }, [machine, on]);
 }
 
+/** Its MAWS began anew and nobody looked there since: what the page had from the last look is gone with the one before. */
+function unlooked({ said }: MachineState): boolean {
+  const { live, may, facts } = said?.heard ?? {};
+  return live === true && may?.chat === true && facts?.parts.claude?.is === 'unknown' && facts.parts.claude.looked === undefined && said?.check === undefined;
+}
+
 export function MachinePage({ machine }: { machine: MachineRef }) {
   const now = useNow();
   const found = useCondition(machine, now);
   const left = useMachines((s) => s.left.get(machine) ?? null);
   const roster = useMachines((s) => s.roster);
-  const look = useLooks(machine, found !== null);
+  const look = useLooks(machine, found !== null, found !== null && unlooked(found.entry));
   return (
     <div className="@container/machine h-full min-h-0 min-w-0 overflow-y-auto bg-bg text-ui text-fg" data-machine-page={machine}>
       <div className="mx-auto w-full max-w-3xl px-4 pt-[34px] pb-6">
@@ -131,7 +140,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
         {first?.name === 'no-right' && <MayGive machine={ref} />}{' '}
         {up && (
           <span className="whitespace-nowrap">
-            <span role="status">{checkedWords(entry, now, checkedAt(entry))}</span>{' '}
+            <span role="status">{checkedWords(entry, now, checkedAt(entry), first?.name === 'unchecked')}</span>{' '}
             <NamedGlyph label={MACHINE.checkAgain} aria-disabled={entry.said?.check === 'asking' || undefined} onClick={() => entry.said?.check !== 'asking' && void look()} className="-my-1 inline-flex size-5 cursor-default items-center justify-center rounded-sm align-middle text-fg-muted outline-focus hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
               <Mark className="size-3.5"><path d="M16.2 10a6.2 6.2 0 1 1-1.9-4.5M16.4 2.8v3.4H13" /></Mark>
             </NamedGlyph>

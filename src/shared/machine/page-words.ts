@@ -18,10 +18,11 @@ const LACKS: Record<Activity, string> = { ...NAMES, session: 'control of session
 const BUT_NOT: Record<Activity, string> = { chat: 'start a chat', session: 'answer sessions in a terminal', terminal: 'open a terminal', folder: 'open a folder', page: 'see its pages' };
 
 /**
- * How it is with an activity, for the page: what an older look found good stands while its age is said beside it and the
- * next look is on its way, and is not known once that one failed.
+ * How it is with an activity, for the page: what a look found good stands while its age is said beside it and the next
+ * look is on its way, and is not known once that one failed.
  */
-const isNow = ({ said }: MachineState, { does }: Condition, each: Activity): 'yes' | 'no' | 'unknown' => (does[each].is === 'yes' && does[each].asOf !== null && said?.check === 'failed' ? 'unknown' : does[each].is);
+const isNow = ({ said }: MachineState, { does }: Condition, each: Activity): 'yes' | 'no' | 'unknown' =>
+  does[each].is === 'yes' && said?.check === 'failed' && said.heard?.facts?.needs[each]?.includes('claude') === true ? 'unknown' : does[each].is;
 
 export interface Head {
   /** Holds the machine's name, which the page sets apart. */
@@ -89,7 +90,8 @@ export function worksOf(entry: MachineState, condition: Condition, now: number):
     if (heard?.facts === undefined) return [{ words: 'Not known now.', tone: 'quiet' }];
     const at = Date.parse(heard.at);
     // what this person could do there goes with a restart; what is kept is how its parts were
-    if (heard.may === undefined && entry.owner !== true) return [{ words: Object.values(heard.facts.parts).every((says) => says?.is === 'ok') ? `Not known now. At ${atTime(at, now)} all its parts worked.` : 'Not known now.', tone: 'quiet' }];
+    const { parts } = heard.facts;
+    if (heard.may === undefined) return [{ words: [parts.chats, parts.terminals, parts.claude, parts.sminos].every((says) => says?.is === 'ok') ? `Not known now. At ${atTime(at, now)} all its parts worked.` : 'Not known now.', tone: 'quiet' }];
     const then = conditionOf({ ...entry, state: 'up', incompatible: false, said: { heard: { ...heard, live: true } } }, at).does;
     const did = ACTIVITIES.filter((each) => then[each].is === 'yes');
     const what = did.length === ACTIVITIES.length ? 'everything did' : did.length === 0 ? null : `${list(did.map((each) => NAMES[each]))} did`;
@@ -118,7 +120,8 @@ export function worksOf(entry: MachineState, condition: Condition, now: number):
   ];
 }
 
-const versionOf = (build: string | undefined): string | undefined => build?.split('+')[0];
+/** The version a build's text (`<version>+<commit>`) names; an older MAWS names only an id of its files. */
+const versionOf = (build: string | undefined): string | undefined => /^(\d+\.\d+\.\d+[^+]*)\+/.exec(build ?? '')?.[1];
 
 /** The versions there, MAWS's beside this Mac's (`here`, a build's text), and the rest in one line of `parts`. */
 export function versionsOf(entry: MachineState, { asOf, older, parts: told }: Condition, here: string | undefined, now: number): { maws: string; rest: readonly Line[] } {
@@ -130,39 +133,45 @@ export function versionsOf(entry: MachineState, { asOf, older, parts: told }: Co
   const beside =
     asOf !== null || mine === undefined || version === undefined ? ''
     : entry.build === here ? ', the same as on this Mac'
-    : version === mine ? '. This Mac has another build of it'
+    : version === mine ? (versionOf(entry.build) === undefined ? ', as on this Mac' : '. This Mac has another build of it')
     : `. This Mac has ${mine}`;
-  const maws = version === undefined ? 'MAWS: not known' : `MAWS ${version}${asOf === null && entry.build !== here && built !== undefined ? `, built ${formatDate(Date.parse(built))}` : ''}${beside}${when}`;
+  const maws = version === undefined ? (older ? 'An older MAWS than this Mac’s' : 'MAWS: not known') : `MAWS ${version}${asOf === null && entry.build !== here && built !== undefined ? `, built ${formatDate(Date.parse(built))}` : ''}${beside}${when}`;
   if (parts === undefined) return { maws, rest: older ? [{ words: 'The rest needs a newer MAWS there', tone: 'quiet' }] : [{ words: 'Claude Code and sminos: not known', tone: 'quiet' }] };
   const live = asOf === null;
-  return { maws, rest: [part('Claude Code', told.claude, live, now, CLAUDE), part('sminos', told.sminos, live, now, SMINOS)] };
+  const dates = entry.said?.check === 'failed'; // else the page's own line has the age of what is well
+  return { maws, rest: [part('Claude Code', told.claude, live, now, CLAUDE, dates), part('sminos', told.sminos, live, now, SMINOS, dates)] };
 }
 
 const CLAUDE = ({ is, why }: PartSays): [string, Tone] | null =>
   is === 'ok' ? [why === 'gateway' ? 'through the gateway' : 'signed in', 'quiet'] : is === 'signed-out' ? ['not signed in', 'warning'] : is === 'missing' ? ['not installed', 'warning'] : ['its sign-in not known', 'quiet'];
 const SMINOS = ({ is, why }: PartSays): [string, Tone] | null =>
   is === 'missing' ? ['not installed', 'warning'] : is === 'down' ? [why === 'not-running' ? 'not running' : 'not connected', 'warning'] : is === 'unknown' ? ['not known whether it runs', 'quiet'] : null;
-function part(name: string, says: PartSays | undefined, live: boolean, now: number, of: (says: PartSays) => [string, Tone] | null): Line {
+function part(name: string, says: PartSays | undefined, live: boolean, now: number, of: (says: PartSays) => [string, Tone] | null, dates: boolean): Line {
   if (says === undefined || (says.is === 'unknown' && says.version === undefined)) return { words: `${name}: not known`, tone: 'quiet' };
   const said = live ? of(says) : null;
   const then = lookedThen(says, now);
   // what was wrong at an older look may have been mended by hand since
-  const more: [string, Tone] | null = said !== null && said[1] === 'warning' && then !== null ? [`${said[0]}, as of ${formatAgo(Math.max(0, now - Date.parse(then)))}`, 'quiet'] : said;
+  const more: [string, Tone] | null = said !== null && (said[1] === 'warning' || dates) && then !== null ? [`${said[0]}, as of ${formatAgo(Math.max(0, now - Date.parse(then)))}`, 'quiet'] : said;
   const named = says.version === undefined ? name : `${name} ${says.version}`;
   return { words: more === null ? named : says.version === undefined ? `${name} is ${more[0]}` : `${named}, ${more[0]}`, tone: more?.[1] ?? 'quiet' };
 }
 
-/** What kind of machine it is and how old what the page says is. `at`: when the last look was; null, none was. */
-export function checkedWords({ said }: MachineState, now: number, at: number | null): string {
+/**
+ * What kind of machine it is and how old what the page says is. `at`: when the last look was; null, none was. `told`: that
+ * the last check wasn't answered is said beside it.
+ */
+export function checkedWords({ said }: MachineState, now: number, at: number | null, told = false): string {
   const platform = said?.heard?.facts?.platform;
   const kind = platform === 'darwin' ? 'A Mac. ' : platform === 'linux' ? 'A Linux machine. ' : '';
-  if (said?.check === 'asking') return `${kind}Checking…`;
-  return at === null ? kind.trim() : `${kind}Checked ${now - at < 60_000 ? 'just now' : formatAgo(now - at)}`;
+  const old = at !== null && now - at >= 60_000;
+  if (said?.check === 'asking') return `${kind}${old ? `Checked ${formatAgo(now - at)}. ` : ''}Checking…`;
+  const checked = at === null ? kind.trim() : `${kind}Checked ${old ? formatAgo(now - at) : 'just now'}`;
+  return said?.check === 'failed' && !told ? `${checked}${at === null ? '' : '. '}The last check wasn’t answered` : checked;
 }
-/** When what is told of the machine now was looked at last; for a reader for whom nobody looks, when it was said. */
+/** When what is told of the machine now was looked at last, null where nobody looked yet; for a reader for whom nobody looks, when it was said. */
 export function checkedAt({ said }: MachineState): number | null {
   const heard = said?.heard;
   if (heard?.live !== true) return null;
   const looks = Object.values(heard.facts?.parts ?? {}).flatMap((says) => (says?.looked === undefined ? [] : [Date.parse(says.looked)]));
-  return looks.length > 0 ? Math.max(...looks) : Date.parse(heard.at);
+  return looks.length > 0 ? Math.max(...looks) : heard.may?.chat === true ? null : Date.parse(heard.at);
 }

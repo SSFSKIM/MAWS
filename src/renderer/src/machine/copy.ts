@@ -11,7 +11,7 @@ export const MACHINE = {
   parts: { folders: 'Folders', running: 'Running now', runningAt: (time: string) => `Running at ${time}`, ranLast: 'Running when last heard from', older: 'Older terminals', works: 'What works', versions: 'Versions', administration: 'Administration' },
   newChatIn: (folder: string) => `New chat in ${folder}`,
   openIn: (folder: string) => `Open ${folder}`,
-  noFolders: 'None of your projects has a folder there yet.',
+  noFolders: 'No projects there are known here yet.',
   /** `machine` null: this Mac is what is away. */
   keptAsDraft: (machine: string | null) => `A chat you write for one of these is kept as a draft until ${machine === null ? 'this Mac is online' : `${machine} is back`}.`,
   nothingRuns: 'Nothing of yours runs there now.',

@@ -94,6 +94,27 @@ describe('what it asks', () => {
     expect(checks(), 'opened again within the minute').toBe(2);
   });
 
+  it('makes one exchange with a machine nobody looked at yet', () => {
+    roster(studio(parts({ claude: { is: 'unknown' } })));
+    page();
+    expect(checks()).toBe(1);
+  });
+
+  it('looks once at a machine whose MAWS began anew, and not again for one that then says no more', async () => {
+    roster(studio());
+    page();
+    expect(checks()).toBe(1);
+    await act(() => fake.reply('machines.check', { answered: true }));
+    const anew = parts({ claude: { is: 'unknown' } });
+    act(() => roster(studio(anew)));
+    expect(checks()).toBe(2);
+    expect(document.querySelector('[data-machine-said]')!.textContent, 'nobody looked yet').not.toContain('Checked');
+    act(() => roster(studio({ said: { ...anew.said, check: 'asking' } })));
+    act(() => roster(studio({ said: { ...anew.said, check: 'failed' } })));
+    act(() => roster(studio(parts({ claude: { is: 'unknown', looked: iso() } }))));
+    expect(checks()).toBe(2);
+  });
+
   it('asks nothing while another page covers it, and looks as it is uncovered', () => {
     roster(studio());
     const at = (shown: boolean) => <ShownProvider shown={shown}><MachinePage machine={OTHER_MACHINE} /></ShownProvider>;
@@ -120,7 +141,7 @@ describe('what it says of a machine', () => {
     page();
     expect(head()).toBe('studio doesn’t answer');
     expect(document.querySelector('[data-machine-said]')!.textContent).toContain('1 hour ago');
-    expect(part('works')!.textContent).toMatch(/Not known now\. At .* everything did\./);
+    expect(part('works')!.textContent).toMatch(/Not known now\. At .* all its parts worked\./);
     expect(part('running')!.textContent).toContain('Whether they still run isn’t known.');
     expect(acts()).toEqual(['Try now']);
     expect(part('folders')!.textContent).toContain('kept as a draft until studio is back');
@@ -145,6 +166,7 @@ describe('what it says of a machine', () => {
   it.each<[string, Partial<MachineState>]>([
     ['its owner by the org, told by the machine that they know nothing of it', { said: { heard: { at: iso(), live: true, may: { chat: false, terminal: false, folder: false, manage: false } } } }],
     ['whose rights went on the channel', { owner: false, rights: [] }],
+    ['whose channel said so before it went', { ...DOWN, said: { heard: { at: iso(HOUR), live: false, may: { chat: false, terminal: false, folder: false, manage: false } } } }],
     ['whom it removed', { ...DOWN, refusal: 'removed' }],
   ])('shows nothing of what it has to one %s, whatever is still held here', (_, more) => {
     useTerminals.setState({ terminals: [{ id: 't1', machine: OTHER_MACHINE, status: 'running', title: 'make deploy', cwd: '/srv/secret', appSessionId: addressOf(OTHER_MACHINE, 'b1'), label: 'Terminal' }] as never });
@@ -164,7 +186,7 @@ describe('what it says of a machine', () => {
     expect([part('folders'), part('running')]).toEqual([null, null]);
     act(() => useMachines.getState().setLoaded(OTHER_MACHINE));
     expect(part('running')!.textContent).toContain('Nothing of yours runs there now.');
-    expect(part('folders')!.textContent).toContain('None of your projects has a folder there yet.');
+    expect(part('folders')!.textContent).toContain('No projects there are known here yet.');
   });
 
   it.each([
