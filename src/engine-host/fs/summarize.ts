@@ -28,7 +28,7 @@ const firstPromptOf = (head: TranscriptRecord[], tail: TranscriptRecord[]) =>
   nullable(asTyped, firstUserText(head) ?? firstLastPrompt([...head, ...tail]));
 
 /** The same bounded windows as discovery, on this transcript alone, without consulting another session’s listing. */
-export async function firstPromptIn(reader: Pick<import('./chain-follower').FileReader, 'read'>, size: number): Promise<string | null> {
+export async function firstPromptIn(reader: { read(offset: number, length: number): Promise<Buffer> }, size: number): Promise<string | null> {
   const head = await reader.read(0, Math.min(HEAD_TAIL_BYTES, size));
   const records = parseWindow(head.toString('utf8'), { dropLast: size > head.length });
   const first = firstPromptOf(records, []);
