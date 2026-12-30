@@ -211,7 +211,7 @@ const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY,
 const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
   ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],
   ...['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide', 'sminos.dismiss'],
-  'session.send.waited',
+  'session.send.waited', 'session.bash', 'session.memoryAppend',
 ]);
 /**
  * RW6: whether a failure sminos reports may have run all the same: its own word for that (`unconfirmed`), a run its restart

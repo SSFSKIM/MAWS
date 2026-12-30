@@ -1767,6 +1767,19 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
   });
 });
 
+it('names the host finishing its update when the endpoint accepted a note but would not hand it on', async () => {
+  const l = lab();
+  l.link.relink(['rl2.composer-acts']);
+  await live(l);
+  l.link.onAct = (act) => {
+    act.move('accepted');
+    act.settle({ state: 'refused', reason: 'unavailable' });
+  };
+  expect(await l.cmd('session.memoryAppend', { appSessionId: APP, text: 'abc', target: { kind: 'project', path: null } })).toMatchObject({
+    ok: false, error: { message: expect.stringContaining('engine host on mini is finishing an update'), issues: { refusal: 'host-older' } },
+  });
+});
+
 it('a shell command leaves on its own channel, once, and a lost answer stays unknown', async () => {
   const l = lab();
   l.link.relink(['rl2.composer-acts']);

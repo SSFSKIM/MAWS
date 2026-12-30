@@ -1642,7 +1642,6 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const needs = REMOTE_NEEDS[name];
     if (needs !== undefined) {
       const peers = link.peerCapabilities();
-      if (needs === COMPOSER_ACTS_CAPABILITY && peers?.includes('rl2.composer-updating')) return refusalResult(name, link.name, 'host-older');
       if (peers !== null && !peers.includes(needs)) return refusalResult(name, link.name, 'not-offered');
       if (name === 'history.window' || name === 'history.find' || name === 'history.result') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
       if (SESSION_CALLS.has(name)) return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(link, name, fields, { oneChannel: true });

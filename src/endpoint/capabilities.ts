@@ -203,6 +203,6 @@ export const ENDPOINT_CAPABILITIES = [
   // messages it sent (`session.fates`), and hears that it changed on the session's `checkout` feed where the device listed
   // it too (`Endpoint.fatesListed`).
   'rl2.fates', // FATES_CAPABILITY
-  'rl2.composer-acts', 'rl2.composer-updating', // one or the other, by the engine host (endpoint.ts)
+  'rl2.composer-acts', // at dispatch the engine host must list engine.composerActs (actions.ts)
   'rl2.run-acts', // RUN_ACTS_CAPABILITY (RW10 G10): session.tellAgent, Fast, Reload skills, a plan's answer with a mode
 ] as const;

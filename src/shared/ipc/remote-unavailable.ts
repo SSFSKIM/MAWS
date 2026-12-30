@@ -305,7 +305,6 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   const act = label ?? words?.act;
   const { machine, phase, capabilities } = standing;
   const needs = REMOTE_NEEDS[command];
-  if (needs === COMPOSER_ACTS_CAPABILITY && capabilities?.includes('rl2.composer-updating')) return capitalised(refusalReason(command, machine, 'host-older'));
   if (needs !== undefined && capabilities !== null && !capabilities.includes(needs)) return `Can’t ${act ?? 'do this'} on ${machine} yet. Update MAWS on ${machine} and try again.`;
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;

@@ -164,6 +164,14 @@ describe('after a lost channel', () => {
     return { h, handle, first };
   };
 
+  it('does not send a second shell command or note even if the original never came', async () => {
+    for (const action of ['session.bash', 'session.memoryAppend']) {
+      const { h, handle } = await lost({ ...SEND, action, atOnce: true });
+      expect(h.acts()).toHaveLength(1);
+      expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
+    }
+  });
+
   it('sends a message again as a new operation once the ledger that would have claimed it says it never came, seconds after the press', async () => {
     const { h, handle, first } = await lost(SEND);
     expect(h.acts()).toHaveLength(2);

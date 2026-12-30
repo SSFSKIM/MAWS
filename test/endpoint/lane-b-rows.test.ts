@@ -106,18 +106,15 @@ const ran = (f: Fixture, name: string) => f.host.calls.some((c) => (c.name === '
 const AUTHORIZATION = ['grade', 'not-offered', 'act-required', 'ungraded', 'no-target', 'no-rule', 'malformed', 'class'];
 
 describe('lane B’s offer rows (M2)', () => {
-  it('withdraws shell and memory together with an older host and checks again just before each dispatch', async () => {
+  it('refuses shell and memory on an older host at dispatch, even on a channel already open', async () => {
     const { f, a, s } = await setup();
     expect(a.channel.peer.capabilities).toContain('rl2.composer-acts');
     f.services.engineHostLists = () => false;
-    const older = await openRemote(f, org.b1, org.B);
-    expect(older.channel.peer.capabilities).not.toContain('rl2.composer-acts');
-    expect(older.channel.peer.capabilities).toContain('rl2.composer-updating');
     for (const name of ['session.bash', 'session.memoryAppend']) {
       const context = { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! };
       const press = a.device.action({ machine: f.ref, action: name, args: ACTS[name], session: APP, context });
       expect(await act(a, press)).toBe('ok');
-      await waitFor(a, (m) => m.t === 'done' && m.opId === press.opId, 'the refusal');
+      expect(await waitFor(a, (m) => m.t === 'done' && m.opId === press.opId, 'the refusal')).toMatchObject({ outcome: { state: 'refused', reason: 'unavailable' } });
       expect(ran(f, name)).toBe(false);
     }
   });
