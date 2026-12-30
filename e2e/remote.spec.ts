@@ -2884,10 +2884,10 @@ async function startScene(carrier: 'relay' | 'direct', made: (bHome: string) => 
   };
 }
 
-/** Each frame from the press on, as the page draws it: the first word of the start, and whether the words and Files were there in every one. */
-async function watchPress(page: Page, text: string, root: string): Promise<() => Promise<{ sign: number | null; moved: number | null; sent: number | null; frames: number; noWords: number; noTree: number }>> {
-  await page.evaluate(([words, tree]) => {
-    const seen = { sign: null as number | null, moved: null as number | null, sent: null as number | null, frames: 0, noWords: 0, noTree: 0, on: true };
+/** Each frame from the press on, as the page draws it: the first word of the start, and whether the words and what `shown` finds were there in every one. */
+async function watchPress(page: Page, text: string, shown: string): Promise<() => Promise<{ sign: number | null; moved: number | null; sent: number | null; frames: number; noWords: number; gone: number }>> {
+  await page.evaluate(([words, what]) => {
+    const seen = { sign: null as number | null, moved: null as number | null, sent: null as number | null, frames: 0, noWords: 0, gone: 0, on: true };
     (window as unknown as { __press: typeof seen }).__press = seen;
     const region = document.querySelector('[data-region="main"]')!;
     const box = () => region.querySelector('[data-composer]')?.getAttribute('data-composer') ?? null;
@@ -2904,18 +2904,18 @@ async function watchPress(page: Page, text: string, root: string): Promise<() =>
         if (seen.moved === null && box() !== null && box() !== was) seen.moved = now;
         if (seen.sent === null && region.querySelector('[data-transcript-scroller]')?.textContent?.includes(words!)) seen.sent = now;
         if (!region.textContent?.includes(words!)) seen.noWords += 1;
-        const row = document.querySelector<HTMLElement>(`[data-surface="files"] [role="treeitem"][data-path="${tree}"]`);
-        if (row === null || row.getClientRects().length === 0) seen.noTree += 1;
+        const row = document.querySelector<HTMLElement>(what!);
+        if (row === null || row.getClientRects().length === 0) seen.gone += 1;
         requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
     }, true);
-  }, [text, root] as const);
+  }, [text, shown] as const);
   return () => page.evaluate(() => {
-    const seen = (window as unknown as { __press: { on: boolean; sign: number | null; moved: number | null; sent: number | null; frames: number; noWords: number; noTree: number } }).__press;
+    const seen = (window as unknown as { __press: { on: boolean; sign: number | null; moved: number | null; sent: number | null; frames: number; noWords: number; gone: number } }).__press;
     seen.on = false;
-    const { sign, moved, sent, frames, noWords, noTree } = seen;
-    return { sign, moved, sent, frames, noWords, noTree };
+    const { sign, moved, sent, frames, noWords, gone } = seen;
+    return { sign, moved, sent, frames, noWords, gone };
   });
 }
 
@@ -2936,6 +2936,7 @@ for (const carrier of ['relay', 'direct'] as const) {
           { folder: join(bHome, 'start-side'), reply: 'Started in the linked worktree.' },
           { folder: join(bHome, 'start-loose'), reply: 'Started in no project.', trust: true },
           { folder: join(bHome, 'start-swap'), reply: 'Started in the folder there now.' },
+          { folder: join(bHome, START_REPO), reply: 'Started beside Source control.' },
         ];
       }, held, { root, aUserData, untrusted: join(root, 'b-home', 'start-loose') });
       const { b, bHome, repo, said } = s;
@@ -2979,7 +2980,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await s.write(text);
         await s.shot('1-before-send');
         expect(await s.projects(), 'nothing registered on B so far').not.toContain(repo);
-        const pressed = await watchPress(page, text, repo);
+        const pressed = await watchPress(page, text, `[data-surface="files"] [role="treeitem"][data-path="${repo}"]`);
         await page.keyboard.press('Enter');
         await page.keyboard.press('Enter');
         app = await s.session(0);
@@ -2989,7 +2990,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         const saw = await pressed();
         console.log(`[rw9-f6] ${carrier}, from the press, ms: ${JSON.stringify(saw)}`);
         expect(saw.sign, 'the first sign of the press').toBeLessThan(250); // 100 ms is the bar on a person's Mac; the line above has the time
-        expect(saw.noTree, `of ${saw.frames} frames, those without Files' tree`).toBe(0);
+        expect(saw.gone, `of ${saw.frames} frames, those without Files' tree`).toBe(0);
         expect(saw.noWords, `of ${saw.frames} frames, those without the words: the tab's own change to the chat, too short to see`).toBeLessThanOrEqual(4);
         expect((await s.running()).filter(Boolean), 'one chat').toHaveLength(1);
         expect(await s.directory(app)).toBe(repo);
@@ -3072,6 +3073,27 @@ for (const carrier of ['relay', 'direct'] as const) {
         const written = await s.written(there);
         expect(written).toHaveLength(1);
         expect(written[0]).toContain(text);
+      });
+
+      await test.step('Source control open on the folder: it stays drawn as the chat takes its place, and follows the session’s Git', async () => {
+        const text = 'Go on beside Source control.';
+        const scm = surface(page, 'source-control');
+        await s.openFolder(START_REPO);
+        await openSurface(page, 'Source control');
+        await quoting(expect(scm.locator('[data-scm-where-branch]')).toContainText('main', { timeout: 60_000 }), said);
+        await quoting(expect(scm.locator('[data-scm-commit]')).toHaveCount(1, { timeout: 60_000 }), said);
+        await s.write(text);
+        const pressed = await watchPress(page, text, '[data-surface="source-control"] [data-scm-commit]');
+        await page.keyboard.press('Enter');
+        const there = await s.session(4);
+        await s.moved(there);
+        await quoting(expect(chatText(page, 'Started beside Source control.').first()).toBeVisible({ timeout: 60_000 }), said);
+        const saw = await pressed();
+        console.log(`[rw9-f6] ${carrier}, beside Source control, ms: ${JSON.stringify(saw)}`);
+        expect(saw.gone, `of ${saw.frames} frames, those without its commits`).toBe(0);
+        await s.shot('9-source-control-after-the-start');
+        git(repo, 'checkout', '-q', '-b', 'after-the-start');
+        await quoting(expect(scm.locator('[data-scm-where-branch]')).toContainText('after-the-start', { timeout: 60_000 }), said);
       });
     } finally {
       await held.a?.cleanup();
