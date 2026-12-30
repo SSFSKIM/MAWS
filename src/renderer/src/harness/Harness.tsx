@@ -151,10 +151,10 @@ export function Harness() {
         const total = session.events.filter((event) => event.kind === 'turn.started' && event.agentId === null).length;
         return { ...loaded, rows: session.rows().length, turns: useTranscriptStore.getState().entries[session.key]?.state.order.length ?? 0, total };
       },
-      reach: (n) => {
+      reach: (n, words) => {
         const session = current();
         const { messageUuid, blockIndex } = typeof n === 'number' ? textOfTurn(session.events, n) : { messageUuid: (n === 'written' ? places.current?.written : null) ?? ('harness-missing-message' as MessageUuid), blockIndex: 0 };
-        void goToPlace({ tab: session.key as AppSessionId, machine: ipc.localMachine, place: { message: messageUuid, block: blockIndex } });
+        void goToPlace({ tab: session.key as AppSessionId, machine: ipc.localMachine, place: { message: messageUuid, block: blockIndex, ...(words !== undefined && { words }) } });
       },
       reachEarlier: (n) => {
         const { messageUuid, blockIndex } = textOfTurn(current().events, n);

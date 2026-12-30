@@ -984,6 +984,13 @@ test('Find goes on past what is loaded: to a far window, on from its ends, and u
   await expect(bar.getByRole('button', { name: 'Search earlier messages' })).toBeVisible();
   await field.press('Escape');
   await expect(bar).toHaveCount(0);
+
+  // A place in what the present draws: the words it names are marked there, as they are in a far window
+  await page.evaluate((said) => (window as unknown as HarnessWindow).__maws_harness.reach('written', said), words);
+  await expect(page.locator('[data-present] [data-landed]')).toContainText(words);
+  expect(await page.evaluate(() => [...(CSS.highlights.get('transcript-place') ?? [])].map(String))).toEqual([words]);
+  await settle(page, 1500);
+  await picture('words-in-the-present');
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -1024,6 +1031,14 @@ test('a conversation no session is in opens to be read in a tab of its own, and 
   await picture('older');
   await reading.getByRole('button', { name: 'Close' }).click();
   await places({ served: true });
+  // Its machine has nothing of it and another one lists it by now: that is said, and gone to only by the person
+  await places({ moved: true });
+  await read(30);
+  await expect(reading).toContainText('This conversation has moved.');
+  await expect(reading.getByRole('button', { name: 'Open' })).toBeVisible();
+  await picture('moved');
+  await reading.getByRole('button', { name: 'Close' }).click();
+  await places({ moved: false });
 
   // Read: its title, when and where it ended, the message; no way back and nothing to write in; and Find goes through it
   await read(30);

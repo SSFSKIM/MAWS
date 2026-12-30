@@ -5,6 +5,8 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import { pieceText, withPieceText, type Place } from '@shared/graph/history-place';
 import type { ApiMessageId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { registerPanelTool } from '../panel/host';
 import { useAttention } from '../stores/attention';
@@ -18,6 +20,7 @@ import type { HarnessSession } from './player';
 
 const CONVERSATION = 'synth-session' as SessionId; // the synthetic fixtures' own
 const EARLIER = 'synth-earlier' as SessionId; // the one its session was in before
+const THERE = addressOf('HarnessOtherMachine000' as MachineRef, 'synth-there' as AppSessionId); // where that is once it `moved`
 const TURNS = 6; // an answer's
 
 export class HarnessPlaces {
@@ -47,7 +50,7 @@ export class HarnessPlaces {
     return { conversation: 'synth-nobody' as SessionId, message };
   }
 
-  change({ answers = [], up, ended, wrote, waits, planted = [], finds, served }: PlaceState): void {
+  change({ answers = [], up, ended, wrote, waits, planted = [], finds, served, moved }: PlaceState): void {
     const kept = this.host.conversations.get(CONVERSATION)!;
     for (const answer of answers) this.host.first.push(typeof answer === 'object' ? { is: 'reading', share: answer.reading } : answer === 'unavailable' ? { is: 'unavailable' } : { is: 'gone', why: answer });
     if (up === false) this.host.cut();
@@ -59,6 +62,15 @@ export class HarnessPlaces {
       if (wrote.heard) this.session.hearing.tell(events);
     }
     if (served !== undefined) this.host.served = served;
+    if (moved === true) this.host.first.push({ is: 'unavailable' });
+    if (moved !== undefined) {
+      useSessions.setState((state) => {
+        const records = new Map(state.records);
+        if (moved) records.set(THERE, { ...records.get(this.tab)!, appId: THERE, engineSessionId: EARLIER });
+        else records.delete(THERE);
+        return { records };
+      });
+    }
     if (finds?.step !== undefined) this.host.findStep = finds.step;
     if (finds?.delayMs !== undefined) this.host.findDelayMs = finds.delayMs;
     if (finds?.served !== undefined) this.host.found = finds.served;
