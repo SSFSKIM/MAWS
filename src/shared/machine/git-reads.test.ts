@@ -1,12 +1,13 @@
 // Git's metadata read directly, before trust (P5 O7 M9, round 2): each answer is held against git's own over real
 // repositories in a fake macOS home under a temp directory, and nothing a config names is followed. No test reads a
 // real protected folder.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isolatedGitEnv } from '../../../test/support/git-env';
+import { missingCapability } from '../../../test/support/missing-capability';
 import { discoverRepo, GitLayoutError, guardedFiles, parseConfig, SetupReadRefused, worktreeList, type GitFiles } from './git-reads';
 import type { Home } from './home-folders';
 
@@ -134,19 +135,21 @@ describe('a repository found from a folder as git finds it', () => {
 });
 
 describe('a repository’s worktrees as `git worktree list` has them', () => {
-  const listed = (directory: string) => {
-    const entries: { path: string; bare: boolean }[] = [];
-    for (const line of git(directory, 'worktree', 'list', '--porcelain', '-z').split('\0')) {
-      if (line.startsWith('worktree ')) entries.push({ path: line.slice('worktree '.length), bare: false });
-      else if (line === 'bare') entries[entries.length - 1].bare = true;
-    }
-    return entries;
-  };
+  it('matches git worktree list -z even with a line break in the bare repository’s name', async (ctx) => {
+    const path = join(home, 'Developer/bare\nrepo.git');
+    git(home, 'init', '-q', '--bare', path);
+    const listed = spawnSync('/usr/bin/git', ['-C', path, 'worktree', 'list', '--porcelain', '-z'], { env: { ...isolatedGitEnv(), LC_ALL: 'C' }, encoding: 'utf8' });
+    if (listed.status === 129 && listed.stderr.includes("unknown switch `z'")) missingCapability(ctx, 'git worktree list does not support -z');
+    expect(listed.status, listed.stderr).toBe(0);
+    const [main] = await worktreeList((await discoverRepo(path, files))!, files);
+    expect(listed.stdout.split('\0')).toEqual([`worktree ${main.path}`, 'bare', '', '']);
+    expect(main.bare).toBe(true);
+  });
 
   it('a bare common dir’s main worktree is bare; a `worktrees` linked into an unopened protected folder is refused before it is listed', async () => {
     git(home, 'init', '-q', '--bare', join(home, 'Developer/bare.git'));
     const bare = (await discoverRepo(join(home, 'Developer/bare.git'), files))!;
-    expect((await worktreeList(bare, files))[0]).toEqual(listed(join(home, 'Developer/bare.git'))[0]);
+    expect((await worktreeList(bare, files))[0]).toEqual({ path: join(home, 'Developer/bare.git'), bare: true });
     const main = repo(join(home, 'Developer/main'));
     mkdirSync(join(home, 'Documents/worktrees'));
     symlinkSync(join(home, 'Documents/worktrees'), join(main, '.git/worktrees'));

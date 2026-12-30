@@ -748,11 +748,11 @@ describe('Fleet View FV2’s branch review: nothing goes from a read the source 
   it('a source that moves during every upload falls to the backoff after `repass` fresh passes, never passing again at once without end', async () => {
     const { hub, kind, start } = await world();
     kind.write('t1', task());
-    // every read moves the stamp: the source changes faster than a round trip
+    // The stamp includes size and mtime, not content. Grow the file even when writes share a clock tick.
     const read = kind.read.bind(kind);
     kind.read = async () => {
       const answer = await read();
-      kind.file('churn.txt', `read ${kind.reads}`);
+      kind.file('churn.txt', 'x'.repeat(kind.reads));
       return answer;
     };
     const d = start({ timing: { ...slow, repass: 3 } });
@@ -844,7 +844,7 @@ describe('MAWS #1070: a file is fenced by the stamp once it is open, immediately
     const open = kind.open.bind(kind);
     kind.open = async (hash) => {
       const path = await open(hash);
-      kind.file('churn.txt', `open ${kind.opened.length}`);
+      kind.file('churn.txt', 'x'.repeat(kind.opened.length));
       return path;
     };
     const d = start({ timing: { ...slow, repass: 3 } });
@@ -909,7 +909,7 @@ describe('MAWS #1081: a list the hub answers stale-list goes again from a fresh 
     const stamp = kind.stamp.bind(kind);
     let asked = 0;
     kind.stamp = async () => {
-      if (++asked % 3 === 0) kind.file('churn.txt', `stamp ${asked}`);
+      if (++asked % 3 === 0) kind.file('churn.txt', 'x'.repeat(asked));
       return stamp();
     };
     for (let i = 0; i < 50; i += 1) hub.fault('list', { refused: 'stale-list' });
