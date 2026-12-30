@@ -314,9 +314,10 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     const said = await Promise.all(acts.map(async ([name, input]) => [name, (await l.cmd(name, { appSessionId: 'la-1', ...input })) as { state?: string; outcome?: string; message: string }] as const));
     for (const [name, result] of said) {
       expect(result.state ?? result.outcome, name).toBe('refused');
-      expect(result.message, name).toMatch(/has started again since|had already ended|restarted since|has ended or moved/);
+      // the last where this device had heard by then that the session is gone, and closed it
+      expect(result.message, name).toMatch(/has started again since|had already ended|restarted since|has ended or moved|isn’t open here/);
     }
-    expect(await sending).toMatchObject({ state: 'refused', reason: expect.stringMatching(/restarted since|has ended or moved/) });
+    expect(await sending).toMatchObject({ state: 'refused', reason: expect.stringMatching(/restarted since|has ended or moved|isn’t open here/) });
     expect(l.plane.rpcs.slice(rpcs)).toEqual([]);
   });
 

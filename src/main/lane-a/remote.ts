@@ -891,7 +891,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.model':
         return model(s, input as { model?: string | null; effort?: string | null }, shown);
       case 'laneA.command':
-        return control(s, 'command', { name: input.name, ...(input.args !== '' && { args: input.args }) }, String(input.name), { attempt: ctx.attempt });
+        return control(s, 'command', { name: input.name, ...(input.args !== '' && { args: input.args }) }, String(input.name), { attempt: ctx.attempt, ...(ctx.attempt === undefined && { shown }) }); // one that was typed is a message, its conversation's
       case 'laneA.btw':
         return control(s, 'btw', { prompt: input.prompt }, undefined, { shown });
       case 'laneA.compact':

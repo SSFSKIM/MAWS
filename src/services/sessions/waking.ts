@@ -22,7 +22,8 @@ export async function pressedWake(s: Setup, userData: string, record: SessionRec
   if (engineSessionId === null || engineSessionId !== pressed.conversation) throw new WakeRefused('moved');
   const file = await readPointFile(join(userData, 'engine-host', 'state', pointFileName(appId)));
   const kept = file === null || file === 'unread' || file.read.session !== engineSessionId ? null : file;
-  if (kept?.left === 'stopped' && !resume) throw new WakeRefused('stopped');
+  // one that can't be read may be a Stop's: it is emptied where a Stop couldn't be written
+  if ((kept?.left === 'stopped' || file === 'unread') && !resume) throw new WakeRefused('stopped');
   const { point } = pressed;
   if (point?.name == null || point.mark === null) return;
   const got = kept === null || kept.open ? null : await advancePoint(await transcriptPathOf(s.env, record.directory, engineSessionId), kept.read);

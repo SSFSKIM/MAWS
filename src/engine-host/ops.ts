@@ -55,7 +55,7 @@ export type OpsDeps = {
    * (keepArtifactWrites; the engine ipc always passes it). Absent, `handler`: a stand-in host's one table. */
   artifactWrite?(name: string): Handler | undefined;
   /** The session's launch, engine session and open turn (RW1; absent: not said) now; null for a session this host holds no row for. */
-  status(appSessionId: string): { launchId: string; engineSessionId: string | null; turnId?: string | null } | null;
+  status(appSessionId: string): { launchId: string; engineSessionId: string | null; turnId?: string | null; process?: string } | null;
   /** The originating event of a pending request (the broker's item), or null. */
   pending(appSessionId: string, requestId: string): SessionEvent | null;
   /** RL2's request-bound answer: whether `eventId` is the request event of the broker's item for
@@ -99,7 +99,7 @@ export function opCommands(deps: OpsDeps): {
 
     const begun = ledger.begin(opId, opCreated, { member, device, fingerprint, target: appSessionId, name, context }, () => {
       const now = deps.status(appSessionId);
-      if (now === null || now.launchId !== context.launchId || now.engineSessionId !== context.engineSessionId) return 'context';
+      if (now === null || now.launchId !== context.launchId || now.engineSessionId !== context.engineSessionId || now.process === 'exiting' || now.process === 'exited') return 'context'; // a row stays after its launch ended (RW10 G2)
       // RW1's delayed controls: a Stop bound to what its window showed, claimed only while that launch and
       // that exact turn stand (null: none open, never "any turn"); a status that does not say its turn fails closed. The
       // session's own check runs again before its write

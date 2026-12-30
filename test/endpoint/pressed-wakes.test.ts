@@ -93,3 +93,28 @@ it('a slash command takes the grade it takes as a Send', async () => {
   expect(await send(r, action({ content: '/compact' }))).toBe('grade');
   expect(woken()).toBe(0);
 });
+
+it('a copy starts nothing after its machine’s ledger said, before a restart, that it never came', async () => {
+  const { f, r, action, woken } = await fixture(async () => null);
+  const a = action();
+  await f.host.dispatch('engine-host', 'host.opQuery', { opId: a.opId, opCreated: a.opCreated, tombstoneIfAbsent: true });
+  expect(await send(r, a)).toEqual({ state: 'refused', reason: 'tombstoned' });
+  expect(woken()).toBe(0);
+});
+
+it('a steer keeps when it was to be read', async () => {
+  const { f, r, action } = await fixture(async () => null);
+  f.host.handlers.set('session.steer', () => ({ messageUuid: null }));
+  for (const steer of ['now', 'next']) await send(r, action({ steer }));
+  expect(f.host.calls.filter((c) => c.name === 'host.op').map((c) => (c.input as { name: string; input: unknown })).map(({ name, input }) => [name, (input as { priority?: unknown }).priority])).toEqual([['session.steer', 'now'], ['session.steer', 'next']]);
+});
+
+it('an act sealed for a launch whose process has ended is refused, its row still there', async () => {
+  const { f, r } = await fixture(async () => null);
+  const row = f.host.add(id, session);
+  const status = f.host.status.bind(f.host);
+  f.host.status = (s) => ({ ...status(s), process: 'exited' });
+  const a = r.device.action({ machine: f.ref, action: 'session.setModel', session: id, context: { lane: 'B', launchId: row.launchId, engineSessionId: session }, args: { appSessionId: id, model: 'opus' } } as never);
+  expect(await send(r, a)).toBe('context');
+  expect(f.host.calls.some((c) => c.name === 'host.op')).toBe(false);
+});

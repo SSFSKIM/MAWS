@@ -1075,10 +1075,10 @@ export const U4A_SESSION_COMMANDS = Object.keys(u4aCommands) as (keyof typeof u4
 const rw6Commands = {
   'session.send.waited': host(input({ ...WaitedSchema.shape, by: z.number().int().optional() }), WaitedOutcomeSchema),
   // RW10 G2 (src/shared/sessions/waking.ts): a person's Send to an app session with no process, on another machine. The
-  // endpoint wakes it and hands the words to the engine host as `session.send` (`steer`: as `session.steer`), under this operation's id. `conversation`,
+  // endpoint wakes it and hands the words to the engine host as `session.send` (`steer`, a steer's priority: as `session.steer`), under this operation's id. `conversation`,
   // the engine session it was pressed in; `resume`, they said to start one that was stopped.
   'session.send.waking': host(
-    input({ conversation: z.string().min(1), content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: z.literal(true).optional(), steer: z.literal(true).optional() }),
+    input({ conversation: z.string().min(1), content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: z.literal(true).optional(), steer: z.enum(['now', 'next']).optional() }),
     z.union([UndeliveredSchema, SendOutputSchema, MessageUuidOutput]),
   ),
 } as const;

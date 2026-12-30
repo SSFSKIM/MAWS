@@ -21,6 +21,7 @@ import type { SideQuestionResponse } from '@shared/wire/control';
 import { ipc } from '../ipc/client';
 import { askSession, drivenByBridge } from '../session/controls/controls-for'; // P5 O9 M4
 import { followOp, sideAnswerOf } from '../lane-a/outcomes'; // P5 O9 M5
+import { toast } from '../stores/notices';
 
 // UX wave U4a (O-20): the question view left the pane for the session's `/btw` card (below); a view an earlier build
 // stored as `{ kind: 'btw' }` reads as no choice, so the pane shows the newest thread
@@ -187,10 +188,11 @@ export function retrySide(parent: AppSessionId, exchange: SideExchange, client: 
 // A new side conversation: the host drops its answered and failed exchanges (pending ones stay, so their completions
 // find them), and so does this window.
 export async function clearSide(parent: AppSessionId, client: MawsBridge = ipc): Promise<void> {
-  keepLocals(parent, (e) => e.state === 'pending');
-  if (drivenByBridge(parent)) return show(parent, []); // P5 O9 M5
+  const drop = () => keepLocals(parent, (e) => e.state === 'pending');
+  if (drivenByBridge(parent)) return void (drop(), show(parent, [])); // P5 O9 M5
   const result = await client.invoke('side.question.clear', { appSessionId: parent });
-  if (!result.ok) console.warn('[side] side.question.clear failed', result.error.message);
+  if (result.ok) drop();
+  else toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
   await refreshSide(parent, client);
 }
 

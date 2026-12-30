@@ -1446,7 +1446,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     artifactWrite: deps.artifactWrite ?? (() => undefined), // P5 O7 M5a
     status: (id) => {
       const status = table.get(id as AppSessionId)?.status();
-      return status === undefined ? null : { launchId: status.launchId, engineSessionId: status.engineSessionId, turnId: status.turn?.id ?? null }; // RW1: a bound Stop's turn
+      return status === undefined ? null : { launchId: status.launchId, engineSessionId: status.engineSessionId, turnId: status.turn?.id ?? null /* RW1: a bound Stop's turn */, process: status.process };
     },
     pending: (id, requestId) => streams.get(id as AppSessionId)?.pendingRequest(requestId as RequestId) ?? null,
     bound: (id, requestId, eventId) => table.get(id as AppSessionId)?.answersBound(requestId as RequestId, eventId) ?? false, // RL2's request-bound answer

@@ -117,6 +117,14 @@ describe('host.op', () => {
     expect(stopped).toHaveLength(2);
   });
 
+  // RW10 G2: the row stays under the same launch once its process ended
+  it.each(['exiting', 'exited'])('claims nothing for a launch that is %s', async (process) => {
+    const h = ops();
+    h.deps.status = (id) => (id === 'app-1' ? { ...h.status, process } : null);
+    expect(await h.op(op(), CTX)).toEqual({ state: 'refused', reason: 'context' });
+    expect(h.ran).toEqual([]);
+  });
+
   it('checks an answer’s request digest against the broker’s pending item (`digest-mismatch`), a missing one too', async () => {
     const h = ops();
     const answer = { appSessionId: 'app-1', requestId: 'rq-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } };

@@ -83,7 +83,7 @@ function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof
     base,
     route,
     /** As the window sends it: with what it showed of the session (RW10 G2), by default what main said last. */
-    cmd: (name: string, input: unknown, machine: MachineRef = MINI, on: Shown | null = said(input)) => route(machine, name as CommandName, input, { ...ctx, ...(on !== null && { shown: on }) }),
+    cmd: (name: string, input: unknown, machine: MachineRef = MINI, on: Shown | null = name === 'session.send' || name === 'session.steer' ? null : said(input)) => route(machine, name as CommandName, input, { ...ctx, ...(on !== null && { shown: on }) }),
     // M4c fix wave 2: a command made from a tab (the envelope's session: a spawn's New chat tab)
     cmdFrom: (name: string, input: unknown, from: string, client: MainContext['client'] = ctx.client) => route(MINI, name as CommandName, input, { ...ctx, client, session: from as AppSessionId }),
     setTabs(...apps: string[]) {
@@ -166,7 +166,7 @@ describe('acts', () => {
     expect(await l.cmd('session.acquire', speculative)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
     expect(l.link.acts).toEqual([]);
     l.link.relink(['rl2.executor.machine', 'rl2.speculative-acquire', WAKES]);
-    expect(await l.cmd('session.acquire', speculative)).toMatchObject({ ok: true, value: { status: 'ready' } });
+    expect(await l.cmd('session.acquire', speculative, MINI, { launch: null, conversation: `eng-${APP}` })).toMatchObject({ ok: true, value: { status: 'ready' } });
     expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'session.acquire', args: { ...speculative, pressed: { conversation: `eng-${APP}` } }, requires: WAKES });
   });
 
@@ -2161,10 +2161,51 @@ describe('an act pressed on what has ended', () => {
     expect(l.link.acts).toEqual([]);
   });
 
-  it('says that the session started again where the machine finds it so', async () => {
+  it('says that the launch is gone where the machine finds it so', async () => {
     const l = await opened(WAKES);
     l.link.onAct = settleWith({ state: 'refused', reason: 'context' });
-    expect(await l.cmd('session.stopTask', { appSessionId: APP, taskId: 't1' })).toMatchObject({ ok: false, error: { message: `Not stopped: the session on ${l.link.name} has started again since` } });
+    expect(await l.cmd('session.stopTask', { appSessionId: APP, taskId: 't1' })).toMatchObject({ ok: false, error: { message: `Not stopped: the session on ${l.link.name} has ended since, or started again` } });
+  });
+
+  // `/clear` gives the process another conversation
+  it.each([...LAUNCH, ...SETTING])('%s pressed on a conversation does nothing to the next one in the same process', async (name, args) => {
+    const l = await opened(WAKES);
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L1', conversation: 'eng-before' })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/: the conversation on .+ is another one now$/), issues: { refusal: 'moved' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  // Compact and a relay to an agent go by the send's wire, from their window and with no record of a message
+  it.each([['session.send', { content: '/compact' }], ['session.steer', { content: 'to the agent' }]] as const)('a control sent as %s belongs to the launch it was pressed on', async (name, args) => {
+    const l = await opened(WAKES);
+    ends(l);
+    const pressed = { launch: 'L1', conversation: `eng-${APP}` };
+    for (const on of [pressed, rest]) expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, on)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
+    becomes(l, 'L2');
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, pressed)).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    expect(l.link.acts).toEqual([]);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'context' });
+    expect(await l.cmd(name, { appSessionId: APP, ...args }, MINI, { launch: 'L2', conversation: `eng-${APP}` })).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    expect(l.link.acts.map((a) => a.request.action), 'refused at the claim: nothing is woken for it').toEqual([name]);
+  });
+
+  it('a start asked for a session shown running joins that launch and starts none', async () => {
+    const l = await opened(WAKES);
+    const on = { launch: 'L1', conversation: `eng-${APP}` };
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: true, value: { status: 'ready', launched: false, joined: true } });
+    ends(l);
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
+    becomes(l, 'L2');
+    expect(await l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, on)).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('files go back only where the machine checks the point: an older one is asked for an update, the session running or not', async () => {
+    const l = await opened();
+    const files = { appSessionId: APP, userMessageUuid: uuid };
+    expect(await l.cmd('session.rewindFiles', files)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on /) } });
+    ends(l);
+    expect(await l.cmd('session.rewindFiles', files, MINI, rest)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on /) } });
+    expect(l.link.acts).toEqual([]);
   });
 
   describe('a Send', () => {
@@ -2179,7 +2220,23 @@ describe('an act pressed on what has ended', () => {
       expect(waking(l)).toEqual([{ action: 'session.send.waking', args: { appSessionId: APP, conversation: `eng-${APP}`, content: 'go on' }, executor: 'engine-host', sendBy: Date.now() + 5_000, pressedAt: Date.now(), requires: WAKES }]);
       l.link.onAct = settleWith({ state: 'done', result: { messageUuid: uuid } });
       expect(await l.cmd('session.steer', { appSessionId: APP, content: 'and this' })).toEqual({ ok: true, value: { messageUuid: uuid } });
-      expect(waking(l)[1]).toMatchObject({ action: 'session.send.waking', args: { steer: true } });
+      expect(waking(l)[1]).toMatchObject({ action: 'session.send.waking', args: { steer: 'now' } });
+      await l.cmd('session.steer', { appSessionId: APP, content: 'when it can', priority: 'next' });
+      expect(waking(l)[2]).toMatchObject({ args: { steer: 'next' } });
+    });
+
+    it('that waited more than five seconds behind another starts nothing', async () => {
+      const l = await opened(WAKES);
+      ends(l);
+      let answer!: (outcome: typeof sent) => void;
+      l.link.onAct = (act) => void (answer = (outcome) => act.settle(outcome));
+      const first = l.cmd('session.send', { appSessionId: APP, content: 'one' });
+      const second = l.cmd('session.send', { appSessionId: APP, content: 'two' });
+      await vi.advanceTimersByTimeAsync(5_000);
+      answer(sent);
+      expect(await first).toMatchObject({ ok: true });
+      expect(await second).toMatchObject({ ok: false, error: { message: `Not sent: the session isn’t running on ${l.link.name}. Send it again to start it`, issues: { refusal: 'late' } } });
+      expect(waking(l)).toHaveLength(1);
     });
 
     it('to one a person stopped is refused with why, and goes when they say so', async () => {

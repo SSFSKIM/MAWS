@@ -25,7 +25,8 @@ async function resting() {
   const left = (how: 'rest' | 'stopped' | 'fault', open = false) => writeFileSync(file, JSON.stringify({ version: 1, launch: 'L', began: true, open, read, left: how }));
   left('rest');
   h.host.disk.stores.add(appId);
-  return { appId, sessionId, transcript, left, point: pointOf(read, true) };
+  const unreadable = () => writeFileSync(file, '');
+  return { appId, sessionId, transcript, left, unreadable, point: pointOf(read, true) };
 }
 const launches = () => h.host.launches.length;
 
@@ -52,6 +53,14 @@ it('a Send wakes a session that ended by a fault or in a turn, and one a person 
   expect(await h.service.wakePressed(appId, sessionId, false)).toBeNull();
   expect(launches()).toBe(2);
   expect(h.host.calledWith('session.send'), 'the words are not the wake’s').toEqual([]);
+});
+
+it('a session whose last end can’t be read asks as one a person stopped does', async () => {
+  const { appId, sessionId, unreadable } = await resting();
+  unreadable();
+  expect(await h.service.wakePressed(appId, sessionId, false)).toEqual({ step: 'undelivered', why: 'stopped' });
+  expect(launches()).toBe(0);
+  expect(await h.service.wakePressed(appId, sessionId, true)).toBeNull();
 });
 
 it('nothing starts for another conversation, an archived session, or one whose folder is gone; each says which', async () => {

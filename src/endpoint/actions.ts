@@ -126,6 +126,8 @@ import { SheetUnavailable, verifiedSheet } from './targets';
 
 export const STOP_WAIT_MS = 2000;
 const NEVER_KEPT = 1000;
+/** A row stays, under the same ids, after its launch ended (RW10 G2). */
+const ENDED: ReadonlySet<unknown> = new Set(['exiting', 'exited']);
 
 /**
  * `machine` acts whose sealed action the services' ledger does not keep: their args are bulk bytes (P5 O7 M4), or (P5 O8
@@ -399,6 +401,7 @@ export class Actions {
       if (entry.member !== channel.member || entry.fingerprint !== fingerprint) return { state: 'refused', reason: 'op-conflict' };
       return entry.state === 'done' ? outcomeOf(entry.outcome) : { state: 'in-progress' };
     }
+    if (entry.tombstoned === true) return { state: 'refused', reason: 'tombstoned' }; // it was said that it never came (RW10 G2)
     return entry.state === 'not-received' ? null : { state: 'refused', reason: 'unavailable' };
   }
 
@@ -429,7 +432,7 @@ export class Actions {
     if (engineSessionId !== conversation) return undelivered('moved');
     if (this.#stopping || decision.stands?.() === false) return undelivered('busy');
     const answer = await dispatch('engine-host', 'host.op', {
-      opId, opCreated, member: channel.member, device: channel.device, fingerprint, name: steer ? 'session.steer' : 'session.send', context: { launchId, engineSessionId }, input: read.args,
+      opId, opCreated, member: channel.member, device: channel.device, fingerprint, name: steer ? 'session.steer' : 'session.send', context: { launchId, engineSessionId }, input: steer === undefined ? read.args : { ...(read.args as object), priority: steer },
     });
     if (!answer.ok) return { state: 'unknown', reason: answer.error.code };
     this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
@@ -767,7 +770,7 @@ export class Actions {
       const now = isObject(status.value) ? status.value : {};
       // The engine session authorization placed (the index's) must be the one running, else the index lags a change of it.
       if (now.engineSessionId !== decision.target?.session) return refuse('unavailable');
-      if (now.launchId !== context.launchId || now.engineSessionId !== context.engineSessionId) return refuse('context');
+      if (now.launchId !== context.launchId || now.engineSessionId !== context.engineSessionId || ENDED.has(now.process)) return refuse('context');
     }
     // P5 O7 M8: a send's uploads read into its content here, so the engine host queues the blocks themselves
     // (send-uploads.ts); one the files service refuses is the act's `malformed`, and nothing is queued

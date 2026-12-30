@@ -86,6 +86,8 @@ const NOT: Readonly<Record<string, string>> = {
 };
 /** A press on what an earlier launch of the session showed. */
 export const STARTED_AGAIN = (machine: string): string => `the session on ${machine} has started again since`;
+/** The same, where only the launch's end is known. */
+export const ENDED_SINCE = (machine: string): string => `the session on ${machine} has ended since, or started again`;
 /** The sentence of a press that ended with nothing done. */
 export const notPressedWords = (command: string, why: string): string => `${NOT[command] ?? 'Not changed'}: ${why}`;
 
@@ -104,8 +106,11 @@ export const LAUNCH_ACTS: ReadonlySet<string> = new Set([
   'session.steer.cancel', 'session.steer.sendNow', 'session.stopTask', 'maws.ask.answer', 'maws.pane.answer', 'side.question.clear',
   'session.forget', 'session.setKeep', 'session.generateTitle',
 ]);
-/** The acts a window says what it showed for. A Stop, an answer and a send carry their own. */
+/**
+ * The acts a window says what it showed for. A Stop and an answer carry their own, and a person's message is its record's
+ * (`intent.send`); a send by itself is a control's (Compact, a relay to an agent), and belongs to its launch.
+ */
 export const PRESSED_ON_ACTS: ReadonlySet<string> = new Set([
-  'session.acquire', ...WAKES_AT_REST, ...LAUNCH_ACTS,
-  'laneA.model', 'laneA.btw', 'laneA.compact', 'laneA.stopAgent', 'laneA.tell', // a terminal's, for its own launch (src/main/lane-a/remote.ts)
+  'session.acquire', 'session.send', 'session.steer', ...WAKES_AT_REST, ...LAUNCH_ACTS,
+  'laneA.command', 'laneA.model', 'laneA.btw', 'laneA.compact', 'laneA.stopAgent', 'laneA.tell', // a terminal's, for its own launch (src/main/lane-a/remote.ts)
 ]);

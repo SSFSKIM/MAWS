@@ -58,7 +58,7 @@ export type OpAnswer = { state: 'done'; result: unknown } | { state: 'in-progres
 export type OpQueryAnswer =
   | ({ state: 'done'; outcome: unknown } & Omit<OpClaim, 'context'>)
   | ({ state: 'in-progress' } & Omit<OpClaim, 'context'>)
-  | { state: 'not-received' | 'expired' | 'unavailable' };
+  | { state: 'not-received' | 'expired' | 'unavailable'; tombstoned?: true };
 
 /** Why a ledger is closed: its file can't be read, what it holds can't be made durable, or a write failed. */
 export type OpLedgerClosed = 'unreadable' | 'unsynced' | 'write-failed';
@@ -224,7 +224,7 @@ export class OpLedger {
       }
       this.#entries.set(opId, { opCreated, at, claim: null });
     }
-    return { state: 'not-received' };
+    return entry !== undefined ? { state: 'not-received', tombstoned: true } : { state: 'not-received' };
   }
 
   #expired(opCreated: string): boolean {

@@ -14,7 +14,7 @@ const snapshot = {
   project: 'p', machine: 'mini', session: S, kind: 'snapshot', sub: 'up-1', n: 0,
   body: {
     rows: [], more: false, subagents: [], streaming: [],
-    presence: { record: { status: 'idle' }, bridge: true, launch: 'L1', capabilities: { sminos: '1.27.16', protocol: 1, engine: '2.1.312', ops: ['deliver', 'interrupt', 'model', 'compact', 'btw', 'stop-agent', 'tell'], reads: [], routes: {}, controls: {} } },
+    presence: { record: { status: 'idle' }, bridge: true, launch: 'L1', capabilities: { sminos: '1.27.16', protocol: 1, engine: '2.1.312', ops: ['deliver', 'interrupt', 'model', 'command', 'compact', 'btw', 'stop-agent', 'tell'], reads: [], routes: {}, controls: {} } },
   },
 };
 
@@ -305,7 +305,7 @@ describe('a Stop and an answer on what was on screen', () => {
   });
 
   // RW10 G2: what a control was pressed on goes with it
-  it.each([['laneA.model', { model: 'haiku' }], ['laneA.compact', {}], ['laneA.btw', { prompt: 'why?' }], ['laneA.stopAgent', { agentId: 'a1' }], ['laneA.tell', { agentId: 'a1', text: 'x' }]] as const)('%s pressed on another launch touches none', async (name, input) => {
+  it.each([['laneA.model', { model: 'haiku' }], ['laneA.command', { name: 'compact', args: '' }], ['laneA.compact', {}], ['laneA.btw', { prompt: 'why?' }], ['laneA.stopAgent', { agentId: 'a1' }], ['laneA.tell', { agentId: 'a1', text: 'x' }]] as const)('%s pressed on another launch touches none', async (name, input) => {
     const { link, lane } = await watched({ model: { available: true } });
     const press = async (shown?: unknown) => ((await lane.dispatch(link, name, { appSessionId: S, ...input }, { client: { id: 'w', onGone: () => () => {} }, ...(shown !== undefined && { shown }) } as never)) as { value: unknown }).value;
     for (const shown of [{ launch: 'L0', conversation: S }, { launch: null, conversation: S }, undefined]) expect(await press(shown)).toMatchObject({ state: 'refused', code: 'context' });

@@ -41,7 +41,7 @@ it('reads a terminal session’s launch from what its machine states', () => {
   expect(pressedOn('laneA.model', THERE)).toEqual({ launch: 'W1', conversation: 'eng-2' });
 });
 
-it('goes with an act on another machine’s session, read as it is pressed; never with one of this Mac’s, nor with a Stop or a send', async () => {
+it('goes with an act on another machine’s session, read as it is pressed; never with one of this Mac’s, nor with a Stop; a send by itself is a control’s', async () => {
   showing({ process: 'ready' });
   const invoke = vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({ ok: true, value: undefined }));
   const client = createClient(() => ({ localMachine: LOCAL, invoke, on: () => () => {} }) as unknown as PreloadBridge);
@@ -52,5 +52,5 @@ it('goes with an act on another machine’s session, read as it is pressed; neve
   await client.invoke('session.setModel', { appSessionId: HERE, model: 'opus' } as never);
   await client.invoke('session.interrupt', { appSessionId: THERE, cancelEngineQueued: false } as never);
   await client.invoke('session.send', { appSessionId: THERE, content: 'x' } as never);
-  expect(invoke.mock.calls.slice(1).map((call) => call[2])).toEqual([LOCAL, OTHER, OTHER]);
+  expect(invoke.mock.calls.slice(1).map((call) => call[2])).toEqual([LOCAL, OTHER, { machine: OTHER, shown: { launch: null, conversation: 'eng-1' } }]);
 });
