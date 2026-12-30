@@ -62,7 +62,7 @@ import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { CloseIcon } from '../ui/icons';
 import { useMachines } from '../stores/machines';
-import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
+import { useLinkPhase, useMachineMark } from '../app/machine-mark'; // P5 O7 M2
 import { offlineActs, outOfReach, remoteStandingOf, useRemoteStanding } from '../lane-b/remote-standing'; // the UX wave, U9 (the ticket on a pane kept through a link's loss)
 import { followStop, useStopping } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
 import { Editor } from './editor/Editor';
@@ -75,7 +75,7 @@ import { BEFORE_CHAT, placeWords } from '../sessions/folder-words';
 import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'; // RW9 F2
 import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
-import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
+import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, stricterMode, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { sameChatReader } from '../sessions/chat-member';
 import { fitsFirstMessage, startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
 import { START_WORDS, StartLine, UnsentLine } from '../sessions/StartLine';
@@ -350,7 +350,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // RW9 F2: nothing is sent into a folder there that isn't the one shown, or can't be told: the chat's middle says why
   const placed = usePlaceState(appSessionId);
   const awaitingPeer = useMachines((s) => spawnAt !== null && s.machines.get(spawnAt.machine)?.capabilities === undefined);
-  const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : awaitingPeer && spawnAt !== null ? BEFORE_CHAT.connecting(spawnAt.name) : null;
+  const peerPhase = useLinkPhase(spawnAt?.machine ?? machineOf(appSessionId));
+  const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : awaitingPeer && spawnAt !== null ? BEFORE_CHAT.connecting(spawnAt.name, peerPhase) : null;
   const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteA || remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
@@ -458,6 +459,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // ⇧Tab in the editor cycles the permission mode (C5's composer-scoped `composer.cycleMode`); UX wave U6b-5a: and the
   // change is said in the live region (`useModeAnnouncement`)
   const mode = bindings.mode;
+  const modeNow = useRef('default');
+  useLayoutEffect(() => void (modeNow.current = mode.value ?? 'default'));
   const announcement = useModeAnnouncement(mode);
   useKeyChord('composer.cycleMode', announcement.cycle, { within: boxRef });
 
@@ -468,6 +471,14 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
 
   // UX wave U4a: `when` is ⌘Enter's keep-for-after, which a message to a started session carries (an unstarted one, `!`
   // and `#` do as Enter does)
+  // RW11 H2: the person's press where another machine starts no chat in the mode they picked; as it is, where they have
+  // picked a stricter one since
+  const stricter = (refused: string) => {
+    const to = stricterMode(refused, modeNow.current);
+    const current = sameChatReader();
+    if (to === null) handle.current?.submit();
+    else void setup?.patch({ permissionMode: to }).then((result) => result.ok && current() && handle.current?.submit());
+  };
   const onSubmit = async (s: Serialized, when?: 'after'): Promise<Submitted> => {
     const retry = () => handle.current?.submit(when);
     if (setup) {
@@ -505,7 +516,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
           // RW9 F6: a machine that starts a chat in the folder that is open there; one from before that goes on below
           if (startsInFolders(at.machine) && !startIsOut(appSessionId, at)) {
-            await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', keep: (draft) => setup.patch({ draft }) }, client);
+            await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', own: userDefaults?.defaultMode ?? 'auto', keep: (draft) => setup.patch({ draft }) }, client);
             return false; // the words stay where they are until the chat has them
           }
           // RW9 F1: a new start in a folder opened there goes only while it is still that folder, asked last. One that is no
@@ -529,7 +540,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               return false;
             }
           }
-          const spawned = await spawnOnMachine({ from: appSessionId, target: at, s, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', fresh }, client);
+          const spawned = await spawnOnMachine({ from: appSessionId, target: at, s, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', own: userDefaults?.defaultMode ?? 'auto', fresh }, client);
           if (!current()) return false;
           if (spawned.started && spawned.note !== undefined) toast({ level: 'info', text: spawned.note, actions: [], dismissible: true });
           if (spawned.started) return true;
@@ -551,6 +562,10 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
             warn(spawned.words, () => {
               if (current()) openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target: at, then: tryAgain } });
             }, undefined, SPAWN_WORDS.reviewTrust);
+          } else if (spawned.ceiling !== undefined) {
+            const { ceiling } = spawned;
+            const to = stricterMode(ceiling, modeNow.current);
+            warn(spawned.words, () => void (current() && stricter(ceiling)), undefined, to === null ? 'Retry' : SPAWN_WORDS.startIn(to));
           } else warn(spawned.words, spawned.again === null ? undefined : tryAgain, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
           return false;
         } finally {
@@ -743,7 +758,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           {spawning}
         </p>
       )}
-      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} /> : <UnsentLine appSessionId={appSessionId} />}
+      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} mode={bindings.mode.value ?? 'default'} stricter={stricter} /> : <UnsentLine appSessionId={appSessionId} />}
       {/* board 525: why the member's words don't go to another member's session, and whom to ask */}
       {readerClosed !== null && (
         <p role="status" aria-label="Your access" className="m-0 text-ui-sm text-fg-muted">

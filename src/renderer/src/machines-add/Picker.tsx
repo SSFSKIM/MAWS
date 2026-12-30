@@ -134,7 +134,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
   };
   const withCode = () => {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
-    openDialog({ kind: 'enrollMachine' });
+    openDialog({ kind: 'enrollMachine', chat });
   };
   const toTyped = () => {
     setTyped(true);

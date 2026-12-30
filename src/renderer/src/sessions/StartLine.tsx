@@ -9,8 +9,8 @@ import { useChatStart } from '../stores/starts';
 import { CloseIcon } from '../ui/icons';
 import { openDialog } from './dialogs';
 import { folderNotice } from './folder-words';
-import { refusedWords, SPAWN_WORDS, spawnErrorWords } from './remote-spawn';
-import { dropUnsent, startsAtHome, useUnsent } from './start-chat';
+import { refusedWords, SPAWN_WORDS, spawnErrorWords, stricterMode } from './remote-spawn';
+import { dropUnsent, modeOfStart, startsAtHome, useUnsent } from './start-chat';
 
 export const START_WORDS = {
   away: (machine: string) => `It isn’t known yet whether the chat started on ${machine}. If it did, your message waits for your Send`,
@@ -23,7 +23,7 @@ export const START_WORDS = {
 
 interface Said { words: string; act?: { label: string; run(): void } }
 
-function said(tab: AppSessionId, start: ChatStart, retry: () => void, anew: () => void): Said | null {
+function said(tab: AppSessionId, start: ChatStart, retry: () => void, anew: () => void, mode: string, stricter: (refused: string) => void): Said | null {
   const { name, stands, why } = start;
   if (stands === 'going') return { words: start.cut ? START_WORDS.away(name) : start.asking ? SPAWN_WORDS.checking(name) : SPAWN_WORDS.starting(name) };
   if (stands === 'started') return { words: SPAWN_WORDS.starting(name) }; // its tab is about to be the chat's
@@ -45,15 +45,17 @@ function said(tab: AppSessionId, start: ChatStart, retry: () => void, anew: () =
     from === 'machine' ? refusedWords(reason, name, home)
     : reason === 'offline' || reason === 'not-sent' ? START_WORDS.unreached(name)
     : spawnErrorWords({ code: 'internal', message: why.words ?? SPAWN_WORDS.refused(name, reason), issues: { refusal: reason } }, name, home);
-  return { words, act: { label: START_WORDS.again, run: retry } };
+  const refused = from === 'link' && reason === 'ceiling' ? (modeOfStart(start.message) ?? mode) : null;
+  const to = refused === null ? null : stricterMode(refused, mode);
+  return { words, act: refused === null || to === null ? { label: START_WORDS.again, run: retry } : { label: SPAWN_WORDS.startIn(to), run: () => stricter(refused) } };
 }
 
 const button = 'shrink-0 rounded-sm px-1 font-medium text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
-/** `retry`: the box's Send; `anew`: the same, though the last start's end isn't known. */
-export function StartLine({ appSessionId, retry, anew }: { appSessionId: AppSessionId; retry(): void; anew(): void }) {
+/** `retry`: the box's Send; `anew`: the same, though the last start's end isn't known; `mode`: the chat's now; `stricter`: in one stricter than the one its machine refused. */
+export function StartLine({ appSessionId, retry, anew, mode, stricter }: { appSessionId: AppSessionId; retry(): void; anew(): void; mode: string; stricter(refused: string): void }) {
   const start = useChatStart(appSessionId);
-  const line = start === null ? null : said(appSessionId, start, retry, anew);
+  const line = start === null ? null : said(appSessionId, start, retry, anew, mode, stricter);
   if (line === null) return null;
   return (
     <div role="status" aria-label="Starting" className="m-0 flex items-start gap-2 text-ui-sm text-fg-muted">

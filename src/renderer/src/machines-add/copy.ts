@@ -39,17 +39,14 @@ export const ADD = {
   nothingInstalled: (host: string) => `${host} already runs mawsd. Nothing is installed.`,
   install: 'Install',
   enroll: 'Enroll',
-  // A21
-  noClaude: (host: string) => `Claude Code isn’t installed on ${host}`,
-  claudeCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
+  // A21: checked and never installed; the last step has its press (RW11 H2)
+  noClaude: (host: string) => `Claude Code isn’t on ${host} yet. You can install it in the last step.`,
   // the keys (A30)
   keysMatch: 'Keys match',
   // the ends (§13)
-  added: (name: string) => `Added ${name}.`,
   already: (host: string, name: string) => `${host} is already enrolled as ${name}.`,
   current: (host: string) => `mawsd on ${host} is up to date.`,
   updated: (host: string) => `Updated mawsd on ${host}.`,
-  unsynced: 'It connects when it next reads the org.',
   // the questions (A13, A14, §13)
   hostKeyTitle: (origin: string) => `Connect to ${origin} for the first time?`,
   hostKeyBody: 'MAWS hasn’t connected to this machine before. If this is the fingerprint you expect, ssh adds it to your known_hosts and won’t ask again.',
