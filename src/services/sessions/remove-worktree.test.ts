@@ -87,6 +87,42 @@ describe('worktree removal from a session on another machine', () => {
     expect(existsSync(file)).toBe(true);
   });
 
+  it('keeps detached commits until a branch, tag or remote holds them, including a ref lost after preview', async () => {
+    await repo.git('-C', path, 'checkout', '--detach');
+    await repo.commitIn(path, 'one');
+    await repo.commitIn(path, 'two');
+    await expect(h.service.checkWorktree(app)).rejects.toThrow(/2 commits .*no branch.*Put them on one/);
+    await repo.git('-C', path, 'branch', 'rescued');
+    const shown = await h.service.checkWorktree(app);
+    expect(shown.branch).toBeNull();
+    await repo.git('branch', '-D', 'rescued');
+    await expect(h.service.removeWorktree(app, shown, true)).rejects.toThrow(/2 commits .*no branch/);
+    expect(existsSync(file)).toBe(true);
+    await repo.git('-C', path, 'tag', 'saved');
+    expect(await h.service.removeWorktree(app, shown, false)).toEqual({ removed: true });
+  });
+
+  it('keeps the replayed commits and remaining steps of a paused rebase', async () => {
+    await repo.commitIn(path, 'one');
+    await repo.commitIn(path, 'two');
+    await repo.commitIn(repo.root, 'new-base');
+    await repo.git('-C', path, '-c', 'sequence.editor=sed -i.bak -e "1s/^pick /edit /"', 'rebase', '-i', 'main');
+    await expect(h.service.checkWorktree(app)).rejects.toThrow(/1 commit .*no branch/);
+    await repo.git('-C', path, 'branch', 'rescued');
+    await expect(h.service.checkWorktree(app)).rejects.toThrow(/rebase/i);
+    await repo.git('-C', path, 'rebase', '--continue');
+    expect(existsSync(path + '/two')).toBe(true);
+  });
+
+  it('keeps the progress of a bisect even at a clean, reachable commit', async () => {
+    for (const name of ['one', 'two', 'three', 'four']) await repo.commitIn(path, name);
+    await repo.git('-C', path, 'bisect', 'start', 'HEAD', 'HEAD~4');
+    await expect(h.service.checkWorktree(app)).rejects.toThrow(/bisect/i);
+    expect(await repo.git('-C', path, 'bisect', 'log')).toContain('bisect start');
+    await repo.git('-C', path, 'bisect', 'reset');
+    expect((await h.service.checkWorktree(app)).branch).toBe('worktree-notes');
+  });
+
   it('checks trust on preview and removal before status can run a repository filter', async () => {
     const marker = h.work + '/filtered';
     writeFileSync(path + '/.gitattributes', 'README.md filter=marker\n');

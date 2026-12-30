@@ -2,7 +2,7 @@
 // preview and the last check use the same read. No network: "unpushed" is relative to fetched refs.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, readlink, realpath } from 'node:fs/promises';
+import { lstat, readdir, readlink, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -61,24 +61,44 @@ async function identity(path: string) {
   return [info.dev, info.ino, info.ctimeNs, info.mode, info.size].join(':');
 }
 
+// Git will remove a clean checkout in the middle of a rebase or bisect, taking the remaining
+// steps and the worktree's own refs with it. Inspect that checkout's private git directory.
+async function pendingGit(s: Setup, path: string) {
+  const dir = (await s.git(path, ['rev-parse', '--absolute-git-dir'])).replace(/\n$/, '');
+  const state = new Set(await readdir(dir));
+  if (state.has('rebase-merge')) return 'rebase';
+  if (state.has('rebase-apply')) return 'rebase or patch application';
+  if (state.has('BISECT_START')) return 'bisect';
+  if (state.has('MERGE_HEAD')) return 'merge';
+  if (state.has('CHERRY_PICK_HEAD')) return 'cherry-pick';
+  if (state.has('REVERT_HEAD')) return 'revert';
+  return state.has('sequencer') ? 'Git operation' : null;
+}
+
 async function gitFiles(s: Setup, path: string) {
   // Status can run a clean filter. Ask the engine's store afresh, before any such command.
   const trust = await trustedKeyOf(path, { git: s.git, env: s.env });
   if (trust.keyKind !== 'repo' || !trust.trusted) throw new Error(UNTRUSTED_DETAIL);
-  const [index, status] = await Promise.all([
+  const [unreferenced, pending, index, status] = await Promise.all([
+    s.git(path, ['rev-list', '--count', 'HEAD', '--not', '--branches', '--tags', '--remotes', '--']),
+    pendingGit(s, path),
     s.git(path, ['ls-files', '--stage', '-v', '-z']),
     s.git(path, ['status', '--porcelain=v1', '-z', '--no-renames', '--ignored', '--untracked-files=all', '--ignore-submodules=dirty']),
   ]);
+  const count = Number(unreferenced);
+  if (!/^\d+$/.test(unreferenced.trim())) throw new Error('Git could not check the commits in this worktree.');
+  if (count > 0) throw new Error(count === 1 ? '1 commit here is on no branch. Put it on one first.' : `${count} commits here are on no branch. Put them on one first.`);
+  if (pending) throw new Error(`Finish or cancel the ${pending} in this worktree first.`);
   // Never force-remove a nested repository or assume a file skipped by Git is unchanged.
   if (index.split('\0').some((entry) => /^[a-zS] |^. 160000 /.test(entry))) throw new Error('Git cannot check every file in this worktree. Remove it on its machine.');
-  return { index, status };
+  return { index, status, unreferenced };
 }
 
 async function files(s: Setup, path: string) {
-  const { index, status } = await gitFiles(s, path);
+  const { index, status, unreferenced } = await gitFiles(s, path);
   const rows = status.split('\0').filter(Boolean);
   const changes = await scan(path, rows);
-  const stamp = createHash('sha256').update(index).update(status).update(JSON.stringify(changes));
+  const stamp = createHash('sha256').update(index).update(status).update(unreferenced).update(JSON.stringify(changes));
   const ignored = rows.filter((row) => row.startsWith('!! ')).length;
   // Verify the file list, staging and change times again after checking the occupants.
   const recheck = async () => {
