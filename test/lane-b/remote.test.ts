@@ -57,7 +57,7 @@ import { createGitRunner } from '../../src/services/git/runner';
 import { GitService } from '../../src/services/git/service';
 import { GitFixture } from '../support/git-fixture';
 import { endorsed, iso, successor } from '../endpoint/org-fixtures';
-import { act as sendAct, CHECKOUT, done as doneOf, FakeEngineHost, makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, until, type Fixture, type HostSession, type Org, type Remote, type StartOptions } from '../endpoint/sub-harness';
+import { act as sendAct, CHECKOUT, done as doneOf, FakeEngineHost, makeOrg, openRemote, ORG, sleep, sminos, startEndpoint, stopAll, until, type Fixture, type HostSession, type Org, type Remote, type StartOptions } from '../endpoint/sub-harness';
 import { FakePtyHost } from '../endpoint/fake-pty-host';
 import { item, project, record, status } from '../support/builders';
 import { CONNECTOR_ART, CONNECTOR_FP, FakeConnectorHost } from '../support/fake-connector-host';
@@ -1241,7 +1241,11 @@ describe('attention and search across machines (P5 O7 M6)', { timeout: 30_000 },
     const seen = notifierOf(l.a);
     l.a.roster();
     await until(() => attentionSaid(l.a).length === 1, 'the feed’s first snapshot');
-    expect(attentionSaid(l.a)).toEqual([{ machine: l.f.ref, items: [], greyed: false, reported: true }]);
+    // The empty snapshot isn't an all-clear: this fixture hasn't restated its terminal roster yet.
+    expect(attentionSaid(l.a)).toEqual([{ machine: l.f.ref, items: [], greyed: false }]);
+    await sminos(l.f, []);
+    await until(() => attentionSaid(l.a).length === 2, 'the empty roster completes the report');
+    expect(attentionSaid(l.a).at(-1)).toEqual({ machine: l.f.ref, items: [], greyed: false, reported: true });
 
     service.raise('app-1', 'question', 'req-q');
     await until(() => itemsOf(l.a, 'app-1')?.length === 1, 'the request on a device with no tab');
@@ -1255,7 +1259,7 @@ describe('attention and search across machines (P5 O7 M6)', { timeout: 30_000 },
     await until(() => itemsOf(l.a, 'app-1')?.length === 0, 'the item cleared on the device with no tab');
     expect(seen.badge()).toBe(0);
     expect(seen.raised.map((n) => n.closed)).toEqual([true]);
-    expect(attentionSaid(l.a)).toHaveLength(1);
+    expect(attentionSaid(l.a)).toHaveLength(2);
   });
 });
 
