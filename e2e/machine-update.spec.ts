@@ -137,6 +137,7 @@ test('an older machine linked over SSH is updated from its page: asked, run, tol
 
     await test.step('the machine says it runs the new build, once started', async () => {
       await expect(told(page)).toContainText(new RegExp(`${NAME} runs MAWS ${next.version} now, as you asked at ${AT}.`), { timeout: 180_000 });
+      await followed(); // the test's sminos must reconnect before the page can say terminal sessions work
       await well(page);
       await expect(row(page)).toHaveText(NAME);
       expect([m.runs(), m.current(), starts()], 'started once').toEqual([next.release, next.release, 1]);
@@ -150,7 +151,6 @@ test('an older machine linked over SSH is updated from its page: asked, run, tol
     });
 
     await test.step('the chat and the shells are the same processes, and the chat takes an exchange', async () => {
-      await followed();
       await same(s, [chat], before);
       await exchange(s, chat);
       await expect.poll(() => s.chatsPart()?.buildId, { timeout: 120_000, message: 'chats take the new build by themselves' }).not.toBe(engineHost.buildId);
