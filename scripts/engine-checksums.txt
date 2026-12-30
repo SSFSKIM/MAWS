@@ -10,8 +10,11 @@
 # a rig that provisions the tested engine; its lines read from that manifest, 2026-12-06, after the manifest's signature
 # (`manifest.json.raw-sig.json`, RSASSA-PKCS1-v1_5-SHA512 over "claude-code-manifest-v1\0" and the manifest's bytes)
 # verified against the release key 2.1.337 itself embeds (SPKI sha256 89a24e2e…2e9896, the sidecar's publicKeySha256);
-# the darwin-arm64 line is also the hash of the binary the bundle reading was carved from.
+# the darwin-arm64 line is also the hash of the binary the bundle reading was carved from. 2.1.309's linux-x64 line is
+# for e2e/remote-folder.spec.ts on a Linux host (MAWS_E2E_REAL_ENGINE); read from that manifest, whose darwin-arm64
+# checksum is the one pinned here, 2026-12-30.
 2.1.309 darwin-arm64 5eadc0009cdcdbc0d06e58110d7b2baf88ced6088b1c33a60a21217fe410619c
+2.1.309 linux-x64 4d704a8aecbe038affa3000f498ae17c1b4f753add8facb8764120affc99b658
 2.1.312 darwin-arm64 6b5ec691195e551b02c41df9f7d723f4ea61eaa03c2df90acefe3736f1aeb620
 2.1.312 linux-x64 4f4178ce41d83e23341ebfbaecdbcf8ea6bf7baea0690025abe49eeec3a5d01d
 2.1.312 linux-arm64 dc4af28917455e009d26704b82a438353a06149e825b6cdf782908b2d28661f5

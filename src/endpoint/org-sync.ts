@@ -298,13 +298,13 @@ export class EndpointOrg implements OrgView {
       const refused = await this.#refusal(org.head, org.highWater, states, served);
       if (refused !== null) this.#log(`endpoint: org state refused: ${refused}`);
       if (certificates !== null && JSON.stringify(certificates) !== JSON.stringify(org.certificates)) {
-        this.#state.setOrg({ ...org, certificates });
+        await this.#state.adoptOrg({ ...org, certificates });
         this.#tell(this.#certificateListeners, undefined);
       }
       return { adopted: 0, rewound: false, ...(refused === null ? {} : { refused: refused.split(' ')[0] }) };
     }
     const below = adopted[0].state.version - 1;
-    this.#commit(org, {
+    await this.#commit(org, {
       previous: org.head,
       head: run.head,
       hashes: [...org.hashes.slice(0, below), ...(await hashesOf(adopted))],
@@ -324,7 +324,7 @@ export class EndpointOrg implements OrgView {
       this.#log(`endpoint: org state refused: ${verdict.code} (the first sync's chain is not the org the enrollment code pinned)`);
       return { adopted: 0, rewound: false, refused: verdict.code };
     }
-    this.#commit(org, {
+    await this.#commit(org, {
       previous: null,
       head: verdict.head,
       hashes: await hashesOf(verdict.adopted),
@@ -386,9 +386,9 @@ export class EndpointOrg implements OrgView {
     return verdict.ok ? null : `${verdict.code} (version ${version + 1})`;
   }
 
-  #commit(org: OrgFile, next: { previous: SignedOrgState | null; head: SignedOrgState; hashes: string[]; states: SignedOrgState[]; transitions: Signed<RootTransition>[]; accepted: RootTransition[]; certificates: Certificates; rewound: boolean }): void {
+  async #commit(org: OrgFile, next: { previous: SignedOrgState | null; head: SignedOrgState; hashes: string[]; states: SignedOrgState[]; transitions: Signed<RootTransition>[]; accepted: RootTransition[]; certificates: Certificates; rewound: boolean }): Promise<void> {
     const chain = windowEntries(next.states, next.transitions, next.head, this.#now());
-    this.#state.setOrg({ ...org, head: next.head, chain, hashes: next.hashes, certificates: next.certificates, acceptedTransitions: next.accepted, highWater: next.head.state.version });
+    await this.#state.adoptOrg({ ...org, head: next.head, chain, hashes: next.hashes, certificates: next.certificates, acceptedTransitions: next.accepted, highWater: next.head.state.version }, next.states);
     const change: OrgChange = { previous: next.previous, head: next.head, rewound: next.rewound, removed: removals(next.previous?.state ?? null, next.head.state) };
     this.#tell(this.#listeners, change);
   }

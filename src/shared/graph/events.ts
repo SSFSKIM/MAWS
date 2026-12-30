@@ -256,6 +256,8 @@ export const SessionEventSchema = z.discriminatedUnion('kind', [
   }),
   event('subagent.finished', { taskId: TaskIdSchema, status: TaskOutcomeSchema, summary: nullableString(), outputFile: nullableString(), reason: nullableString(), usage: TaskUsageSchema.optional() }),
   event('subagent.message', {
+    // X9: the transcript message a history window placed this on (including a standalone relay).
+    sourceUuid: MessageUuidSchema.optional(),
     direction: z.enum(['to_child', 'from_child', 'between']), fromAgentId: AgentIdSchema.nullable(), toAgentId: AgentIdSchema.nullable(), text: z.string(),
     // Between a subagent and the person, not another agent (`src/shared/owner/relayed.ts`): `task` is what the subagent was
     // called; `toolName`, on the subagent's words alone, the message tool it sent them with. Absent on every other one, and
@@ -293,7 +295,7 @@ export const SessionEventSchema = z.discriminatedUnion('kind', [
     phase: z.enum(['attempting', 'reconnected', 'failed']), attempt: z.number(), maxAttempts: z.number().nullable(),
     trigger: z.enum(['process_exit', 'host_restart', 'transport_error', 'user']), reason: nullableString(),
   }),
-  event('notice.posted', { level: z.enum(['info', 'notice', 'suggestion', 'warning']), text: z.string(), key: nullableString() }),
+  event('notice.posted', { sourceUuid: MessageUuidSchema.optional(), level: z.enum(['info', 'notice', 'suggestion', 'warning']), text: z.string(), key: nullableString() }),
   // reason 'unknown' (C4): also synthesised by the disk backfill, once per follow, for a transcript no live process holds
   // whose last turn never ended (SDK entrypoints write no turn_duration): the process is gone and nobody saw it go.
   // C12: reason 'budget' is MAWS's release under the memory budget (charter §4.4; never on the wire, which carries

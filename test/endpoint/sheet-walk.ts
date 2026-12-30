@@ -266,6 +266,9 @@ function inputFor(name: string, id: string, appId: string): unknown {
     case 'sheet.cardsBody':
       return { session: id, ref: README };
     // the rows whose schema refines past what the sampler reads (a version or a seq, an asset's path, an absolute path)
+    case 'files.writePart':
+    case 'files.writeOutsidePart':
+      return { appSessionId: appId, path: '/walk', ...(name === 'files.writeOutsidePart' && { real: '/walk' }), expectedHash: 'a'.repeat(64), part: { id: 'x'.repeat(16), sha256: 'a'.repeat(64), data: 'YQ==', bytes: 1, offset: 0 } };
     case 'artifacts.versionState':
       return { artifactId: WALK_ARTIFACT, versionId: 1 };
     case 'artifacts.holdAssets':

@@ -73,12 +73,16 @@ export function machineOps(deps: MachineOpsDeps): { op(input: OpInput, context: 
     const checked = validateCommandInput(name, fromWire(input.input)); // P5 O7 M5a: a decoded copy
     if (!checked.ok) return refused('malformed');
     const appSessionId = (checked.value as { appSessionId?: unknown } | undefined)?.appSessionId;
-    const target = claimed ?? (sheet !== undefined ? `sheet:${sheet}` : typeof appSessionId === 'string' ? appSessionId : null);
+    const terminal = name === 'session.terminalDraft.set' ? (checked.value as CommandInput<'session.terminalDraft.set'>).session : null;
+    const target = claimed ?? terminal ?? (sheet !== undefined ? `sheet:${sheet}` : typeof appSessionId === 'string' ? appSessionId : null);
 
     // P5 O7 M4: the sealed action, when the endpoint sent it, is kept with the claim (a query never says it) and handed to
     // the handler with the claim, so a handler can record who asked and keep the proof (`session.spawn`'s `launchedBy`)
     const action = input.action;
-    const begun = ledger.begin(opId, opCreated, { ...claim, target, name, ...(action !== undefined && { action }) }, () => null);
+    // The query needs the original placement rule even after rollback. Both part rows have the same query
+    // right and target as files.write. The handler and signed fingerprint remain those of the actual part.
+    const queryName = name === 'files.writePart' || name === 'files.writeOutsidePart' ? 'files.write' : name;
+    const begun = ledger.begin(opId, opCreated, { ...claim, target, name: queryName, ...(action !== undefined && { action }) }, () => null);
     if (begun.kind === 'answered') return closedSaid(begun.answer as OpOutput);
 
     let result: { ok: true; value: unknown } | { ok: false; error: ReturnType<typeof thrownError> };

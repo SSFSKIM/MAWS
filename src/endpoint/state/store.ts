@@ -40,6 +40,7 @@ import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-p
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
 import { MESSAGES, moveAnsweredAside, moveRecordsAside, moveStoreAside, removeMessagesDirectory, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
+import { ownerEvidence, rememberOwner, type OwnerNote } from './owner-note';
 import { FleetPaceSchema } from '../fleet/kept';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
@@ -409,6 +410,8 @@ export class EndpointState {
   #machineKey: MachineKeyFile | null = null;
   #ledger: LedgerFile | null = null;
   #enrollment: EnrollmentFile | null = null;
+  #ownerNote: OwnerNote = null;
+  get ownerNote(): OwnerNote { return this.#ownerNote; }
   #org: OrgFile | null = null;
   #policy: PolicyFile | null = null;
   #listings: ListingsFile = {};
@@ -489,6 +492,7 @@ export class EndpointState {
       const projectsHeld = read(FILES.projectsHeld, ProjectsHeldSchema);
 
       // A pending provisioning's set may be half written: it is completed from its record, never moved aside.
+      const note = rememberOwner(dir, enrollment, org);
       const alone = provisioning === null && (machineKey === null) !== (ledger === null);
       const state = new EndpointState(dir, null, alone);
       if (alone) {
@@ -504,6 +508,7 @@ export class EndpointState {
         state.#ledger = ledger;
         state.#enrollment = enrollment;
       }
+      state.#ownerNote = note;
       state.#org = org;
       state.#policy = policy;
       state.#listings = listings ?? {};
@@ -690,11 +695,49 @@ export class EndpointState {
     this.#ledger = value;
   }
   setEnrollment(value: EnrollmentFile): void {
-    this.#write(FILES.enrollment, EnrollmentSchema.parse(value));
+    this.#refuseWrites();
+    this.#ownerNote = rememberOwner(this.dir, EnrollmentSchema.parse(value), this.#org);
+    this.#write(FILES.enrollment, value);
     this.#enrollment = value;
   }
-  setOrg(value: OrgFile): void {
-    this.#write(FILES.org, OrgSchema.parse(value));
+  // open() is synchronous. Finish judging the kept certificates before the
+  // first claim, replacement or unenrollment, including on a first upgrade.
+  #evidence?: { org: OrgFile; enrollment: EnrollmentFile; facts: Awaited<ReturnType<typeof ownerEvidence>> };
+  async checkedOwners() {
+    for (;;) {
+      const { org, enrollment } = this;
+      if (!org?.head || !enrollment) return null;
+      if (this.#evidence?.org === org && this.#evidence.enrollment === enrollment) return this.#evidence.facts;
+      const facts = await ownerEvidence(org, enrollment);
+      if (org !== this.org || enrollment !== this.enrollment) continue; // judged for what is held when it ends
+      const note = rememberOwner(this.dir, enrollment, org, undefined, facts.claims);
+      if (JSON.stringify(note) !== JSON.stringify(this.#ownerNote)) this.#ownerNote = note;
+      this.#evidence = { org, enrollment, facts };
+      return facts;
+    }
+  }
+
+  /**
+   * Writes what an adoption made of the org file held as it began. It runs in the adoptions' queue, as an enrollment's
+   * writes do, so the org file stands; the enrollment's listing marker is written outside it, in answer to the head
+   * before, and the owners are then judged again under the record as it is.
+   */
+  async adoptOrg(value: OrgFile, beforePruning?: SignedOrgState[]): Promise<void> {
+    const { org } = this;
+    for (;;) {
+      await this.checkedOwners();
+      const { enrollment } = this;
+      const facts = enrollment && (await ownerEvidence(value, enrollment, beforePruning));
+      if (org !== this.org) throw new Error('the org file changed while an org state was adopted onto it');
+      if (enrollment === this.enrollment) return this.setOrg(value, beforePruning, facts?.claims);
+    }
+  }
+
+  setOrg(value: OrgFile, beforePruning?: SignedOrgState[], claims?: Awaited<ReturnType<typeof ownerEvidence>>['claims']): void {
+    this.#refuseWrites();
+    const checked = OrgSchema.parse(value);
+    this.#ownerNote = rememberOwner(this.dir, this.#enrollment, checked, beforePruning, claims);
+    this.#write(FILES.org, checked);
     this.#org = value;
   }
   setPolicy(value: PolicyFile): void {
@@ -865,6 +908,7 @@ export class EndpointState {
    */
   async unenroll(now: number): Promise<{ aside: string; keyIds: string[] }> {
     this.#refuseWrites();
+    await this.checkedOwners();
     // The kept records outlive the enrollment: their marker names its authority, for the next one to compare.
     const authority = this.#authority === null ? this.#enrolledAuthority() : null;
     if (authority !== null) this.#setAuthority(authority);
@@ -875,6 +919,7 @@ export class EndpointState {
     this.#machineKey = null;
     this.#ledger = null;
     this.#enrollment = null;
+    this.#evidence = undefined;
     this.#org = null;
     this.#legacy = null;
     this.#listings = {};

@@ -266,6 +266,7 @@ export const OFFERS: Offers = {
     'session.queue.setPaused': laneB('act'),
     'session.status': laneB('call'),
     // Admitted like search; the endpoint judges view on the conversation before reading anything and again at send.
+    'history.find': { ...eachSession, executor: 'endpoint' },
     'history.window': { ...eachSession, executor: 'endpoint' },
     'session.events': laneB('call'),
     'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
@@ -291,6 +292,8 @@ export const OFFERS: Offers = {
     'session.get': laneBMachine('call'),
     // 2026-12-23: the record the machine's index keeps of a terminal session, by the engine session id sminos lists it
     // under, for a caller who views it; a device asks it only of an endpoint that lists `rl2.terminal-records`.
+    'session.terminalDraft.get': { kind: 'call', executor: 'machine', target: 'session' },
+    'session.terminalDraft.set': { kind: 'act', executor: 'machine', target: 'session' },
     'session.terminalRecord': { kind: 'call', executor: 'machine', target: 'session' },
     // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): the caller's own reading and
     // draft, kept per member on the machine (readers.ts): pinned, last seen and unread (`list`, answered as `ReaderState`,
@@ -355,6 +358,8 @@ export const OFFERS: Offers = {
     // The checkout's writes, under the services' ledger (`machine.op`), placed by their session with no launch context,
     // so the editor saves to an idle session's checkout without resuming it.
     'files.write': laneBMachine('act'),
+    'files.writePart': laneBMachine('act'),
+    'files.writeOutsidePart': laneBMachine('act'), // shell grade as before; a prefix must stay on the same engine session
     'files.upload': laneBMachine('act'),
     'scm.stage': laneBMachine('act'),
     'scm.unstage': laneBMachine('act'),
@@ -416,6 +421,7 @@ export const OFFERS: Offers = {
     'sminos.media': laneA('act', 'converse'),
     'sminos.stop-agent': laneA('act', 'converse'),
     'sminos.decide': laneA('act', 'approve'),
+    'sminos.dismiss': laneA('act', 'approve'),
     'sminos.compact': laneA('act', 'manage'),
     'sminos.command': laneA('act', { floor: 'converse', byEffect: true }),
     // A person's message, in either turn state (O9 M1; its Interfaces §E): graded by its text, as `session.send`'s.
@@ -451,6 +457,7 @@ export const OFFERS: Offers = {
     // member (as `endpoint.listings`); the answer keeps only the sessions the caller holds the registry's grade (`view`) on.
     'attention.list': eachSession,
     'session.search': eachSession,
+    'attention.request': eachSession, // RW10 G1: a terminal session's alone; one MAWS runs has `session.pendingRequest`
     // P5 O8 M7b: a project's to-human entries (the journal's `channel.history`), each kept for a caller who views its
     // session, ranked lane by lane (channel-view.ts): to-human text is the session's content.
     'channel.history': eachSession,

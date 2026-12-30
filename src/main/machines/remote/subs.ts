@@ -393,6 +393,9 @@ export class SubTable {
       this.#remove(entry);
       return void queueMicrotask(() => entry.sink.ended('not-offered'));
     }
+    // RW10: the items of the machine's terminal sessions too, from one that can also say what each of them asks
+    const terminal = request.feed === 'attention' && peers.includes('rl2.whose-session') && peers.includes('rl2.terminal-requests');
+    if (terminal) return void this.#deps.send({ t: 'sub', sub: entry.id, feed: request.feed, terminal, cursor: null, credit });
     if (request.feed === 'channel') return void this.#deps.send({ t: 'sub', sub: entry.id, feed: request.feed, project: request.project, cursor: null, credit });
     if (request.feed === 'folder') return void this.#deps.send({ t: 'sub', sub: entry.id, feed: request.feed, folder: request.folder, cursor: null, credit }); // RW9 F1
     if (request.session === undefined) return void this.#deps.send({ t: 'sub', sub: entry.id, feed: request.feed, cursor: null, credit });

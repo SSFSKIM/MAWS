@@ -84,6 +84,16 @@ describe('ipc schema', () => {
     expect(ask(8192, place, { path: '/tmp/log' })).toBe(false);
   });
 
+  it('Find can resume inside a message, but only on that branch', () => {
+    const of = { conversation: 'e' };
+    const ask = (from: unknown) => validateCommandInput('history.find', { of, words: 'needle', direction: 'earlier', from }).ok;
+    expect(ask({ end: true })).toBe(true);
+    expect(ask({ place: { message: 'm', block: 0 }, branch: 'b' })).toBe(true);
+    expect(ask({ edge: 'cursor' })).toBe(false);
+    expect(ask({ branch: 'b', edge: 'cursor' })).toBe(true);
+    expect(validateCommandInput('history.window', { of, maxBytes: 8192, from: { on: 'hit', branch: 'b' } }).ok).toBe(true);
+  });
+
   it('knows registered names only, never prototype keys', () => {
     expect(isCommandName('settings.get')).toBe(true);
     expect(isCommandName('nope.thing')).toBe(false);

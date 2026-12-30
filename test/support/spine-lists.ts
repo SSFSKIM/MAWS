@@ -15,8 +15,8 @@ export const SPINE_COMMANDS = [
   // P5 O3-E M2 (docs/doperpowers/plans/2026-10-30-p5-o3-e-checkout.md, Interfaces §C, D4): the checkouts, the root's last
   // parts, interleaved here in sorted order
   'fleet.channels', 'fleet.keep', 'fleet.kept', 'fleet.press', 'fleet.pressed', 'fleet.stand', // the Fleet page: where the person put sessions, what was written for them, and sminos's channel door
-  'files.admit', 'files.chooseOutside', 'files.follow' /* UX wave U6b-4c */, 'files.grant', 'files.list', 'files.listOutside', 'files.openExternal', 'files.read', 'files.readOutside', 'files.readResolved', 'files.readUploads', 'files.reveal', 'files.unwatch', 'files.upload', 'files.watch', 'files.write', 'files.writeOutside', // UX wave U6e: files.grant, files.writeOutside; U6f: files.readOutside, files.listOutside, files.chooseOutside
-  'folder.acted', 'folder.asked', 'folder.entry', 'folder.git.branchCommits', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.diff', 'folder.git.unwatch', 'folder.git.watch', 'folder.list', 'folder.open', 'folder.place', 'folder.read', 'folder.unwatch', 'folder.watch', 'folder.write', // RW9 F1
+  'files.admit', 'files.chooseOutside', 'files.follow' /* UX wave U6b-4c */, 'files.grant', 'files.list', 'files.listOutside', 'files.openExternal', 'files.read', 'files.readOutside', 'files.readResolved', 'files.readUploads', 'files.reveal', 'files.unwatch', 'files.upload', 'files.watch', 'files.write', 'files.writeOutside', 'files.writeOutsidePart', 'files.writePart', // UX wave U6e: files.grant, files.writeOutside; U6f: files.readOutside, files.listOutside, files.chooseOutside
+  'folder.acted', 'folder.asked', 'folder.entry', 'folder.git.branchCommits', 'folder.git.changesSince', 'folder.git.commitDiff', 'folder.git.diff', 'folder.git.unwatch', 'folder.git.watch', 'folder.list', 'folder.open', 'folder.place', 'folder.read', 'folder.unwatch', 'folder.watch', 'folder.write', 'folder.writePart', // RW9 F1
   'git.branchCommits', 'git.branches', 'git.changesSince', 'git.commitDiff', 'git.diff', 'git.log', 'git.lsFiles', 'git.status', 'git.unwatch', 'git.watch', // UX wave U5b-2: the three reads
   'git.worktree.add', 'git.worktree.branch', 'git.worktree.deleteBranch', 'git.worktree.list', 'git.worktree.remove', 'git.worktree.status',
   // P5 O9's lane A driver (O3 Decision Log 13): composed only while the run holds spine.lock, with no intercept or tap
@@ -46,7 +46,7 @@ export const SPINE_COMMANDS = [
   'session.point', // RW6: the endpoint's
   'session.projects.add', 'session.projects.addFolder', 'session.projects.link' /* the project registry */, 'session.projects.list', 'session.projects.relocate', 'session.projects.remove', 'session.projects.resolve', 'session.projects.update',
   'session.reader.update' /* P5 O8 M6a: a reader's own pinned, lastSeen and unread */, 'session.recentTurns', 'session.rename', 'session.replay.fixtures', 'session.replay.start', 'session.revealPath', 'session.search',
-  'session.setVisible', 'session.spawn', 'session.start', 'session.takeOver', 'session.takeOverPane', 'session.terminalRecord', 'session.trust.check', 'session.update',
+  'session.setVisible', 'session.spawn', 'session.start', 'session.takeOver', 'session.takeOverPane', 'session.terminalDraft.get', 'session.terminalDraft.set', 'session.terminalRecord', 'session.trust.check', 'session.update',
   'session.visible', // P5 O3-D M5b: the visible set, for main's mirror
   'settings.engineApplied', 'settings.userEngineDefaults',
   'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.closed', 'sheet.closedBody', 'sheet.closedQuestion' /* C11 */, 'sheet.file', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body; C9: a video's page

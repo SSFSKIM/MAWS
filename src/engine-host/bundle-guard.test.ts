@@ -244,11 +244,11 @@ const builtSearchReader = (file: string) =>
 
 const searchHost = hostFile(MARKER);
 describe.skipIf(searchHost === null)('the built search text worker (board ticket 715)', () => {
-  // E10 reaches the worker too: it runs from text the bundle assembles (`new Worker(WORKER, { eval: true })`, its
+  // E10 reaches the worker too: it runs from text the bundle assembles (`new Worker(WORKER, { eval: true, workerData })`, its
   // functions' own sources interpolated), at a first search that may come after the app was replaced, so what it loads
   // is read in the text as assembled, never left to the bundle's tokens, which pass over a template's text
   it('loads only Node builtins, each by a literal name, from the text it runs', () => {
-    const worker = builtBinding(searchHost!, "the search text's worker", (statement, text) => statement.type === 'VariableDeclaration' && /^const \w+\s*=\s*String\.raw`\s*const \{ parentPort \} = require\('node:worker_threads'\)/.test(text.slice(statement.start, statement.end)));
+    const worker = builtBinding(searchHost!, "the search text's worker", (statement, text) => statement.type === 'VariableDeclaration' && /^const \w+\s*=\s*String\.raw`\s*const \{ parentPort, workerData \} = require\('node:worker_threads'\)/.test(text.slice(statement.start, statement.end)));
     expect(typeof worker).toBe('string');
     const { loads, computed } = loadsOf('<the search worker>', worker as string);
     expect(loads.map((load) => load.specifier)).toContain('node:worker_threads');

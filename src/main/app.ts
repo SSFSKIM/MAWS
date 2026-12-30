@@ -497,6 +497,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   });
   const relayOnly = relayOnlyDial(process.env, app.isPackaged);
   const machines = startMachines({
+    loaded: (devOrg ?? orgSession!).loaded,
     local,
     localName,
     userData: app.getPath('userData'),
@@ -543,7 +544,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     };
   };
   const kept = createKeptSessions({ remote: (ref) => machines.remote(ref), lists: listsNow });
-  const remoteLaneA = createRemoteLaneA({ local, record: recordAct, stated, kept, shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
+  const remoteLaneA = createRemoteLaneA({ local, record: recordAct, stated, kept, request: (...request) => remoteLaneB.attention.terminalRequest(...request), shown: (machine, session) => shownRemotely(machine, session), emit: (machine, name, payload) => void emitFrom(machine, name, payload), log: (line) => console.log(`[lane-a] ${line}`) });
   // C5's layout store, made here (its uses are below, under C5) since remote lane B reads `main.tabs` from it.
   const layout = new LayoutFileStore(join(app.getPath('userData'), 'layout.json'));
   const shownRemotely = shownSessions(layout, local); // RW4: the sessions on screen, which a machine's owner asks for first

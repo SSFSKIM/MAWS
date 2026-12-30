@@ -174,6 +174,20 @@ export function drawnTurns(state: TranscriptState): readonly TurnId[] {
   const { from } = state;
   return from === undefined ? order : order.filter((id) => state.turns.get(id)!.events.some((event) => !beforePlace(event, from)));
 }
+
+// RW10 G13: the last of the turn's events that is held as a witness only: from before what is loaded begins
+const lastWitness = (state: TranscriptState | null, turn: TurnState): number =>
+  state?.from ? turn.events.findLastIndex((event) => beforePlace(event, state.from!)) : -1;
+/** A light opening holds facts from before the rows begin, a first answer its witnesses. Find and the rows share this cut. */
+const lastUndrawn = (state: TranscriptState | null, turn: TurnState): number =>
+  Math.max(lastWitness(state, turn), state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1);
+
+export function drawnEvents(state: TranscriptState, id: TurnId): readonly SessionEvent[] {
+  const turn = state.turns.get(id)!;
+  const cut = lastUndrawn(state, turn);
+  return cut < 0 ? turn.events : turn.events.slice(cut + 1);
+}
+
 /** RW5: the events the state holds light from the turn on, whose content brings its rows; the turn's own alone with `alone`, its heads and its child agents' among them. */
 export function lightFrom(state: TranscriptState, id: TurnId, alone = false): EventId[] {
   const { cut } = state;
@@ -702,8 +716,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   };
 
   // RW5: the last event of the turn whose content has not come; of what the walk made up to it nothing is drawn
-  const witnessAt = state?.from ? turn.events.findLastIndex((event) => beforePlace(event, state.from!)) : -1;
-  const cutAt = Math.max(witnessAt, state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1);
+  const witnessAt = lastWitness(state, turn);
+  const cutAt = lastUndrawn(state, turn);
   let witnessItems = 0;
   let unread: { items: number; opening: boolean } | null = null;
   const passed = () => (unread = { items: items.length, opening: user !== null });

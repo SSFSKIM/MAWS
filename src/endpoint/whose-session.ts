@@ -9,12 +9,74 @@
 // What is sent has its own answer (`whose`). A request, a summary or a snippet is of the engine session it came from,
 // and a request of the process that raised it, neither of which a record need name any more: it moves on with a /clear,
 // and with a session that goes to the background, before what hangs on it does.
+import { machineNameKey, standingCertMachines } from 'org-protocol';
+import type { Ownership } from './rl10/ownership';
+import type { EndpointState } from './state/store';
+import { kept, oneOwner, ownerNoteOnDisk } from './state/owner-note';
 import { isLaneAItem } from '@shared/attention/lane-a-item';
 import type { SessionRank } from '@shared/ipc/grades';
 import type { LaneASession, SessionRanks } from './authorize';
 import { isMark } from './board-mark';
 import type { RecordSource, SessionTarget } from './sources';
 import type { Placement } from './targets';
+
+/** Prepare the org's facts once with the ranks. An org entry's administrators
+ * aren't its owners. A name in an earlier membership must resolve uniquely;
+ * a certificate may be the only thing naming the machine. */
+export async function theirsAlone(state: EndpointState, member: string, now: number): Promise<(name?: string) => boolean> {
+  const { enrollment, org } = state;
+  const evidence = await state.checkedOwners();
+  if (!evidence?.complete || enrollment !== state.enrollment || org !== state.org) return () => false;
+  const { ownerNote } = state;
+  if (!org?.head || !enrollment || enrollment.state !== 'org-listed' || !ownerNote || ownerNote === 'shared' ||
+      ownerNote.org !== org.org || enrollment.org !== org.org || ownerNote.owner !== member) return () => false;
+  const durable = ownerNoteOnDisk(state.dir);
+  if (!durable || durable === 'shared' || durable.owner !== member || durable.org !== org.org) return () => false;
+  const head = org.head.state;
+  const { certificates, claims } = evidence;
+  const names = new Map<string, string | null>();
+  const active = new Set(head.machines.map(m => m.ref));
+  const add = (name: string, ref: string) => {
+    const key = machineNameKey(name);
+    names.set(key, names.has(key) && names.get(key) !== ref ? null : ref);
+  };
+  for (const { name, ref } of head.machineNames) add(name, ref);
+  for (const cert of await standingCertMachines(head, certificates, new Date(now))) {
+    if (cert.contested) active.delete(cert.ref);
+    else active.add(cert.ref);
+    add(cert.name, cert.ref);
+  }
+  const facts = kept(org);
+  return name => {
+    if (state.org !== org || state.enrollment !== enrollment || state.ownerNote !== ownerNote) return false;
+    const ref = name === undefined ? enrollment.ref : names.get(machineNameKey(name));
+    if (!ref || !active.has(ref)) return false;
+    return oneOwner(org, ref, facts, claims, ref === enrollment.ref ? enrollment : undefined) === member;
+  };
+}
+
+const hasEnded = (held: Ownership) => held.standing === 'never' ||
+  (held.standing === 'ended' && ['ended', 'retire', 'continued', 'replaced'].includes(held.reason ?? ''));
+
+/** A confirmed predecessor gives no right of its own. Its evidence can still contradict the successor’s owner. */
+export function agreesWithOwner(held: Ownership, member: string, alone: (name: string) => boolean): boolean {
+  if (!hasEnded(held) || held.record === 'unread' || held.record === 'provisional') return false;
+  if (held.named.some(owner => owner !== member) || !held.machines.every(alone)) return false;
+  const owners = held.record === 'final' ? held.owners.filter(owner => owner !== '@machine') : [];
+  return owners.length ? owners.every(owner => owner === member) : !held.bound;
+}
+
+/** P6. Neither an old share nor today's resolution of @machine confers a right.
+ * The process and the freshness of this statement are the caller's to check. */
+export function mayReadEnded(held: Ownership, member: string, alone: (name?: string) => boolean): boolean {
+  if (!hasEnded(held)) return false;
+  if (held.record === 'unread' || held.record === 'provisional') return false;
+  if (held.record === 'final') {
+    const named = held.owners.filter(owner => owner !== '@machine');
+    if (named.length) return named.includes(member);
+  }
+  return !held.bound && held.named.every(owner => owner === member) && alone() && held.machines.every(name => alone(name));
+}
 
 type RunByMaws = Extract<SessionTarget, { lane: 'B' }>;
 type Ranks = Pick<SessionRanks, 'holds' | 'terminal' | 'recorded'>;

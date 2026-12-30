@@ -38,6 +38,7 @@ import { useSessions } from '../stores/sessions';
 import { startSavedCopies } from '../lane-b/saved-copy'; // RW5
 import { startLiveWords } from '../lane-b/live-word'; // the UX wave, U9 (S-05)
 import { applyRemoteTerminal } from '../lane-a/terminal-records';
+import { resumeRemoteDraft } from '../lane-b/remote-drafts';
 import { forgetMachineContent, forgetMoved, forgetSessionContent } from '../lane-b/access-forget'; // RW4
 import { applyRemoteSession, applyRemoteView, holdsRemoteStatus, keepsRemoteStatus, remoteViewOf } from '../lane-b/remote-session'; // P5 O7 M2; RW4: a session's view
 import { machineOfRow, selectOrgIndex, setKeyOfProject, successorOf, type RowKey } from '../stores/org-projects'; // P5 O6 M5; the project registry: successorOf
@@ -248,9 +249,9 @@ export function connectShell(
       }
       if (regained && !sessions().listedMachines.has(machine)) readEngineTable(machine);
     }),
-    on('machines.changed', ({ machines }) => {
+    on('machines.changed', ({ machines, reading }) => {
       rosterFreshness.advance();
-      takeRoster(machines);
+      takeRoster(machines, reading);
     }),
     on('org.rows.changed', (rows) => {
       rowsFreshness.advance();
@@ -273,6 +274,7 @@ export function connectShell(
       // RW5: what it was doing as it was last seen says nothing of now; its stream brings the status, before the mark
       if (word.view?.kept === true && remoteViewOf(word.appSessionId)?.kept !== true) sessions().forgetStatuses(machineOf(word.appSessionId), (appSessionId) => appSessionId !== word.appSessionId);
       applyRemoteView(word);
+      if (word.view?.state === 'current' && word.view.verifies && !word.view.kept && word.watch !== undefined) resumeRemoteDraft(client, word.appSessionId);
       if (word.watch !== undefined || word.view?.reason !== 'removed') return;
       flushNow(); // what came before it is not applied after
       forgetSessionContent(word.appSessionId, stores);
@@ -401,9 +403,9 @@ export function connectShell(
       } else if (sheetsListed.delete(m.ref)) forgetSheets(m.ref); // it stopped serving the sheet: an older build, or the name withheld
     }
   };
-  const takeRoster = (machines: MachineState[]) => {
+  const takeRoster = (machines: MachineState[], reading?: true) => {
     const before = stores.machines.getState();
-    before.applyRoster(machines);
+    before.applyRoster(machines, reading);
     const now = stores.machines.getState();
     // RW4: a machine that left the roster, or refuses this Mac: what was read of it goes, in every tab
     const lost = [...before.machines.keys()].filter((ref) => ref !== local && now.left.has(ref));
@@ -508,7 +510,7 @@ export function connectShell(
     if (!result.ok) {
       console.warn('[shell] machines.list unavailable; keeping every other machine’s tabs', result.error);
       stores.machines.getState().rosterFailed();
-    } else if (rosterLive()) takeRoster(result.value.machines);
+    } else if (rosterLive()) takeRoster(result.value.machines, result.value.reading);
   });
 
   // P5 O6 M5 ("Migrating project-keyed state"): a layout key that is a project's address is from before M5 (U13a: the

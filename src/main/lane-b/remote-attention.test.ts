@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { EventName } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
+import { laneAEntryOf } from '@shared/lane-a/attention-entry';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { FakeLink, MINI, type FakeSub } from '../../../test/lane-b/fake-link';
@@ -183,9 +184,9 @@ describe('the attention feed', () => {
     expect(l.feeds()).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(l.feeds()).toHaveLength(3);
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false, reported: true }); // one failure is asked again before anything is said of it
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false }); // RW10 G1: what it said last is no word of now, from the end on
     l.feed().sink.ended('unavailable');
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false }); // RW8: what it said last is no word of now
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false });
     vi.advanceTimersByTime(1999);
     expect(l.feeds()).toHaveLength(3);
     vi.advanceTimersByTime(1);
@@ -218,7 +219,7 @@ describe('the attention feed', () => {
     l.rosterIs(MINI);
     expect(old.closed).toBe(true);
     expect(l.feeds(next)).toHaveLength(1);
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: false, reported: true }); // the new link is up
+    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: false }); // the new link is up, and has said nothing yet
     expect(l.attention.machine(MINI)!.greyed).toBe(false);
     next.set('down', null);
     vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS);
@@ -471,5 +472,90 @@ describe('the listed shape', () => {
     expect(rowOfItem(moved, 'app-t', placed({ [TERMINAL]: 'A' }))).toBeNull();
     // and its own session's item, as before
     expect(rowOfItem(sheet('app-t', TERMINAL, 'q2'), 'app-t', placed({ [TERMINAL]: 'A' }))).toBe(TERMINAL);
+  });
+});
+
+// RW10 G1 (docs/protocol/whose-session.md): a machine that says its terminal sessions' items too, each under the id its
+// session is listed by, in groups named by the machine's own app session.
+describe('a machine that says what its terminal sessions ask', () => {
+  const E = '5eed0000-0000-4000-8000-0000000000e1';
+  const P = 'app-p';
+  const BOTH = ['rl2.executor.machine', 'rl2.feeds', 'rl2.whose-session', 'rl2.terminal-requests'];
+  const raised = (request = 'toolu_1', kind: 'permission' | 'question' = 'permission'): AttentionItem => item(E, kind, T, { id: `lane-a:${E}:${request}` as AttentionItem['id'], request: { requestId: request as never, toolUseId: request as never, taskId: null, agentId: null } });
+  const asks = () => {
+    const l = lab();
+    l.mini.peers = BOTH;
+    l.rosterIs(MINI);
+    return l;
+  };
+  const body = (l: ReturnType<typeof lab>, items: AttentionItem[]) => {
+    const to = l.feed();
+    to.sink.subbed('snapshot', { epoch: EPOCH, seq: 0 });
+    to.sink.snapshot({ epoch: EPOCH, seq: 0 }, { items, silent: [], terminal: true, launches: {}, groups: Object.fromEntries(items.map((one) => [one.id, P])) });
+  };
+
+  it('puts each under its session, and takes it away by its group', () => {
+    const l = asks();
+    body(l, [raised()]);
+    expect(l.said('remote.attention').at(-1)).toMatchObject({ items: [raised()], reported: true });
+    expect([...l.attention.machine(MINI)!.sessions]).toEqual([[E, [raised()]]]);
+    l.feed().sink.event({ epoch: EPOCH, seq: 1 }, { appSessionId: P, items: [raised('toolu_1'), raised('toolu_2', 'question')], silent: [], launches: {} });
+    expect(l.said('attention.changed').at(-1)).toEqual({ appSessionId: E, items: [raised('toolu_1'), raised('toolu_2', 'question')] });
+    l.feed().sink.event({ epoch: EPOCH, seq: 2 }, { appSessionId: P, items: [], silent: [], launches: {} });
+    expect(l.said('attention.changed').at(-1)).toEqual({ appSessionId: E, items: [] });
+  });
+
+  // the group is what a change replaces; its app session may have been another terminal's before, closed to this person
+  it('goes by the session each item names, not by its group, for what is closed to this person', async () => {
+    const l = asks();
+    const [other, gone] = ['5eed0000-0000-4000-8000-0000000000e2', '5eed0000-0000-4000-8000-0000000000e3'];
+    const of = (session: string) => ({ ...raised(), id: `lane-a:${session}:toolu_1` as AttentionItem['id'], appSessionId: session as AttentionItem['appSessionId'], sessionId: session });
+    body(l, []);
+    for (const session of [P, gone]) {
+      ownerOf(l.mini).view({ session, first: () => true, changed: () => {} }).subscribe({ session: { lane: 'B', id: session }, view: 'full', cursor: null }, { subbed() {}, snapshot() {}, event() {}, paused() {}, resumed() {}, ended() {} });
+      const { sink } = l.mini.open().at(-1)!;
+      sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
+      sink.snapshot({ epoch: 'L1', seq: 0 }, {});
+      sink.ended('grade');
+    }
+    await Promise.resolve();
+    l.feed().sink.event({ epoch: EPOCH, seq: 1 }, { appSessionId: P, items: [of(other), of(gone)], silent: [], launches: {} });
+    expect([...l.attention.machine(MINI)!.sessions.keys()]).toEqual([other]);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
+  });
+
+  it('reads what one asks of the machine by its group, once for a press, and has no such request once it is answered', async () => {
+    const l = asks();
+    body(l, [raised()]);
+    const event = laneAEntryOf(E as never, { session: E, mac: 'm', request: 'toolu_1', tool: 'Bash', input: { command: 'ls' } }, T).request;
+    const said = { event, asked: { tool: 'Bash', launch: 'L1', inputSha256: 'a'.repeat(64) } };
+    l.mini.answers.set('attention.request', () => ({ ok: true, output: said }));
+    const read = (kept?: 'kept') => l.attention.terminalRequest(MINI, E, 'toolu_1', kept);
+    expect(await read()).toMatchObject({ ok: true, value: said });
+    expect(await read('kept')).toMatchObject({ ok: true, value: said });
+    expect(l.mini.calls).toEqual([{ name: 'attention.request', input: { appSessionId: P, requestId: 'toolu_1' } }]);
+    await read();
+    expect(l.mini.calls).toHaveLength(2);
+    expect(l.attention.terminalRequest(MINI, E, 'toolu_9')).toBeNull();
+    l.feed().sink.event({ epoch: EPOCH, seq: 1 }, { appSessionId: P, items: [], silent: [], launches: {} });
+    expect(read()).toBeNull();
+  });
+
+  it('has reported only while its feed speaks on the channel that is up: not from a drop, nor while the feed alone stalls', () => {
+    const l = asks();
+    expect(l.said('remote.attention').at(-1)?.reported).toBeUndefined();
+    body(l, []);
+    expect(l.said('remote.attention').at(-1)).toMatchObject({ reported: true });
+    l.feed().sink.ended('unavailable');
+    expect(l.said('remote.attention').at(-1)?.reported).toBeUndefined();
+    vi.advanceTimersByTime(1000);
+    body(l, []);
+    expect(l.said('remote.attention').at(-1)).toMatchObject({ reported: true });
+    l.mini.lose();
+    expect(l.said('remote.attention').at(-1)?.reported).toBeUndefined();
+    l.mini.relink();
+    expect(l.said('remote.attention').at(-1)?.reported, 'the link alone says nothing of what waits').toBeUndefined();
+    body(l, []);
+    expect(l.said('remote.attention').at(-1)).toMatchObject({ reported: true });
   });
 });

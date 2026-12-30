@@ -31,11 +31,13 @@ export function sessionPaneForKeys(picked = false): PaneControls | null {
   const active = document.activeElement;
   if (!picked && active?.closest(SIDE_COLUMN)) return paneControlsHolding(active); // Peers M3
   if (!picked && active?.closest(OUTSIDE_PANES)) return null;
+  const pane = document.getElementById(paneDomId(useLayout.getState().main.focusedPane));
+  const reading = pane?.querySelector<HTMLElement>('[data-reading]'); // RW10: a conversation read in a tab of its own
+  if (reading) return paneControlsIn(reading);
   const session = focusedSession();
   if (session === null) return null;
   const beside = document.querySelector<HTMLElement>(`${SIDE_COLUMN} [data-conversation="${CSS.escape(session)}"]`);
   if (beside !== null) return paneControlsIn(beside);
-  const pane = document.getElementById(paneDomId(useLayout.getState().main.focusedPane));
   return pane === null ? null : paneControlsIn(pane);
 }
 

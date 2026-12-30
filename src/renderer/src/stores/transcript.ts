@@ -15,6 +15,7 @@ import { aloneInRun, disclosureKeyOf, renamedRuns, runOfOneId } from '../transcr
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
 import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withFrom, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
+import { drawnBy, eventsOf, rowsHolding } from '../transcript/model/said';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { nameOfRow } from '../transcript/model/keys';
 import { beginsBefore, rowNamesOf } from '../transcript/model/partly'; // RW10 G13
@@ -1113,20 +1114,32 @@ export function createTranscriptStore() {
       landAt(key, { message, block, words, cell, turnId }, { near = false } = {}) {
         const state = entry(key)?.state;
         const turn = state?.index.messages.get(message) ?? state?.index.hooks.get(message);
-        if (state === undefined || turn === undefined || state.hidden?.turns.includes(turn) === true || !isDrawn(state, turn)) return false;
+        if (state === undefined) return false;
+        // of what the engine or an agent said, which no turn's index names: the row that draws it, between two turns too
+        const landOnRow = (): boolean => {
+          const events = eventsOf(state, message);
+          const isOf = drawnBy(events);
+          const row = rowsHolding(state, entry(key)!.rows, events).find((each) => isOf(each.id));
+          if (row !== undefined) jump(key, row.id, { ...(row.turnId !== null && { turnId: row.turnId }), place: { ...(words !== undefined && { words }) } }, false);
+          return row !== undefined;
+        };
+        if (turn === undefined) return landOnRow();
+        if (state.hidden?.turns.includes(turn) === true || !isDrawn(state, turn)) return false;
         if (cell !== undefined && jumpToCell(key, cell, turnId ?? turn)) return true;
         const events = state.turns.get(turn)!.events.filter((event) => 'messageUuid' in event && event.messageUuid === message && !(state.from !== undefined && beforePlace(event, state.from)));
         const named = events.filter((event) => block !== undefined && event.kind === 'assistant.block.complete' && event.blockIndex === block);
         const names = [...named, ...events].flatMap(rowNamesOf);
-        if (names.length === 0 && !near) return false;
+        if (names.length === 0 && !near) return landOnRow();
         const rows = expandedTurnRows(state, turn);
         const cells = rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
         const found = names.flatMap((name) => {
           const call = name.startsWith('call:') ? name.slice('call:'.length) : null;
           return cells.find((each) => nameOfRow(each.id) === name || each.reads?.some((read) => read === call))?.id ?? rows.find((row) => row.kind !== 'group' && nameOfRow(row.id) === name)?.id ?? [];
-        })[0] ?? (near ? rows.find((row) => row.kind !== 'time' && row.kind !== 'divider')?.id : undefined);
-        if (found === undefined) return false;
-        jump(key, found, { turnId: turn, place: { ...(words !== undefined && { words }) } }, false);
+        })[0];
+        if (found === undefined && landOnRow()) return true;
+        const at = found ?? (near ? rows.find((row) => row.kind !== 'time' && row.kind !== 'divider')?.id : undefined);
+        if (at === undefined) return false;
+        jump(key, at, { turnId: turn, place: { ...(words !== undefined && { words }) } }, false);
         return true;
       },
 

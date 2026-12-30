@@ -37,9 +37,7 @@ import type { Db, Value } from './db';
 import { NOT_CLEARED } from './drafts';
 import type { SessionRecordPatch } from '@shared/engine/status';
 import { ObservedRouteSchema, RouteSchema, type Route } from '@shared/engine/route'; // P5 O7 M9
-import { countLines } from '@shared/composer/pasted-framing';
-import { pastedPlaceholder, replacePasted } from '@shared/composer/pasted-content';
-import { planPromptOpened } from '@shared/engine/host-prompts'; // ticket 733a
+import { titleFromPrompt } from '@shared/sessions/prompt-title';
 import { locate, type ProjectStore } from './projects';
 import { FolderReads, factsOf, folderColumns, isThere } from './folder-facts'; // UX wave U8c-2
 import { MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
@@ -103,6 +101,7 @@ interface SessionRow {
   root_uuid: string | null;
   transcript_birthtime_ms: number | null;
   launched_by: string | null; // P5 O7 M4 (an added column, ADDED_COLUMNS): a remote spawn's requester and signed action, as JSON
+  start_folder?: string | null; // a host-only launch word, null for no such word, '' once the start is over
   gateway_route?: string | null; // P5 O7 M9 (added columns): the gateway's route and observed (JSON); absent before the opener adds them
   gateway_observed?: string | null;
   // UX wave U8c-2 (added columns, §C): the record's two facts as JSON, each stamped with the transcript's size and mtime
@@ -187,6 +186,7 @@ export interface LaunchInit {
   lineage?: Lineage | null;
   // P5 O7 M4: who asked for a remote spawn, from its intent (`session.spawn`); absent for every other launch
   launchedBy?: LaunchedBy;
+  startFolder?: string; // RW10 G6: the host's word for this launch only, never part of the public record
   // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E): the set of MAWS's tools the launch
   // serves, given only when it is not the full set; written once, here, and never updated
   mawsTools?: MawsToolSet;
@@ -217,77 +217,13 @@ export interface BindingChange {
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-// A slash command's prompt is the engine's markup: `<command-name>/review</command-name>` with its `<command-message>`
-// and `<command-args>`, or a local command's `<local-command-stdout>` (and siblings). A prompt that opens with that markup
-// is projected as the command the person typed, `/<name> <args>`, followed by any words outside the markup; each element
-// goes whole, an unclosed one (a prompt cut at the summary's cap) to the end. Any other prompt is prose and kept as it
-// is, markup-looking words included. A pasted block reads as its placeholder, `[Pasted text #n +L lines]` (the composer's
-// and the terminal's), or `[Pasted text #n]` when the 200-character cap cut it before its closing tag. Whitespace is
-// collapsed; a prompt the stripping empties falls back to itself, whitespace collapsed (W11, I1: a title is never blank
-// while the prompt has text); null only for a prompt with no text at all.
-const COMMAND_TAGS = 'command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat';
-const OPENS_WITH_MARKUP = new RegExp(`^\\s*<(?:${COMMAND_TAGS})>`);
-const COMMAND_ELEMENT = new RegExp(`<(${COMMAND_TAGS})>([\\s\\S]*?)(?:<\\/\\1>|$)`, 'g');
-
-const OPEN_PASTED = /<pasted_content id="[0-9a-f]{4}">[\s\S]*$/;
-
-function pastedPlaceholders(text: string): string {
-  let n = 0;
-  const closed = replacePasted(text, ({ body }) => ` ${pastedPlaceholder(++n, countLines(body))} `);
-  return closed.replace(OPEN_PASTED, () => ` [Pasted text #${++n}] `);
-}
-
-export function promptTitle(raw: string): string | null {
-  const collapse = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const prompt = pastedPlaceholders(planPromptOpened(raw)); // ticket 733a: a plan prompt's segment read in place
-  let name = '';
-  let args = '';
-  const rest = OPENS_WITH_MARKUP.test(prompt)
-    ? prompt.replace(COMMAND_ELEMENT, (_element, tag: string, inner: string) => {
-        if (tag === 'command-name') name = collapse(inner);
-        if (tag === 'command-args') args = collapse(inner);
-        return ' ';
-      })
-    : prompt;
-  const command = name === '' ? '' : `${name.startsWith('/') ? name : `/${name}`} ${args}`;
-  const text = collapse(`${command} ${rest}`) || collapse(prompt);
-  return text === '' ? null : text;
-}
-
-// UX wave U7, S-11 (Interfaces §A): a session with no title yet is named by Claude Desktop's cut of its first prompt
-// (`di`, readable/app-5.1231.2/web/app/v1/cef1e6037-C_l5Pvir.js:2017-2034): the file mentions at its very start taken off,
-// each one's file name kept, then the first six words, or the kept names when the mentions were all; 60 code points at
-// most. MAWS adds the bare form its composer writes (`@path`, its trailing sentence punctuation outside the path as the
-// composer's reader leaves it), and counts a pasted block's or an attachment's placeholder as one word. An agent mention
-// is a word. The cut is made at every projection, so the stored prompt, which the conversation search reads, stays whole.
-const QUOTED_MENTION = /^@"([^"\n]+)"( |$)/;
-const BARE_MENTION = /^@(?!agent-)([^\s"]+?)[,.;:!?)\]]*( |$)/;
-const PROMPT_WORD = /\[(?:Pasted text|Image|PDF) #\d+(?: \+\d+ lines)?\]|\S+/g;
-const PROMPT_TITLE_WORDS = 6;
-const PROMPT_TITLE_POINTS = 60;
-
-/** The name of a session that has no title yet: Claude Desktop's cut of its first prompt (S-11). `prompt` is `promptTitle`'s result. */
-export function cutPrompt(prompt: string): string {
-  const mentionAt = (text: string) => QUOTED_MENTION.exec(text) ?? BARE_MENTION.exec(text);
-  const files: string[] = [];
-  let rest = prompt;
-  for (let mention = mentionAt(rest); mention; mention = mentionAt(rest)) {
-    const path = mention[1];
-    files.push(path.split('/').filter(Boolean).pop() ?? path);
-    rest = rest.slice(mention[0].length);
-  }
-  const words = rest.match(PROMPT_WORD)?.slice(0, PROMPT_TITLE_WORDS) ?? [];
-  const points = Array.from(words.length > 0 ? words.join(' ') : files.join(', '));
-  return points.length > PROMPT_TITLE_POINTS ? `${points.slice(0, PROMPT_TITLE_POINTS - 1).join('')}…` : points.join('');
-}
+export { cutPrompt, promptTitle } from '@shared/sessions/prompt-title';
 
 function titleOf(row: SessionRow): SessionRecord['title'] {
   if (row.title_override !== null) return JSON.parse(row.title_override) as SessionRecord['title'];
   if (row.custom_title) return { text: row.custom_title, source: 'user' };
   if (row.ai_title) return { text: row.ai_title, source: 'generated' };
-  const prompt = row.first_prompt ? promptTitle(row.first_prompt) : null;
-  if (prompt) return { text: cutPrompt(prompt), source: 'none' };
-  return { text: '', source: 'none' };
+  return { text: titleFromPrompt(row.first_prompt) ?? '', source: 'none' };
 }
 
 function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = [], held?: HeldState): SessionRecord {
@@ -428,6 +364,14 @@ export class SessionStore {
   summaryOf(appId: AppSessionId): TranscriptSummary | null {
     const row = this.db.get<{ summary: string | null }>('SELECT summary FROM sessions WHERE app_id = ?', appId);
     return row?.summary ? (JSON.parse(row.summary) as TranscriptSummary) : null;
+  }
+
+  // A remote spawn is over once the first message is seen, even across /clear. An older build may have written
+  // its summary without marking the start over. Null means no host word: the signed start may still name the folder.
+  startFolderOf(appId: AppSessionId): string | null | undefined {
+    const row = this.db.get<{ start_folder: string | null; messages: number | null }>("SELECT start_folder, json_extract(summary, '$.hasMessages') AS messages FROM sessions WHERE app_id = ?", appId);
+    if (row?.start_folder === '' || row?.messages) return undefined;
+    return row?.start_folder ?? null;
   }
 
   get(appId: AppSessionId, reader: Reader = 'owner'): SessionRecord | null {
@@ -597,6 +541,7 @@ export class SessionStore {
         last_record_at: summary.lastRecordAt,
         last_assistant_text: summary.lastAssistantText,
         summary: JSON.stringify(summary),
+        ...(summary.hasMessages && existing?.launched_by && { start_folder: '' }),
         person_facts: summary.person === undefined ? null : JSON.stringify({ size: stored.size, mtimeMs: stored.mtimeMs, person: summary.person }),
         root_uuid: summary.rootUuid ?? null, // E3 (A-16)
         transcript_birthtime_ms: summary.birthtimeMs ?? null, // E3
@@ -731,6 +676,7 @@ export class SessionStore {
         first_prompt: init.firstPrompt ?? null,
         ...(init.lineage ? { lineage: JSON.stringify(init.lineage), lineage_source: 'intent' } : {}), // E3 (X11)
         ...(init.launchedBy ? { launched_by: JSON.stringify(init.launchedBy) } : {}), // P5 O7 M4
+        ...(init.startFolder && { start_folder: init.startFolder }),
         ...(init.mawsTools ? { maws_tools: JSON.stringify(init.mawsTools) } : {}), // board ticket 421
         created_at: now,
         updated_at: now,
@@ -1329,6 +1275,7 @@ export class SessionStore {
     const moving = rebinding ? this.db.all<EntryRow>("SELECT * FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id) : [];
     if (moving.length > 0) this.db.run("DELETE FROM session_continuations WHERE app_id = ? AND state = 'joined'", existing.app_id);
     const forgotten = {
+      ...(previous?.hasMessages && existing.launched_by && { start_folder: '' }),
       described_session_id: null, // board 940
       transcript_path: null,
       transcript_size: null,

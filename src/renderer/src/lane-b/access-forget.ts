@@ -25,6 +25,7 @@ import { useFiles } from '../tools/code/files/store';
 import { useViewer } from '../tools/code/viewer/viewer-store';
 import { endFarOf } from '../transcript/far/go';
 import { accessGone, machineGone } from './access';
+import { forgetDraftRecovery } from './remote-drafts';
 import { forgetSavedCopies } from './saved-copy';
 
 /** The shell's own stores of what its machines say (../ipc/events.ts). */
@@ -38,6 +39,7 @@ interface Shell {
 function forget(prefix: string, machine: MachineRef, of: (appSessionId: AppSessionId) => boolean, words: string, shell: Shell, there: (machine: MachineRef | null) => boolean = () => false): void {
   const transcripts = useTranscriptStore.getState();
   for (const key of Object.keys(transcripts.entries)) if (of(key.split(':')[0] as AppSessionId)) transcripts.drop(key); // a session's own, and its agents' (`<address>:<agent>`)
+  forgetDraftRecovery(of);
   forgetSavedCopies(of); // RW5
   endFarOf(of, (at) => there(at as MachineRef)); // RW10: a far window's content is under a key of its own
   shell.sessions.getState().forgetSessions(machine, of);
@@ -98,6 +100,7 @@ export function forgetUnsent(): void {
   // RW9 F1: and of a folder there a New chat of theirs is set to: what was read of it, and which it is. The chat stays set to
   // that machine, with no place there: it is not to start on this Mac instead
   const there = (at: MachineRef | null) => at !== null && at !== ipc.localMachine;
+  endFarOf(elsewhere, (at) => there(at as MachineRef)); // RW10: read by the right of the one before, and asked for anew by this one's
   useViewer.getState().forget((id, at) => elsewhere(id) || there(at), '', true);
   useFiles.getState().forget((id, at) => !elsewhere(id) && there(at));
   for (const [tab, { machine, name, folder }] of useRemoteSpawn.getState().chosen)

@@ -72,6 +72,8 @@ export const grades = {
   'session.list': 'list',
   'session.get': 'view',
   'session.terminalRecord': 'view',
+  'session.terminalDraft.get': 'view',
+  'session.terminalDraft.set': 'converse',
   'session.update': { floor: 'view', byEffect: true }, // unread, lastSeen and pinned at the floor; title and archived take manage
   'session.reader.update': 'list', // P5 O8 M6a (Interfaces §P): the caller's own reading, which reveals nothing of the session
   'session.projects.list': 'list', // the endpoint keeps the folders of the sessions the caller may list, unless they own the machine or may start work there

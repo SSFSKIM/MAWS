@@ -45,6 +45,8 @@ export interface LaneASession {
   /** UX wave U8b M9: the main snapshot's jobs (DX4 `Job`s), the loop's background tasks sminos derives from its rows
    * (sminos_jobs.py's `derive`, whose body the plane spreads into a snapshot); none when absent. */
   jobs?: Array<Record<string, unknown>>;
+  /** RW10 G1: a command another device sent the session (`decide`, `answer`), and what became of it; unanswered when absent. */
+  rpc?(command: { rpc: string; args: Record<string, unknown>; context?: Record<string, unknown> }): Record<string, unknown>;
 }
 export interface LaneAPlane {
   /** UX wave U8b M9 (X-168): the session's presence changed, as sminos's plane says one (sminos_plane.py's `presence`):
@@ -118,6 +120,12 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
         const at = rows.findIndex((row) => row.uuid === f.before);
         const from = Math.max(0, at - Number(f.limit));
         numbered(sub, 'rows', { rows: at <= 0 ? [] : rows.slice(from, at).reverse(), before: f.before, more: from > 0, offChain: [] });
+      } else if (f.t === 'query' && f.peer === undefined) {
+        s.send({ t: 'queried', opId: f.opId, state: 'not-received' }); // nothing here is sent twice
+      } else if (f.t === 'rpc') {
+        const rpc = f.rpc as { rpc: string; project: string; opId: string; nonce: string; args: Record<string, unknown>; context?: Record<string, unknown> };
+        const outcome = sessions.get(String(rpc.args.session))?.spec.rpc?.(rpc);
+        if (outcome !== undefined) s.send({ t: 'rpc-result', project: rpc.project, opId: rpc.opId, nonce: rpc.nonce, outcome });
       } else if (f.t === 'read') {
         const up = upstreams.get(sub);
         const held = up === undefined ? undefined : sessions.get(up.session);

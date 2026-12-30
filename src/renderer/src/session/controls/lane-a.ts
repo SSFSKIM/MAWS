@@ -43,10 +43,11 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { HOST_GONE, ipcError } from '@shared/ipc/errors';
 import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
-import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
+import { TERMINAL_UPLOAD_GAP } from '@shared/ipc/remote-unavailable';
+import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneAAnswerOutput, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { laneARequestId } from '@shared/lane-a/attention-entry'; // RW6
-import { NO_TURN, presentedAnswerOf, REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
+import { NO_TURN, presentedAnswerOf, relaysDismiss, REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
 import { answersClosed, endedWords, isStopped } from '@shared/machine/view-words';
 import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias, titleOf } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
@@ -60,10 +61,10 @@ import { commandRoute, slashItems } from '../../lane-a/conversation/catalog';
 import { announceCommand } from '../../lane-a/outcomes';
 import { followUpload } from '../../lane-a/uploads';
 import { watchLaneA } from '../../lane-a/watches';
-import { branchLabel } from '../../sessions/branch-label';
+import { branchLabel, type GitBranchAnswer } from '../../sessions/branch-label';
 import { canTakeOver } from '../../sessions/holder-custody'; // not record-ops: its imports reach the terminal stack
 import type { SessionCatalog } from '../../stores/catalog';
-import { laneAModelsOf, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
+import { laneAModelsOf, noteLaneASettlement, toldOf, useLaneA, type RaiseOf } from '../../stores/lane-a';
 import { READER } from '../../sessions/share/copy';
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader';
 import { pastWindow, RACE } from '../../lane-a/race';
@@ -96,8 +97,7 @@ export const LANE_A_WORDS = {
   unknownCommand: 'The command may have run: check the transcript before running it again',
   unknownAsk: 'It may have been asked: its answer shows here if it was',
   unknownAnswer: 'The answer may have been taken: the card settles if it was',
-  // UX wave U1a §G: an asynchronous question's Dismiss, closed where the bridge declares no dismissal, or on another
-  // machine (sminos's `decide` there takes allow or deny)
+  // A question may be dismissed locally but not by the uplink on an older machine.
   dismiss: 'Dismiss it in the terminal',
   remoteDismiss: (machine: string) => `Dismiss it in the terminal on ${machine}`,
   // UX wave U1a §F: the bridge carries a plan's allow and deny, never a mode, so its card offers none
@@ -118,7 +118,7 @@ export const LANE_A_WORDS = {
   remoteStopTask: 'A background shell on another machine is stopped there',
   remoteTakeOver: 'A session on another machine is taken over on that machine',
   remoteReopen: 'Reopening a session on another machine isn’t offered yet',
-  remoteMedia: 'Attachments to a session on another machine wait for uploads across machines',
+  remoteMedia: TERMINAL_UPLOAD_GAP,
   // a control's act on its way to the session's machine (`state.acts`), by its progress; RW6: its endpoint's `accepted`
   // says nothing of the terminal, and `unknown` is the machine being asked
   progress: (progress: LaneAAct['progress'], machine: string): string =>
@@ -159,12 +159,12 @@ const CONTROLLED = new Set<ControlKey>(['decide', 'decide.scope', 'decide.interr
 const OWN_WORDS: Partial<Record<ControlKey, string>> = { mode: LANE_A_WORDS.mode, queue: LANE_A_WORDS.queue, rewind: LANE_A_WORDS.rewind, 'elicitation.answer': LANE_A_WORDS.elicitation, reopen: LANE_A_WORDS.reopen };
 
 const AVAILABLE: Capability = { available: true };
-const closed = (reason: string): Capability => ({ available: false, reason });
+export const closed = (reason: string): Capability => ({ available: false, reason });
 // The bridge's sentence as MAWS shows one: its first letter capitalised.
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const notInSminos = (state: LaneAState) => `Not in sminos ${state.sminos ?? 'on this machine'}`;
 
-const failed = (message: string, issues: Record<string, string>): { ok: false; error: IpcError } => ({ ok: false, error: ipcError('internal', message, issues) });
+export const failed = (message: string, issues: Record<string, string>): { ok: false; error: IpcError } => ({ ok: false, error: ipcError('internal', message, issues) });
 // RW6: the services answering nothing in time is no refusal: it may have run
 const transport = (error: Pick<IpcError, 'message'> & Partial<IpcError>): ControlResult => ((error.issues as { unknown?: unknown } | null | undefined)?.unknown === HOST_GONE ? { state: 'unknown', why: 'gone' } : error.code === 'timeout' ? { state: 'unknown', why: 'timeout' } : { state: 'refused', code: 'transport', message: error.message });
 
@@ -266,9 +266,8 @@ export const FILES_MAX = 4; // the bridge's MEDIA_FILES_MAX (UX wave U5a: export
 
 // Whether lane A carries a card's answer on this request, and why not (Interfaces §D): the same rules main's driver
 // applies before it posts (src/main/lane-a/decisions.ts), checked here before the option is offered. U1a §G: an
-// asynchronous question's deny is the bridge's dismissal, carried where the bridge declares it and never to `machine`,
-// the session's other machine.
-export function laneAAnswerCapability(raised: LaneARaised | null, answer: RequestAnswer, controls: LaneAState['controls'], machine?: string): Capability {
+// asynchronous question's deny is the bridge's dismissal, never a permission denial.
+export function laneAAnswerCapability(raised: LaneARaised | null, answer: RequestAnswer, controls: LaneAState['controls'], remote?: LaneAInputs['remote']): Capability {
   const control = (key: string, otherwise: string) => sentence(controls[key]?.reason ?? otherwise);
   const question = raised !== null && (raised.tool === 'AskUserQuestion' || raised.async === true);
   switch (answer.kind) {
@@ -281,7 +280,7 @@ export function laneAAnswerCapability(raised: LaneARaised | null, answer: Reques
       if (answer.mode !== undefined) return closed(LANE_A_WORDS.planMode); // U1a §F
       return answer.outcome === 'clear_and_implement' ? closed('/clear runs in the terminal') : AVAILABLE;
     case 'permission': {
-      if (question) return answer.decision === 'deny' && raised?.async === true ? dismissal(controls, machine) : AVAILABLE;
+      if (question) return answer.decision === 'deny' && raised?.async === true ? dismissal(controls, remote, raised.appearance) : AVAILABLE;
       if (answer.decision === 'deny_and_stop') return closed(control('decide.interrupt', 'deny-and-interrupt is answered in the terminal'));
       if (answer.updatedInput !== undefined) return closed('An edited input is answered in the terminal');
       if (answer.decision === 'deny' || answer.scope === undefined || answer.scope === 'once') return AVAILABLE;
@@ -296,14 +295,29 @@ export function laneAAnswerCapability(raised: LaneARaised | null, answer: Reques
   }
 }
 
-function dismissal(controls: LaneAState['controls'], machine: string | undefined): Capability {
-  if (machine !== undefined) return closed(LANE_A_WORDS.remoteDismiss(machine));
+/** What became of an answer, as the card's delivery reads it. `isAnother`: the request of that id is another by now, of which nobody's win is told; `of`: the raise it answered, where no state of the session says which that is. */
+export function answered(appSessionId: AppSessionId, request: string, out: LaneAAnswerOutput, { isAnother = () => false, of }: { isAnother?: () => boolean; of?: RaiseOf } = {}): CommandResult<'session.answer'> {
+  if (out.outcome === 'delivered') return { ok: true, value: { outcome: 'delivered' } };
+  if (out.outcome === 'not_pending') {
+    // M6: who won, as the bridge named it, for the card (a background request past its window: the terminal's)
+    const settled = out.settled;
+    if (!isAnother() && (settled !== null || out.terminalOnly === true)) {
+      noteLaneASettlement(appSessionId, request, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }), ...(of !== undefined && { of: { launch: of.launch, appearance: of.appearance } }) });
+    }
+    return { ok: true, value: { outcome: 'not_pending' } };
+  }
+  return out.outcome === 'refused' ? failed(out.message, { refusal: out.code }) : failed(LANE_A_WORDS.unknownAnswer, { unknown: out.why });
+}
+
+function dismissal(controls: LaneAState['controls'], remote: LaneAInputs['remote'], appearance: string | undefined): Capability {
+  if (remote !== undefined && !relaysDismiss(controls, remote.capabilities, appearance)) return closed(LANE_A_WORDS.remoteDismiss(remote.machine));
   const given = controls['decide.dismiss'];
   if (given?.available === true) return AVAILABLE;
   return closed(given?.reason === undefined ? LANE_A_WORDS.dismiss : sentence(given.reason));
 }
 
 export interface LaneAInputs {
+  git?: GitBranchAnswer | null;
   appSessionId: AppSessionId;
   client: MawsBridge;
   // M9: the session runs on another machine, by its name; 2026-11-06: what its endpoint listed (MachineState's
@@ -312,7 +326,7 @@ export interface LaneAInputs {
   remote?: { machine: string; capabilities?: readonly string[] | null; view?: RemoteView | null };
 }
 
-export function laneAControls(state: LaneAState, record: SessionRecord | null, { appSessionId, client, remote }: LaneAInputs): SessionControls {
+export function laneAControls(state: LaneAState, record: SessionRecord | null, { appSessionId, client, remote, git }: LaneAInputs): SessionControls {
   const here = remote?.machine ?? HERE;
   // M9: this device can't act on the session now (its link down or refused, no grades yet), said by main
   // RW4: or nothing vouches any more for what this window shows of it, though another window's may stand
@@ -400,7 +414,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     const named = modelName(rowRunning(rows, runs())?.value ?? runs(), rows, { effort: override?.effort ?? state.effort });
     const refusedWith = (reason: string) => async (): Promise<HookResult> => ({ ok: false, error: reason });
     return {
-      location: { path: record ? workingFolder(record).path : '', branch: branchLabel(record ? workingBranch(record) : null, null), note: LANE_A_WORDS.location }, // UX wave U8c-2: the working folder's branch
+      location: { path: record ? workingFolder(record).path : '', branch: branchLabel(record ? workingBranch(record) : null, git), note: LANE_A_WORDS.location }, // UX wave U8c-2: the working folder's branch
       project: null,
       model: {
         value: { model: override?.model ?? null, effort: (override?.effort ?? null) as BridgeEffort | null },
@@ -440,12 +454,12 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       if (live !== null) return closed(live);
       if (unanswerable !== null) return closed(unanswerable);
       const requestId = item.request.requestId ?? undefined;
-      const pending = requestId === undefined ? null : (inFlight('answer', requestId) ?? inFlight('decide', requestId)); // M9: its answer on its way
+      const pending = requestId === undefined ? null : (inFlight('answer', requestId) ?? inFlight('decide', requestId) ?? inFlight('dismiss', requestId)); // M9: its answer on its way
       if (pending !== null) return pending;
       const raised = stateNow().pending.find((p) => p.request === item.request.requestId) ?? null;
-      const told = item.request.requestId === null ? undefined : useLaneA.getState().told.get(appSessionId)?.get(item.request.requestId);
+      const told = item.request.requestId === null ? null : toldOf(useLaneA.getState().told.get(appSessionId)?.get(item.request.requestId), raised === null ? null : { launch: stateNow().launch, appearance: raised.appearance });
       if (told?.terminalOnly === true || (raised !== null && pastWindow(raised, Date.now()))) return closed(RACE.terminal); // M6: the terminal's alone
-      return laneAAnswerCapability(raised, answer, state.controls, remote?.machine);
+      return laneAAnswerCapability(raised, answer, state.controls, remote);
     },
     async send(content, options) {
       const refuse = (reason: string): HumanPromptResult => ({ disposition: 'refused', started: false, reason });
@@ -511,17 +525,13 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       const presented = await presentedAnswerOf(raised, launch);
       const result = await client.invoke('laneA.answer', { appSessionId, request: raised.request, answer, presented });
       if (!result.ok) return { ok: false, error: result.error };
-      const out = result.value;
-      if (out.outcome === 'delivered') return { ok: true, value: { outcome: 'delivered' } };
-      if (out.outcome === 'not_pending') {
-        // M6: who won, as the bridge named it, for the card (a background request past its window: the terminal's)
-        const settled = out.settled;
-        if (item.request.requestId !== null && (settled !== null || out.terminalOnly === true)) {
-          noteLaneASettlement(appSessionId, item.request.requestId, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }) });
-        }
-        return { ok: true, value: { outcome: 'not_pending' } };
-      }
-      return out.outcome === 'refused' ? failed(out.message, { refusal: out.code }) : failed(LANE_A_WORDS.unknownAnswer, { unknown: out.why });
+      return answered(appSessionId, raised.request, result.value, {
+        isAnother: () => {
+          const now = stateNow();
+          const current = now.pending.find((p) => p.request === raised.request);
+          return now.launch !== launch || (current !== undefined && current.appearance !== raised.appearance);
+        },
+      });
     },
     bindings,
     queue: () => null,

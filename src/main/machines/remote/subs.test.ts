@@ -147,6 +147,16 @@ describe('feeds', () => {
     expect(h.heard.filter((x) => x[0] === 'event')).toHaveLength(2);
   });
 
+  // RW10 G1: a request it could show and neither draw nor answer is not asked for
+  it('asks for terminal sessions’ items only of an endpoint that can also be asked what each of them asks', () => {
+    for (const [peers, terminal] of [[['rl2.whose-session', 'rl2.terminal-requests'], true], [['rl2.whose-session'], undefined], [['rl2.terminal-requests'], undefined], [[], undefined]] as const) {
+      const h = harness();
+      h.channel.peer = ['rl2.feeds', ...peers];
+      const s = h.table.subscribe({ feed: 'attention' }, h.sink, null);
+      expect([peers, h.subs()]).toEqual([peers, [{ t: 'sub', sub: s.id, feed: 'attention', ...(terminal && { terminal }), cursor: null, credit: 1024 * 1024 }]]);
+    }
+  });
+
   it('ends a feed `not-offered`, never sent, for a peer that lists no `rl2.feeds`, on its subscribe or on the next channel', async () => {
     const h = harness();
     h.table.subscribe({ session: { lane: 'B', id: 'app-1' }, feed: 'checkout' }, h.sink, null);

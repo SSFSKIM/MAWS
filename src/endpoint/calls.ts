@@ -98,7 +98,7 @@
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
-import { sendHistoryWindow } from './history-window';
+import { sendHistory } from './history-window';
 import { randomUUID } from 'node:crypto';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
@@ -137,7 +137,7 @@ import { judgedOnce } from './judged-once';
 import { classFloor, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
-import { goesUnasked, holdsSession, whose, type Whose } from './whose-session';
+import { goesUnasked, holdsSession, whose, type Came, type Whose } from './whose-session';
 
 /**
  * board 951, Landing 3's xhigh review: the calls that acquire a hold for the channel's client, by the call that gives it
@@ -165,7 +165,9 @@ export type CallsContext = {
   /** U9: what a lane B session's spine record says of its listing (rl10/members.ts' `recordSays`); absent in a suite. */
   recordSays?(listingId: string): RecordSays | null;
   /** P5 O7 M6: the member's ranks on the machine's sessions (`Authorizer.ranks`), for the `each-session` cut. */
-  ranks(member: string): Promise<SessionRanks>;
+  ranks(member: string, history?: boolean): Promise<SessionRanks>;
+  ownership?(session: string, afterPacking: boolean): Promise<import('./rl10/ownership').OwnershipRead | null>;
+  watchEngine?(session: string, changed: () => void): () => void;
   /** P5 O7 M5a2 fix wave 1: what an artifact answer says of sessions (session-safe.ts). */
   sessionSafe: SessionSafe;
   /** P5 O7 M5c: the leases each channel holds (leases.ts), and the `artifact` rule's placements (`delivery.receipts`' cut). */
@@ -314,10 +316,16 @@ function bySession(items: unknown[]): unknown[] {
  * archived sessions' read, `session.list`, admitted and declared at `list`, keeps only the archived records they hold
  * `manage` on).
  */
+/** RW10 X8: the cuts by whose a thing is (whose-session.ts). */
+type Cut = {
+  hits(found: unknown[]): unknown[];
+  /** Whose `came` is, of the record under the app session `id`, where the caller holds the grade on that. */
+  whose(id: string, came: Came): Whose | null;
+};
 type EachSession = {
   grade?: SessionRank;
   sessions(output: unknown, input: unknown): string[];
-  keep(output: unknown, kept: (id: string | null) => boolean, ownsMachine: boolean, input: unknown, hits: (found: unknown[]) => unknown[]): unknown;
+  keep(output: unknown, kept: (id: string | null) => boolean, ownsMachine: boolean, input: unknown, cut: Cut): unknown;
   narrow?(input: Fields, sessions: string[]): Fields;
   ask?(input: unknown): unknown;
 };
@@ -359,7 +367,7 @@ const EACH_SESSION: Record<string, EachSession> = {
     sessions: (output) => (isObject(output) && Array.isArray(output.hits) ? output.hits.map(sessionOf).filter((id) => id !== null) : []),
     // A full page the cut took hits from may have left matches of the caller's own unsearched: said `incomplete`.
     // RW10 X8: `#eachSession` cuts and names the hits (each by the session its text is of), and this counts them.
-    keep: (output, _kept, _owns, input, hits) => {
+    keep: (output, _kept, _owns, input, { hits }) => {
       if (!isObject(output)) return output;
       const found = Array.isArray(output.hits) ? output.hits : [];
       const shown = hits(found);
@@ -367,6 +375,17 @@ const EACH_SESSION: Record<string, EachSession> = {
       return { ...output, hits: shown, incomplete: output.incomplete === true || (found.length >= SESSION_SEARCH_LIMIT && shown.length < found.length) };
     },
     narrow: (input, sessions) => ({ ...input, sessions }),
+  },
+  // RW10 G1: one waiting request of a terminal session, by the app session the attention feed groups it under. No such
+  // request, one the caller may not view and one raised by another launch than the one there now read alike.
+  'attention.request': {
+    sessions: (_output, input) => (isObject(input) && isText(input.appSessionId, 512) ? [input.appSessionId] : []),
+    keep: (output, _kept, _owns, input, { whose }) => {
+      const { event, asked } = isObject(output) ? output : ({} as Fields);
+      if (!isObject(event) || !isText(event.sessionId, 512) || !isObject(asked) || !isObject(input) || !isText(input.appSessionId, 512)) return { event: null };
+      const found = whose(input.appSessionId, { session: event.sessionId, by: { launch: isText(asked.launch, 512) ? asked.launch : null } });
+      return found?.lane === 'A' ? { event, asked } : { event: null };
+    },
   },
   // P5 O7 M5a: the library's rows, each kept by the `artifact` rule over its own sessions.
   'library.list': {
@@ -399,6 +418,7 @@ const FOLDERS_AGAIN_MS = 1000;
 
 export class Calls {
   /** Each `each-session` call in flight: every placement its sessions' records gave since its reads began. */
+  readonly #finds = new Set<string>();
   readonly #heard = new Set<Map<string, Placement[]>>();
   /** RW10: each call for the folders in flight, every record told of a session since its reads began; null, removed. */
   readonly #moved = new Set<Map<string, (Fields | null)[]>>();
@@ -502,10 +522,10 @@ export class Calls {
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));
-    if (m.name === 'history.window' && row?.executor === 'endpoint') {
+    if ((m.name === 'history.window' || m.name === 'history.find') && row?.executor === 'endpoint') {
       const heard = new Map<string, Placement[]>();
       this.#heard.add(heard);
-      void sendHistoryWindow(this.ctx, channel, m, decision, dispatch, heard).finally(() => this.#heard.delete(heard));
+      void sendHistory(this.ctx, channel, m, decision, dispatch, heard, this.#finds).finally(() => this.#heard.delete(heard));
       return;
     }
     // an acquisition's bound, from the call's arrival (acquire.ts), read by the two rows that acquire
@@ -556,6 +576,9 @@ export class Calls {
         return failed(error);
       }
       if (made instanceof Promise) return void made.then(settle, failed);
+      // A draft may be the owners' private words. A share or ownership change while the index read it
+      // invalidates the answer as well as admission. Decide again with the current reader (at most once).
+      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get') && decision.stands?.() === false) return failed(new DecisionMoved());
       answer(made);
     };
     run.then(settle, failed);
@@ -971,7 +994,7 @@ export class Calls {
    * registry's grade on. Every read is made first (the answer, each session's placement by its record, the member's
    * ranks); what it resolves to is the cut, which `execute` takes in the same synchronous step as it sends the answer.
    */
-  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | (() => Result)> {
+  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage, again = true): Promise<Result | Step> {
     const member = channel.member;
     const filter = Object.hasOwn(EACH_SESSION, m.name) ? EACH_SESSION[m.name] : undefined;
     const grade = filter?.grade ?? gradeOf(m.name);
@@ -989,6 +1012,10 @@ export class Calls {
     // RW10 X8: each hit is judged on the session its words are of for a device that asked for terminal sessions; one that
     // didn't is answered as before it could, by its record's placements
     const terminals = isObject(asked) && asked.terminal === true;
+    const places = isObject(asked) && asked.places === true;
+    if (isObject(asked) && ((places && !terminals) || (asked.locate !== undefined && !places))) return done({ ok: false, code: 'malformed' });
+    const launches = new Map<string, string | null | undefined>();
+    let scopeStands = () => true;
     if (isObject(asked) && asked.within !== undefined) return done({ ok: false, code: 'malformed' }); // said here alone
     let listed = new Map<string, Placement>();
     try {
@@ -1002,9 +1029,15 @@ export class Calls {
           // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
           // matches takes no place among the hits and shows in no answer
           const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
+          for (const { session } of pairs) if (session !== null) launches.set(session, ranks.terminal?.(session)?.launch);
+          scopeStands = () => pairs.every(({ app, session }) => {
+            const seen = [listed.get(app) ?? null, ...(heard.get(app) ?? [])];
+            return (session === null || launches.get(session) === ranks.terminal?.(session)?.launch) && whose(ranks, seen, { session }, grade) !== null;
+          });
           input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
+          scopeStands = () => viewed.every((id) => [listed.get(id) ?? null, ...(heard.get(id) ?? [])].every((p) => ranks.holds(p, grade)));
           if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
         }
       }
@@ -1034,6 +1067,12 @@ export class Calls {
     return () => {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
+      // Index status describes the whole narrowed scope, not just the hits. A revoked share must not reveal a
+      // pending job even on an empty page. Ask anew once if the set shrank, never return the stale flags.
+      if (m.name === 'session.search' && isObject(output) && (output.indexing || output.incomplete) && !scopeStands()) {
+        if (!again) return { ok: false, code: 'unavailable' };
+        return this.#eachSession(dispatch, channel, m, false).then((result): Step => typeof result === 'function' ? result : () => result);
+      }
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsSession(ranks, placement, grade) : ranks.holds(placement, grade)));
       // RW10 X8: each hit named by its session's listing, a session once; what names that session at the machine stays there
@@ -1043,7 +1082,14 @@ export class Calls {
           const id = sessionOf(hit);
           if (id === null || !isObject(hit)) continue;
           const session: Whose | null = terminals ? whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade) : kept(id) ? { lane: 'B', address: id } : null;
-          if (session !== null && !named.has(session.address)) named.set(session.address, { appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }) });
+          if (session === null || named.has(session.address)) continue;
+          if (terminals && isText(hit.sessionId, 512) && launches.get(hit.sessionId) !== ranks.terminal?.(hit.sessionId)?.launch) continue;
+          if (places && isObject(hit.place) && hit.place.conversation !== hit.sessionId) continue;
+          named.set(session.address, {
+            appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }),
+            ...(places && isObject(hit.place) && { place: hit.place }),
+            ...(places && isText(hit.locate, 64) && { locate: hit.locate }),
+          });
         }
         return [...named.values()];
       };
@@ -1054,7 +1100,7 @@ export class Calls {
       // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
       // order (`bySession`)
       if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? keptItem(item) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
-      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, hits) };
+      return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked, { hits, whose: (id, came) => whose(ranks, seen(id), came, grade) }) };
     };
   }
 

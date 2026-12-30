@@ -14,6 +14,8 @@ import type { SheetRound } from '../../sheet';
 import { useAttention } from '../../stores/attention';
 import { selectSheetMemory, useSheets } from '../../stores/sheet';
 import { ageOf } from '../../task-board/words';
+import { useUnreported } from '../../sidebar/unreported';
+import { UnreportedWords } from '../../sidebar/UnreportedWords';
 import type { GroupKey } from '../../triage/places';
 import { useGroupNames } from '../../triage/use-places';
 import { useFleetLeft, useFleetLeftHere } from '../left';
@@ -37,6 +39,9 @@ export function QuestionsPart() {
   const { rows, chosen } = asking;
   const at = rows.findIndex(({ key }) => key === chosen);
   const row = rows[at];
+  // the items are read a moment after a machine reports, and until then its questions are not among them
+  const current = useWhileShown(waitingStore, (s) => s.reported) === useAttention((s) => s.reported);
+  const { all: heard, silent } = useUnreported(false);
 
   // The keyboard comes to the sheet with the part, unless it is in a field beside this tab
   const [enter, setEnter] = useState<SheetRound['enter']>(() => (tab !== null && document.activeElement !== null && isTextField(document.activeElement) ? null : 'first'));
@@ -68,7 +73,7 @@ export function QuestionsPart() {
     >
       {row === undefined ? (
         <>
-          <Nothing>{read ? INBOX.noQuestions : INBOX.reading}</Nothing>
+          <Nothing>{!read ? INBOX.reading : heard && current ? INBOX.noQuestions : silent.length > 0 ? <UnreportedWords silent={silent} /> : '\u00a0'}</Nothing>
           {/* narrow, the list that says it is not drawn */}
           {away.map(({ mac, n }) => <p key={mac} className="m-0 px-6 text-center text-ui-sm text-fg-muted @min-[720px]/fleet:hidden">{INBOX.away(n, mac)}</p>)}
         </>
