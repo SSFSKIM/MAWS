@@ -32,7 +32,8 @@ export interface MachineRestartContext {
   /** The engine host's process that said it can't write down what is asked; null: none did, or another one has said since that it can. */
   chatsClosed(): { by: string | null } | null;
 }
-export type StopsResult = { ok: true; output: Stops } | { ok: false; code: string };
+export type StopsResult = { ok: true; output: Stops; current: () => boolean } | { ok: false; code: string };
+type Visible = { listed: Set<string>; viewed: Map<string, string>; placed: boolean; whole: boolean; stamp: string };
 type Step = () => StopsResult | Promise<Step>;
 type Terminal = Extract<StopsItem, { kind: 'terminal' }>;
 
@@ -68,7 +69,12 @@ export class MachineRestart {
       if (!may()) return { ok: false, code: 'grade' };
       const closed = this.#ctx.closed();
       if (closed !== null) return { ok: false, code: closed };
-      return { ok: true, output: this.#answer(input, ranks, renew, held) };
+      const visible = this.#visible(ranks);
+      const output = this.#answer(input, ranks, renew, held, visible);
+      // The ranks' stamp covers grants, not session records or their placement. The paced link may wait
+      // even after making the answer: compare who could be named again before its first byte goes.
+      const current = () => may() && this.#ctx.closed() === null && this.#visible(ranks).stamp === visible.stamp;
+      return { ok: true, output, current };
     };
   }
 
@@ -118,17 +124,22 @@ export class MachineRestart {
     }
   }
 
-  #answer({ of, chats }: StopsInput, ranks: SessionRanks, renew: MachineRenew | null, held: HeldTerminal[] | null): Stops {
-    const terminals = held === null ? [] : this.#told(held, ranks, chats);
-    const { held: all, whole } = this.#ctx.sessions();
-    // the list is asked for only under the right to it; and a terminal of a terminal session they see may be one that nobody can place yet
-    const placed = this.#ctx.indexed() || !all.some((each) => each.target.lane === 'A' && this.#holds(ranks, each, 'view'));
+  #visible(ranks: SessionRanks): Visible {
+    const { held, whole } = this.#ctx.sessions();
+    const listed = held.filter((each) => each.listed && this.#holds(ranks, each, 'list'));
+    const viewed = this.#viewed(ranks);
+    const placed = this.#ctx.indexed() || !held.some((each) => each.target.lane === 'A' && this.#holds(ranks, each, 'view'));
+    const stamp = JSON.stringify([whole, placed, listed.map(({ listingId, target }) => [listingId, target]), [...viewed].map(([app, id]) => [app, id, this.#ctx.current(app)])]);
+    return { listed: new Set(listed.map((each) => each.listingId!)), viewed, placed, whole, stamp };
+  }
+
+  #answer({ of, chats }: StopsInput, ranks: SessionRanks, renew: MachineRenew | null, held: HeldTerminal[] | null, { listed, viewed, placed, whole }: Visible): Stops {
+    const terminals = held === null ? [] : this.#told(held, ranks, chats, viewed);
     const known = held !== null && placed;
-    const listed = new Set(all.flatMap((each) => (each.listed && this.#holds(ranks, each, 'list') ? [each.listingId!] : []))); // two records of one are one
     const sessions = [...listed].map((session): StopsItem => ({ kind: 'session', session }));
     if (of === 'update') {
       const open = new Set(renew?.pages() ?? []);
-      const pages = [...this.#viewed(ranks)].flatMap(([app, session]): StopsItem[] => (open.has(app) ? [{ kind: 'page', session }] : []));
+      const pages = [...viewed].flatMap(([app, session]): StopsItem[] => (open.has(app) ? [{ kind: 'page', session }] : []));
       return { can: 'yes', stops: inOrder(pages), goesOn: inOrder([...sessions, ...terminals]), known: { stops: whole, goesOn: whole && known } };
     }
     const fault = renew === null ? null : this.#fault(of, renew);
@@ -162,9 +173,8 @@ export class MachineRestart {
   }
 
   /** The terminals the member is told of: those of a session they may view, and of the chats they named, under the right to terminals. */
-  #told(held: readonly HeldTerminal[], ranks: SessionRanks, chats: readonly string[] | undefined): Terminal[] {
+  #told(held: readonly HeldTerminal[], ranks: SessionRanks, chats: readonly string[] | undefined, viewed = this.#viewed(ranks)): Terminal[] {
     if (!ranks.holdsRight('shell')) return [];
-    const viewed = this.#viewed(ranks);
     return held.flatMap(({ ptyId, appSessionId, chat, cwd }): Terminal[] => {
       if (appSessionId === null) return chat !== null && chats?.includes(chat) === true ? [{ kind: 'terminal', ptyId, chat, cwd }] : [];
       const session = viewed.get(appSessionId);

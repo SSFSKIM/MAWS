@@ -234,7 +234,7 @@ const PACKED_ANSWERS: ReadonlySet<string> = new Set(['session.content', 'session
 export const HISTORY_READS = 3;
 
 type Fields = Record<string, unknown>;
-type Result = { ok: true; output: unknown } | { ok: false; code: string; message?: string };
+type Result = { ok: true; output: unknown; current?: () => boolean } | { ok: false; code: string; message?: string };
 /**
  * What a run answers when its answer is made as it goes: the step taken as it is sent, which answers the result, or (the
  * question sheet's standing check, prepared again: sheet-standing.ts) a promise of the next such step.
@@ -639,7 +639,7 @@ export class Calls {
       if ((m.name === MACHINE_CUSTOMIZED_CALL || m.name === MACHINE_CUSTOMIZING_CALL) && made.ok) return answer(made, () => decision.stands?.() !== false); // RW10 G11: also after it waited for its turn on the channel
       if (m.name === 'ownerChannel.folds' && made.ok) return answer(made, sessionCurrent);
       if (m.name === 'session.history.list' && made.ok) return answer({ ok: true, output: promptHistory(channel, decision, made.output) }, sessionCurrent);
-      answer(made);
+      answer(made, made.ok ? made.current : undefined);
     };
     run.then(settle, failed);
   }
