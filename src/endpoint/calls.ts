@@ -220,6 +220,7 @@ export type CallsContext = {
 
 /** RW7 (X6): an answer larger than this is bulk, where the device didn't say (a page, a diff, a file). */
 const BULK_ANSWER_BYTES = 64 * 1024;
+const OUTPUT_MAX_BYTES = MESSAGE_MAX_BYTES - 1024; // leave room for the result envelope
 /** RW5, RW10 G13: a launch's events, which go packed to a device that reads them so. */
 const PACKED_ANSWERS: ReadonlySet<string> = new Set(['session.content', 'session.recentContent', 'session.earlier']);
 /** How many reads a `channel.history` answer may take, what one read moving before it went, before it answers `unavailable`. */
@@ -298,6 +299,23 @@ class RanksStale extends Error {}
 
 /** A reader's own request whose decision moved before it went (fix wave F1): the call is decided again. */
 class DecisionMoved extends Error {}
+
+/** A spine may know a later conversation than the one we judged. Scope before spending the budget,
+ * newest first, and never return a prompt without its complete pasted bodies. */
+function promptHistory(channel: RemoteChannel, decision: Granted, output: unknown): { entries: unknown[] } {
+  const entries: unknown[] = [];
+  const rows = isObject(output) && Array.isArray(output.entries) ? output.entries : [];
+  let left = OUTPUT_MAX_BYTES - Buffer.byteLength('{"entries":[]}');
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row: unknown = rows[i];
+    if (!isObject(row) || (decision.reader !== 'owner' && row.sessionId !== decision.target?.session)) continue;
+    const bytes = Buffer.byteLength(JSON.stringify(writeBytes(channel, row))) + (entries.length ? 1 : 0);
+    if (bytes > left) continue;
+    left -= bytes;
+    entries.push(row);
+  }
+  return { entries: entries.reverse() };
+}
 
 const sessionOf = (v: unknown): string | null => (isObject(v) && isText(v.appSessionId, 512) ? v.appSessionId : null);
 /**
@@ -512,13 +530,15 @@ export class Calls {
   execute(channel: RemoteChannel, m: CallMessage, decision: Granted = {}): void {
     const offers = this.ctx.offers ?? OFFERS;
     const row = Object.hasOwn(offers.commands, m.name) ? offers.commands[m.name] : undefined;
-    const answer = (result: Result) => {
+    // A record can survive the link that attested to it. Even on a live link a new statement may be on its way in.
+    const sessionCurrent = () => decision.target !== undefined && decision.stands?.() === true && this.ctx.records.linked?.() !== false && this.ctx.records.knows?.(decision.target.session) !== false;
+    const answer = (result: Result, current?: () => boolean) => {
       if (channel.closed) return;
       if (!result.ok) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: result.code, ...(result.message === undefined ? {} : { message: result.message }) } });
       const output = writeBytes(channel, result.output);
       // the question sheet's C6.1 (N17): a sheet's body past the bound is the remote result's own `too-large`
       const bytes = Buffer.byteLength(JSON.stringify(output ?? null));
-      if (bytes > MESSAGE_MAX_BYTES - 1024) {
+      if (bytes > OUTPUT_MAX_BYTES) {
         const release = Object.hasOwn(GIVEN_BACK, m.name) && row?.executor === 'machine' ? GIVEN_BACK[m.name] : undefined;
         const [name, input] = m.name === 'folder.git.watch' && decision.folder !== undefined ? ['folder.asked', { command: 'folder.git.unwatch', input: m.input, by: decision.folder }] : [release, m.input === null ? undefined : m.input]; // RW9 F4
         if (name !== undefined) {
@@ -530,6 +550,14 @@ export class Calls {
       const answered = { t: 'result' as const, id: m.id, ok: true as const, output };
       // RW7 (X6): the device says whether it is for the screen; else a large one is bulk
       const as: SendAs = { flow: `call:${m.id}`, as: m.as ?? (bytes > BULK_ANSWER_BYTES ? 'bulk' : 'live') };
+      if (current) as.start = () => {
+        try {
+          if (current()) return true;
+        } catch { /* no proof, no answer */ }
+        // The answer waited for its turn. Let the scheduler finish dropping it before sending the refusal.
+        queueMicrotask(() => answer({ ok: false, code: 'unavailable' }));
+        return false;
+      };
       // RW5: what a launch was opened without goes packed, to a device that reads it so
       if (!PACKED_ANSWERS.has(m.name) || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
       packMessage(answered).then((packed) => void channel.send(packed, as), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
@@ -595,7 +623,8 @@ export class Calls {
       if (made instanceof Promise) return void made.then(settle, failed);
       // A draft may be the owners' private words. A share or ownership change while the index read it
       // invalidates the answer as well as admission. Decide again with the current reader (at most once).
-      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get') && decision.stands?.() === false) return failed(new DecisionMoved());
+      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get' || m.name === 'session.history.list') && decision.stands?.() === false) return failed(new DecisionMoved());
+      if (m.name === 'session.history.list' && made.ok) return answer({ ok: true, output: promptHistory(channel, decision, made.output) }, sessionCurrent);
       answer(made);
     };
     run.then(settle, failed);

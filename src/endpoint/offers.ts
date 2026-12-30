@@ -310,6 +310,7 @@ export const OFFERS: Offers = {
     'session.drafts.set': laneBMachine('act'),
     'session.appEvents': laneBMachine('call'),
     'session.history.list': laneBMachine('call'),
+    'session.history.append': { ...laneBMachine('act'), accepts: (input) => isFields(input, ['appSessionId', 'conversation', 'display', 'pastedContents']) && typeof input.conversation === 'string' },
     'session.queue.hold': laneB('act'),
     'session.queue.remove': laneB('act'),
     'session.setModel': laneB('act'),

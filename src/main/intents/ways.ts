@@ -9,7 +9,7 @@ import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { IntentSend } from '@shared/ipc/schema/intent';
 import type { LaneADelivery } from '@shared/ipc/schema/lane-a';
-import { failureWords, unsureWords } from '@shared/ipc/remote-unavailable';
+import { failureWords, REMOTE_NEEDS, unsureWords } from '@shared/ipc/remote-unavailable';
 import { STALE_STOP } from '@shared/ipc/schema/session';
 import { TURN_ENDED } from '@shared/lane-a/presented';
 import { CLEARED_WORDS, noAnswerWords, notSentWords, unknownWords, UNRECORDED_WORDS } from '@shared/intent/words';
@@ -196,6 +196,10 @@ export function remoteWay(deps: RemoteWayDeps, to: string): Way {
       const handle = link.act({ action: WAITED_SEND, args: { appSessionId: app, ...waited }, executor: 'engine-host', stepUp: 'never', atOnce: true, requires: WAITED_SENDS_CAPABILITY, ...attempt.hooks(WAITED_SEND) });
       attempt.made(handle);
       return fateOfWaited(await handle.outcome, link.name);
+    },
+    rememberWaited(conversation, display) {
+      const action = 'session.history.append';
+      deps.remote(machine)?.act({ action, args: { appSessionId: app, conversation, display, pastedContents: {} }, executor: 'machine', atOnce: true, stepUp: 'never', requires: REMOTE_NEEDS[action] });
     },
     async send(command, input, attempt, client) {
       if (plain && !(await attempt.out({ plain: true, name: command }))) return withdrawn();

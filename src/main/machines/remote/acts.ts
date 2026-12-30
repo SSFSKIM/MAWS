@@ -232,6 +232,8 @@ const WAITS_POLL_MS = 500;
  * is its own flow, and bulk.
  */
 const sendAs = ({ action, opId }: Entry): SendAs => {
+  // A short prompt must not pass a large paste, nor make a live send wait behind it.
+  if (action?.action === 'session.history.append') return { flow: `history:${action.args.conversation as string}`, as: 'bulk' };
   if (action === null || action.action === 'sheet.uploadPart' || action.action === 'endpoint.mediaPart' || action.action === 'sminos.mediaCommit' || action.action === 'files.upload' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart' || action.action === 'folder.writePart') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
   return { flow: `act:${action.session ?? ''}`, as: 'live' };
 };

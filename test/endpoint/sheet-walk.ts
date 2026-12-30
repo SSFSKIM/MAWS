@@ -304,6 +304,8 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return null;
     case 'session.answer':
       return { appSessionId: appId, requestId: 'walk-request', answer: { kind: 'permission', decision: 'deny' } };
+    case 'session.history.append':
+      return { appSessionId: appId, conversation: id, display: 'walk', pastedContents: {} };
     case 'forward.open':
       return { port: 1 };
     case 'client.windowShown':
