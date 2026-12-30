@@ -97,5 +97,6 @@ it('a sign-in says where its page is and opens it once more, and one that is add
   expect(screen.getByText(/^Another program on this Mac listens/)).toBeTruthy();
   cleanup();
   await page(changing({ stands: 'over', over: AT, now: null, things: [{ do: 'connector-signin', id: 'notes', end: { is: 'refused', why: 'denied' } }] }));
-  expect(document.querySelector('[data-machine-part="undone"]')!.textContent).toBe('Not donenotesThe page said no');
+  expect(document.querySelector('[data-machine-part="undone"]')!.textContent).toBe('Not donenotesThe page said noSign in…');
+  expect(screen.getByRole('button', { name: 'Sign in to notes' }), 'it is tried again from there').toBeTruthy();
 });

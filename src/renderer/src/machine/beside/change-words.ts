@@ -79,9 +79,10 @@ export function askedOf(machine: string, of: Thing | null, ticked: number): Aske
 }
 
 const NO = (thing: Thing, machine: string): Record<NonNullable<Listed['no']>, string> => {
+  const form = 'It can’t be given to another machine';
   if (thing.do !== 'plugin-add' && thing.do !== 'marketplace-add') {
     const own = `That it comes from the same marketplace on ${machine} as here isn’t known, so nothing of this Mac’s goes to it`;
-    return { folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}` };
+    return { folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}`, form };
   }
   const market = thing.do === 'plugin-add' ? 'Its marketplace' : 'It';
   const there = `Add ${thing.do === 'plugin-add' ? 'the marketplace' : 'it'} on ${machine} itself`;
@@ -90,7 +91,7 @@ const NO = (thing: Thing, machine: string): Record<NonNullable<Listed['no']>, st
     'sign-in': `The address of ${thing.do === 'plugin-add' ? 'its marketplace' : 'it'} may hold a sign-in, so it isn’t sent. ${there}`,
     source: `Where ${thing.do === 'plugin-add' ? 'its marketplace' : 'it'} comes from can’t be sent. ${there}`,
     'other-marketplace': `${machine} has another marketplace named ${marketOf(thing.id)}`,
-    form: 'It can’t be given to another machine',
+    form,
   };
 };
 /** What a line of the list says beside its name. `runs`: said louder, since it is code there. */
@@ -186,13 +187,15 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
 export interface Left { thing: Thing; label: string; name: string; words: string | null }
 export function leftOf({ plugins, connectors }: Beside, thing: Changing['things'][number]): Left | null {
   const { id, end } = thing;
+  const connector = connectors.rows.find((each) => each.of === 'claude' && each.id === id && each.there !== null);
+  const signIn = (words: string | null): Left => ({ thing: { do: 'connector-signin', id }, label: ACTS['connector-signin'], name: `Sign in to ${id}`, words });
+  if (thing.do === 'connector-signin') return end !== null && end.is !== 'done' && connector !== undefined ? signIn(null) : null; // once more
   if (end?.is !== 'done' && !(end?.is === 'already' && end.unset === true)) return null;
   const fill = (act: Do): Left => ({ thing: { do: act, id }, label: CHANGE.fill, name: CHANGE.fillOf(nameOf(thing)), words: null });
   if (!isConnector(thing.do)) return plugins.rows.some((row) => row.id === id && row.here?.options === true && row.there !== null) ? fill('plugin-set') : null;
-  const row = connectors.rows.find((each) => each.of === 'claude' && each.id === id && each.there !== null);
-  if (row === undefined || thing.do === 'connector-signin') return null;
-  if (thing.asks === true) return row.names.length > 0 ? fill('connector-set') : null;
-  return mayWantSignIn(row) ? { thing: { do: 'connector-signin', id }, label: ACTS['connector-signin'], name: `Sign in to ${id}`, words: `${DONE[thing.do]}. Sign in to it if it asks for that` } : null;
+  if (connector === undefined) return null;
+  if (thing.asks === true) return connector.names.length > 0 ? fill('connector-set') : null;
+  return mayWantSignIn(connector) ? signIn(`${DONE[thing.do]}. Sign in to it if it asks for that`) : null;
 }
 
 export function goingHead(machine: string, { things: all, sent }: Changing, up: boolean, now: number): { words: string; more: string[] } {

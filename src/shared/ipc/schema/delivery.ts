@@ -14,6 +14,7 @@
 import * as z from 'zod';
 import { ARTIFACT_EXPORT_FORMATS } from '../../maws/tools';
 import type { CommandSpec } from './common';
+import { ConnectorCallbackPortSchema } from './connectors';
 import { AbsolutePathSchema } from './settings';
 
 const machine = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ input, output, owner: 'machine' as const }); // P5 O4 M2
@@ -101,7 +102,7 @@ export const commands = {
   'delivery.status': machine(z.strictObject({ target: DeliveryTargetSchema, artifactId: ArtifactId }), DeliveryStatusSchema),
   // The owner's sign-in: Notion's Connect through MAWS's own OAuth (the browser's consent), or gws's own login (its URL
   // opened in the browser; the CLI keeps the sign-in). Answers when it ended; `delivery.cancel` ends it.
-  'delivery.connect': machine(z.strictObject({ runId: RunId, target: DeliveryTargetSchema, artifactId: ArtifactId, source: SourceKey.optional() }), DeliveryConnectAnswerSchema),
+  'delivery.connect': machine(z.strictObject({ runId: RunId, target: DeliveryTargetSchema, artifactId: ArtifactId, source: SourceKey.optional(), callback: z.strictObject({ port: ConnectorCallbackPortSchema }).optional() }), DeliveryConnectAnswerSchema),
   // The delivery: the shown artifact (a version's when named; a design's PNG, the board shown) exported in `format`, then
   // put where `destination` says. A `source` handle main no longer keeps is refused (`source`), never found again.
   // P5 O7 M5c (Interfaces §O; O4's D14): the machine's, where the export runs: exported (`exportForLibrary`) then delivered

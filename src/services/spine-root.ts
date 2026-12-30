@@ -1149,7 +1149,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // P5 O7 M5c (Interfaces §O): `delivery.send` here, its export the library's Export as this root's bus answers it (the
   // render seam on mawsd's front, main's export service on the embedded root), under the e2e's hold on the export phase
   const exportArtifact = exportHeldFor((input: CommandInput<'artifacts.export'>, context: HandlerContext) => bus.invoke('artifacts.export', input, context), deps.env);
-  const delivery = startDelivery({ bus, hosts, connectors: connectors.delivery, shellEnv: engineEnv, shellAnswered: () => deps.shell.answered(), port: deps.clientPort, artifactsRoot: join(profile, 'artifacts'), exportArtifact });
+  const delivery = startDelivery({ bus, hosts, relayed, connectors: connectors.delivery, shellEnv: engineEnv, shellAnswered: () => deps.shell.answered(), port: deps.clientPort, artifactsRoot: join(profile, 'artifacts'), exportArtifact });
   parts.splice(parts.length - 1, 0, ['connectors', () => connectors.stop()], ['connector sign-in', () => signIn.stop()], ['delivery', () => delivery.stop()]);
   settling.push(connectors, signIn);
 

@@ -46,7 +46,7 @@ export function openExternalUrl(url: string): boolean {
     void appendFile(log, `openExternal ${url}\n`).catch((error: unknown) => console.warn('[open-external] could not write the e2e seam log', error));
     return true;
   }
-  shell.openExternal(url).catch((error: unknown) => console.error('[open-external] could not open the URL', error));
+  shell.openExternal(url).catch(() => console.error('[open-external] could not open the URL')); // an OS error may repeat a consent address
   return true;
 }
 

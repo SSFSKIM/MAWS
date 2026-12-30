@@ -33,7 +33,7 @@ import { useChange } from './ChangeSheet';
 import { actsOf, anyToList, cameWords, CHANGE, goingHead, leftOf, type Act } from './change-words';
 import { RowActs } from './RowActs';
 import { setsUp } from './SetupRow';
-import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type Why } from './words';
+import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type SectionName, type Why } from './words';
 
 type Read = Extract<BesideAnswer, { is: 'read' }>;
 interface Held { read: Read | null; why: Why | null; at: number }
@@ -59,6 +59,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   const { ref: machine, name } = entry;
   const theirs = setsUp(entry);
   const [held, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
+  const [unfolded, setUnfolded] = useKept<readonly SectionName[]>('the same', []); // here, since the sections go while a list is under way
   const [out, setOut] = useState(false);
   const asked = useRef(0);
   useEffect(() => () => void (asked.current += 1), []); // an answer that comes after the page is nobody's
@@ -125,7 +126,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
           {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} left={(thing) => leftOf(read.beside, thing)} />}
-          {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
+          {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} more={unfolded.includes(section.name)} onMore={(open) => setUnfolded((names) => (open ? [...names, section.name] : names.filter((each) => each !== section.name)))} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}
     </>
@@ -144,14 +145,13 @@ function Head({ told, name, children }: { told: { words: string; more: string[] 
 const lastOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 type Open = ((path: string, label: string) => void) | null;
 interface Acting { acts: ReadonlyMap<string, Act[]> | null; begin(thing: Thing): void }
-function Kind({ section, open, machine, folder, acts, begin }: { section: Section; open: Open; machine: string; folder: string } & Acting) {
+function Kind({ section, more, onMore, open, machine, folder, acts, begin }: { section: Section; more: boolean; onMore(open: boolean): void; open: Open; machine: string; folder: string } & Acting) {
   const { name, label, rows, same, notes } = section;
-  const [more, setMore] = useKept(`same ${name}`, false);
   return (
     <Part label={label} name={name}>
       {rows.length > 0 && <ul className="m-0 list-none p-0">{rows.map((row) => <Line key={row.key} row={row} open={open} machine={machine} acts={acts} begin={begin} />)}</ul>}
       {same.length > 0 && (
-        <CountedFold summary={BESIDE.same(same.length)} open={more} onOpenChange={setMore} className="px-2 py-[3px] text-ui-sm">
+        <CountedFold summary={BESIDE.same(same.length)} open={more} onOpenChange={onMore} className="px-2 py-[3px] text-ui-sm">
           <ul className="-mx-2 my-0 list-none p-0 pt-0.5 text-ui">{same.map((row) => <Line key={row.key} row={row} open={open} machine={machine} acts={acts} begin={begin} />)}</ul>
         </CountedFold>
       )}

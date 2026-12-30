@@ -7,7 +7,7 @@
 //   opened on the person's word.
 // - Only a request that names this sign-in's own path and state is taken; everything else is answered that nothing is here.
 // - The addresses are in memory alone, and in no log.
-import { createServer, type Server } from 'node:http';
+import { createServer, type RequestListener, type Server } from 'node:http';
 import { backOf, visitOf, type Visit } from '@shared/customized/act-connectors';
 
 const EVERY_MS = 1_000;
@@ -28,13 +28,11 @@ export interface VisitDeps {
   sleep?(ms: number): Promise<void>;
 }
 
-async function listenOn(port: number, hear: (path: string) => boolean): Promise<Server[] | null> {
+// gws picks a port in the same way. Either both loopback addresses are ours, or the page stays closed.
+export async function listenOn(port: number, handle: RequestListener): Promise<Server[] | null> {
   const servers: Server[] = [];
   for (const host of ['127.0.0.1', '::1']) {
-    const server = createServer((request, response) => {
-      const ours = request.method === 'GET' && hear(request.url ?? '');
-      response.writeHead(ours ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', connection: 'close' }).end(ours ? PAGE : '');
-    });
+    const server = createServer(handle);
     server.headersTimeout = server.requestTimeout = 10_000;
     const up = await new Promise<true | string>((resolve) => server.once('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'failed')).listen({ port, host, ipv6Only: host === '::1' }, () => resolve(true)));
     if (up === true) servers.push(server);
@@ -64,12 +62,16 @@ export function accompany(deps: VisitDeps, itself: boolean): Visiting {
     if (listening?.at !== back) {
       quiet();
       const state = new URL(url).searchParams.get('state');
-      const servers = await listenOn(port(Number(new URL(back).port)), (path) => {
+      const hear = (path: string) => {
         const whole = `${new URL(back).origin}${path}`;
         if (!path.startsWith('/') || backOf(whole) !== back || new URL(whole).searchParams.get('state') !== state) return false;
         came ??= whole;
         is = 'back';
         return true;
+      };
+      const servers = await listenOn(port(Number(new URL(back).port)), (request, response) => {
+        const ours = request.method === 'GET' && hear(request.url ?? '');
+        response.writeHead(ours ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', connection: 'close' }).end(ours ? PAGE : '');
       });
       if (stopped || visit?.url !== url) return void servers?.forEach((server) => server.close());
       if (servers === null) return void (is = 'port');

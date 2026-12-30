@@ -11,11 +11,13 @@
 //   P5 O7 M8: every session surface reads the same refusals (../lane-b/remote-unavailable.ts, `heardNotOffered`).
 //
 // This Mac's artifacts are never greyed here. The words the spec names are its own: "Connectors on <machine> need its app"
-// for a connector surface the machine doesn't offer, and "Connect Drive on <machine>" (`delivery.connect` is not offered
-// on another machine: its sign-in is that machine's).
+// for a connector surface the machine doesn't offer, and "Connect Drive on <machine>" for one predating remote sign-in.
 import { create } from 'zustand';
 import { notOfferedPause, type LivePause } from '@artifacts/dashboard/editor/live';
 import type { CommandName, IpcError, MawsBridge } from '@shared/ipc/schema';
+import { DELIVERY_CONNECT_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { MachineState } from '@shared/ipc/schema/machines';
+import type { DeliveryTarget } from '@shared/delivery/destination';
 import type { MACHINE_RIGHTS } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
 import { linkWordsNow } from '../app/machine-mark';
@@ -112,6 +114,12 @@ export const SERVER_NEEDS: RemoteNeeds = {
   right: { right: 'machine-admin', lacking: REMOTE_SURFACE_WORDS.needsAdmin },
 };
 export const SEND_NEEDS: RemoteNeeds = { commands: ['delivery.status', 'delivery.send'], notOffered: REMOTE_SURFACE_WORDS.notOffered };
+
+/** A first send changes a machine's own account. Older machines keep their sign-in where it always was. */
+export function connectElsewhere(entry: MachineState | undefined, name: string, target: DeliveryTarget): string | null {
+  if (!entry?.capabilities?.includes(DELIVERY_CONNECT_CAPABILITY)) return REMOTE_SURFACE_WORDS.connectOn(target === 'drive' ? 'Drive' : 'Notion', name);
+  return entry.rights && !entry.rights.includes('machine-admin') ? REMOTE_SURFACE_WORDS.needsAdmin(name) : null;
+}
 
 export interface RemoteFacts {
   machine: MachineRef | null; // null: this Mac's artifact

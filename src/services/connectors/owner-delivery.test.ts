@@ -80,10 +80,10 @@ describe('the owner’s delivery over route D (main)', () => {
     const refused = scene({ state: { state: 'disconnected' }, discover: [{ ok: false, failure: 'unavailable', reason: 'unauthorized' }, { ok: true, tools: [] }] });
     const asker = { id: 'page:1.1', onGone: () => () => {} } as never;
     expect(await refused.delivery.connect(source(), signal(), asker)).toEqual({ ok: true });
-    expect(refused.deps.oauth!.connect).toHaveBeenCalledExactlyOnceWith(source(), expect.anything(), asker); // P5 O1 M3: the consent's client
+    expect(refused.deps.oauth!.connect).toHaveBeenCalledExactlyOnceWith(source(), expect.anything(), asker, undefined); // P5 O1 M3: the consent's client
     const stale = scene({ state: { state: 'needsReconnect', connectionId: 'c' } });
     expect(await stale.delivery.connect(source(), signal(), asker)).toEqual({ ok: true });
-    expect(stale.deps.oauth!.reconnect).toHaveBeenCalledExactlyOnceWith(source(), expect.anything(), asker);
+    expect(stale.deps.oauth!.reconnect).toHaveBeenCalledExactlyOnceWith(source(), expect.anything(), asker, undefined);
     const rejected = scene({ state: { state: 'needsConnect' }, discover: [{ ok: false, failure: 'unavailable', reason: 'unauthorized' }] });
     expect(await rejected.delivery.connect(source(), signal(), null)).toEqual({ ok: false, why: 'refused' });
   });

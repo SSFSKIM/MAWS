@@ -165,6 +165,8 @@ export const folderNeeds = (name: string): string => {
 export const FOLDER_STARTS_CAPABILITY = 'rl2.folders.start';
 /** The capability an endpoint lists once it opens a terminal in such a folder (RW9 F5; ./schema/pty.ts). */
 export const FOLDER_TERMINALS_CAPABILITY = 'rl2.folder-terminals';
+/** RW10 G11: Send to can sign in through this Mac's browser. */
+export const DELIVERY_CONNECT_CAPABILITY = 'rl2.delivery-connect';
 /** And once it tells a session's owner what became of the messages the session sent (RW10 G7; ../sessions/fates.ts). */
 export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
@@ -211,6 +213,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
   'ownerChannel.folds': 'rl2.folds',
+  'delivery.connect': DELIVERY_CONNECT_CAPABILITY,
   'connectors.signInDynamicServer': 'rl2.dynamic-sign-in',
   'session.history.append': 'rl2.prompt-history',
   'session.fates': FATES_CAPABILITY, // RW10 G7: a read, so no ACT_WORDS row
@@ -252,6 +255,7 @@ export type ActWords = { act: string; done: string; closes?: true; noun?: string
 /** UC-7.5's words per act. A pane's answer has none yet (U12 adds its). */
 export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   'session.fork': { act: 'fork', done: 'forked', closes: true },
+  'delivery.connect': { act: 'sign in', done: 'signed in', closes: true },
   'connectors.signInDynamicServer': { act: 'sign in', done: 'signed in', closes: true },
   'session.delete': { act: 'delete a conversation', done: 'deleted', closes: true },
   'session.worktree.remove': { act: 'remove a worktree', done: 'removed', closes: true },

@@ -37,13 +37,15 @@ import { tmpdir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
 import { basename, dirname, extname, join, normalize } from 'node:path';
 import { isNoClient, NO_CLIENT_REASON, type ClientPort } from '@shared/client/port';
-import type { ClientRef, HandlerContext } from '@shared/ipc/client';
+import type { HandlerContext } from '@shared/ipc/client';
 import { artifactExportName, type ArtifactExportFormat } from '@shared/maws/tools';
 import { ipcError } from '@shared/ipc/errors'; // P5 O7 M5c
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import type { DirectSource } from '@shared/ipc/schema/connectors';
 import type { DeliveryConnectAnswer, DeliveryFailure, DeliveryReceipt, DeliverySendAnswer, DeliveryStatus, DriveStatus, NotionStatus } from '@shared/ipc/schema/delivery';
 import type { ServicesBus } from '@shared/spine/bus';
+import type { RelayedCallbacks, RelayedReceiver } from '../connectors/relayed-callback';
+import { driveConsent } from './drive-consent';
 import type { DeliverySource, OwnerDelivery } from '../connectors/owner-delivery';
 import type { DirectSendAnswer } from '../connectors/direct-route';
 import { confirmOpened, NO_LINK, walk, WALKED } from '../fs/no-link';
@@ -80,6 +82,7 @@ export interface GwsDriver {
 export interface DeliveryDeps {
   bus: Pick<ServicesBus, 'register' | 'emit'>;
   hosts: Pick<SpineHosts, 'dispatch'>; // the engine host's `artifacts.get`
+  relayed?: RelayedCallbacks; // the spine's one registry for connectors.callback; without it no remote consent can start
   connectors: OwnerDelivery | null; // route D's owner delivery; null: no route D
   shellEnv(): Promise<Record<string, string>>; // the login-shell environment as it is known now
   shellAnswered?(): boolean; // whether that is the shell's own answer yet; absent, it is
@@ -273,18 +276,33 @@ export function startDelivery(deps: DeliveryDeps): { stop(): void } {
   }
   const signalOf = (run: Run) => AbortSignal.any([run.controller.signal, stopping.signal]);
 
-  async function connect({ runId, target, artifactId, source }: CommandInput<'delivery.connect'>, client: ClientRef | null): Promise<DeliveryConnectAnswer> {
+  // gws writes one credentials file, including a shared temporary file while signing in.
+  let signingInDrive = false;
+  async function connect({ runId, target, artifactId, source, callback }: CommandInput<'delivery.connect'>, { client, remote, op }: HandlerContext): Promise<DeliveryConnectAnswer> {
+    const elsewhere = remote === true || op !== undefined;
+    if (elsewhere && (!deps.relayed || (target === 'notion' && !callback))) return { ok: false, why: 'unavailable' };
+    if (target === 'drive' && signingInDrive) return { ok: false, why: 'busy' };
     const run = begin(runId);
     if (run === 'cancelled') return { ok: false, why: 'cancelled' };
     if (!run) return { ok: false, why: 'busy' };
     const signal = signalOf(run);
+    const cancel = () => run.controller.abort();
+    const off = elsewhere ? client.onGone(cancel) : undefined;
+    let receiver: RelayedReceiver | null = null;
+    let why: 'denied' | 'failed' | undefined;
+    const drive = elsewhere && target === 'drive' ? driveConsent(deps.relayed!, client, signal, (failure) => { why = failure; cancel(); }) : null;
+    if (target === 'drive') signingInDrive = true;
     try {
       if (target === 'notion') {
+        if (callback) {
+          receiver = deps.relayed?.arm(client, callback.port, cancel) ?? null;
+          if (!receiver) return { ok: false, why: 'busy' };
+        }
         if (!deps.connectors) return { ok: false, why: 'unavailable' };
         const found = await sourceFor(source, artifactId, signal);
         if (found === 'unknown') return { ok: false, why: 'source' };
         if (!found) return { ok: false, why: signal.aborted ? 'cancelled' : 'none' };
-        const made = await deps.connectors.connect(directOf(found), signal, client);
+        const made = await deps.connectors.connect(directOf(found), signal, client, receiver?.listen);
         if (made.ok) return { ok: true };
         if (made.why === 'cancelled') return { ok: false, why: 'cancelled' };
         if (made.why === 'timeout') return { ok: false, why: 'timeout' };
@@ -300,16 +318,24 @@ export function startDelivery(deps: DeliveryDeps): { stop(): void } {
       const scopes = state.state === 'noDrive' ? [...new Set([...state.scopes, DRIVE_SCOPE])] : undefined;
       // a page the port did not open fails the login as the CLI's could-not-open (./gws.ts)
       const openUrl = async (url: string) => {
-        const answer = await deps.port.openExternal(client, { url });
+        const page = drive ? { url: await drive.arm(url), driveRunId: runId } : { url };
+        if (signal.aborted) return;
+        const answer = await deps.port.openExternal(client, page);
         if (isNoClient(answer) || !answer.opened) throw new Error(isNoClient(answer) ? NO_CLIENT_REASON : answer.reason);
       };
       const login = await gws.login(bin, env, { ...(scopes && { scopes }), openUrl, signal });
+      if (why) return { ok: false, why };
       if (login.ok) return { ok: true };
+      if (elsewhere) return { ok: false, why: login.why }; // CLI diagnostics can include the whole consent address
       return { ok: false, why: login.why, ...(login.message && { message: login.message.slice(0, WORDS_MAX) }) };
-    } catch (error) {
-      log(`the ${target} sign-in failed: ${words(error)}`);
-      return { ok: false, why: signal.aborted ? 'cancelled' : 'failed' };
+    } catch {
+      log(`the ${target} sign-in failed`);
+      return { ok: false, why: why ?? (signal.aborted ? 'cancelled' : 'failed') };
     } finally {
+      off?.();
+      receiver?.release();
+      drive?.release();
+      if (target === 'drive') signingInDrive = false;
       end(runId);
     }
   }
@@ -519,7 +545,7 @@ export function startDelivery(deps: DeliveryDeps): { stop(): void } {
       return { target: 'drive', state: 'failed', message: words(error) };
     }
   });
-  bus.register('delivery.connect', (input, { client }) => connect(input, client));
+  bus.register('delivery.connect', connect);
   bus.register('delivery.deliver', (input) => deliver(input));
   const { exportArtifact } = deps;
   if (exportArtifact) bus.register('delivery.send', (input, context) => sendHere(input, context, exportArtifact)); // P5 O7 M5c
