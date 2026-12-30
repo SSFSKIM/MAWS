@@ -18,6 +18,7 @@ import { useMachines } from '../../stores/machines';
 const A = 'app-a' as AppSessionId;
 let main: ReturnType<typeof installFakeMain>;
 const navigations = () => main.callsOf('browser.tabs.navigate');
+const closed = () => main.callsOf('browser.tabs.close');
 
 beforeEach(() => {
   resetBrowser();
@@ -57,6 +58,22 @@ describe('the pages', () => {
     expect(navigations()).toEqual([{ tabId: T1, to: 'reload' }]); // main's reload asks for the port again
   });
 
+  it('a form that couldn’t be carried whole to or from another machine: that it wasn’t sent, and the way back to it', () => {
+    show({ canGoBack: true, failed: { message: 'm', unsent: 'part' } });
+    expect(screen.getByRole('heading', { name: BROWSER_COPY.unsentHeading })).toBeTruthy();
+    expect(screen.getByText(BROWSER_COPY.unsent.part)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: BROWSER_COPY.unsentBack }));
+    expect(navigations()).toEqual([{ tabId: T1, to: 'back' }]);
+  });
+
+  it('a form that wasn’t sent in a new tab has no page to go back to there: the tab closes', () => {
+    show({ canGoBack: false, failed: { message: 'm', unsent: 'moved' } });
+    expect(screen.getByText(BROWSER_COPY.unsent.moved)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: BROWSER_COPY.unsentClose }));
+    expect(navigations()).toEqual([]);
+    expect(closed()).toEqual([{ tabId: T1 }]);
+  });
+
   it('an address no port can be opened for offers nothing to try', () => {
     named();
     show({ url: 'http://app.localhost:3000/', failed: { message: 'm', forward: { machine: OTHER_MACHINE, port: null, why: 'unnamed' } } });
@@ -66,8 +83,8 @@ describe('the pages', () => {
 
   it('a port of another machine that didn’t answer is named as that machine’s, and says when the machine is away', () => {
     named();
-    const url = 'http://127.0.0.1:54321/app';
-    show({ url, forward: { machine: OTHER_MACHINE, port: 5173, localPort: 54321 }, loadError: { url, host: '127.0.0.1', kind: 'generic', code: -101, description: 'ERR_CONNECTION_RESET' } });
+    const url = 'http://localhost:5173/app';
+    show({ url, machine: OTHER_MACHINE, loadError: { url, host: 'localhost', kind: 'generic', code: -101, description: 'ERR_CONNECTION_RESET' } });
     expect(screen.getByRole('heading', { name: 'Port 5173 on mini could not be loaded' })).toBeTruthy();
     expect(screen.getByText(BROWSER_COPY.forwarded.silent)).toBeTruthy();
     act(() => useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini', state: 'connecting' } as MachineState]]) }));

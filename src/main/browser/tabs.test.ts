@@ -71,6 +71,20 @@ const show = (h: ReturnType<typeof harness>, url: string, more: { requestId?: st
   h.store.open({ appSessionId: A, url, select: true, reuse: 'url', reload: true, ...(more.requestId !== undefined && { requestId: more.requestId }) });
 
 describe('TabStore: opening (E4a Design §2)', () => {
+  // RW9 F5
+  it('gives the selection back to the page a form is in when the new tab it was not sent in closes; any other close gives it to the neighbour', () => {
+    const h = harness();
+    const opener = open(h, 'https://a.test/').tab;
+    open(h, 'https://b.test/');
+    const from = () => h.store.open({ appSessionId: A, url: 'https://c.test/', select: true, opener: h.entry(opener.tabId) }).tab.tabId;
+    const unsent = from();
+    h.store.update(unsent, { failed: { message: 'm', unsent: 'part' } });
+    h.store.close(unsent);
+    expect(h.store.list(A).selected[A]).toBe(opener.tabId);
+    h.store.close(from());
+    expect(h.store.list(A).selected[A]).not.toBe(opener.tabId);
+  });
+
   it('reuse "url" selects the session\'s tab at the same normalised URL and loads it when it is suspended', () => {
     const h = harness({
       restored: {

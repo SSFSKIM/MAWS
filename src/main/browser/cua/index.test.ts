@@ -133,6 +133,23 @@ describe.skipIf(process.platform !== 'darwin')('leases, reservations and the com
     await expect(a.request('debugger.detach', { tabId: id })).rejects.toThrow('Debugger is not attached to the tab with id');
   });
 
+  it('a page that goes to another machine’s localhost has a new view in its tab: the lease ends, said to the host, and the same tab is leased again and its page driven', async () => {
+    const h = harness();
+    const tab = h.personTab();
+    const a = await h.host();
+    const id = await h.idOf(a, tab);
+    await a.request('debugger.attach', { tabId: id });
+    const before = tab.view;
+    h.store.cross(tab.tab.tabId, 'http://localhost:5173/');
+    expect(tab.view).not.toBe(before);
+    expect((await a.waitFor('debugger.detached')).params).toMatchObject({ debuggee: { tabId: id }, reason: 'target_closed' });
+    expect(h.backend.holds(tab.tab.tabId)).toBe(false);
+    expect(await h.idOf(a, tab)).toBe(id);
+    await a.request('debugger.attach', { tabId: id });
+    await a.request('debugger.sendCommand', { debuggee: { tabId: id }, method: 'Runtime.evaluate', params: { expression: '1' } });
+    expect(h.cdp(tab).methods()).toEqual(['Runtime.evaluate']);
+  });
+
   it('counts leases across two connections: a tab under one connection\'s lease is refused to the other until it lets go', async () => {
     const h = harness();
     const tab = h.personTab();
