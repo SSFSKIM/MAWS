@@ -34,7 +34,7 @@ export function createCustomized(deps: CustomizedDeps): (machine: MachineRef) =>
 
   async function mine(key: string): Promise<Customized | null> {
     const [look, own] = await Promise.all([deps.ask('customization.look', { key, programs: [] }), deps.ask('machineSettings.get', undefined)]);
-    if (!look.ok) return null;
+    if (!look.ok) { deps.log(`this Mac's own setup could not be read (${look.error.code})`); return null; }
     return { look: look.value, maws: own.ok ? mawsOf(own.value, marksUnder(key)) : { read: false, rows: [], connectors: [] } };
   }
 

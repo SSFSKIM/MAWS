@@ -64,7 +64,7 @@ import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, Shee
 export type QueriesContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
   own: Pick<EndpointActions, 'query' | 'ledgerName'>;
-  rl10: Pick<Rl10, 'query' | 'tombstone'>;
+  rl10: Pick<Rl10, 'query' | 'tombstone'> & { members?: Pick<Rl10['members'], 'knows'> };
   dispatch: EndpointServices['dispatch'];
   /** As actions.ts's: each answer of the engine host's to a query, for what it says of its ledger. */
   engineHostLedger?(answer: unknown): void;
@@ -172,6 +172,9 @@ export class Queries {
       outcome = told(); // taken whatever the decision, or its failure
     }
     if (!decision.ok) return (artifact !== undefined || answer.binding.name === 'session.send.waited') && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
+    // The ledger is readable as soon as sminos reconnects, before its
+    // new membership. A prior grant cannot disclose even a wake refusal.
+    if (executor === 'sminos' && target?.lane === 'A' && this.ctx.rl10.members?.knows(target.session) === false) return queried({ state: 'unavailable' });
     const { sheet, kept } = answer.binding;
     // C8 (the branch review): a put whose second send's fate cannot be known now is `unavailable`, told only to whom the
     // hand-over's check admits (its re-review): a keeper the caller does not stand on is refused as any reply is
@@ -248,6 +251,15 @@ export class Queries {
     let target: SessionTarget | null = null;
     let launchedBy: Spawner | undefined; // P5 O12 M11
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
+    // Delete removes its target before the ledger gets its answer. The same member, still a machine
+    // owner, can follow it through that gap. Only a path-free receipt outlives the session.
+    if (owner === 'machine' && value.name === 'session.delete') {
+      const binding = { member: value.member, target: null, name: value.name };
+      if (value.state === 'in-progress') return { state: 'in-progress', binding };
+      if (isObject(done.outcome) && done.outcome.state === 'done' && isObject(done.outcome.result) && done.outcome.result.status === 'deleted') {
+        return { state: 'done', outcome: { state: 'done', result: { status: 'deleted', trashed: [] } }, binding };
+      }
+    }
     // A terminal draft's claim names the engine session directly. Never resolve it as a record of a successor.
     if (owner === 'machine' && value.name === 'session.terminalDraft.set' && isText(value.target)) {
       return { state: value.state as string, ...done, binding: { member: value.member, target: { lane: 'A', session: value.target }, name: value.name } };

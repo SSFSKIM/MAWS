@@ -23,7 +23,7 @@ import { startProfileDaemon, type ProfileDaemonOptions } from '../profile-daemon
 import { QUIET_READ_EVERY_MS } from '../quiet';
 import { isolated, scratchHome } from './source';
 
-type Action = 'retire' | 'busy-query' | 'spawn';
+type Action = 'retire' | 'stop' | 'busy-query' | 'busy-stop' | 'spawn';
 export type Phase = 'pins' | 'hub' | 'control-hub' | 'target' | 'source' | 'shaper' | 'target-x2' | 'source-x2' |
   'declare' | 'projection' | 'verify' | 'prepare-source' | 'prepare-target' | 'idle' | 'arm' | 'rpc-calibrate' |
   'rpc-quiet' | 'rpc-busy' | 'rpc-held' | 'rpc-invoke' | 'rpc-audit' | 'rpc-confirm' | 'proof' | 'cleanup' | 'child-error' | 'pass';
@@ -39,7 +39,7 @@ async function until(ready: () => Promise<boolean>) {
   }
 }
 
-async function pair(root: string, buildRoot: string, slot: Slot, calibration: boolean, add: Add, step: Step) {
+async function pair(root: string, builds: {buildRoot: string; oldRoot?: string}, slot: Slot, calibration: boolean, add: Add, step: Step) {
   const { cell, collection, ordinal } = slot;
   const barrier = collection + ':' + cell.key + '#' + ordinal;
   step(calibration ? 'control-hub' : 'hub');
@@ -48,14 +48,21 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
   add(() => hub.stop());
   const url = new URL(hub.url);
   check(url.hostname === '127.0.0.1' && url.protocol === 'http:' && url.port);
-  const bundle = join(buildRoot, 'out/main');
-  const build = currentBuildIdOf(join(bundle, 'mawsd.js'));
+  const bundle = join(builds.buildRoot, 'out/main');
 
   async function enroll(role: 'source' | 'target', options?: Pick<ProfileDaemonOptions, 'nodeArgs' | 'ipc'>) {
     step(role);
+    const buildRoot = role === 'target' && builds.oldRoot ? builds.oldRoot : builds.buildRoot;
+    const build = currentBuildIdOf(join(buildRoot, 'out/main/mawsd.js'));
     const machine = (calibration ? 'control-' : 'rpc-') + role;
     const userData = join(root, role);
     mkdirSync(userData, { mode: 0o700 });
+    // A wakeable synthetic job requires an eligible host. Seed only this new, private target before it starts.
+    if (role === 'target' && ['peer/stop', 'peer/busy-stop'].includes(cell.scene.id)) {
+      const state = join(userData, 'mawsd', 'endpoint');
+      mkdirSync(state, { recursive: true, mode: 0o700 });
+      writeFileSync(join(state, 'policy.json'), JSON.stringify({ read_only: false, ceiling: 'auto' }), { flag: 'wx', mode: 0o600 });
+    }
     const daemon = await startProfileDaemon({
       userData, buildRoot, ...options,
       env: { ...scratchHome(root, role + '-home'), MAWS_MACHINE_NAME: machine, ...(options && { MAWS_E2E_PEER_METER: '1' }) },
@@ -65,7 +72,7 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
     const ran = await hub.enroll(machine, code => daemon.cli(['enroll', '--name', machine, '--wait', '60', '--json'], code + '\n'));
     const result = JSON.parse(ran.stdout);
     check(result.enrollment === 'org-listed' && result.name === machine && result.ref === ref);
-    return { daemon, machine, ref };
+    return { daemon, machine, ref, build };
   }
 
   const target = await enroll('target');
@@ -86,7 +93,7 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
   const { org, chain } = await hub.chain();
   const version = chain.at(-1)!.state.version;
 
-  async function attach({ daemon, machine, ref }: typeof target, peerTarget?: Binding['peerTarget']) {
+  async function attach({ daemon, machine, ref, build }: typeof target, peerTarget?: Binding['peerTarget']) {
     step(peerTarget ? 'source-x2' : 'target-x2');
     const { userData, sminosHome, claudeConfigDir } = daemon;
     const rl10Path = join(userData, 'mawsd', 'endpoint', 'rl10.json');
@@ -174,11 +181,11 @@ async function pair(root: string, buildRoot: string, slot: Slot, calibration: bo
 export async function exerciseRpc(action: Action, step: Step) {
   const platform = process.platform === 'darwin' ? 'macos' : 'linux';
   const slot = peerSlot(randomBytes(16).toString('hex'), 'peer/' + action + ':' + platform + '/relay/quick', 0);
-  await isolated((root, { buildRoot }) => withCleanup(async add => {
-    const subject = await pair(join(root, 'p'), buildRoot, slot, false, add, step);
+  await isolated((root, builds) => withCleanup(async add => {
+    const subject = await pair(join(root, 'p'), builds, slot, false, add, step);
     // A second hub, two more profiles and a separate shaped socket. The
     // subject's first peer call must still be the action under test.
-    const calibration = action === 'spawn' ? await pair(join(root, 'c'), buildRoot, slot, true, add, step) : undefined;
+    const calibration = action === 'spawn' ? await pair(join(root, 'c'), builds, slot, true, add, step) : undefined;
     if (calibration) check(calibration.url !== subject.url && new Set([...subject.refs, ...calibration.refs]).size === 4);
     const loads = [...subject.loads, ...(calibration?.loads ?? [])];
     let finish: Promise<boolean> | undefined;
@@ -206,12 +213,13 @@ export async function exerciseRpc(action: Action, step: Step) {
       now: () => performance.now(),
     });
     step('proof');
+    console.log('RW_RPC ' + action + ' sender ms ' + trial.end);
     const { sender, executor, probe } = trial;
     check(trial.outcome === 'ok' && !trial.violations.length && sender.hops.route === 'real' &&
       executor.hops.endpoint === 'real' && executor.hops.uplink === 'real' && executor.hops.daemon === 'real' &&
       sender.result === slot.cell.scene.effect && executor.result === sender.result && executor.wireBytes > 0 &&
       executor.reads === (action === 'busy-query' ? 1 : 0) && probe.rtt.length === 5 &&
-      subject.route.revision === 1 && (!calibration || calibration.route.revision === 1));
+      subject.route.revision === (action.startsWith('busy-') ? 2 : 1) && (!calibration || calibration.route.revision === 1));
     step('cleanup');
   }));
 }

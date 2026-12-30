@@ -57,6 +57,12 @@ export async function holderAuthority(deps: HolderDeps, q: { engineSessionId: Se
 // folder while its agent is away), the record's word, nothing read there. The registry is read whole (a handful of live
 // processes), because C4's directory filter is an exact match.
 export async function occupancyOf(deps: HolderDeps, directory: string, opts: { nested?: readonly string[] } = {}): Promise<WorktreeOccupancy> {
+  return (await occupancyWithSessions(deps, directory, opts)).occupancy;
+}
+
+// A removal also compares the identities of all sessions here, including the archived ones
+// that the cleanup ladder only counts. Take both answers from the same read of the index.
+export async function occupancyWithSessions(deps: HolderDeps, directory: string, opts: { nested?: readonly string[] } = {}) {
   const dir = await canonicalPath(directory);
   const nested = await Promise.all((opts.nested ?? []).map(canonicalPath));
   const isHere = (path: string) => within(path, dir) && !nested.some((n) => within(path, n));
@@ -93,7 +99,8 @@ export async function occupancyOf(deps: HolderDeps, directory: string, opts: { n
   const idleAppSessionIds = here.filter((r) => !r.archived && !isLive(r)).map((r) => r.appId);
   const liveAppSessionIds = here.filter((r) => !r.archived && isLive(r)).map((r) => r.appId);
   const archived = here.filter((r) => r.archived && !isLive(r)).length;
-  return { self: reserved.length, foreign, unbound, idle: idleAppSessionIds.length, archived, idleAppSessionIds, liveAppSessionIds };
+  const occupancy = { self: reserved.length, foreign, unbound, idle: idleAppSessionIds.length, archived, idleAppSessionIds, liveAppSessionIds };
+  return { occupancy, hereIds };
 }
 
 // The path as the engine and the registry compare it: the realpath, NFC, no trailing separator. A path that does not

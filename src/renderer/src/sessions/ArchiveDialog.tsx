@@ -4,7 +4,7 @@
 // store file (queue and grants), and hides the row; unarchive is the Archived sessions dialog.
 // The UX wave, U9 (S-02, A9): a session on another machine is archived there, from its listing alone where this Mac holds
 // no record (the listing's title; nothing of the worktree's other sessions, which read records), and its sheet names the
-// machine whose process it ends. No cleanup follows there: removing a worktree on another machine is not offered. While
+// machine whose process it ends. Removing a remote worktree is a separate act on its row. While
 // the act can't work there (the window's helper: the link connects, reconnects or is offline, or the build lacks the act)
 // the sheet says why and its Archive is disabled, whenever that begins.
 import { useState } from 'react';

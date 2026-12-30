@@ -96,8 +96,6 @@ export const PLAN_MODE_WORDS = {
 } as const;
 // RW10 G10: it clears the conversation, as `/clear` does, which who may only approve can't
 export const PLAN_CLEARS_OWNERS = 'Only the session’s owners can clear its context';
-// P5 O7 M2: a machine takes no list of directories from here
-const REMOTE_DIRECTORIES = 'Adding a directory isn’t offered for a session on another machine';
 const refusedWith = (error: string) => async () => ({ ok: false as const, error });
 const unavailable = (reason: string | null): Capability => (reason === null ? AVAILABLE : { available: false, reason });
 
@@ -215,15 +213,16 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     }
   };
   // P5 O7 M2: the chips of a session on another machine: changed with no acquisition (main resumes it for the change),
-  // each closed with the overlay's reason for its key; the directories are not offered over the link
+  // each closed with the overlay's reason for its key. A folder takes manage as the mode does.
   const remoteBindings = (live: FrameBindings): FrameBindings => {
     const model = capability('model');
     const mode = capability('mode');
+    const disabled = mode.available ? remoteUnavailableOf(appSessionId, 'session.addDirectory') : mode.reason;
     return {
       ...live,
       model: model.available ? live.model : { ...live.model, disabled: model.reason, set: refusedWith(model.reason) },
       mode: mode.available ? live.mode : { ...live.mode, disabled: mode.reason, set: refusedWith(mode.reason) },
-      directories: { ...live.directories, disabled: REMOTE_DIRECTORIES, set: refusedWith(REMOTE_DIRECTORIES) },
+      directories: disabled === null ? live.directories : { ...live.directories, disabled, set: refusedWith(disabled) },
     };
   };
 

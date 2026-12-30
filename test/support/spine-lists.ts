@@ -37,8 +37,8 @@ export const SPINE_COMMANDS = [
   'peers.seen', 'peers.send', // the Peers spec's M4: the wake's guarded send and its receipt, beside the listing
   'scm.commit', 'scm.discard', 'scm.pr.create', 'scm.pr.plan', 'scm.pr.state', 'scm.push', 'scm.push.plan', 'scm.remote.cancel', 'scm.remote.last',
   'scm.stage', 'scm.status', 'scm.unstage',
-  'session.acquire', 'session.appEvents', 'session.archive', 'session.archiveOlder', 'session.create', 'session.delete',
-  'session.deletions.keep', 'session.deletions.list', 'session.deletions.preview', 'session.digests', 'session.drafts.get', 'session.drafts.set',
+  'session.acquire', 'session.addDirectory', 'session.appEvents', 'session.archive', 'session.archiveOlder', 'session.create', 'session.delete',
+  'session.worktree.preview', 'session.worktree.remove', 'session.deletions.keep', 'session.deletions.list', 'session.deletions.preview', 'session.digests', 'session.drafts.get', 'session.drafts.set',
   'session.engineStatuses', // P5 O3-D M5b fix round 6: a scenario's statuses, for main's mirror
   'session.fork', 'session.get', 'session.history.append', 'session.history.list',
   'session.intent.discard', 'session.intent.get', 'session.intent.list', 'session.intent.patch', 'session.intent.prestart', 'session.intent.prestart.withdraw' /* ticket 851, M3 */, 'session.intent.release', 'session.intent.resolveWorktree',
@@ -49,7 +49,7 @@ export const SPINE_COMMANDS = [
   'session.setVisible', 'session.spawn', 'session.start', 'session.summaries' /* RW10 G3: the endpoint's */, 'session.takeOver', 'session.takeOverPane', 'session.terminalDraft.get', 'session.terminalDraft.set', 'session.terminalRecord', 'session.trust.check', 'session.update',
   'session.visible', // P5 O3-D M5b: the visible set, for main's mirror
   'settings.engineApplied', 'settings.userEngineDefaults',
-  'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.closed', 'sheet.closedBody', 'sheet.closedQuestion' /* C11 */, 'sheet.file', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body; C9: a video's page
+  'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.closed', 'sheet.closedBody', 'sheet.closedQuestion' /* C11 */, 'sheet.file', 'sheet.list', 'sheet.lookup', 'sheet.picture', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.uploadPart', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body; C9: a video's page
   'side.screenshot.preview', 'side.sendToMain', 'side.thread.open',
   'taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file' /* B7 */, 'taskBoard.linked' /* B9 */, 'taskBoard.stage' /* B7 */, 'taskBoard.state', 'taskBoard.task', // the Task Board's B3 M1: composed beside B2's service, only while the run holds spine.lock
   'triage.act', 'triage.completeAll', 'triage.folders', 'triage.list', 'triage.setTerminalMod', 'triage.takeHidden', 'triage.terminalMod', 'triage.undo', 'triage.undoAll', // the attention sidebar

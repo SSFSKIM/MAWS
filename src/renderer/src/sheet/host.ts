@@ -21,14 +21,18 @@ import type { RemoteSheetBody } from '@shared/sheet/view';
  *  `unsure` (H8), beside a `failed`: the machine may have taken the lines, and its answer is what did not come. */
 export type SheetSendResult = SheetPutResult & { press?: string; unsure?: true };
 
+/** A scaled paste held only with an unsent draft, until a Send chooses which road carries it. */
+export type DraftPicture = { mediaType: SheetImageType; data: string };
+
 export interface SheetHost {
+  elsewhereName?: string; // where to look for earlier questions and play a recording
   by: 'maws' | 'page' | 'desk';
   newKey(): string; // one per act, of [A-Za-z0-9._:-], 8 to 128
   send(session: string, lines: SheetLine[]): Promise<SheetSendResult>;
   openLink(url: string, options?: { external?: boolean }): void; // `external`: ⌘ was held, so it leaves the app. An http or https link of agent-written Markdown; no other link reaches a host but through `openPath`
   body(session: string, of: SheetBodyRequest): Promise<RemoteSheetBody>;
   // absent: pasting is not offered (the phone). The host downscales.
-  saveImage?: (session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }) => Promise<{ ok: true; path: string } | { ok: false; why: string }>;
+  saveImage?: (session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }) => Promise<{ ok: true; path: string; picture?: DraftPicture } | { ok: false; why: string }>;
   openFile?: (abs: string, line: number | null) => void; // a reference's file as it is now; absent: no such control
   // MAWS issue 1073: a surface that opens a file as a transcript's path link does (the app) gives `openPath`, handed a path link's
   // path and line as the transcript's link reads them (an image's source, its path alone), for the session the sheet is

@@ -50,6 +50,7 @@ export interface MachinesDeps {
   reach: Reach; // P5 O15 M2b: the window after a wake or an address change, and its probes
   register<N extends 'machines.list' | 'machines.departures' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting' | 'customization.beside'>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
+  invokeOwn(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>; // RW10 G11: main's own calls, a main-only command's among them
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
 }
 
@@ -145,7 +146,7 @@ export function startMachines(deps: MachinesDeps): Machines {
           },
         }));
         // RW10 G11: another machine's setup beside this Mac's, asked of both as the page does
-        const besideNow = createCustomized({ ...shared, ask: (name, input) => dispatchLocal(name, input, { client: mainClient, target: local }) as never });
+        const besideNow = createCustomized({ ...shared, ask: (name, input) => deps.invokeOwn(name, input, { client: mainClient, target: local }) as never });
         deps.register('customization.beside', ({ machine }) => besideNow(machine as MachineRef));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
         for (const store of [said.departures, presses.departures]) departures.add(store); // RW11 H3

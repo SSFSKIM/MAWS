@@ -358,6 +358,10 @@ function sentenceOf(action: string): string | null {
       return 'Start a terminal session on';
     case 'session.fork':
       return 'Fork a session on';
+    case 'session.bash':
+      return 'Run a shell command on';
+    case 'session.memoryAppend':
+      return 'Add a note to user memory on';
     case 'side.thread.open':
       return 'Open a side thread on';
     case 'session.projects.addFolder':

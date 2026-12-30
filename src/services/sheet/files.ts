@@ -18,12 +18,13 @@ import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ATTACHED_HEAD_BYTES, VIDEO_MAX, kindOfBytes } from '@shared/attached-files/kinds';
+import { ATTACHED_PAGE_BYTES, IMAGE_MAX, ATTACHED_HEAD_BYTES, VIDEO_MAX, kindOfBytes } from '@shared/attached-files/kinds';
+import { SHEET_PICTURE_BYTES } from '@shared/ipc/schema/sheet';
 import type { SheetBody, SheetFileRead, SheetImageType, SheetVideo } from '@shared/sheet/model';
 import { keptOnDisk } from './reader';
 
 export const GONE: SheetBody = { kind: 'gone' };
-export const UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // the composer's own bound after downscaleImage (R/composer/editor/attachments.ts)
+export const UPLOAD_MAX_BYTES = SHEET_PICTURE_BYTES; // the composer's own bound after downscaleImage (R/composer/editor/attachments.ts)
 const BODY_MAX_BYTES = 16 * 1024 * 1024; // past the engine's Read and the upload bound alike: no window is sent more
 
 const EXTENSION: Record<SheetImageType, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
@@ -120,6 +121,25 @@ export async function readClosedFile(record: string, id: string): Promise<unknow
   }
 }
 
+/** A page of a captured image. Its hash is the version; the window checks it before drawing. */
+export async function picturePage(record: string, hash: string, offset: number) {
+  const handle = await openIn(record, 'refs', hash);
+  if (handle === null) return null;
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.size > IMAGE_MAX || offset >= st.size) return null;
+    const head = Buffer.alloc(Math.min(ATTACHED_HEAD_BYTES, st.size));
+    if ((await handle.read(head, 0, head.length, 0)).bytesRead !== head.length) return null;
+    const mediaType = imageTypeOf(head);
+    if (!mediaType) return null;
+    const page = Buffer.alloc(Math.min(ATTACHED_PAGE_BYTES, st.size - offset));
+    if ((await handle.read(page, 0, page.length, offset)).bytesRead !== page.length) return null;
+    return { ok: true as const, bytes: st.size, offset, mediaType, data: page.toString('base64') };
+  } finally {
+    await handle.close();
+  }
+}
+
 export const FILE_GONE: SheetFileRead = { ok: false, why: 'gone' };
 export const FILE_FAILED: SheetFileRead = { ok: false, why: 'failed' };
 
@@ -198,6 +218,22 @@ export async function writeUpload(record: string, mediaType: SheetImageType, dat
   return { ok: true, path: `uploads/${name}` };
 }
 
+// A native put names only a regular image already in this record. The door checks the name again under its lock.
+export async function hasUpload(record: string, path: string): Promise<boolean> {
+  const name = path.slice('uploads/'.length);
+  const handle = await openIn(record, 'uploads', name);
+  if (!handle) return false;
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.size === 0 || st.size > UPLOAD_MAX_BYTES) return false;
+    const bytes = await handle.readFile();
+    const hash = STAGED_NAME.exec(path)?.[1];
+    return imageTypeOf(bytes) === imageTypeOfName(name) && (!hash || sha256Of(bytes) === hash);
+  } finally {
+    await handle.close();
+  }
+}
+
 /** The name a press's picture is staged under (`pressUploadName` in src/shared/sheet/store.ts), its hash and extension. */
 const STAGED_NAME = /^uploads\/store-([0-9a-f]{64})\.(png|jpg|gif|webp)$/;
 
@@ -236,14 +272,14 @@ const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(byte
  * state on the disk, read before the write and again before the rename, does not name `judged` as its keeper and
  * generation, the pair the caller judged the write on.
  */
-export async function stageUpload(record: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<'staged' | 'no-record' | 'refused' | 'failed' | 'moved'> {
+export async function stageUpload(record: string, name: string, from: string | Buffer, judged: { keeper: string; keeperGen: number }): Promise<'staged' | 'no-record' | 'refused' | 'failed' | 'moved'> {
   const named = STAGED_NAME.exec(name);
   if (named === null) return 'refused';
   const [, sha256, extension] = named as unknown as [string, string, string];
   if (!(await isRecord(record))) return 'no-record';
   if (!(await keeps(record, judged))) return 'moved';
-  const bytes = await regularBytes(from, UPLOAD_MAX_BYTES);
-  if (bytes === 'large') return 'refused';
+  const bytes = typeof from === 'string' ? await regularBytes(from, UPLOAD_MAX_BYTES) : from;
+  if (bytes === 'large' || (bytes && bytes.length > UPLOAD_MAX_BYTES)) return 'refused';
   if (bytes === null) return 'failed';
   if (imageTypeOf(bytes) !== BY_EXTENSION[extension]) return 'refused';
   if (sha256Of(bytes) !== sha256) return 'failed';
