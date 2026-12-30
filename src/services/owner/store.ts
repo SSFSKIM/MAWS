@@ -9,7 +9,7 @@
 // facts (`index_meta`, `toHuman.foldSummaries`: `off`, or absent for on). An earlier build reads the row with `SELECT *`
 // by column name and updates only the columns it names, so it leaves both as they are.
 import * as z from 'zod';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { Reservation } from '@shared/owner/draws';
 import type { AnswerMember, ContractSource, LaneOverride } from '@shared/owner/state';
 import type { Db, Value } from '../index/db';
@@ -54,6 +54,7 @@ export type OwnerMarkState = 'unanswered' | 'queued' | 'unconfirmed' | 'delivere
 export interface OwnerMarkRow {
   id: string; // markIdOf's
   appSessionId: AppSessionId;
+  conversation: SessionId | null; // the marked block's engine session, unknown on older marks
   kind: 'need-input' | 'essential';
   messageUuid: string;
   blockIndex: number;
@@ -97,6 +98,7 @@ interface SessionRow {
 
 interface MarkRow {
   id: string;
+  engine_session_id: string | null;
   app_session_id: string;
   kind: OwnerMarkRow['kind'];
   message_uuid: string;
@@ -154,6 +156,7 @@ const FOLD_SUMMARIES_KEY = 'toHuman.foldSummaries';
 
 const toMark = (row: MarkRow): OwnerMarkRow => ({
   id: row.id,
+  conversation: row.engine_session_id as SessionId | null,
   appSessionId: row.app_session_id as AppSessionId,
   kind: row.kind,
   messageUuid: row.message_uuid,
@@ -293,10 +296,10 @@ export class OwnerChannelStore {
   putMark(mark: OwnerMarkRow): boolean {
     return (
       this.db.run(
-        `INSERT INTO owner_channel_marks (id, app_session_id, kind, message_uuid, block_index, span, grammar, head, at, item, live, state,
-          answer_text, answer_origin, answer_members, answered_at, answer_attempts, read_at, state_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO owner_channel_marks (id, app_session_id, engine_session_id, kind, message_uuid, block_index, span, grammar, head, at, item, live, state,
+          answer_text, answer_origin, answer_members, answered_at, answer_attempts, read_at, state_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO NOTHING`,
-        mark.id, mark.appSessionId, mark.kind, mark.messageUuid, mark.blockIndex, mark.span, mark.grammar, mark.head, mark.at, mark.item ? 1 : 0, mark.live ? 1 : 0,
+        mark.id, mark.appSessionId, mark.conversation, mark.kind, mark.messageUuid, mark.blockIndex, mark.span, mark.grammar, mark.head, mark.at, mark.item ? 1 : 0, mark.live ? 1 : 0,
         mark.state, mark.answerText, mark.answerOrigin, JSON.stringify(mark.answerMembers), mark.answeredAt, JSON.stringify(mark.answerAttempts), mark.readAt, mark.stateChangedAt,
       ) === 1
     );

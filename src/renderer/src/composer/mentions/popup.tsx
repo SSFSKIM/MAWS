@@ -30,6 +30,16 @@ export interface PopupHandle {
 const open = new WeakMap<Editor, ReactRenderer<PopupHandle, PopupProps>>();
 export const popupTakesKeys = (editor: Editor): boolean => open.get(editor)?.ref?.hasRows() ?? false;
 
+// Tiptap updates an open suggestion on typing, not when the machine answers with (or changes) the folder.
+export function refreshPopupFolders(editor: Editor, { cwd, additionalDirectories, searchesFiles = true }: Pick<PopupContext, 'cwd' | 'additionalDirectories' | 'searchesFiles'>): void {
+  const popup = open.get(editor);
+  if (popup === undefined) return;
+  const { ctx } = popup.props;
+  const was = ctx.additionalDirectories;
+  if (cwd === ctx.cwd && searchesFiles === (ctx.searchesFiles ?? true) && was.length === additionalDirectories.length && was.every((path, i) => path === additionalDirectories[i])) return;
+  popup.updateProps({ ctx: { ...ctx, cwd, additionalDirectories, searchesFiles } });
+}
+
 export interface PopupProps {
   query: string;
   range: Range;

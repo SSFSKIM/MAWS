@@ -297,6 +297,8 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // a session a remote spawn launched keeps who asked and the signed action (`SessionRecord.launchedBy`, JSON), for O12's
   // observer (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §O); null for every other session
   { table: 'sessions', column: 'launched_by', definition: 'TEXT' },
+  // RW10 G6: the host's own folder word for a remote start whose signed action doesn't name the launch folder.
+  { table: 'sessions', column: 'start_folder', definition: 'TEXT' },
   // P5 O7 M9 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §U): the record gateway's `route` (the
   // route the session launched on) and `observed` (what get_status reported of it, JSON), beside `gateway_routed`, which
   // an older build reads and writes as before; null for a session never verified on the machine route
@@ -331,6 +333,8 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // last reserved launch advertisement (JSON `{launchId, number, plugin, at}`), written before the launch is sent and
   // bound to its id after. Build F and the installed build read the row by column name and never write this column
   { table: 'owner_channel_sessions', column: 'advertised', definition: 'TEXT' },
+  // An owner mark's original block stays in its conversation across a /clear. Never infer it for an older mark.
+  { table: 'owner_channel_marks', column: 'engine_session_id', definition: 'TEXT' },
   // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E): the set of MAWS's tools a session's
   // first launch served (JSON), written once and only when it is not the full set; null for every other session, which
   // resumes and forks at the full set. A build from before reads the row by column name and never writes this column

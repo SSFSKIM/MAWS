@@ -38,7 +38,7 @@ import { openPeerTab } from '../../tools/peers/PeerDrillIn';
 import { PeersIcon } from '../../tools/peers/PeersIcon';
 import { rowStateOf } from '../../tools/peers/row-state';
 import { showPeers, usePeers } from '../../tools/peers/store';
-import { cellId } from '../../transcript/model/keys';
+import { goToCall } from '../../transcript/far/go';
 import type { TurnId } from '../../transcript/model/rows';
 import { Mark } from '../../ui/Mark';
 import { UnavailableButton } from '../../ui/tip';
@@ -375,10 +375,8 @@ function PromptRow({ appSessionId, row, now }: { appSessionId: AppSessionId; row
   const { link } = row;
   const open = () => {
     if (link === null) return void openBackground(appSessionId);
-    const cell = cellId.tool(link.toolUseId);
     bringForward(appSessionId);
-    if (link.messageUuid !== null) void useTranscriptStore.getState().reachMessage(appSessionId, { messageUuid: link.messageUuid, cell, turnId: link.turnId });
-    else useTranscriptStore.getState().jumpTo(appSessionId, cell, { align: 'center', turnId: link.turnId });
+    goToCall(appSessionId, link);
   };
   return (
     <Line

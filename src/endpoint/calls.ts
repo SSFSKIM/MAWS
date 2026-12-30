@@ -98,6 +98,7 @@
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
+import { sendHistoryWindow } from './history-window';
 import { randomUUID } from 'node:crypto';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
@@ -145,6 +146,7 @@ import { goesUnasked, holdsSession, whose, type Whose } from './whose-session';
 const GIVEN_BACK: Readonly<Record<string, string>> = { 'git.watch': 'git.unwatch' };
 
 export type CallsContext = {
+  stillAdmitted?(channel: RemoteChannel): boolean;
   standings?: StandingContext;
   waits?(): boolean;
   dispatch: EndpointServices['dispatch'];
@@ -177,6 +179,8 @@ export type CallsContext = {
   acquireWithinMs?: number;
   /** P5 O7 M8: whether the engine host's welcome lists `capability` now (EndpointServices.engineHostLists). */
   engineHostLists(capability: string): boolean;
+  /** RW10 X9: the same of the one a request would wake (EndpointServices.engineHostOffers). */
+  engineHostOffers(capability: string): boolean;
   /** P5 O7 M9: the folders each member opened (the authorizer's own); absent, none is kept. */
   setup?: Pick<MachineSetup, 'listed' | 'opening'>;
   /** RW11 H1: `machine.check` for who is on the channel; absent, `unavailable`. */
@@ -413,6 +417,7 @@ export class Calls {
     // `channel.history` call took before it, and every attempt out (channel-view.ts' `Epoch`)
     if (message.name === 'session.changed' || message.name === 'session.removed' || message.name === 'sheet.changed') for (const epoch of this.#epochs) epoch.move();
     if (message.name === 'session.removed' && isText(message.payload.appSessionId, 512)) {
+      for (const heard of this.#heard) heard.set(message.payload.appSessionId, [...(heard.get(message.payload.appSessionId) ?? []), null]);
       for (const book of this.#books) book.heard(message.payload.appSessionId, null);
       for (const moved of this.#moved) moved.set(message.payload.appSessionId, [...(moved.get(message.payload.appSessionId) ?? []), null]);
       return;
@@ -495,6 +500,12 @@ export class Calls {
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));
+    if (m.name === 'history.window' && row?.executor === 'endpoint') {
+      const heard = new Map<string, Placement[]>();
+      this.#heard.add(heard);
+      void sendHistoryWindow(this.ctx, channel, m, decision, dispatch, heard).finally(() => this.#heard.delete(heard));
+      return;
+    }
     // an acquisition's bound, from the call's arrival (acquire.ts), read by the two rows that acquire
     const by = () => (decision.askedAt ?? this.ctx.now()) + (this.ctx.acquireWithinMs ?? ACQUIRE_WITHIN_MS);
     // What runs answers a result, or (an `each-session` row) the step that makes it, taken as the answer goes.
@@ -543,6 +554,9 @@ export class Calls {
         return failed(error);
       }
       if (made instanceof Promise) return void made.then(settle, failed);
+      // A draft may be the owners' private words. A share or ownership change while the index read it
+      // invalidates the answer as well as admission. Decide again with the current reader (at most once).
+      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get') && decision.stands?.() === false) return failed(new DecisionMoved());
       answer(made);
     };
     run.then(settle, failed);

@@ -6,8 +6,9 @@
 //
 // RW9 F2: a folder opened before is asked after (never opened anew) each time its machine is up again, a restart of MAWS
 // among them, so what happened to it meanwhile is said whichever tool stands beside the chat; and one that wasn't there,
-// or couldn't be read, when the person comes back to this window or to the chat, so it opens again by itself. Those
-// questions are drawn by nobody: what was said stands until the answer.
+// or couldn't be read, when the person comes back to this window or to the chat, so it opens again by itself. RW9 F7: and
+// now and then while they stay before the chat, since it is put back from the terminal beside it, or on that machine
+// itself, with this window never left. Those questions are drawn by nobody: what was said stands until the answer.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, MawsBridge } from '@shared/ipc/schema';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
@@ -28,6 +29,9 @@ const TAKES_THE_PATH: ReadonlySet<string> = new Set<FolderReason>(['enrollment',
 
 // What may have passed since: asked after again as the person comes back.
 const MAY_BE_BACK: ReadonlySet<string> = new Set<FolderReason>(['gone', 'unreadable', 'no-folder']);
+
+/** How often the chat in front looks for the folder that wasn't there. */
+export const LOOK_AGAIN_MS = 5_000;
 
 /** Opens the folder the chat is set to: the one it holds, asked after again, or what is at its path (above). `quiet`: nobody pressed, so nobody is told that it is asked, and no other folder is taken for the one it holds. What came of it, for who asks again: `unanswered`, or `passed` where the chat has another folder by now. */
 export async function openChosenFolder(tab: AppSessionId, { quiet, open, take }: { open?: true; take?: true; quiet?: true } = {}, client: MawsBridge = ipc): Promise<'answered' | 'unanswered' | 'passed'> {
@@ -115,9 +119,12 @@ export function connectChosenFolders(client: MawsBridge = ipc, hooks: ChosenFold
   const asked = new Map<AppSessionId, number>(); // over which link's generation each chat's folder was last asked for or after
   const unanswered = new Set<AppSessionId>(); // asked after quietly over a link that is up, and nothing came
 
+  const asking = new Set<AppSessionId>(); // asked after now: looking again waits for that answer
+
   const askAfter = async (tab: AppSessionId) => {
     unanswered.delete(tab);
-    const came = await openChosenFolder(tab, { quiet: true }, client);
+    asking.add(tab);
+    const came = await openChosenFolder(tab, { quiet: true }, client).finally(() => asking.delete(tab));
     if (came === 'unanswered') unanswered.add(tab);
     if (came === 'answered' && folderStandingOf(tab) === null && elsewhereFor(tab)?.folder !== undefined) hooks.returned?.(tab);
   };
@@ -162,7 +169,12 @@ export function connectChosenFolders(client: MawsBridge = ipc, hooks: ChosenFold
   };
   const focused = () => lookAgain(useRemoteSpawn.getState().chosen.keys());
   window.addEventListener('focus', focused);
+  const looking = setInterval(() => {
+    const { shown, destination, settings } = useLayout.getState();
+    if (shown !== null && destination === null && settings === null && !asking.has(shown) && document.visibilityState === 'visible') lookAgain([shown]);
+  }, LOOK_AGAIN_MS);
   const offs = [
+    () => clearInterval(looking),
     useRemoteSpawn.subscribe(sweep),
     useMachines.subscribe(sweep),
     // the chat comes in front: from another one, or from a page or the settings over it
