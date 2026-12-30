@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceMessage } from 'org-protocol';
-import { CustomizeArgsSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, type End } from '@shared/customized/act';
+import { CustomizeArgsSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, marketplaceMark, type End } from '@shared/customized/act';
 import { beside } from '@shared/customized/beside';
 import type { Customized } from '@shared/customized/contract';
+import { marksUnder } from '@shared/customized/marks';
 import { ChangeAnswerSchema, ChangingSchema, ListAnswerSchema, type ListAnswer, type Thing } from '@shared/customized/list';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
@@ -35,10 +36,12 @@ afterEach(() => {
 });
 const settle = () => vi.advanceTimersByTimeAsync(20);
 
+const MARKET: Marketplace = { name: 'tools', source: 'github', locator: 'acme/tools', ref: null, installLocation: null };
+const TOOLS = marketplaceMark(marksUnder(KEY), 'tools', 'github', 'acme/tools', null);
 const side = (plugins: [string, string][]): Customized => {
   const none = { read: true, rows: [] };
   return {
-    look: { folder: '/home/me/.claude', skills: none, instructions: none, connectors: none, settings: { read: true, values: [], entries: [], runs: [], variables: [] }, has: {}, marketplaces: { read: true, rows: [{ name: 'tools', from: 'acme/tools', local: false, mark: 'm'.repeat(22) }] }, plugins: { read: true, rows: plugins.map(([id, version]) => ({ id, version, on: true, faulty: false, runs: [], set: [] })) } },
+    look: { folder: '/home/me/.claude', skills: none, instructions: none, connectors: none, settings: { read: true, values: [], entries: [], runs: [], variables: [] }, has: {}, marketplaces: { read: true, rows: [{ name: 'tools', from: 'acme/tools', local: false, mark: TOOLS }] }, plugins: { read: true, rows: plugins.map(([id, version]) => ({ id, version, on: true, faulty: false, runs: [], set: [] })) } },
     maws: { read: true, rows: [], connectors: [] },
   };
 };
@@ -87,7 +90,7 @@ class App {
   bound: Bound = { is: 'bound', binding: 'me.keys-1' };
   mine = true;
   held: HeldLook | null = heldAt(T0);
-  markets: Marketplace[] | null = [];
+  markets: Marketplace[] | null = [MARKET];
   options: PluginOption[] = [];
   confirming: () => boolean | Promise<boolean> = () => true;
   readonly setups: MachineSetups;
@@ -261,7 +264,7 @@ describe('the record', () => {
     await app.change();
     expect(JSON.parse(before).lists).toEqual([{ ref: MINI, under: 'me.keys-1', at: new Date(T0).toISOString(), op: { opId: expect.any(String), opCreated: expect.any(String), ledger: 'L1' }, over: null, things: [{ do: 'plugin-add', id: 'new@tools', end: null }, { do: 'plugin-update', id: 'old@tools', end: null }] }]);
     expect(statSync(file()).mode & 0o777).toBe(0o600);
-    expect(readFileSync(file(), 'utf8')).not.toMatch(new RegExp(`${KEY}|mmmm|acme`));
+    expect(readFileSync(file(), 'utf8')).not.toMatch(new RegExp(`${KEY}|${TOOLS}|acme`));
   });
   it('that can’t be written: nothing is sent', async () => {
     const app = new App(new Machine());
@@ -359,6 +362,23 @@ describe('while it goes', () => {
     expect(await app.changing()).toMatchObject(known);
     app.quit();
     expect(await new App(new Machine()).changing()).toMatchObject(known);
+  });
+
+  it('the end of the whole says less of a thing than was told on the way: what was told stands, and its command can be read', async () => {
+    const app = new App(new Machine());
+    app.machine.how = 'silent';
+    await app.change();
+    const command = { sha256: 'c'.repeat(64), text: 'npm ci' };
+    app.machine.far = { known: true, ends: [{ is: 'asks', command }, DONE], at: null };
+    await app.changing();
+    app.cut();
+    app.machine.ends = [{ is: 'asks' }, { is: 'unknown' }];
+    app.machine.ended();
+    app.quit();
+    const next = new App(app.machine);
+    await settle();
+    expect(await next.changing()).toMatchObject({ stands: 'over', things: [{ end: { is: 'asks', command } }, { end: DONE }] });
+    expect(await next.setups.list(MINI, next.held!.at, { do: 'plugin-add', id: 'new@tools' }, command.sha256)).toMatchObject({ is: 'list', things: [{ command: 'npm ci' }] });
   });
 
   it('a quit in the middle: the next start asks what became of it', async () => {

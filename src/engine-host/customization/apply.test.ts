@@ -38,6 +38,7 @@ const claude = (argv: string[], input?: string) => {
   state = out.state;
   return out;
 };
+const claudeAdds = (from: string) => (claude(commandLine('marketplace-add', { source: from, scope: 'user' })), state);
 const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
   captureEnv: () => Promise.resolve({ HOME: home, PATH: '/usr/bin' }), platform: 'linux', manifests: () => Promise.resolve([]),
   plugins: () => Promise.resolve(pluginRowsOf(claude(['plugin', 'list', '--json']).stdout)),
@@ -232,6 +233,12 @@ describe('what somebody does there in between', () => {
     expect(ran).toHaveLength(1);
   });
 
+  it('a marketplace of the other name that somebody added before its turn stays', async () => {
+    meanwhile = () => { meanwhile = () => {}; state = claudeAdds('atlas/other-name'); };
+    expect(await act(add('map-review@cartographers', 'atlas/other-name'))).toEqual({ is: 'refused', why: 'other-marketplace' });
+    expect(state.marketplaces.map(({ name }) => name)).toEqual(['tide-tools', 'other-name']);
+  });
+
   it('a plugin that was replaced after its update isn’t turned on, and that part of it was done is said', async () => {
     state.installed[0]!.enabled = false;
     const was = (await shown()).plugin(id);
@@ -244,6 +251,25 @@ describe('what somebody does there in between', () => {
     const was = (await shown()).plugin(id);
     const settings = (region: string) => writeFileSync(join(home, '.claude/settings.json'), JSON.stringify({ pluginConfigs: { [id]: { options: { region } } } }));
     expect(await act({ do: 'plugin-update', id, was, values: { region: 'eu' } }, after('update', () => settings('theirs')))).toEqual({ is: 'done', unset: true });
+    expect(ran).toHaveLength(1);
+  });
+});
+
+describe('an option of a new plugin', () => {
+  const id = 'maps@tide-tools';
+  const item = async (): Promise<Item> => ({ do: 'plugin-add', id, was: 'absent', market: (await shown()).marketplace('tide-tools'), values: { key: 'mine' } });
+  beforeEach(() => void state.marketplaces[0]!.plugins.push(plugin('maps', '1.0.0', { userConfig: { region: { type: 'string', title: 'Region' }, key: { type: 'string', title: 'Key', sensitive: true } } })));
+  const configured = (over: Partial<ApplyDeps> = {}, then = () => {}) => ({ ...over, configure: ((...args) => { then(); return deps(over).configure(...args); }) as ApplyDeps['configure'] });
+  it('that somebody set while it waited for its turn stays, a secret too', async () => {
+    expect(await act(await item(), configured({}, () => void (state.options = { [id]: { key: 'theirs' } })))).toEqual({ is: 'done', unset: true });
+    expect(state.options![id]).toEqual({ key: 'theirs' });
+  });
+  it('isn’t written where Claude Code can’t say what is set', async () => {
+    expect(await act(await item(), configured({ options: () => Promise.reject(new Error('older')) }))).toEqual({ is: 'done', unset: true });
+    expect(ran).toEqual([`install ${id} --scope user --json`]);
+  });
+  it('isn’t given to another version than the one that was installed', async () => {
+    expect(await act(await item(), configured({}, () => void (state.installed.find((row) => row.id === id)!.version = '2.0.0')))).toEqual({ is: 'changed', part: true });
     expect(ran).toHaveLength(1);
   });
 });

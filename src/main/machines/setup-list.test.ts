@@ -96,12 +96,14 @@ it('names what comes with a plugin and isn’t there', () => {
 
 it('has a plugin’s options by what may be said of each: the plain go along, one that may be a key alone, a secret only typed', () => {
   const option = (name: string, value: string | null, more: Partial<PluginOption> = {}): PluginOption => ({ name, title: name.toUpperCase(), secret: false, several: false, required: false, set: value !== null, value, ...more });
-  const OPTIONS = [option('region', 'eu'), option('site', 'https://site.test/a'), option('odd', 'sk-ant-PLANTED0123456789abcdef'), option('auth', 'short'), option('hook', 'https://site.test/a?key=PLANTED'), option('folder', '/home/me/PLANTED'), option('unset', null), option('key', null, { secret: true, set: true }), option('other', null, { secret: true }), option('tags', 'a, b', { several: true }), option('must', null, { required: true })];
+  const OPTIONS = [option('region', 'eu'), option('site', 'https://site.test/a'), option('odd', 'sk-ant-PLANTED0123456789abcdef'), option('auth', 'short'), option('device_pin', '1234'), option('accessPin', '1234'), option('spinner', 'fast'), option('padded', '  https://site.test/a?key=PLANTED'), option('hook', 'https://site.test/a?key=PLANTED'), option('folder', '/home/me/PLANTED'), option('unset', null), option('key', null, { secret: true, set: true }), option('other', null, { secret: true }), option('tags', 'a, b', { several: true }), option('must', null, { required: true })];
   const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0']] }, { markets: [MINE] });
   const [line] = planOf({ ...of, options: { 'p@tools': OPTIONS } });
-  expect(line!.listed.options.map(({ name, is, value }) => [name, is, value])).toEqual([['region', 'copied', 'eu'], ['site', 'copied', 'https://site.test/a'], ['odd', 'chosen', null], ['auth', 'chosen', null], ['hook', 'chosen', null], ['folder', 'chosen', null], ['key', 'typed', null], ['tags', 'there', null], ['must', 'typed', null]]);
-  expect(line!.item).toMatchObject({ do: 'plugin-add', values: { region: 'eu', site: 'https://site.test/a' } });
-  expect(line!.own).toEqual({ auth: 'short', odd: 'sk-ant-PLANTED0123456789abcdef', hook: 'https://site.test/a?key=PLANTED', folder: '/home/me/PLANTED' });
+  expect(line!.listed.options.map(({ name, is, value }) => [name, is, value])).toEqual([['region', 'copied', 'eu'], ['site', 'copied', 'https://site.test/a'], ['odd', 'chosen', null], ['auth', 'chosen', null], ['device_pin', 'chosen', null], ['accessPin', 'chosen', null], ['spinner', 'copied', 'fast'], ['padded', 'chosen', null], ['hook', 'chosen', null], ['folder', 'chosen', null], ['key', 'typed', null], ['tags', 'there', null], ['must', 'typed', null]]);
+  expect(line!.item).toMatchObject({ do: 'plugin-add', values: { region: 'eu', site: 'https://site.test/a', spinner: 'fast' } });
+  const [moved] = planOf({ ...of, markets: [market('tools', 'acme/other')], options: { 'p@tools': OPTIONS } });
+  expect([moved!.item, moved!.listed.no], 'the options read now are another plugin’s').toEqual([null, 'source']);
+  expect(line!.own).toEqual({ device_pin: '1234', accessPin: '1234', padded: '  https://site.test/a?key=PLANTED', auth: 'short', odd: 'sk-ant-PLANTED0123456789abcdef', hook: 'https://site.test/a?key=PLANTED', folder: '/home/me/PLANTED' });
   expect(JSON.stringify([line!.listed, line!.item])).not.toContain('PLANTED');
 });
 

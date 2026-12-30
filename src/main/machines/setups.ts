@@ -78,6 +78,13 @@ type Rec = {
   before: readonly string[] | null;
 };
 
+/** What is known of each, one source for what is told, written and asked further: how it ended, else what the machine told on the way. */
+const known = ({ things, ends, told }: Pick<Rec, 'things' | 'ends' | 'told'>): (End | null)[] => things.map((_, at) => {
+  const [last, was] = [ends?.[at] ?? null, told[at] ?? null];
+  if (last === null || (last.is === 'unknown' && was !== null)) return was;
+  return last.is === 'asks' && last.command === undefined && was?.command !== undefined ? { ...last, command: was.command } : last; // X's own record holds no command
+});
+
 /** `asks`: an option of it was left to be filled in. */
 type Named = Thing & { asks?: true };
 
@@ -119,7 +126,7 @@ function readKept(file: string, log: (line: string) => void): { recs: Rec[]; mar
       const over = isTime(one.over) ? Date.parse(one.over) : null;
       const ends = things.map(({ end }) => end);
       const until = ends.indexOf(null);
-      recs.push({ machine: one.ref as MachineRef, under: one.under, at: Date.parse(one.at), op: one.op, things: things.map(({ do: act, id, asks }) => ({ do: act, id, ...(asks && { asks }) })), ends: until < 0 ? (ends as End[]) : null, told: ends.slice(0, Math.max(until, 0)) as End[], over, lost: one.lost === true, refused: typeof one.refused === 'string' ? one.refused.slice(0, 64) : null, asking: false, now: null, stopping: false, before: null });
+      recs.push({ machine: one.ref as MachineRef, under: one.under, at: Date.parse(one.at), op: one.op, things: things.map(({ do: act, id, asks }) => ({ do: act, id, ...(asks && { asks }) })), ends: until < 0 && over !== null ? (ends as End[]) : null, told: (until < 0 ? ends : ends.slice(0, until)) as End[], over, lost: one.lost === true, refused: typeof one.refused === 'string' ? one.refused.slice(0, 64) : null, asking: false, now: null, stopping: false, before: null });
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${file} could not be read (${(error as Error).message}); what was asked of the machines before is not known`);
@@ -143,7 +150,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
   function write(): void {
     const lists = recs.map(({ machine, under, at, op, things, ends, told, over, lost, refused }) => ({
       ref: machine, under, at: new Date(at).toISOString(), op, over: over === null ? null : new Date(over).toISOString(), ...(lost && { lost }), ...(refused !== null && { refused }),
-      things: things.map((thing, i) => ({ ...thing, end: (ends ?? told)[i] ?? null })),
+      things: known({ things, ends, told }).map((end, i) => ({ ...things[i]!, end })),
     }));
     atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, ...(mark !== null && { departures: mark }), lists })}\n`);
   }
@@ -274,7 +281,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       const markets = await deps.marketplaces(held.here.look.folder).catch(() => null);
       if (markets === null) return none('here');
       if (deps.held(machine) !== held) return none('look');
-      const command = agreed === undefined ? undefined : of(machine)?.ends?.find((end) => end.command?.sha256 === agreed)?.command;
+      const command = agreed === undefined ? undefined : known(of(machine) ?? { things: [], ends: null, told: [] }).find((end) => end?.command?.sha256 === agreed)?.command;
       if (agreed !== undefined && command === undefined) return none('look');
       const shown = { key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets };
       let planned = planOf(shown, thing, command);
@@ -374,7 +381,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       const also = rec.over === null || rec.before === null || held === null || Date.parse(held.at) < rec.over ? [] : held.there.look.plugins.rows.map(({ id }) => id).filter((id) => !rec.before!.includes(id) && !things.has(id));
       return {
         sent, stands: rec.lost ? 'lost' : rec.over === null ? 'going' : 'over', over: rec.over === null ? null : new Date(rec.over).toISOString(),
-        things: rec.things.map((thing, at) => ({ ...thing, end: (rec.ends ?? rec.told)[at] ?? null })), now: rec.over === null ? rec.now : null, stopping: rec.over === null && rec.stopping, also, ...(rec.refused !== null && { refused: rec.refused }),
+        things: known(rec).map((end, at) => ({ ...rec.things[at]!, end })), now: rec.over === null ? rec.now : null, stopping: rec.over === null && rec.stopping, also, ...(rec.refused !== null && { refused: rec.refused }),
       };
     },
     departures,

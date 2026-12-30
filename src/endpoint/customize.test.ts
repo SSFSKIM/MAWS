@@ -95,8 +95,10 @@ it('ends the item at work once it isn’t theirs to do any more, however long it
     Object.assign(is, lose);
     await expect.poll(() => asked).toEqual(['one@market', 'applyStop']);
     const file = readFileSync.bind(null, join(dir, 'customize', files()[0]!), 'utf8');
+    Object.assign(is, { owner: true, closed: null }); // it comes back before the item has ended
     stopped();
     expect(await all).toEqual([`refused ${why}`, `refused ${why}`]);
+    expect(asked).toEqual(['one@market', 'applyStop', 'applied']);
     expect(file()).toContain('"part":true');
     rmSync(join(dir, 'customize'), { recursive: true });
   }

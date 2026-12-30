@@ -57,9 +57,9 @@ export function configureOutcome(run: CliRun): PluginsOutcome {
   } catch { /* below */ }
   return failed('no_result', 'the options may not have been taken');
 }
-/** What `claude plugin configure <plugin> --json` tells of a plugin's options: a secret by its name, and that it is one. */
+/** What `claude plugin configure <plugin> --json` tells of a plugin's options: a secret by its name, and that it is one. It throws where it tells nothing. */
 export function optionsOf(run: CliRun): PluginOption[] {
-  if (run.code !== 0) return [];
+  if (run.code !== 0) throw new Error('`claude plugin configure` told no options');
   const { schema, inputs, configured } = documentOf(run.stdout, z.looseObject({ schema: z.record(z.string(), z.looseObject({ title: z.string().optional(), sensitive: z.boolean().optional(), multiple: z.boolean().optional(), required: z.boolean().optional() })), inputs: z.record(z.string(), z.unknown()), configured: z.array(z.string()) }), '`claude plugin configure`');
   return Object.entries(schema).map(([name, { title, sensitive = false, multiple = false, required = false }]) => {
     const value = inputs[name];
