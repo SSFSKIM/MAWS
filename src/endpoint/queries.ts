@@ -64,7 +64,7 @@ import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, Shee
 export type QueriesContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
   own: Pick<EndpointActions, 'query' | 'ledgerName'>;
-  rl10: Pick<Rl10, 'query' | 'tombstone'>;
+  rl10: Pick<Rl10, 'query' | 'tombstone'> & { members?: Pick<Rl10['members'], 'knows'> };
   dispatch: EndpointServices['dispatch'];
   /** As actions.ts's: what the engine host's last ledger answer said of its ledger. */
   engineHostLedger?(closed: string | null): void;
@@ -172,6 +172,9 @@ export class Queries {
       outcome = told(); // taken whatever the decision, or its failure
     }
     if (!decision.ok) return (artifact !== undefined || answer.binding.name === 'session.send.waited') && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
+    // The ledger is readable as soon as sminos reconnects, before its
+    // new membership. A prior grant cannot disclose even a wake refusal.
+    if (executor === 'sminos' && target?.lane === 'A' && this.ctx.rl10.members?.knows(target.session) === false) return queried({ state: 'unavailable' });
     const { sheet, kept } = answer.binding;
     // C8 (the branch review): a put whose second send's fate cannot be known now is `unavailable`, told only to whom the
     // hand-over's check admits (its re-review): a keeper the caller does not stand on is refused as any reply is

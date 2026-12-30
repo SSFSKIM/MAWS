@@ -550,6 +550,12 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     await a.channel.send({ t: 'act', action: first });
     await until(() => s.received.some(x => x.t === 'query') || a.inbox.some(x => x.opId === first.opId), 'a decision');
     expect(a.inbox.find(x => x.opId === first.opId)).toMatchObject({ t: 'ack', reason: 'unavailable' });
+    const prior = press();
+    const asked = query(a, prior.opId, prior.opCreated, 'sminos');
+    await s.next(x => x.t === 'query' && x.opId === prior.opId, 'an earlier press');
+    s.send({ t: 'queried', opId: prior.opId, state: 'done', member: A, target: { kind: 'session', session: 'la-1' },
+      outcome: { state: 'done', result: { step: 'undelivered', why: 'cwd' } } });
+    expect(await asked).toEqual({ state: 'unavailable' });
     s.send({ t: 'member', session: 'la-1', alias: 'main', project: PROJECT, lane: 'A', state: 'idle', cwd: CHECKOUT, owners: [B], ownersProof: [], origin: { kind: 'terminal' }, access: 'private' });
     s.send({ t: 'restated' });
     await until(() => f.endpoint.rl10.members.knows('la-1'), 'current membership');
