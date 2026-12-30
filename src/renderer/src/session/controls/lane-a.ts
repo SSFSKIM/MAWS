@@ -534,7 +534,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       if (text.trimStart().startsWith('/')) return slashSend(text, options.press);
       const caption = remote && (files.length > 0 || options.press?.less);
       if (caption && !state.launch) return refuse(LANE_A_WORDS.wordsAfterFiles('the terminal session changed'));
-      const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text, ...(caption && state.launch && { shown: state.launch }) });
+      const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text, ...((caption || (remote && !state.wake && options.origin === 'reply')) && state.launch && { shown: state.launch }) });
       if (!result.ok && files.length > 0) return refuse(mayHaveArrivedHere(result.error) ? LANE_A_WORDS.wordsAfterFilesUnknown : LANE_A_WORDS.wordsAfterFiles(result.error.message));
       if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error });
       const out = result.value;

@@ -348,14 +348,16 @@ describe('a session row’s hover card', () => {
       await waitFor(() => expect(fake.invoked('session.send')).toMatchObject([{ content: 'Yes' }]));
     });
 
-    it('has no reply while its machine is offline', async () => {
+    it('keeps the words but claims no live activity or reply while the machine is offline', async () => {
       stand();
-      tell({ lastTurnEndedAt: ago(12) });
+      tell({ phase: 'working', turnStartedAt: ago(2), lastAssistantLine: 'Checking.' }, { holder: { kind: 'terminal', pid: 7 } });
       act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'down', since: T0, generation: 1 }]));
       render(<Sidebar />);
       await hover(userEvent.setup(), screen.getByRole('treeitem', { name: /^Studio build/ }));
       const card = await screen.findByRole('dialog', { name: 'Studio build' });
       expect(within(card).queryByRole('textbox')).toBeNull();
+      expect(within(card).getByTestId('hover-answer').textContent).toBe('Checking.');
+      expect(within(card).getByTestId('hover-activity').textContent).toBe('Last reported: Running in Terminal');
     });
   });
 
