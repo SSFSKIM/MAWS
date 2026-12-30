@@ -1,13 +1,14 @@
-// The reply under a session's status, kept by session: a draft survives a look at another row, and a send that is still
-// out keeps its answer. It goes the way a quick reply does (`sendToSession`). One whose end is not known within 300 ms
-// leaves the field for its line under it (RW6, `IntentLines`), which says the rest.
+// The reply to a session from outside its tab, kept by session: the words are one draft wherever a field for them is, on the
+// row's hover card or under the session's status over Fleet. It survives a look at another row and the field's closing,
+// and is in the composer once the session is opened (`handOver`), before what was written there. A send that is still out
+// keeps its answer. One whose end is not known within 300 ms leaves the field for its line (RW6, `IntentLines`), which
+// says the rest.
 import { create } from 'zustand';
-import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
-import { sendToSession } from '../session/controls/controls-for';
 import { beforeTyped, lessSent } from '../intents/field';
 import { STATUS } from './copy';
+import { sendReplyTo } from './reply-follow';
 
 interface Told { text: string; as: 'said' | 'failed' }
 export interface Reply { value: string; sending: boolean; told: Told | null }
@@ -33,13 +34,13 @@ export const putBackReply = (id: AppSessionId, text: string): void => {
 export const writeReply = (id: AppSessionId, value: string): void => change(id, { value, told: null });
 
 // What a send's end says, and whether the words are out of the field's hands
-function endOf({ disposition, reason }: HumanPromptResult): { told: Told | null; gone: boolean } {
+function endOf({ disposition, reason, intent }: HumanPromptResult): { told: Told | null; gone: boolean } {
   switch (disposition) {
     case 'refused':
     case 'held':
       return { told: { as: 'failed', text: reason ?? STATUS.notSent }, gone: false };
     case 'unconfirmed':
-      return { told: null, gone: true };
+      return { told: intent === undefined ? { as: 'said', text: STATUS.queued } : null, gone: true };
     case 'sent':
       return { told: { as: 'said', text: STATUS.sent }, gone: true };
     case 'steered':
@@ -48,16 +49,29 @@ function endOf({ disposition, reason }: HumanPromptResult): { told: Told | null;
   }
 }
 
-export async function sendReply(id: AppSessionId): Promise<void> {
+/** The message whose line says the rest of what became of it; null where the field says it. */
+export async function sendReply(id: AppSessionId): Promise<string | null> {
   const { value, sending } = useReplies.getState().of.get(id) ?? EMPTY;
-  if (sending || value.trim() === '') return;
+  if (sending || value.trim() === '') return null;
   change(id, { sending: true, told: null });
   let end: ReturnType<typeof endOf>;
+  let line: string | null = null;
   try {
-    end = endOf(await sendToSession(id, neutraliseGrant(value), { origin: 'reply' }));
+    const result = await sendReplyTo(id, value);
+    end = endOf(result);
+    if (result.disposition === 'unconfirmed') line = result.intent ?? null;
   } catch (error) {
     end = { told: { as: 'failed', text: error instanceof Error ? error.message : STATUS.notSent }, gone: false };
   }
   const now = useReplies.getState().of.get(id)?.value ?? '';
   change(id, { sending: false, told: end.told, ...(end.gone && { value: lessSent(now, value) }) });
+  return line;
+}
+
+/** The words of a reply not sent, taken out of the fields: they go on in the session's own composer. Null with none, or one on its way. */
+export function takeReply(id: AppSessionId): string | null {
+  const { value, sending } = useReplies.getState().of.get(id) ?? EMPTY;
+  if (sending || value.trim() === '') return null;
+  change(id, { value: '', told: null });
+  return value;
 }

@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+// The reply on a row's hover card, of a session here or on another machine, open or not: the field the status over Fleet has
+// too (`projects/reply.ts`), whose words are kept by session, so closing the card mid-send keeps both, and a reopened card
+// shows the send still out (no second one).
+import { useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { SessionRecord } from '@shared/graph/session';
-import { neutraliseGrant } from '@shared/engine/grant';
-import { sendToSession } from '../session/controls/controls-for'; // P5 O9 M4
 import { useSaidOf } from '../intents/IntentLines'; // RW6
-import { displayTitle } from '../sessions/title';
+import { sendReply, useReply, writeReply } from '../projects/reply';
+import { useFollowWhileTyping } from '../projects/reply-follow'; // RW10 G3
 
 export interface QuickReplyState {
   value: string;
@@ -15,46 +16,25 @@ export interface QuickReplyState {
   submit(): void;
 }
 
-// The draft and its send belong to the row, not the transient card: closing the card mid-send keeps both, so a reopened
-// card shows the send still out (no second one), and its answer clears only the draft it sent. Sending uses the
-// session's controls port (lane B: the composer's queue/acquisition seam).
 export function useQuickReply(appSessionId: AppSessionId): QuickReplyState {
-  const [value, setValue] = useState('');
-  const [sending, setSending] = useState(false);
-  const inFlight = useRef(false);
-  const [message, setMessage] = useState<QuickReplyState['message']>(null);
+  const { value, sending, told } = useReply(appSessionId);
   const [intent, setIntent] = useState<string | null>(null);
   const submit = async () => {
-    const content = value;
-    if (inFlight.current || !content.trim()) return;
-    inFlight.current = true;
-    setSending(true);
-    setMessage(null);
+    if (sending || !value.trim()) return;
     setIntent(null);
-    try {
-      // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-      const result = await sendToSession(appSessionId, neutraliseGrant(content), { origin: 'reply' });
-      const refused = result.disposition === 'refused' || result.disposition === 'held';
-      if (result.disposition === 'unconfirmed') setIntent(result.intent ?? null);
-      setMessage({ failed: refused, text: refused ? result.reason ?? 'Reply was not sent' : result.disposition === 'sent' ? 'Sent' : 'Queued' });
-      if (!refused) setValue((current) => (current === content ? '' : current));
-    } catch (error) {
-      setMessage({ failed: true, text: error instanceof Error ? error.message : 'Reply was not sent' });
-    } finally {
-      inFlight.current = false;
-      setSending(false);
-    }
+    setIntent(await sendReply(appSessionId));
   };
-  return { value, setValue, sending, message, intent, submit: () => void submit() };
+  return { value, setValue: (next) => writeReply(appSessionId, next), sending, message: told === null ? null : { text: told.text, failed: told.as === 'failed' }, intent, submit: () => void submit() };
 }
 
-export function QuickReply({ record, reply }: { record: SessionRecord; reply: QuickReplyState }) {
+export function QuickReply({ id, title, reply }: { id: AppSessionId; title: string; reply: QuickReplyState }) {
   const { value, sending } = reply;
+  const follow = useFollowWhileTyping(id);
   const end = useSaidOf(reply.intent);
   const message = reply.intent === null ? reply.message : end === 'landed' ? { text: 'Sent', failed: false } : end === 'gone' ? null : { text: end.said, failed: false };
   return <form onSubmit={(event) => { event.preventDefault(); reply.submit(); }} onClick={(e) => e.stopPropagation()}>
     <div className="flex items-center gap-1 rounded-sm bg-bg-hover px-2 py-1">
-      <input aria-label={`Reply to ${displayTitle(record)}`} placeholder="Reply…" value={value} readOnly={sending}
+      <input aria-label={`Reply to ${title}`} placeholder="Reply…" value={value} readOnly={sending} {...follow}
         onChange={(event) => reply.setValue(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }}
         className="min-w-0 flex-1 bg-transparent py-1 text-ui text-fg outline-accent focus-visible:outline-2" />

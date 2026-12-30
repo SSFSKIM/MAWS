@@ -17,7 +17,8 @@ import { LIBRARY_COPY } from '../library/copy';
 import { useArtifactTitle } from '../library/store';
 import { instanceOf, usePanelHost } from '../panel/host';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9
-import { listedStateOf } from '../sessions/listed-state';
+import { listedStateOf, saysItWaits } from '../sessions/listed-state';
+import { digestOf, toldOf } from '../sessions/told'; // RW10 G3
 import { displayTitle } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useMessageBack } from '../stores/intents'; // RW6
@@ -59,18 +60,19 @@ const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? pat
 // perf-under-load M7, review round 1 (board 951): the label holds still while the window is hidden, and reads once on return.
 function useSessionLabel(appSessionId: AppSessionId, lastKnown?: string): TabLabel {
   const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId));
-  const digest = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId));
+  const digest = useWhileShown(sessionsStore, (s) => digestOf(s, appSessionId));
+  const unread = useWhileShown(sessionsStore, (s) => toldOf(s, appSessionId)?.parts.reading?.unread === true);
   const listing = useWhileShown(sessionsStore, (s) => s.listed.get(appSessionId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, appSessionId));
   const greyed = useWhileShown(attentionStore, (s) => s.greyed.has(appSessionId));
   const answerable = useWhileShown(attentionStore, (s) => s.answerable); // H8: of a greyed session's items, those that are not
   const unstarted = useUnstartedTitle(appSessionId);
   const fallback = lastKnown ?? unstarted.title;
-  const remote = record ? listedStateOf(digest, listing) : listing?.state;
+  const remote = record || (digest !== undefined && digest.phase !== 'foreign') ? (saysItWaits(digest, listing) ? 'waiting' : listedStateOf(digest, listing)) : listing?.state;
   const live = greyed ? pending.filter((item) => answerable.has(item.id)) : pending;
   const back = useMessageBack(appSessionId);
   const waiting = !record?.archived && (live.some(isActionable) || (!greyed && remote === 'waiting'));
-  const glyph = record ? glyphFor(record, digest ?? null, pending, listing) : listing ? listedGlyph(listing.state, pending) : null;
+  const glyph = record ? glyphFor(record, digest ?? null, pending, listing) : listing ? listedGlyph(listing, pending, digest, unread) : null;
   const away = useShownOffline(appSessionId === '' ? null : appSessionId);
   const shown = glyph === null ? null : withBack(away ? outOfReach(glyph) : glyph, back);
   return {
