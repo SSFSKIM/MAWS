@@ -4823,6 +4823,10 @@ for (const direct of [false, true]) {
       });
 
       await test.step('a permission: under Needs attention, and allowed from its card there', async () => {
+        // B follows the terminal's bridge already: what is timed is one request, not B's first look at it
+        const asB = async () => (await b.request<{ states: { bridge: string }[] }>('laneA.list')).states.map((state) => state.bridge);
+        console.log(`[e2e-remote] G1 bridge at the start: ${JSON.stringify(await asB())}`);
+        await expect.poll(asB, { timeout: 30_000 }).toEqual(['live']);
         measured.permission = await quoting(drawn(() => bridge.raise({ request: 'toolu_ls', tool: 'Bash', input: { command: 'ls -la' } }), waits), said);
         await expect(waitingRow(page, address, 'Needs approval')).toBeVisible();
         await badge('1');
@@ -4888,11 +4892,11 @@ for (const direct of [false, true]) {
         await quoting(expect(silent).toBeVisible({ timeout: 60_000 }), said);
         measured.named = Date.now() - from;
         await menu(a.app, 'attention.next');
-        await expect(page.locator('[data-toast-viewport]').getByText(`${B_NAME} hasn’t reported`).first(), 'the jump key says it').toBeVisible();
+        await expect(page.locator('[data-toast-viewport]').getByText(`Nothing needs you, but ${B_NAME} hasn’t reported.`).first(), 'the jump key says it').toBeVisible();
         await shoot('not-reported');
         await fleetRow(page).click();
         await page.locator('[data-fleet-bar]').filter({ visible: true }).getByRole('button', { name: /^Questions/ }).click();
-        await expect(page.getByText(`${B_NAME} hasn’t reported`).filter({ visible: true }).first()).toBeVisible();
+        await expect(page.getByText('No questions here yet.').filter({ visible: true })).toContainText(`${B_NAME} hasn’t reported, so one may be waiting there.`);
         await expect(page.getByText('No question waits for you.')).toHaveCount(0);
         await shoot('not-reported-questions');
         await backToTabs(page);
