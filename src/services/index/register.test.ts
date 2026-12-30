@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -31,6 +31,24 @@ describe('main answers the record side of session.* from the index', () => {
   });
 
   const invoke = (name: CommandName, input?: unknown, context?: HandlerContext) => bus.invoke(name, input, context) as Promise<{ ok: boolean; value?: unknown; error?: { code: string; message: string } }>;
+
+  it('locates a pre-upgrade hit only on demand, only in that transcript and only while still allowed', async () => {
+    const transcriptPath = join(dir.path, 'earlier.jsonl');
+    const words = 'an earlier needle';
+    writeFileSync(transcriptPath, JSON.stringify({ type: 'user', uuid: 'earlier', message: { content: words } }));
+    const { size, mtimeMs } = statSync(transcriptPath);
+    const s = summary({ transcriptPath, size, mtimeMs });
+    const { appId } = index.sessions.upsertFromSummary(s).record;
+    index.sessionSearch.replace(appId, s.sessionId, size, mtimeMs, words);
+    const ask = { query: 'needle', places: true };
+    const first = await invoke('session.search', ask);
+    expect(first).toMatchObject({ value: { hits: [{ snippet: words, locate: expect.any(String) }] } });
+    const { locate } = (first.value as { hits: { locate: string }[] }).hits[0]!;
+    expect(await invoke('session.search', { ...ask, locate, within: [] })).toMatchObject({ value: { hits: [] } });
+    expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [{ place: { conversation: s.sessionId, message: 'earlier', words: 'needle' } }] } });
+    writeFileSync(transcriptPath, JSON.stringify({ type: 'user', uuid: 'a replacement', message: { content: words } }));
+    expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [] } });
+  });
 
   it('session.list and session.get answer records with the index revision; get answers null for an id with no row', async () => {
     const { record } = index.sessions.upsertFromSummary(summary());

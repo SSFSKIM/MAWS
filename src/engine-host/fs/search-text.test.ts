@@ -261,3 +261,19 @@ describe('made by hand: a shell row that holds a literal envelope (ticket 704)',
     } finally { await rm(dir, { recursive: true }); }
   });
 });
+
+it('names the original message and block on each part of a page-spanning reply', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maws-search-places-'));
+  try {
+    const path = join(dir, 'session.jsonl');
+    await writeFile(path, [
+      { type: 'user', uuid: 'first', message: { content: 'hello' } },
+      { type: 'assistant', uuid: 'second', message: { content: [{ type: 'thinking', thinking: 'secret' }, { type: 'text', text: 'a'.repeat(140000) }] } },
+      { type: 'user', uuid: 'third', message: { content: 'end' } },
+    ].map((row) => JSON.stringify(row)).join('\n'));
+    const page = await reader.read(path);
+    expect(page.spans).toEqual([[0, 'first'], [5, 'second', 1]]);
+    const tail = await reader.read(path, page.cursor!);
+    expect(tail.spans).toEqual([[0, 'second', 1], [tail.text.indexOf('\nend'), 'third']]);
+  } finally { await rm(dir, { recursive: true }); }
+});

@@ -253,7 +253,127 @@ describe('conversation search across machines', () => {
     useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
   });
 
-  it('merges every machine’s hits under its machine and leaves out one that can’t answer, quietly', async () => {
+  it('gives a listed terminal a place in Recent, without requesting text', async () => {
+    const row = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', title: 'Terminal build' }), appId: onB('term') };
+    useSessions.setState({ listed: new Map([[row.appId, row]]) });
+    useVisits.setState({ opened: [{ kind: 'session', appSessionId: row.appId }] });
+    await openAndType('');
+    expect(options('Recent')[0]).toContain('Terminal build');
+  });
+
+  it('shows each answer immediately, asks for terminal sessions, retries only indexing and names missing coverage', async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeClient();
+      const reply = (hits: unknown[], indexing = false, nth = 0) => act(async () => {
+        const heard = fake.reply('session.search', { hits, indexing, incomplete: false }, nth);
+        await vi.advanceTimersByTimeAsync(0);
+        await heard;
+      });
+      window.maws = fake.client as unknown as PreloadBridge;
+      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'down' } : { ...m, capabilities: ['rl2.whose-session', 'rl2.search-places'] }));
+      act(() => openConversationSearch('deploy'));
+      render(<CommandPalette />);
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE]);
+      await reply([{ appSessionId: 'b1', snippet: 'deploy on Studio' }], true, 1);
+      expect(options('Studio')).toHaveLength(1);
+      expect(fake.invoked('session.search')[1]).toMatchObject({ terminal: true, places: true });
+      expect(within(dialog()).getByRole('status').textContent).toMatch(/Lab/);
+      await reply([]);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, OTHER_MACHINE]);
+      await reply([]);
+      expect(within(dialog()).queryByText('Nothing matches')).toBeNull();
+      act(() => useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'up', generation: 2, capabilities: ['rl2.search-places', 'rl2.whose-session'] } : m)));
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, OTHER_MACHINE, THIRD]);
+      await reply([]);
+      expect(within(dialog()).getByText('Nothing matches')).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('opens the hit’s own message, not just the session, on a terminal’s machine', async () => {
+    const go = await import('../transcript/far/go');
+    const land = vi.spyOn(go, 'goToPlace').mockResolvedValue('present');
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const row = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', title: 'Terminal build' }), appId: onB('term') };
+    useSessions.setState({ listed: new Map([[row.appId, row]]) });
+    offs.push(registerRemoteOpener('A', () => {}), () => land.mockRestore());
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    const place = { conversation: 'term', message: 'first', words: 'Deploy' };
+    await act(async () => {
+      for (const hits of [[], [{ appSessionId: 'term', snippet: 'Deploy here', lane: 'A' as const, place }], []]) await fake.reply('session.search', { hits, indexing: false, incomplete: false });
+    });
+    fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'Enter', metaKey: true });
+    expect(land).toHaveBeenCalledWith({ tab: row.appId, machine: OTHER_MACHINE, place });
+  });
+
+  it('an old-index lookup stops with Cancel; its late answer cannot steal the tab', async () => {
+    const go = await import('../transcript/far/go');
+    const { farOf, endFar } = await import('../transcript/far/store');
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    useMachines.getState().applyRoster([]);
+    const tab = idOf('Quota reset recovery');
+    const id = tab.slice(TEST_MACHINE.length + 1);
+    offs.push(() => endFar(tab));
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(1));
+    await act(async () => fake.reply('session.search', { hits: [{ appSessionId: id, snippet: 'deploy', locate: 'earlier' }], indexing: false, incomplete: false }));
+    fireEvent.click(within(dialog()).getByRole('option'));
+    expect(farOf(tab).going?.is).toBe('finding');
+    go.stopGoing(tab);
+    expect(farOf(tab).going).toBeNull();
+    await act(async () => fake.reply('session.search', { hits: [], indexing: false, incomplete: false }));
+    expect(farOf(tab).said).toBeNull();
+  });
+
+  it('sends new words to every machine without waiting and never revives a previous answer for the same text', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    const ask = (n: number) => vi.waitFor(() => expect(fake.pending('session.search')).toBe(n));
+    await ask(3);
+    act(() => usePalette.setState({ query: 'deployed' }));
+    await ask(6);
+    act(() => usePalette.setState({ query: 'deploy' }));
+    await ask(9);
+    const found = (snippet: string, n: number) => fake.reply('session.search', { hits: [{ appSessionId: 'b1', snippet }], indexing: false, incomplete: false }, n);
+    await act(async () => found('deploy here now', 7));
+    await act(async () => found('deploy days ago', 1));
+    expect(options('Studio')).toEqual([expect.stringContaining('deploy here now')]);
+  });
+
+  it('also finds the title sminos lists even when the transcript never named it that', async () => {
+    const fake = fakeClient({ 'session.search': { hits: [], indexing: false, incomplete: false } });
+    window.maws = fake.client as unknown as PreloadBridge;
+    act(() => openConversationSearch('Studio build'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.invoked('session.search')).toHaveLength(3));
+    expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
+  });
+
+  it('keeps missing coverage quiet and never says nothing when a returned session has left the lists', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => ({ ...m, capabilities: ['rl2.search-places', 'rl2.whose-session'] })));
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    await act(async () => {
+      for (const hits of [[], [{ appSessionId: 'not-here', snippet: 'deploy weeks ago' }], []]) await fake.reply('session.search', { hits, indexing: false, incomplete: false });
+    });
+    expect(within(dialog()).queryByText('Nothing matches')).toBeNull();
+    expect(within(dialog()).getByRole('status').textContent).toContain('Studio');
+  });
+
+  it('merges every machine’s hits under its machine and names one that can’t answer, quietly', async () => {
     const opened: AppSessionId[] = [];
     offs.push(registerRemoteOpener('B', (listed) => opened.push(listed.appId)));
     const fake = fakeClient();
@@ -273,6 +393,7 @@ describe('conversation search across machines', () => {
     expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
     expect(within(group('Studio')!).getByRole('option').textContent).toContain('deploy to the studio');
     expect(group('Lab')).toBeNull();
+    expect(within(dialog()).getByRole('status').textContent).toContain('Lab');
     expect(group('Studio')!.closest('[data-search-machine]')?.getAttribute('data-search-machine')).toBe(OTHER_MACHINE); // M6d's selector
     expect(within(dialog()).queryByRole('alert')).toBeNull();
     await userEvent.click(within(group('Studio')!).getByRole('option'));
@@ -438,7 +559,7 @@ it('shows terminal incomplete indexing without polling forever or hiding availab
     render(<CommandPalette />);
     act(() => openConversationSearch('needle'));
     await act(() => vi.advanceTimersByTimeAsync(150));
-    expect(screen.getByRole('alert')).toBeTruthy(); // says the results may be incomplete
+    expect(screen.getByRole('status').textContent).toContain('This Mac'); // names the unfinished index
     expect(screen.getByText('Available conversation text')).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -678,6 +799,31 @@ describe('Artifacts in the palette', () => {
     expect(selected()).toBe(quota);
   });
 
+  it('holds the row under a press while an earlier group answers', async () => {
+    await typed('quota');
+    const library = within(dialog()).getByRole('option', { name: /Search the Library/ });
+    fireEvent.pointerDown(library);
+    await answer(0, [libraryRow(1, { title: 'Quota notes' })]);
+    expect(options('Artifacts')).toEqual([]);
+    fireEvent.pointerUp(library);
+    fireEvent.click(library);
+    expect(useLibraryView.getState().query).toBe('quota');
+  });
+
+  it('pins a moved selection’s position when results arrive above it', async () => {
+    await typed('quota');
+    const list = within(dialog()).getByRole('listbox');
+    const library = within(dialog()).getByRole('option', { name: /Search the Library/ });
+    const top = () => (options('Artifacts').length > 0 ? 130 : 60) - list.scrollTop;
+    vi.spyOn(library, 'getBoundingClientRect').mockImplementation(() => ({ top: top() }) as DOMRect);
+    fireEvent.pointerMove(library);
+    const before = top();
+    await answer(0, [libraryRow(1, { title: 'Quota notes' })]);
+    expect(options('Artifacts')).toHaveLength(1);
+    expect(selected()).toBe('library:search');
+    expect(top()).toBe(before);
+  });
+
   it('drops an answer for the older of two queries released last', async () => {
     await typed('artifact');
     await typed('artifact 2');
@@ -692,12 +838,14 @@ describe('Artifacts in the palette', () => {
     twoMachines();
     await typed('plan');
     await answer(0, [libraryRow(1, { title: 'Plan A' })]);
+    expect(options('Artifacts')).toHaveLength(1);
     await answer(1, [libraryRow(2, { title: 'Plan B' })]);
     await refuse(2, 'timeout');
     expect(group('Artifacts')).toBeNull();
     expect(options('Artifacts · This Mac')).toEqual([expect.stringContaining('Plan A')]);
     expect(options('Artifacts · Studio')).toEqual([expect.stringContaining('Plan B')]);
     expect(group('Artifacts · Lab')).toBeNull();
+    expect(within(dialog()).getByRole('status').textContent).toContain('Lab');
     expect(within(dialog()).queryByRole('alert')).toBeNull();
   });
 

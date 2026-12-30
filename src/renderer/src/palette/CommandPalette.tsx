@@ -54,9 +54,10 @@ import { machineName } from '../stores/org-projects'; // P5 O7 M6
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { conversationSnippet } from './snippet';
-import { searchConversations, searchedMachines, type ConversationSearch } from './search'; // P5 O7 M6
+import { useSearch, type HitGroup as FoundGroup, type SearchHit } from './search';
+import { goToPlace, locatePlace } from '../transcript/far/go';
 import { accessGone } from '../lane-b/access'; // RW4
-import { openPaletteArtifact, searchArtifacts, type ArtifactSearch } from './artifacts'; // U6b-5a M4
+import { openPaletteArtifact } from './artifacts'; // U6b-5a M4
 import { artifactKey, recentRows, type RecentRow } from './recent'; // U6b-5a M4
 import { CHANNEL } from '../channel/copy'; // U11a M5
 import { openProjectChannel, usePaletteChannels } from '../channel/open-action'; // U11a M5
@@ -133,19 +134,20 @@ function useHandled(): ReadonlySet<string> {
 const RESULT_LIMIT = 50;
 
 // P5 O7 M6: one machine's hits as the palette draws them, each a record (not archived) or, wanting one, a listed row.
-type HitEntry = { appId: AppSessionId; snippet: string | null } & ({ kind: 'record'; record: SessionRecord } | { kind: 'listed'; listed: ListedSession });
+type HitEntry = { appId: AppSessionId; snippet: string | null; hit?: SearchHit } & ({ kind: 'record'; record: SessionRecord } | { kind: 'listed'; listed: ListedSession });
 interface HitGroup { machine: MachineRef; entries: HitEntry[] }
 
-function hitGroups(search: ConversationSearch, records: ReadonlyMap<AppSessionId, SessionRecord>, listed: ReadonlyMap<AppSessionId, ListedSession>): HitGroup[] {
-  return search.groups
+function hitGroups(search: FoundGroup[], records: ReadonlyMap<AppSessionId, SessionRecord>, listed: ReadonlyMap<AppSessionId, ListedSession>): HitGroup[] {
+  return search
     .map(({ machine, hits }) => ({
       machine,
-      entries: hits.flatMap(({ appSessionId: appId, snippet }): HitEntry[] => {
+      entries: hits.flatMap((hit): HitEntry[] => {
+        const { appSessionId: appId, snippet } = hit;
         if (accessGone(appId) !== null) return []; // RW4
         const record = records.get(appId);
-        if (record) return record.archived ? [] : [{ appId, snippet, kind: 'record', record }];
+        if (record) return record.archived ? [] : [{ appId, snippet, hit, kind: 'record', record }];
         const row = listed.get(appId);
-        return row ? [{ appId, snippet, kind: 'listed', listed: row }] : [];
+        return row ? [{ appId, snippet, hit, kind: 'listed', listed: row }] : [];
       }),
     }))
     .filter((group) => group.entries.length > 0);
@@ -240,38 +242,27 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const query = usePalette((s) => s.query);
   const scope = usePalette((s) => s.scope);
   const setQuery = (query: string) => usePalette.setState({ query });
-  const [content, setContent] = useState<{ query: string } & ConversationSearch | null>(null);
-  useEffect(() => {
-    if (scope !== 'sessions') return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const search = () => {
-      // P5 O7 M6: this Mac and each RL2 machine up at the time of asking (an indexing machine's retry asks again)
-      const machines = searchedMachines(useSessions.getState().listedMachines, useMachines.getState().machines);
-      void searchConversations(ipc, query, machines).then((result) => {
-        if (cancelled) return;
-        setContent({ query, ...result });
-        if (result.indexing) timer = setTimeout(search, 1000);
-      });
-    };
-    timer = setTimeout(search, 150);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, scope]);
-  // U6b-5a M4 (decision 21; S5): the Library's matches, asked as conversations are, 150 ms after the last keystroke; an
-  // answer for a query that is no longer the query is dropped
   const typed = query.trim() !== '';
-  const [found, setFound] = useState<ArtifactSearch | null>(null);
+  const live = useSearch(scope, query);
+  const recentNow = useRecent(scope === 'all' && !typed);
+  // The click belongs to what was under the pointer at down, including the exact message an indexing retry may replace.
+  const [press, hold] = useState<{ query: string; scope: string; search: typeof live; recent: RecentRow[] } | null>(null);
+  const search = press?.query === query && press.scope === scope ? press.search : live;
   useEffect(() => {
-    if (scope !== 'all' || query.trim() === '') return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      const machines = searchedMachines(useSessions.getState().listedMachines, useMachines.getState().machines);
-      void searchArtifacts(ipc, query, machines).then((result) => {
-        if (!cancelled) setFound(result);
-      });
-    }, 150);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [query, scope]);
+    if (!press) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const release = () => hold(null);
+    const afterClick = () => { timer = setTimeout(release, 0); };
+    window.addEventListener('pointerup', afterClick, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', release);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerup', afterClick, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [press]);
   const [selected, setSelected] = useState('');
   const records = useSessions((s) => s.records);
   const listed = useSessions((s) => s.listed); // P5 O7 M6
@@ -281,18 +272,31 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const entries = paletteEntries(query, { records, listed, projects, channels });
   const handled = useHandled(); // U6b-5a M4: a row is listed while it has a handler
   const actions = entries.actions.filter((id) => handled.has(id));
-  const recent = useRecent(scope === 'all' && !typed); // U6b-5a M4
-  const searching = scope === 'sessions' && content?.query !== query;
-  const answered = scope === 'sessions' && !searching && content !== null ? content : null;
-  const groups = answered === null ? [] : hitGroups(answered, records, listed);
+  const recent = press && search === press.search ? press.recent : recentNow;
+  const { searching } = search;
+  const groups = hitGroups(search.groups, records, listed);
+  // The name in a terminal's listing may not occur in the transcript at all. Keep the text hit if it matches too.
+  if (scope === 'sessions' && typed) {
+    const seen = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.appId)));
+    const byMachine = new Map(groups.map((group) => [group.machine, group.entries]));
+    for (const row of entries.listed) {
+      if (seen.has(row.appId) || accessGone(row.appId) !== null) continue;
+      let matches = byMachine.get(row.machine);
+      if (!matches) {
+        matches = [];
+        groups.push({ machine: row.machine, entries: matches });
+        byMachine.set(row.machine, matches);
+      }
+      matches.push({ kind: 'listed', listed: row, appId: row.appId, snippet: null });
+    }
+  }
   const local = ipc.localMachine;
   const typedGroups = scope === 'all' && typed ? sessionGroups(entries, query) : [];
   // "Sessions" while only this Mac has hits, as before machines; each machine's name once another's are drawn
   const headingOf = (machine: MachineRef, shown: HitGroup[]) => (shown.every((g) => g.machine === local) ? 'Sessions' : machineName(machines, machine, local));
-  const errorOf = ({ machine, message }: ConversationSearch['errors'][number]) => (machine === local ? message : `${machineName(machines, machine, local)}: ${message}`);
   // U6b-5a M4 (decision 20): one group "Artifacts" while one machine has matches, else one per machine by its name
-  const artifactGroups = scope === 'all' && typed && found?.query === query
-    ? found.groups.map(({ machine, rows }) => ({ machine, rows: ranked(rows, query, (row) => row.title) })).filter((group) => group.rows.length > 0)
+  const artifactGroups = scope === 'all' && typed
+    ? search.artifacts.map(({ machine, rows }) => ({ machine, rows: ranked(rows, query, (row) => row.title) })).filter((group) => group.rows.length > 0)
     : [];
   const artifactsHeading = (machine: MachineRef) => (artifactGroups.length > 1 ? PALETTE.artifactsOn(machineName(machines, machine, local)) : PALETTE.artifacts);
   // U6b-5a M4 (S5; Decision Logs 15 (viii) and 16 (i), (ii); M4's re-reviews; the branch panel's scalpel-4#1, #2; the
@@ -305,7 +309,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   // scrolls when its controlled value changes, so the input's `aria-activedescendant` is kept on the effective row here,
   // and a row the palette selected by itself is scrolled into view.
   const rowValues = [
-    ...recent.map((row) => (row.kind === 'session' ? ROW.session(row.record.appId) : ROW.artifact(row.machine, row.artifactId))),
+    ...recent.map((row) => (row.kind === 'session' ? ROW.session(row.record.appId) : row.kind === 'listed' ? ROW.session(row.listed.appId) : ROW.artifact(row.machine, row.artifactId))),
     ...typedGroups.flatMap((group) => group.entries.slice(0, RESULT_LIMIT).map((entry) => ROW.session(entry.appId))),
     ...artifactGroups.flatMap(({ machine, rows }) => rows.slice(0, RESULT_LIMIT).map((row) => ROW.artifact(machine, row.id))),
     ...groups.flatMap((group) => group.entries.slice(0, RESULT_LIMIT).map((entry) => ROW.session(entry.appId))),
@@ -342,18 +346,34 @@ function Palette({ run }: { run(id: ActionId): void }) {
     if (acting.current) setMoved(true);
     setSelected(next);
   };
-  const shown = useRef<string | null>(null); // the value last brought into view
+  const shown = useRef<{ key: string; value: string; offset: number; height: number } | null>(null);
   useLayoutEffect(() => {
     const input = root.current?.querySelector('[cmdk-input]');
     if (!input) return;
     const row = [...root.current!.querySelectorAll('[cmdk-item]')].find((item) => item.getAttribute('data-value') === value);
     if (row?.id) input.setAttribute('aria-activedescendant', row.id);
     else input.removeAttribute('aria-activedescendant');
-    if (row === undefined || shown.current === value) return;
-    shown.current = value;
+    const list = root.current!.querySelector<HTMLElement>('[cmdk-list]');
+    if (!list) return;
+    const before = shown.current;
+    if (before?.key !== listKey || !moved) list.style.maxHeight = '';
+    if (!row) { shown.current = null; return; }
+    const offset = () => row.getBoundingClientRect().top + list.scrollTop;
+    if (before?.value === value && before.key === listKey) {
+      // cmdk keeps the id, not the position. Compensate before paint; a short list can grow before the row
+      // too, in which case keep its old height while the selection is held so there is room to scroll.
+      const delta = offset() - before.offset;
+      if (moved && delta !== 0) {
+        if (delta > 0 && list.clientHeight > before.height) list.style.maxHeight = `${before.height}px`;
+        list.scrollTop += delta;
+      }
+      shown.current = { key: listKey, value, offset: offset(), height: list.clientHeight };
+      return;
+    }
     // as cmdk brings its own selection into view: the group's heading too when the row is its first
     if (row.parentElement?.firstElementChild === row) row.closest('[cmdk-group]')?.querySelector('[cmdk-group-heading]')?.scrollIntoView({ block: 'nearest' });
     row.scrollIntoView({ block: 'nearest' });
+    shown.current = { key: listKey, value, offset: offset(), height: list.clientHeight };
   });
   const close = () => usePalette.setState({ open: false });
   // one machine's sessions: hits of the Conversations scope, or the All scope's typed sessions (each of `of`'s groups)
@@ -371,8 +391,11 @@ function Palette({ run }: { run(id: ActionId): void }) {
 
   const openSession = (appSessionId: AppSessionId, here: boolean) => {
     close();
-    if (openListed(appSessionId, { here })) return; // P5 O7 M6: another machine's listed session, through its lane's opener
-    useLayout.getState().openSession(appSessionId, { here });
+    const hit = groups.flatMap((group) => group.entries).find((entry) => entry.appId === appSessionId)?.hit;
+    if (!openListed(appSessionId, { here })) useLayout.getState().openSession(appSessionId, { here });
+    const machine = machineOf(appSessionId);
+    if (hit?.place) void goToPlace({ machine, tab: appSessionId, place: hit.place });
+    else if (hit?.locate) void locatePlace(appSessionId, machine, query, hit.locate);
   };
   const reveal = (projectId: ProjectId) => {
     close();
@@ -409,7 +432,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
           maxLength={1000}
           className="h-11 w-full border-b border-border bg-transparent pr-8 pl-3 text-ui text-fg outline-none placeholder:text-fg-faint"
         />
-        {searching && <QuietSpinner key={query} label={PALETTE.searching} className="absolute top-1/2 right-3 -translate-y-1/2" />}
+        {scope === 'sessions' && searching && <QuietSpinner key={query} label={PALETTE.searching} className="absolute top-1/2 right-3 -translate-y-1/2" />}
       </div>
       <div className="flex gap-1 border-b border-border px-2 py-1" aria-label="Search scope">
         {(['all', 'sessions'] as const).map((value) => <button key={value} type="button" aria-pressed={scope === value}
@@ -418,26 +441,26 @@ function Palette({ run }: { run(id: ActionId): void }) {
           {value === 'all' ? 'All' : 'Conversations'}
         </button>)}
       </div>
-      {answered?.indexing && <p role="status" className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{PALETTE.indexing}</p>}
-      {answered?.incomplete && <p role="alert" className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{PALETTE.incomplete}</p>}
-      {answered?.errors.map((error) => <p key={error.machine} role="alert" className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{errorOf(error)}</p>)}
-      {(scope === 'sessions'
-        ? groups.some((g) => g.entries.length >= RESULT_LIMIT)
-        : typed && (typedGroups.some((g) => g.entries.length > RESULT_LIMIT) || entries.projects.length > RESULT_LIMIT || entries.channels.length > RESULT_LIMIT || artifactGroups.some((g) => g.rows.length > RESULT_LIMIT))) && (
-        <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{PALETTE.firstShown(RESULT_LIMIT)}</p>
-      )}
       <Command.List
         // the pointer selects the row it moves over (cmdk, in the bubble after this): the person's move when the row changes
-        onPointerMoveCapture={personActs}
-        className="max-h-[min(420px,60vh)] overflow-y-auto p-1"
+        onPointerDownCapture={(event) => {
+          if ((event.target as Element).closest('[cmdk-item]')) hold({ query, scope, search, recent });
+        }}
+        onPointerMoveCapture={(event) => {
+          if ((event.target as Element).closest('[cmdk-item]')) setMoved(true);
+          personActs();
+        }}
+        className="max-h-[min(420px,54vh)] overflow-y-auto p-1 [overflow-anchor:none]"
       >
         {/* only for an answered query: while one is out the spinner speaks, and an empty word would be a false negative */}
-        {!searching && <Command.Empty className="p-3 text-ui-sm text-fg-muted">{PALETTE.nothing}</Command.Empty>}
+        {!searching && !search.words && <Command.Empty className="p-3 text-ui-sm text-fg-muted">{PALETTE.nothing}</Command.Empty>}
         {recent.length > 0 && (
           <Command.Group heading={PALETTE.recent} className={GROUP}>
             {recent.map((row) =>
               row.kind === 'session' ? (
                 <SessionItem key={row.record.appId} record={row.record} project={row.record.projectId ? (projects.get(row.record.projectId) ?? null) : null} onOpen={openSession} />
+              ) : row.kind === 'listed' ? (
+                <ListedItem key={row.listed.appId} listed={row.listed} snippet={null} onOpen={openSession} />
               ) : (
                 <ArtifactItem key={artifactKey(row.machine, row.artifactId)} row={row.row} machine={row.machine} onOpen={openArtifact} />
               ),
@@ -485,6 +508,12 @@ function Palette({ run }: { run(id: ActionId): void }) {
           </Command.Item>
         )}
       </Command.List>
+      {(scope === 'sessions'
+        ? groups.some((g) => g.entries.length >= RESULT_LIMIT)
+        : typed && (typedGroups.some((g) => g.entries.length > RESULT_LIMIT) || entries.projects.length > RESULT_LIMIT || entries.channels.length > RESULT_LIMIT || artifactGroups.some((g) => g.rows.length > RESULT_LIMIT))) && (
+        <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{PALETTE.firstShown(RESULT_LIMIT)}</p>
+      )}
+      {search.words && <div role="status" className="max-h-[12vh] overflow-y-auto border-t border-border px-3 py-2 text-ui-sm text-fg-muted">{search.words}</div>}
     </Command>
   );
 }
@@ -554,7 +583,7 @@ function useRecent(on: boolean): RecentRow[] {
   const asked = useRef(new Set<string>());
   const live = useRef(true);
   const activity = (record: SessionRecord) => lastActivity(record, digests.get(record.appId), selectSeenAt({ listed, turnsSeen }, record.appId));
-  const { rows, ask } = on ? recentRows({ opened, records, activity, answered }) : { rows: [], ask: [] };
+  const { rows, ask } = on ? recentRows({ opened, records, listings: listed, activity, answered }) : { rows: [], ask: [] };
   const askKey = ask.map(({ machine, artifactId }) => artifactKey(machine, artifactId)).join('\n');
   useEffect(() => {
     live.current = true;
