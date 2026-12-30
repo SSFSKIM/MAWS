@@ -98,6 +98,36 @@ it('offers places only with this reader, and treats an engine downgrade on the s
   expect(older.channel.peer.capabilities).not.toContain(PLACES_CAPABILITY);
 });
 
+it('is offered by a machine at rest, whose index and host an ask takes up, and answers nothing of a host that turns out older', async () => {
+  let loaded = false;
+  const f = await startEndpoint(org, started, { sheetBindings: { ready: () => loaded, of: () => ({ appSessionId: 'app', engineSessionId: 'e' }) } });
+  let running: 'none' | 'this build' | 'older' = 'none';
+  f.services.engineHostLists = () => running === 'this build';
+  f.services.engineHostOffers = () => running !== 'older';
+  const { dispatch } = f.services;
+  f.services.dispatch = (owner, command, ...rest) => {
+    if (command === 'sheet.session') loaded = true;
+    if (command === name && running === 'none') running = 'this build';
+    return dispatch(owner, command, ...rest);
+  };
+  const remote = await openRemote(f, org.b1, org.B);
+  expect(remote.channel.peer.capabilities).toContain(PLACES_CAPABILITY);
+  f.records.set({ session: 'e', lane: 'B', owners: [org.A], shares: [{ member: org.B, grade: 'view' }] }, 'app');
+  f.host.reads.set(name, () => progress);
+  expect(await ask(remote, { conversation: 'e' })).toEqual(progress);
+  expect(running).toBe('this build');
+  f.host.reads.set(name, () => ((running = 'older'), progress));
+  expect(await ask(remote, { conversation: 'e' })).toEqual(unavailable);
+});
+
+it('asks the host for the conversation it authorized and no other, whatever the peer sends', async () => {
+  const { remote, index, calls, grant } = await start();
+  grant();
+  index.set('old', { appSessionId: 'app', engineSessionId: 'e', continuedFrom: ['old'] });
+  for (const of of [{ conversation: 'e' }, { conversation: 'e', exact: true }, { conversation: 'old' }, { appSessionId: 'app' }]) expect(await ask(remote, of)).toEqual(progress);
+  expect(calls().map((call) => (call.input as { of: unknown }).of)).toEqual(Array(4).fill({ conversation: 'e', exact: true }));
+});
+
 it('judges an app session on its engine id before even progress; no record or only list gives nothing', async () => {
   const { f, remote, index, calls, grant } = await start();
   const of = { conversation: 'e' };

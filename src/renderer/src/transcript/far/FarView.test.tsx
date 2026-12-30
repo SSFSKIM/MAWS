@@ -209,7 +209,8 @@ describe('a far window over its tab', () => {
     await go('m2-u0');
     expect(within(far()).getByRole('heading').textContent).toBe('Old work');
     expect(far().textContent).toMatch(/Ended .*Dec.* · on /);
-    expect(within(far()).getByRole('button', { name: /Back to now/ })).not.toBeNull();
+    fireEvent.click(within(far()).getByRole('button', { name: /Back to now/ }));
+    expect(far()).toBeNull();
   });
 });
 

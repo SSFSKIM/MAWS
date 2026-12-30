@@ -6,9 +6,10 @@
 import { create } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { OrgHeadWarning, OrgStatus } from '@shared/ipc/schema/org';
+import type { HubAccess } from '@shared/machine/condition';
 import { ipc } from '../ipc/client';
 
-export type HubAccess = Extract<OrgStatus, { hubAccess: unknown }>['hubAccess'];
+export type { HubAccess };
 
 /** RW4: whether this Mac is signed in to its org, signed out, or was removed from it; null in none, or not yet read. */
 export type OrgStanding = Extract<OrgStatus, { state: 'registered' }>['session'];

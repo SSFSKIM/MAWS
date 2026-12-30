@@ -38,9 +38,10 @@ export type HistoryFrom = z.infer<typeof HistoryFromSchema>;
 
 /**
  * Whose history: a conversation, or, from a caller that holds only an app session (a notification from before places
- * named their conversation), the one that session is in now and no other.
+ * named their conversation), the one that session is in now and no other. `exact`: that conversation alone, never the one
+ * it went on in; a machine's own endpoint sets it, which has judged the right to that one, whatever its peer asked with.
  */
-export const HistoryOfSchema = z.union([z.strictObject({ conversation: SessionIdSchema }), z.strictObject({ appSessionId: AppSessionIdSchema })]);
+export const HistoryOfSchema = z.union([z.strictObject({ conversation: SessionIdSchema, exact: z.literal(true).optional() }), z.strictObject({ appSessionId: AppSessionIdSchema })]);
 export type HistoryOf = z.infer<typeof HistoryOfSchema>;
 
 /** Part of an event's text, where the whole is past the answer's bound: characters `[from, to)` of `of`. */

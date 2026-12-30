@@ -12,13 +12,13 @@ To see it: open a 30 MB conversation on another machine, press a search hit from
 
 ## Progress
 
-- [ ] Baseline measured: opening, live scrolling, a far jump, Find near the beginning, paging back.
+- [ ] Baseline measured: the opening is (2026-12-30, hosted Macs; the figures are in G13's section of the parent). Live scrolling, a far jump, Find near the beginning and paging back are still to come.
 - [x] Architectural review folded (2026-12-30): rights to ended conversations, the window's list, the join and Find's text were tightened, and P8 became conditional.
 - [x] Read and approved by RW10's coordinator (2026-12-30, at `d9c6bfd5f1`).
-- [ ] sminos: what it can prove of a session that ended.
-- [ ] MAWS, the host's half and the client's one way to a place.
+- [x] sminos: what it can prove of a session that ended (doperpowers PR 1101, sminos 1.159.0, 2026-12-30).
+- [ ] MAWS, the host's half and the client's one way to a place: built and reviewed; hosted run and pull request next.
 - [ ] MAWS, Find past what is loaded, and ended conversations.
-- [ ] The opening of the very long, as the baseline decides.
+- [x] The opening of the very long, as the baseline decides: it asks for it, and has become G13, with [a design of its own](2026-12-30-rw10-g13-first-answer-design.md). It lands before Find and ended conversations.
 - [ ] After-figures, whole-branch review, pull requests.
 
 ## Terms
@@ -69,7 +69,7 @@ The parent says that a new launch makes a place say it is gone. This is read as 
 
 Two of these are said by the window and not by the host, which can't tell them: `moved-on`, when the tab the ask came from is in another conversation now, and `elsewhere`, when the lists show that conversation's session on another machine.
 
-`gone` is said where the person is; nothing opens and nothing scrolls. A place needs no ask only where the present is known to be that same conversation and draws the message as part of it; the present can also be showing turns that were taken back, and those don't count.
+`gone` is said where the person is; nothing opens and nothing scrolls. A notification opens its session as it always did, since that is what it is about; only the message in it isn't gone to. A place needs no ask only where the present is known to be that same conversation and draws the message as part of it; the present can also be showing turns that were taken back, and those don't count.
 
 ### P3. The far window
 
@@ -108,7 +108,7 @@ Rows are named alike in both forms: a prompt, a reply, a thought, a call and a t
 - What reads stays: copying, opening a link, a file or a result, an agent's past transcript. **What is opened from the window is as much history as the window.** It carries the window's conversation and machine, is judged by its own right to be read, and has no Stop, no request, no composer and no "tell". It never falls back on the session or the folder shown in the tab: a file is opened from the folder the conversation says, or not at all. Today's openers go to the live panel, so they are not used here.
 - The composer, the approvals, the panels and the session's state belong to the present throughout. Sending returns to the present, where the sent message appears.
 - "Back to now" stands on the window at all times, for a live session. It says **New messages** once something was added since the person left, and **Waiting for you** when the session asks something; the second outranks the first. One press returns to where the present was, or to its end if the person was following it.
-- For an ended conversation there is no Back to now and no composer. The heading says that it ended, when, and on which machine.
+- An ended conversation in a tab of its own has no Back to now and no composer. Over a session's tab, where a place in its earlier conversation opens, the way back to the session stays. The heading says that it ended, when, and on which machine.
 
 ### P6. Who may read
 
@@ -133,7 +133,7 @@ The last two also need that **nothing sminos holds points to someone else**: no 
 
 **The note, one lasting fact on the endpoint's own disk.** The first time this version runs, it writes down the org and the one owner it sees. From then on, another owner, several, or another org makes the note say `shared`, for good. A note that only recorded "I saw two" would miss the machine that was A's, was taken out, and came back as B's. So:
 
-- It is compared with every state the endpoint verifies, in the step that adopts it and before older ones are pruned or replaced: each state of a catch-up and not only the last, a branch given up in a recovery, and a certificate that changes the owner without a new state.
+- It is compared with every state the endpoint verifies, in the step that adopts it and before older ones are pruned or replaced: each state of a catch-up and not only the last, a branch given up in a recovery, and a certificate that brings a machine in or changes what holds for it without a new state.
 - It is written before anything is answered on that state. It outlives taking the machine out of the org.
 - A note that can't be read counts as `shared`. No note means that this version runs for the first time.
 
@@ -174,8 +174,9 @@ Text is bounded today (RW5); events are not. The host sends the light form of ev
 - MAWS's half is one capability a command: `rl2.places` for `history.window`, and one of its own for `history.find`, which lands later. sminos's half is one of its own, on its local connection with MAWS's endpoint, for the statement P6 needs. Neither is judged by a version number.
 - **An older MAWS there:** an app session is reached as today, by reading back to the message; so is a terminal session, which until now gave up after 2 s. Both show progress and Cancel, and end in the present. Ended conversations: "‹machine› needs a newer MAWS for this."
 - **An older sminos beside a newer MAWS:** everything but ended conversations; the search is told `not covered`.
-- **A machine with sminos and no MAWS:** its sessions are listed and nothing of their text can be read from here, as today. A place there says "MAWS isn't running on ‹machine›, so its conversations can't be read from here." sminos alone gets no reader.
+- **A machine with sminos and no MAWS:** its sessions are listed and nothing of their text can be read from here, as today. A place there says "MAWS isn't running on ‹machine›, so its conversations can't be read from here." sminos alone gets no reader. This is said of a machine MAWS doesn't list. One that is enrolled and on which MAWS isn't running looks from here like one that is switched off, and is waited for, with Cancel.
 - **An older app with a newer host** meets nothing new.
+- **A machine at rest,** whose engine host is parked, serves places as one at work does: what it offers goes by its own build then, and the ask wakes it.
 
 ### Architectural notes (provisional)
 
@@ -198,7 +199,7 @@ On hosted machines with synthetic conversations, against a real host process, ov
 6. **Rights.** For each grade, and for each kind: a member who may only list a session, one whose share ended while a window was open and while an answer was being packed, a session made private meanwhile, also during a first long reading, a search and an agent's transcript, one engine id held by two sessions in turn, another member's terminal session on the same machine. No text, snippet, count or different refusal comes out.
 7. **Ended.** A terminal session and an app session that ended and left every list, with MAWS's own row of each still there, are read to their beginning by their owner, on a machine enrolled in the owner's name and on one that a certificate alone makes theirs (how a Linux host comes in). So are an app session the person removed from their list and one that ended while MAWS wasn't running. No process of the session starts, and lists, records and rosters are byte-for-byte as before. Each of these is refused, alike and in the same time:
    - by the record: another owner's; one naming the machine and another member; a provisional one, made by a real launch for a member whose binding failed; an unreadable one; none where a membership names someone else;
-   - by the machine: two owners; a second who left within the kept states; a second who left long ago but was seen by this version; an org's machine, asked by one of its administrators; A's, taken out and enrolled as B's; a second owner seen only in the middle of a catch-up, or in a branch given up; a certificate that adds an owner; an unreadable note; another org;
+   - by the machine: two owners; a second who left within the kept states; a second who left long ago but was seen by this version; an org's machine, asked by one of its administrators; A's, taken out and enrolled as B's; a second owner seen only in the middle of a catch-up, or in a branch given up; a delegation that got a second owner and lost them again (a certificate itself names none); an unreadable note; another org;
    - by standing: a member at rest, a session that moved, a former share, an older sminos.
    A session that starts again, or a second owner added, while an answer is being read or packed, sends nothing of it.
 8. **Find.** A word said once near the beginning of 30 MB is found and shown without loading what lies between; a word said often is found the same number of times by asking and by loading everything; one that lies across a cut inside a 9 MB prompt is found once; closing the bar stops it. Typing in a terminal beside it stays within RW7's bound.

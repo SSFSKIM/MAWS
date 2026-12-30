@@ -77,10 +77,21 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     const folder = (sessionId: SessionId) => fixture.transcriptPath(sessionId).slice(0, -'.jsonl'.length);
     let listeners: Map<string, (event: string, filename: string | null) => void>;
     const reconcilable = FsService.prototype as unknown as { reconcileSidecars(): Promise<void> };
+    const reconcile = reconcilable.reconcileSidecars;
     let reconciles: MockInstance<() => Promise<void>>;
+    let startup: Promise<void>;
+    const nextPass = () => new Promise<void>((resolve) => {
+      reconciles.mockImplementationOnce(function (this: FsService) {
+        const work = reconcile.call(this);
+        resolve(work);
+        return work;
+      });
+    });
     beforeEach(() => {
       listeners = new Map();
       reconciles = vi.spyOn(reconcilable, 'reconcileSidecars');
+      // A rescan joins a pass still running. Wait for startup's actual pass, not just its debounce.
+      startup = nextPass();
     });
     afterEach(() => {
       service?.stop();
@@ -90,13 +101,10 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       listeners.set(path, listener);
       return Object.assign(new EventEmitter(), { close: vi.fn() });
     };
-    const passes = () => new Set(reconciles.mock.results.map((result) => result.value));
-    // One whole pass begun after this call: the rescan a nameless event starts.
-    const pass = async () => {
-      const before = passes().size;
+    const pass = () => {
+      const done = nextPass();
       listeners.get(fixture.paths.projects)!('rename', null);
-      await expect.poll(() => passes().size, { timeout: 2_000 }).toBeGreaterThan(before);
-      await Promise.all(passes());
+      return done;
     };
     const told = () => events('fs.workflowChanged').map(({ appSessionId, runId }) => `${appSessionId} ${runId}`).sort();
     const progress = (appSessionId: AppSessionId) =>
@@ -114,7 +122,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-done', 'wf-live']); // read, not followed
       await fs.eventsSnapshot(A2, null); // followed: the follow reads its runs
       await fs.subagents(A3); // its agents read, its runs never
-      await settled();
+      await startup;
       await pass();
       clear();
 
@@ -141,7 +149,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       const fs = await start(watch);
       await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
       await fs.workflows(A1);
-      await settled();
+      await startup;
       await pass();
       clear();
       const brief = await fixture.addSidecar(S1, 'workflows/wf-brief.json', snapshot('wf-brief', 'running'));
@@ -161,7 +169,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
       await fs.eventsSnapshot(A1, null); // followed; no client reads its runs
       await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["k"]']);
-      await settled();
+      await startup;
       await pass();
       clear();
       const brief = await fixture.addSidecar(S1, 'workflows/wf-brief.json', snapshot('wf-brief', 'running', ['b']));
@@ -184,7 +192,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-old']);
       void fs.eventsSnapshot(A1, null).catch(() => {});
       await expect.poll(() => fs.state().followed.some((f) => f.appSessionId === A1 && f.agentId === null), { timeout: 2_000 }).toBe(true);
-      await settled();
+      await startup;
       expect(progress(A1)).toEqual([]);
       await fixture.addTranscript('/work/a', S2, [user('u2', null, '/work/a', 'next')]);
       await pass(); // its rescan lists S2's transcript

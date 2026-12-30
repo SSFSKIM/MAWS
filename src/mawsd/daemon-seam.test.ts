@@ -6,6 +6,7 @@ import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef } from '@shared/ipc/client';
 import type { DaemonServices, EndpointModule } from './endpoint-seam';
+import { ATTACHMENT_CAPABILITY, ENGINE_PLACES_CAPABILITY } from '@shared/host/socket-protocol';
 
 // The bound on the endpoint's stop, 2.5 s in the product, shortened so its case does not wait it out
 vi.mock('./endpoint-seam', async (original) => ({ ...(await original<typeof import('./endpoint-seam')>()), ENDPOINT_STOP_MS: 300 }));
@@ -77,6 +78,35 @@ describe('the seam’s life', () => {
     expect(endpoint.cliCalls).toEqual([['enroll', ['--hub', 'h'], 's3cret']]);
     expect(scene.logs.join('\n')).not.toContain('s3cret');
   });
+
+  it('offers what this build’s engine host lists while none runs, and only what the one that runs lists', async () => {
+    const { endpoint, daemon } = await started();
+    const says = () => [endpoint.s.engineHostLists(ENGINE_PLACES_CAPABILITY), endpoint.s.engineHostOffers(ENGINE_PLACES_CAPABILITY)];
+    expect(daemon.hosts.parked('engine-host')).toBe(true);
+    expect(says()).toEqual([false, true]);
+    expect(endpoint.s.engineHostOffers('engine.none-such')).toBe(false);
+    scene.engineSpawn = { capabilities: [ATTACHMENT_CAPABILITY] }; // an older one, met by the request that would have woken this build's
+    await endpoint.s.dispatch('engine-host', 'engine.ping', undefined);
+    expect(says()).toEqual([false, false]);
+  });
+
+  it('its parts (RW11 H1): looked at without a host started, and told once the engine host’s ends for good', async () => {
+    const ran: string[] = [];
+    const { endpoint, daemon } = await started({ restartBackoffMs: [1, 1, 1], machineParts: { home: '/nowhere', run: async (path: string) => (ran.push(path), { status: 1, stdout: '' }), shell: { read: async () => ({ PATH: '' }), answered: () => true } } });
+    const parts = endpoint.s.parts!;
+    expect(parts.now()).toMatchObject({ maws: { version: expect.any(String) }, chats: { is: 'ok' }, terminals: { is: 'ok' } });
+    for (let i = 0; i < 3; i += 1) expect(await parts.check()).toMatchObject({ claude: { is: 'missing' } });
+    expect(ran).toEqual([]);
+    expect(scene.spawn).not.toHaveBeenCalled();
+    expect([daemon.hosts.parked('engine-host'), daemon.hosts.parked('pty-host')]).toEqual([true, true]);
+    const told: string[] = [];
+    parts.onChange(() => void told.push(parts.now().chats.is));
+    scene.engineSpawn = null; // nothing ever answers on its socket
+    void endpoint.s.dispatch('engine-host', 'engine.ping', undefined);
+    await until(() => parts.now().chats.is === 'down', 20_000);
+    expect(parts.now()).toMatchObject({ chats: { is: 'down' }, terminals: { is: 'ok' } });
+    expect(told.at(-1)).toBe('down');
+  }, 30_000);
 
   it('the local door (P5 O8 M6b, M4b): machine.sock’s endpoint.local.act, endpoint.local.call and endpoint.local.grants reach the module’s door; the endpoint’s own dispatch is refused them; no door answers unavailable', async () => {
     const acts: unknown[] = [];

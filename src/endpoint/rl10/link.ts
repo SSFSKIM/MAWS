@@ -252,6 +252,7 @@ export class Rl10 {
   readonly #rebuild: Rebuild;
   /** What sminos's hello advertised on this connection (`audience`, P5 O18 D9). */
   #sminos: readonly string[] = [];
+  #sminosVersion: string | null = null;
   /** Each session's `audience` frame as last sent on this connection, by session. */
   readonly #audienceSent = new Map<string, string>();
   /** What this connection was last told of the head (a restatement goes only when it changed). */
@@ -459,6 +460,11 @@ export class Rl10 {
   /** Phase 3: whether the connected sminos daemon advertised `peer-rpc` on this RL10 connection. */
   get peerRpcSupported(): boolean {
     return this.connected && this.#sminos.includes(PEER_RPC_CAPABILITY);
+  }
+
+  /** RW11 H1: the version its hello named, and what it can do; null while it isn't connected. */
+  sminosHere(): { version: string | null; can: readonly string[] } | null {
+    return this.connected ? { version: this.#sminosVersion, can: this.#sminos.filter((can) => can.length <= 64).slice(0, 32) } : null;
   }
 
   /** P5 O8 M6b: what the welcomed sminos's hello advertised, null while none is connected and welcomed. */
@@ -891,6 +897,8 @@ export class Rl10 {
     this.#rebuild.ended();
     if (this.#welcomed !== null) this.#link(false);
     this.#told = null;
+    const named = (hello.sminos as { version?: unknown } | undefined)?.version;
+    this.#sminosVersion = typeof named === 'string' && /^[0-9A-Za-z.+-]{1,64}$/.test(named) ? named : null;
     this.#sminos = Array.isArray(hello.capabilities) ? hello.capabilities.filter((c): c is string => typeof c === 'string').slice(0, 32) : [];
     this.#ctx.ledgerNamed?.(this.#sminos.includes(LEDGER_NAME_CAPABILITY) ? ledgerName(hello.ledger) : null);
     this.#audienceSent.clear();

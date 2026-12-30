@@ -70,6 +70,8 @@ describe('the engine host serves fs.* through the host protocol', () => {
     expect(await read({ conversation: S1 }, 'one')).toMatchObject({ is: 'window', conversation: S1 });
     await service!.bind([{ appSessionId, sessionId: other, earlier: [S1] }]);
     expect(await read({ conversation: S1 }, 'two')).toMatchObject({ is: 'window', conversation: other });
+    expect(await read({ conversation: S1, exact: true }, 'two')).toEqual({ is: 'gone', why: 'absent' });
+    expect(await read({ conversation: S1, exact: true }, 'one')).toMatchObject({ is: 'window', conversation: S1 });
     expect(fake.posted.filter(m => m.name === 'session.eventBatch' || m.name === 'fs.followState')).toEqual([]);
   });
 

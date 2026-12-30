@@ -40,7 +40,7 @@ With a fresh statement the same restriction belongs on both paths: a record nami
 
 `mayReadEnded` uses the record's literal member ids. Only for a final record naming no member, or no record, does it ask `theirsAlone` of the reader and this machine, and of every other machine the evidence names. That predicate is prepared with the ranks from the verified enrollment and certificate facts, including the retained states. A single administrator of an org's machine isn't a sole owner. The endpoint's `owner-note.json` remembers the local machine's first org and sole owner, or that it was shared, including across unenrollment. Each adoption compares that note before pruning or replacing the chain: a second owner observed only between two heads or on the abandoned side of a recovery still counts. An unreadable note counts as shared.
 
-`list` shows that a session is there. Everything in this document asks for `view` or more.
+`list` shows that a session is there, and its folder. Everything else in this document asks for `view` or more.
 
 ### Examples
 
@@ -89,6 +89,7 @@ To ask *about* a terminal session (its files, its Git, its tasks) there is `sess
 - **Not knowing whose something is: say null.** An owner's mark and a name the person gave a session name an engine session for ownership only where the record never had another (`SessionStore.onlySession`). A mark's optional `markConversation` locates its original block for a separate history read; it grants no right and never replaces `sessionId`. A title that a move may have carried over names none. Never put the record's current engine session there.
 - **Searching.** Ask who may view first, and look only through that (`within`, pairs of a record and an engine session, which the endpoint alone may name). What was found and then cut still takes a place under a limit, and an "incomplete" says that it was there.
 - **Something that hangs on a record alone** (an artifact's link, a file): `holdsSession(ranks, placement, grade)`.
+- **A folder** says no more than that a session is there: who may list a session is told the folder its record is in, and only who owns the machine or may start work there is told the others (`session.projects.list`).
 - **What a record itself says of its conversation** (title, summary, last prompt, pull requests) is of `record.describes` where the record has that, else of `record.engineSessionId`; a title only where that conversation's own summary gave it. A summary of it goes to who holds the right on both.
 - **It may stop being theirs later.** What waits in a queue is judged again at each change of a record and of the org's head (`accessChanged`, `session.changed`), and taken back.
 - A new command that takes an app session and should serve terminal sessions: a row in `TERMINAL_RECORD_COMMANDS`, nothing else.

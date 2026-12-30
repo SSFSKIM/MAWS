@@ -12,7 +12,7 @@ import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
 import type { EndpointServices } from './services';
 import type { SessionTarget } from './sources';
-import type { Placement } from './targets';
+import { askSheetSession, type Placement } from './targets';
 
 import { mayReadEnded } from './whose-session';
 import type { OwnershipRead } from './rl10/ownership';
@@ -23,7 +23,7 @@ type Admission = { target: SessionTarget | null; session: string; stamp: string 
 function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of: HistoryOf, ranks: SessionRanks, capability: string): Admission | null {
   const { records, sheetBindings: bindings } = ctx;
   if (!decision.stands?.() || !ranks.current() || !ctx.stillAdmitted?.(channel) ||
-      !ctx.engineHostLists(capability) || !ctx.standings?.linked() || records.settling?.()) return null;
+      !ctx.engineHostOffers(capability) || !ctx.standings?.linked() || records.settling?.()) return null;
   const ready = bindings.ready();
   const asked = 'conversation' in of ? of.conversation : ready && bindings.conversationOf?.(of.appSessionId);
   if (!asked) return null;
@@ -84,6 +84,8 @@ export async function sendHistory(
     const find = m.name === 'history.find';
     const capability = find ? ENGINE_PLACES_FIND_CAPABILITY : ENGINE_PLACES_CAPABILITY;
     const ask = (find ? HistoryFindInputSchema : HistoryWindowInputSchema).parse(m.input);
+    // A machine at rest has let its index go, which names the app sessions: taken up for every ask alike, whatever it names
+    if (!ctx.sheetBindings.ready()) await askSheetSession(undefined, dispatch).catch(() => null);
     const first = await ctx.ranks(channel.member, true);
     const admission = admit(ctx, channel, decision, ask.of, first, capability);
     if (!admission) return refuse();
@@ -109,7 +111,7 @@ export async function sendHistory(
       if (!owns(original, first) || moved || !current(first)) return refuse();
     }
     // A device never chooses the heading, even when it asked for one explicitly.
-    const input = { ...ask, of: { conversation } };
+    const input = { ...ask, of: { conversation, exact: true as const } }; // authorized, so never the one it went on in; the peer's own `of` stays here
     if ('ended' in input) delete input.ended;
     if (!target && 'maxBytes' in input) input.ended = true;
     const read = await dispatch('engine-host', find ? 'history.find' : 'history.window', input);
