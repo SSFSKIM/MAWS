@@ -193,7 +193,7 @@ function closedToPerson(machine: MachineRef, session: string): boolean {
 function trimPictures(memory: SheetMemory): SheetMemory {
   if (!memory.pictures?.size) return memory;
   const used = new Set([...memory.drafts.values()].flatMap((draft) => draft.images));
-  for (const act of memory.acts) for (const path of act.draft?.images ?? []) used.add(path);
+  for (const act of memory.acts) if (act.state !== 'failed') for (const path of act.draft?.images ?? []) used.add(path);
   for (const send of [memory.sending, memory.parked]) for (const line of send?.lines ?? []) for (const path of line.images ?? []) used.add(path);
   const pictures = new Map([...memory.pictures].filter(([path]) => used.has(path)));
   return pictures.size === memory.pictures.size ? memory : { ...memory, pictures };
