@@ -60,9 +60,9 @@
 //
 // RW10 X8 (docs/protocol/whose-session.md): every item that is not of a sheet is judged on the session it came from
 // (whose-session.ts' `whoseItem`), not on the one its group's record names now. A device that asks with `terminal: true`
-// is told what waits in terminal sessions too: its bodies are `{items, silent, terminal: true, launches}` and
-// `{appSessionId, items, silent, launches}`. Each item then names its session by the id it is listed under, a sheet's and
-// a mark included. The body's own `appSessionId` stays the machine's group, which the items of one change replace:
+// is told what waits in terminal sessions too: its bodies are `{items, silent, terminal: true, launches, groups}`
+// and `{appSessionId, items, silent, launches}`. Each item then names its session by the id it is listed under, a sheet's and
+// a mark included. A change's own `appSessionId` stays the machine's group, which its items replace (`groups`: a snapshot's):
 // one group can hold items of two sessions while one moves on to the other.
 import { randomBytes } from 'node:crypto';
 import { isMachineFeedSub } from 'org-protocol';
@@ -186,6 +186,8 @@ const named = (item: unknown, address: string): unknown => {
   return sent;
 };
 
+/** By item, the group a change will replace it with, where the item's own session doesn't say it. */
+const groupsOf = (sessions: ReadonlyMap<string, Items>): Record<string, string> => Object.fromEntries([...sessions].flatMap(([group, items]) => items.flatMap((item) => (isObject(item) && item.appSessionId !== group ? [[idOf(item)!, group]] : []))));
 const launchesOf = (items: Items): Record<string, string> => Object.fromEntries(items.flatMap((item) => (launchOf(item) === undefined ? [] : [[idOf(item)!, launchOf(item)!]])));
 
 const SNAPSHOT = 'attention';
@@ -616,7 +618,7 @@ export class AttentionFeeds {
       feed.pending = { kind: 'snapshot', sessions, wire: new Map([...sessions].map(([id, list]) => [id, this.#wire(feed, id, list)])) };
       const flat = [...sessions.values()].flat();
       // the question sheet's C6.1: where both sides listed `rl2.sheet`, the items with those of them the machine holds silent
-      const body = feed.listed || feed.asked ? { items: flat, silent: [...sessions].flatMap(([id, list]) => this.#silentOf(feed, id, list)), ...(feed.asked && { terminal: true, launches: launchesOf(flat) }) } : flat;
+      const body = feed.listed || feed.asked ? { items: flat, silent: [...sessions].flatMap(([id, list]) => this.#silentOf(feed, id, list)), ...(feed.asked && { terminal: true, launches: launchesOf(flat), groups: groupsOf(sessions) }) } : flat;
       sub.snap(at, body, SNAPSHOT, this.#predicate(feed, flat));
       if (deferred.length > 0) feed.deferral.defer();
       return true;

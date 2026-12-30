@@ -55,9 +55,10 @@ Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn
   "items": [ { "id": "lane-a:E1:toolu_7", "appSessionId": "E1", "sessionId": "E1", "kind": "permission", … },
              { "id": "att-3", "appSessionId": "P9", "sessionId": "E9", "kind": "question", … } ],
   "silent": [],                                 // of those, what the machine announces to nobody
-  "launches": { "lane-a:E1:toolu_7": "L1" } }   // the launch a terminal's request was raised under: what an answer is bound to
-// → each change. This `appSessionId` is not a session: it names the group these items replace, as the machine keeps them.
-//   Hold the items by it, and show each under its own `appSessionId`.
+  "launches": { "lane-a:E1:toolu_7": "L1" },    // the launch a terminal's request was raised under: what an answer is bound to
+  "groups": { "lane-a:E1:toolu_7": "P1" } }     // the group an item is of, where that isn't its `appSessionId`
+// → each change. This `appSessionId` is not a session: it names the group, as the machine keeps them, all of whose items
+//   these replace. Hold the items by group, and show each under its own `appSessionId`.
 { "appSessionId": "P1", "items": [], "silent": [], "launches": {} }
 
 // session.search

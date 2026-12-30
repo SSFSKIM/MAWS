@@ -95,7 +95,7 @@ describe('a terminal session, to a device that asks for them', () => {
     m.set(P, [asked('r1'), asked('r2', 'plan')], 'L1', false);
     const a = await openRemote(m.f, org.a1, org.A);
     const [one, two, three] = [asked('r1'), asked('r2', 'plan'), asked('r3', 'question')].map((item) => listed(item, E));
-    expect((await feed(a)).body).toEqual({ items: [one, two], silent: [], terminal: true, launches: { [one.id as string]: 'L1', [two.id as string]: 'L1' } });
+    expect((await feed(a)).body).toEqual({ items: [one, two], silent: [], terminal: true, launches: { [one.id as string]: 'L1', [two.id as string]: 'L1' }, groups: { [one.id as string]: P, [two.id as string]: P } });
     m.set(P, [asked('r2', 'plan'), asked('r3', 'question')]);
     m.set(P, []);
     await until(() => evs(a, 'att').at(-1)?.body !== undefined && JSON.stringify(bodies(a).at(-1)) === JSON.stringify({ appSessionId: P, items: [], silent: [], launches: {} }), 'the settled list');
@@ -116,7 +116,7 @@ describe('a terminal session, to a device that asks for them', () => {
     const mark = base('board:t1', P, E, 'async_input');
     m.set(P, [question, mark], null, false);
     const a = await openRemote(m.f, org.a1, org.A, { capabilities: ['rl2.sheet'] });
-    expect((await feed(a)).body).toEqual({ items: [listed(question, E), listed(mark, E)], silent: [], terminal: true, launches: {} });
+    expect((await feed(a)).body).toEqual({ items: [listed(question, E), listed(mark, E)], silent: [], terminal: true, launches: {}, groups: { [question.id as string]: P, [mark.id as string]: P } });
     const older = await openRemote(m.f, org.a1, org.A, { capabilities: ['rl2.sheet'] });
     expect((await feed(older, {})).body, 'as before, to one that doesn’t ask').toEqual({ items: [question, mark], silent: [] });
   });
@@ -149,7 +149,7 @@ describe('a terminal session, to a device that asks for them', () => {
     const m = await machine({ [E]: to(org.B, 'list') });
     m.f.spine.handle('session.search', () => ({ hits: [{ appSessionId: P, snippet: 'its words', sessionId: E }], indexing: false, incomplete: false }));
     const b = await openRemote(m.f, org.b1, org.B);
-    expect((await feed(b)).body).toEqual({ items: [], silent: [], terminal: true, launches: {} });
+    expect((await feed(b)).body).toEqual({ items: [], silent: [], terminal: true, launches: {}, groups: {} });
     m.set(P, [asked('r1')]);
     m.set(P, [asked('r2')]);
     m.set(P, []);
