@@ -33,6 +33,8 @@ export const tryEvery = (waited: number): number => (waited < 60_000 ? 3_000 : 1
 const LONG_MS = 30_000;
 /** What sminos has to find MAWS there, once it runs or once the machine was added, before it is called apart. */
 const CONNECTS_MS = 60_000;
+/** How long the sheet waits to hear that what runs there was ended: a machine that says nothing is owed the end, and holds nobody up. */
+const ENDS_MS = 3_000;
 
 /** Whether the machine answered: it is up, and it said of itself what it says, or is too old to. */
 export const answers = (condition: Condition | undefined): boolean => condition !== undefined && condition.phase === 'up' && (condition.older || condition.asOf === null);
@@ -130,6 +132,11 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
     void closeSetup(machine);
     onClose();
   };
+  const endAndLeave = async () => {
+    const refused = endRun(machine).then(() => useSetupRuns.getState().runs.get(machine)?.closing === 'refused');
+    if (await Promise.race([refused, new Promise<false>((resolve) => setTimeout(resolve, ENDS_MS, false))])) setAsks(false); // its row says so, and it goes on
+    else leave();
+  };
   const close = () => (run?.at === 'running' ? setAsks(true) : leave());
   const take = async () => {
     if (chat === null) await newChatOn(machine);
@@ -197,7 +204,7 @@ export function ReadySheet({ machine, name, added, title = added ? READY.addTitl
           <div role="alert" className="flex flex-wrap items-center justify-end gap-2">
             <span className="min-w-0 flex-1 text-fg">{READY.stillRuns(name)}</span>
             <button type="button" className={SECONDARY} onClick={() => setAsks(false)}>{READY.keep}</button>
-            <button type="button" className={SECONDARY} onClick={leave}>{READY.endAndClose}</button>
+            <button type="button" className={SECONDARY} disabled={run.closing === 'going'} onClick={() => void endAndLeave()}>{READY.endAndClose}</button>
           </div>
         ) : (
           <div className="flex items-center gap-2 text-ui">

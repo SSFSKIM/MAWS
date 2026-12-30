@@ -13,7 +13,7 @@ import { useMachines } from '../../stores/machines';
 import type { RendererOptions } from '../../terminal/renderer';
 import { FakeRenderer } from '../../terminal/renderer.fake';
 import { terminals } from '../../terminal/registry';
-import { installFakeMain, ok } from '../../test-support/code';
+import { fail, installFakeMain, ok } from '../../test-support/code';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { PRESSES } from '../presses';
 import { READY } from './copy';
@@ -38,7 +38,7 @@ const roster = (...machines: MachineState[]) => act(() => useMachines.getState()
 const BARE: Parts = { claude: { is: 'missing', looked: iso() }, sminos: { is: 'missing', looked: iso() } };
 
 let main: ReturnType<typeof installFakeMain> | undefined;
-const pty = { alive: false, idle: true, id: '', label: '', chat: '' };
+const pty = { alive: false, idle: true, id: '', label: '', chat: '', kill: 'ends' as 'ends' | 'refused' | 'silent' };
 const written: string[] = [];
 let made = 0;
 let offset = 0;
@@ -56,6 +56,8 @@ const answer = (name: string, input: Record<string, unknown>) => {
     return ok({ status: 'started', ptyId: pty.id, pid: 1, cwd: '/home/j' });
   }
   if (name === 'pty.listBefore') return ok({ ptys: pty.alive && pty.chat === input.chat ? [{ ptyId: pty.id, label: pty.label, chat: pty.chat, appSessionId: null, pid: 1, cwd: '/home/j', shell: 'bash', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset, alive: true, process: pty.idle ? 'bash' : 'curl', idle: pty.idle }] : [] });
+  if (name === 'pty.kill' && pty.kill === 'refused') return fail('not yours', 'internal', { refusal: 'grade' });
+  if (name === 'pty.kill' && pty.kill === 'silent') return new Promise((resolve) => setTimeout(resolve, 10_000, fail('no answer', 'timeout')));
   if (name === 'pty.kill') pty.alive = false;
   if (name === 'pty.write') written.push(String(input.data));
   if (name === 'pty.hostState') return ok({ state: 'ready', pid: 1, restarts: 0, revision: 1 });
@@ -76,7 +78,7 @@ beforeEach(() => {
   resetSpawnTargets();
   localStorage.clear();
   written.length = 0;
-  Object.assign(pty, { alive: false, idle: true });
+  Object.assign(pty, { alive: false, idle: true, kill: 'ends' });
   const fake = installFakeMain((name, input) => answer(name, input ?? {}) as never);
   main ??= fake;
   window.maws = main.bridge;
@@ -316,6 +318,34 @@ describe('its end', () => {
     fireEvent.click(button(READY.endAndClose)!);
     await past(10);
     expect([closed.mock.calls.length, pty.alive]).toEqual([1, false]);
+  });
+
+  it('stays, and says so, where the machine won’t end what runs there; one that says nothing holds nobody up', async () => {
+    roster(mini(BARE));
+    sheet({ press: 'install-claude' });
+    await past(50);
+    prints('$ ');
+    await past(1_000);
+    pty.idle = false;
+    await enter();
+    const end = async () => {
+      fireEvent.click(button(READY.done)!);
+      fireEvent.click(button(READY.endAndClose)!);
+      await past(10);
+    };
+    pty.kill = 'refused';
+    await end();
+    expect(closed).not.toHaveBeenCalled();
+    expect(row('claude').getByText(READY.notEnded('mini-linux'))).toBeTruthy();
+    expect(button(READY.endAndClose), 'and it is asked no more').toBeNull();
+    pty.kill = 'silent';
+    await end();
+    expect(closed).not.toHaveBeenCalled();
+    await past(3_000);
+    expect(closed).toHaveBeenCalledTimes(1);
+    pty.kill = 'ends';
+    await past(10_000); // it is owed the end by then
+    expect(useSetupRuns.getState().runs.size).toBe(0);
   });
 });
 
