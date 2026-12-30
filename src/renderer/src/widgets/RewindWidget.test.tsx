@@ -8,6 +8,8 @@ import { neutraliseGrant } from '@shared/engine/grant';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { record, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { launchAnswer, rowsUnder } from '../../../../test/support/launch-window';
+import { launchOf } from '../../../../test/support/launches';
 import { at } from '../../../../test/support/machine';
 import { resetComposerStore, useComposerStore } from '../stores/composer';
 import { useSessions } from '../stores/sessions';
@@ -15,6 +17,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { ipcSource, useTranscriptStore } from '../transcript';
 import { builder } from '../transcript/model/test-events';
 import { commentsMessage } from '@shared/anchor/message'; // UX wave U5a
+import { preloadOf } from '../test-support/preload-of';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
 import { RewindWidget } from './RewindWidget';
 
@@ -67,6 +70,33 @@ describe('the rewind picker', () => {
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(useComposerStore.getState().prefills.get(A)).toEqual({ text: 'first prompt' });
   });
+
+  // RW10 G13
+  it('reads a long session back to its beginning while it is open, and says so', async () => {
+    const rows = rowsUnder(A_ID, 'launch', launchOf(5, { acts: 700, huge: 9000 }));
+    const launch = { launchId: 'launch', rows };
+    const read = vi.fn((input: unknown) => launchAnswer('session.earlier', input, launch, 'build'));
+    fake = fakeClient({
+      'session.open': (input: unknown) => {
+        fake.event('session.opened', { appSessionId: A_ID, opening: (launchAnswer('session.opening', input, launch, 'build') as { opening: unknown }).opening, rows: [] });
+        return { opened: true };
+      },
+      'session.earlier': read,
+      'session.content': (input: unknown) => launchAnswer('session.content', input, launch, 'build'),
+      'session.recentContent': { recent: null },
+    });
+    window.maws = preloadOf(fake);
+    useTranscriptStore.getState().drop(A);
+    await act(() => useTranscriptStore.getState().attach(A, ipcSource(A)));
+    expect(useTranscriptStore.getState().entries[A]!.state.from).toBeDefined();
+    const loaded = () => screen.queryAllByRole('radio').length;
+    mount();
+    const before = loaded();
+    expect(screen.getByText('Loading earlier messages')).toBeDefined();
+    await waitFor(() => expect(screen.queryByText('Loading earlier messages')).toBeNull(), { timeout: 10_000 });
+    expect(loaded()).toBeGreaterThan(before);
+    expect(useTranscriptStore.getState().entries[A]!.state.from).toBeUndefined();
+  }, 20_000);
 
   it('offers files only while the session checkpoints them; Files restores the checkpoint alone, Both rewinds with files', async () => {
     useSessions.setState({ engine: new Map([[A, { ...status(A), fileCheckpointing: false }]]) });

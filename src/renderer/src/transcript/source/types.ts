@@ -3,6 +3,7 @@
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, EventId, MessageUuid } from '@shared/graph/ids';
 import type { StoreApi } from 'zustand';
+import type { TranscriptState } from '../model/reduce';
 
 export interface TranscriptSource {
   subscribe(listener: (events: SessionEvent[]) => void): () => void; // batches, in order; the store calls it first
@@ -20,6 +21,9 @@ export interface TranscriptSource {
   // Additive (RW5): events the store holds light arrived whole; they take the light ones' place by id. None is news: no
   // other listener of the session's events hears them.
   onContent?(listener: (events: SessionEvent[]) => void): () => void;
+  // Additive (RW10 G13): of a launch held from a place on, that place, as of the last snapshot: what the snapshot holds of
+  // it before is read and not drawn (`TranscriptState.from`)
+  from?(): TranscriptState['from'];
   // Additive: whether the history older than what is loaded holds a message the agent sent the person, or must (lane A,
   // from the style the session runs under), so the to-human view is in force over a window that holds none (the store's
   // `inForce`); false when none does or the source cannot say. The pager's own word for a source with `older`.
@@ -40,8 +44,8 @@ export interface OlderPagesState {
   cronHistory?: readonly SessionEvent[];
   // Additive: the history older than what is loaded holds a message to the person, as the last answer said (`olderMessage`)
   olderMessage?: boolean;
-  // Additive (RW5, launch.ts): what is older and not loaded begins with events of the running launch that the key holds
-  // light: the line "Loading earlier work" stands above the first row
+  // Additive (RW5, launch.ts): what is older and not loaded begins with events of the running launch, which the key holds
+  // light, or its host has (RW10 G13): the line "Loading earlier work" stands above the first row
   unread?: true;
   // Additive (RW10 P3, ../far/window.ts): the last page grew the first text at its start: its row is kept where it ends
   grewAtStart?: boolean;
@@ -59,6 +63,9 @@ export interface OlderPages {
   // failure is said. A source without them holds every event whole.
   whole?(ids: Iterable<EventId>): Promise<WholeResult>;
   ahead?(ids: ReadonlySet<EventId>): void;
+  // Additive (RW10 G13): the pages of the running launch back to a place of it, or back to the event a row by that name
+  // (`nameOfRow`) is drawn from; `none` when the launch, now all here, has no such event.
+  back?(to: { seq: number; idx: number } | { row: string }): Promise<'read' | 'none' | 'failed' | 'stopped'>;
 }
 
 /** `whole`: every event asked for is; `too_large`: one passes the most a read carries; `stopped`: the key is read again. */

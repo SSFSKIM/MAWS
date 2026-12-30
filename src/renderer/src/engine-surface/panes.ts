@@ -9,6 +9,7 @@
 // there it rests where it is. An engine awake a moment (`PANES_BACK_MS`) that does not have the pane is asked to draw it all
 // the same (held-panes.ts): the tab stays where its mod does, and goes where it does not, or when the person closes it.
 import type { PaneRoster } from '@shared/engine/surface';
+import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
@@ -23,6 +24,7 @@ import { shortNames } from './pane-names';
 import { connectPanePlaces, takePlace, rememberPlace, resetPanePlaces, type PaneName } from './pane-places';
 import { panesClient, setPanesClient, usePaneRosters } from './pane-roster';
 import { siteKey, type SiteAddress } from './registry';
+import { rosterOf } from '../transcript/model/plugins';
 import { heldPane, holdPane, letGo, letGoAll, useHeldPanes } from './held-panes';
 import { useWaking } from './wake';
 import { markDropped, PLUGIN_PANE_TOOL, pluginPaneTool, type PluginPaneParams, type PluginPaneState } from './PaneTool';
@@ -250,18 +252,19 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
     for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
   });
   // each telling's last roster is the one that stands
-  const offEvents = listenToLaunch(client, { kinds: ['plugin.panes'] }, { events({ appSessionId, events }) {
-    const id = appSessionId as AppSessionId;
+  const hear = (id: AppSessionId, events: readonly SessionEvent[]) => {
     const process = useSessions.getState().engine.get(id)?.process;
     if (process === 'exiting' || process === 'exited') return; // a buffered batch cannot revive the ended surface
-    let latest: PaneRoster | null = null;
-    for (const event of events) if (event.kind === 'plugin.panes') latest = { panes: event.panes, shownId: event.shownId, focusedId: event.focusedId, focusRequestedId: event.focusRequestedId };
+    const latest = rosterOf(events);
     if (latest === null) return;
     pushed.set(id, (pushed.get(id) ?? 0) + 1);
     setRoster(id, latest);
-  }, readAgain(appSessionId) {
-    if (attached.has(appSessionId)) read(appSessionId); // another machine's has no read: the whole launch tells its last one
-  } });
+  };
+  const offEvents = listenToLaunch(client, { kinds: ['plugin.panes'] }, {
+    events: ({ appSessionId, events }) => hear(appSessionId, events),
+    part: ({ appSessionId, launch }) => hear(appSessionId, launch.events), // the newest list is in it, however old
+    readAgain: (appSessionId) => void (attached.has(appSessionId) && read(appSessionId)), // another machine's has no read: the launch, told next, says its last one
+  });
   const offWaking = useWaking.subscribe(() => {
     for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
   });

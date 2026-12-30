@@ -274,6 +274,8 @@ export const OFFERS: Offers = {
     'session.events': laneB('call'),
     'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
     'session.recentContent': laneB('call'), // and, with the opening, for the newest
+    'session.earlier': laneB('call'), // RW10 G13: the launch before what its first answer holds, a page at a time
+    'session.tally': laneB('call'),
     'session.pendingRequest': laneB('call'),
     'session.pendingItems': laneB('call'),
     'session.queue.list': laneB('call'),

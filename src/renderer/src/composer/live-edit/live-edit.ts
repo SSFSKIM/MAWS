@@ -133,7 +133,7 @@ export class LiveEdits {
       useSessions.subscribe((s, before) => void (s.engine !== before.engine && look())),
       listenToLaunch(client, { appSessionId, kinds: ['plugin.invalidate'] }, { events: ({ how, events }) => {
         if (this.on && how !== 'whole' && events.some((event) => event.kind === 'plugin.invalidate' && event.instances === undefined)) this.sync.listen();
-      }, readAgain: () => void (this.on && this.sync.listen()) }),
+      }, part() {} /* as the whole */, readAgain: () => void (this.on && this.sync.listen()) }),
     );
     look();
   }

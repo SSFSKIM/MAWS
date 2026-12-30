@@ -7,7 +7,7 @@
 // Interfaces §H): a message of several comments is read whole by `readAnchoredMessage`, each comment with its anchor and
 // text, and each screenshot paired with the comment that announced it (decision 13).
 import { slashCommandLine } from '@shared/wire/local-command';
-import { LOCAL_COMMAND_TAG } from '@shared/engine/engine-markers';
+export { localCommandOutput, isLocalCommand, INTERRUPT_MARKER, INTERRUPT_MARKERS, isInterruptionMarker } from '@shared/engine/prompt-kind';
 export { slashCommandLine } from '@shared/wire/local-command';
 import { PASTED_PLACEHOLDER, pastedPlaceholder, pastedSegments } from '@shared/composer/pasted-content';
 import type { Anchor } from '@shared/anchor/anchor';
@@ -223,20 +223,6 @@ export function anchoredTextOf(framed: { anchor: Anchor } & AnchorFrame, text: s
   return `${ours ? commentWords(text) : text.trim()}\n\n${anchorTag(anchor)}`;
 }
 
-// The engine's local-command echo (`/model`, `/status` and the like arrive as replayed user frames wrapped in these
-// tags; C3 tags the event `origin: 'local-command'`): a `local_command` row, never a bubble and never a turn. The
-// wrapper is recognised too, so an untagged replay (disk backfill) reads the same way. The tags' pattern is shared with
-// the arrivals reader (`@shared/engine/engine-markers`).
-
-export function localCommandOutput(content: string | ContentBlock[]): string | null {
-  if (typeof content !== 'string') return null;
-  const matches = [...content.matchAll(LOCAL_COMMAND_TAG)];
-  if (matches.length === 0 || content.replace(LOCAL_COMMAND_TAG, '').trim() !== '') return null;
-  return matches.filter((match) => match[1] !== 'caveat').map((match) => match[2].trim()).filter(Boolean).join('\n');
-}
-
-export const isLocalCommand = (origin: string | null, content: string | ContentBlock[]) => origin === 'local-command' || localCommandOutput(content) !== null;
-
 // UX wave U3b (decisions 3 and 5): a bubble's text read as a slash command's line, `/<command> <args>`, as the person
 // typed it on the live wire (`/cost`) or as `userTextOf` writes the engine's record of one from a file (`/usage`). Null
 // for any other text. What says a command's output has a bubble of its command (`lone`), and what names the command for
@@ -271,16 +257,4 @@ const SETTING_CONFIRMATIONS: readonly RegExp[] = [
 export function confirmsSettingChange(text: string): boolean {
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
   return lines.length > 0 && lines.every((line) => SETTING_CONFIRMATIONS.some((pattern) => pattern.test(line)));
-}
-
-// The engine's own marker for an interrupted request (C3 tags it `origin: 'interrupt-marker'`): no row and no turn; the
-// divider's stopped state already says it.
-export const INTERRUPT_MARKER = '[Request interrupted by user]';
-export const INTERRUPT_MARKERS: readonly string[] = [INTERRUPT_MARKER, '[Request interrupted by user for tool use]']; // the engine's two (M6: the second, untagged, in `pass2/per-task-stop-off` seq 71)
-
-export function isInterruptionMarker(origin: string | null, content: string | ContentBlock[]): boolean {
-  if (origin === 'human') return false; // a typed prompt or human steer is not engine evidence, whatever its words
-  if (origin === 'interrupt-marker') return true;
-  const text = typeof content === 'string' ? content : content.length === 1 && content[0].type === 'text' ? String(content[0].text ?? '') : '';
-  return INTERRUPT_MARKERS.includes(text.trim()); // a complete marker only: a prompt that begins with one and continues is a bubble
 }

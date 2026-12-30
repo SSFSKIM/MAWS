@@ -45,7 +45,7 @@ async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(Use
     if (prompt === null || prompt === 'none') return prompt;
     // RW5: the edit takes the message's whole text, from its drawn row
     const { state } = useTranscriptStore.getState().entries[appSessionId]!;
-    const outcome = state.cut === null ? 'whole' : await bringRows(appSessionId, prompt.turnId!);
+    const outcome = state.cut === null && state.from === undefined ? 'whole' : await bringRows(appSessionId, prompt.turnId!);
     if (outcome === 'failed' || outcome === 'stopped') return 'unread';
     return read();
   } finally {

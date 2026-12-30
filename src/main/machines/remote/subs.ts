@@ -22,6 +22,8 @@
 // from, and so is the first delivery after it (the first `ev` after a replay, the first whole snapshot after a snapshot
 // or a missing), once on a channel: the wake's bound is read off `subbed`, and when content resumed off the second.
 import { base64urlEncode, SUB_CREDIT_MAX, type Cursor, type EndedWhy, type DeviceMessage, type EndpointMessage, type SessionFeed, type SessionRef } from '../../../../apps/org-protocol/src/index.ts';
+import { basisOf, type OpeningBasis } from '@shared/graph/opening-basis';
+import { FIRST_ANSWER_CAPABILITY } from '@shared/graph/light-event';
 import { MACHINE_SAYS_CAPABILITY } from '@shared/machine/says';
 import { MAX_SUBS, type RemoteTiming } from './timing';
 
@@ -52,8 +54,13 @@ export interface SessionSubscribeRequest {
    * RW5: its sink takes the launch as one `opening` in the state a snapshot starts from. Asked of an endpoint that listed
    * `rl2.light-opening`, for a lane B session's `full` stream; from any other, and where the engine host there has none to
    * give, the state comes without one and the launch's events follow it.
+   * RW10 G13: `first`, and that opening bounded, of an endpoint that listed `rl2.first-answer`. `build`: the engine host's
+   * whose places the sink holds, where `cursor` is one it was given. Places of a build are good for an endpoint that reads
+   * whose they are, so one that doesn't list the name is asked for all of it anew.
    */
   light?: true;
+  first?: true;
+  build?: string | null;
 }
 /**
  * P5 O7 M6: the machine's `attention` feed, which names no session; M5a's `artifacts` feed (behind `rl2.artifacts`) the
@@ -113,6 +120,8 @@ type Entry = {
   cursor: Cursor | null;
   /** The last position delivered in its epoch, below which an `ev` is a repeat. */
   floor: Cursor | null;
+  /** RW10 G13: a cursor of an opening, even a legacy one, is not a journal fallback. */
+  basis: OpeningBasis | null;
   /** A snapshot's position, taken as the cursor when the snapshot that follows the `subbed` is whole. */
   pending: Cursor | null;
   assembly: { at: Cursor; next: number; bodies: string[]; size: number } | null;
@@ -179,6 +188,7 @@ export class SubTable {
       sink,
       cursor: request.cursor ?? null,
       floor: request.cursor ?? null,
+      basis: request.feed === undefined && request.first === true && request.cursor ? basisOf(request.session.id, { launchId: request.cursor.epoch, build: request.build }) : null,
       pending: null,
       assembly: null,
       owed: 0,
@@ -370,8 +380,13 @@ export class SubTable {
         return void queueMicrotask(() => entry.sink.ended('not-offered'));
       }
       const light = request.light === true && peers?.includes('rl2.light-opening') === true;
+      const first = light && request.first === true && peers.includes(FIRST_ANSWER_CAPABILITY);
+      // A failed opening can leave a journal position without any opening to go on
+      // from. Nor can an older peer vouch for a bounded position, or vice versa.
+      const basis = entry.basis;
+      if (request.first && (basis ? first !== (basis.build !== null) : light)) entry.basis = entry.cursor = entry.floor = entry.asked = null;
       // RW5: an opening is one state, read once whole: its credit is all it may need, so no page waits for a round trip
-      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), ...(light && { light }), cursor: entry.cursor, credit: light ? SUB_CREDIT_MAX : credit, ...as });
+      return void this.#deps.send({ t: 'sub', sub: entry.id, session: request.session, ...(request.view === undefined ? {} : { view: request.view }), ...(agentId === undefined ? {} : { agentId }), ...(light && { light }), ...(first && { first, ...(entry.cursor !== null && basis?.build != null && { build: basis.build }) }), cursor: entry.cursor, credit: light ? SUB_CREDIT_MAX : credit, ...as });
     }
     const gated = request.feed === 'artifacts' ? 'rl2.artifacts' : request.feed === 'browser.inventory' ? 'rl2.browser-screencast' : request.feed === 'channel' ? 'rl2.channel' : request.feed === 'sheet' ? 'rl2.sheet' : request.feed === 'machine' ? MACHINE_SAYS_CAPABILITY : request.feed === 'folder' ? 'rl2.folders' : request.feed === 'summaries' ? 'rl2.summaries' : null;
     if (peers?.includes('rl2.feeds') !== true || (gated !== null && !peers.includes(gated))) {
@@ -411,6 +426,10 @@ export class SubTable {
     if (entry.pending !== null) {
       entry.cursor = entry.pending;
       entry.pending = null;
+      const opening = (value as { opening?: { launchId?: unknown; build?: unknown } } | null)?.opening;
+      entry.basis = entry.request.feed === undefined && entry.request.first && opening?.launchId === at.epoch
+        ? basisOf(entry.request.session.id, { launchId: at.epoch, build: typeof opening.build === 'string' ? opening.build : null })
+        : null;
     }
     if (entry.firstOwed === 'snapshot') this.#first(entry, 'snapshot', at);
     entry.sink.snapshot(at, value);

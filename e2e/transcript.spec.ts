@@ -11,17 +11,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test as base, type ConsoleMessage, type Locator, type Page, type TestInfo } from '@playwright/test';
 import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/renderer/src/harness/api';
+import type { MessageUuid } from '../src/shared/graph/ids';
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
-import { invoke, launchReady, longLaunchJournal, turnsJournal, value } from './support/c7-replay';
+import { denseLaunchJournal, invoke, launchReady, longLaunchJournal, turnsJournal, value } from './support/c7-replay';
 import { closeScene, idle, launchScene, scene, scratchProject, show } from './support/maws-tools'; // UX wave U6b-5b
 import { zoomTo } from './support/zoom'; // UX wave U6b-5b
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { sidebarRow } from './support/sidebar';
 import { openSurface } from './support/shell';
 import { FINISHED_TURN_LINE } from './support/turn-line';
-import { expectCurrentAt, expectCurrentInView, expectFindAt, findBar, findField, hiddenBefore, type CurrentMatch, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
+import { expectCurrentAt, expectCurrentInView, expectFindAt, findBar, findField, hiddenBefore, pickTranscriptRow, type CurrentMatch, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
 import { addSurfaceSeedEchoes, ownerMarkedText, r3Output, r3Question, recordedSurfaceJournal, recordedSurfaceSessionId, transcriptSeed } from '../test/support/r3-surface';
 
 // One launch serves every harness scene: each starts on the harness page loaded again, at the launch's own window size, so
@@ -2492,6 +2493,136 @@ test('a long session opens at its latest work: what is above says it is loading,
       await expect(large).toHaveCount(0);
       await expect(cell).toContainText(long.largeEnd);
       expect(Math.abs((await heightOf()) - loadingHeight), 'the finished card is as high as the one that said it was loading').toBeLessThanOrEqual(2);
+    } catch (error) {
+      await s.maws.cleanup();
+      throw error;
+    }
+    await closeScene(s);
+  } finally {
+    rmSync(scratch.root, { recursive: true, force: true });
+  }
+});
+
+// RW10 G13 (docs/doperpowers/specs/2026-12-30-rw10-g13-first-answer-design.md): a launch longer than one answer is held
+// from a place on. The page's own way through it, with main's pages held where a row's place is compared.
+test('a launch longer than one answer opens at its end and is read back a page at a time, the row being read staying where it is; find reads back to an early message; a rewind to before what is held shows what is left', async () => {
+  test.setTimeout(240_000);
+  const [TURNS, REWIND_TO] = [16, 3];
+  const scratch = scratchProject({ titles: ['Read it back', 'Look for it'], label: 'rw10-g13' });
+  try {
+    const s = await launchScene(scratch);
+    try {
+      const { page, pane, maws } = s;
+      const [back, sought] = [s.ids[0]!, s.ids[1]!];
+      const journals = [back, sought].map((_, n) => denseLaunchJournal(scratch.root, `rw10-dense-${n}`, TURNS, 40, REWIND_TO));
+      const written = await Promise.all([back, sought].map(async (id, n) => {
+        const uuids: MessageUuid[] = [];
+        await launchReady(page, id, journals[n]!.path, { cwd: s.repo });
+        for (const content of journals[n]!.prompts) {
+          uuids.push(value(await invoke(page, 'session.send', { appSessionId: id, content })).messageUuid!);
+          await idle(s, id);
+        }
+        return uuids;
+      }));
+
+      await maws.app.evaluate(({ ipcMain }) => {
+        type Handler = (...args: unknown[]) => Promise<unknown>;
+        const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
+        const gate = { held: false, pages: 0, wholes: 0 };
+        (globalThis as unknown as { __pages: typeof gate }).__pages = gate;
+        const read = handlers.get('maws:cmd:session.earlier');
+        if (read === undefined) throw new Error('main has no handler for session.earlier');
+        handlers.set('maws:cmd:session.earlier', async (...args) => {
+          gate.pages += 1;
+          while (gate.held) await new Promise((resolve) => setTimeout(resolve, 20));
+          return read(...args);
+        });
+        const events = handlers.get('maws:cmd:session.events')!;
+        handlers.set('maws:cmd:session.events', (...args) => ((gate.wholes += 1), events(...args)));
+      });
+      const gate = () => maws.app.evaluate(() => ({ ...(globalThis as unknown as { __pages: { held: boolean; pages: number; wholes: number } }).__pages }));
+      const hold = (held: boolean) => maws.app.evaluate((_electron, to) => void ((globalThis as unknown as { __pages: { held: boolean } }).__pages.held = to), held);
+      const prompt = (n: number) => pane.locator('.transcript-user').filter({ hasText: `Go through shard ${n} of the archive.` });
+
+      // ---- opened at its end, the launch's beginning not here
+      await show(s, back);
+      await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toBeVisible();
+      expect(await gate(), 'nothing of it was read as a whole').toMatchObject({ wholes: 0 });
+      const [scroller, line] = [pane.locator('[data-transcript-scroller]'), pane.getByTestId('earlier-work')];
+
+      // ---- read back; each page asked before the reader is at the top, and landing under them
+      // what the reader sees of the first row that begins in view, after each paint but those of their own wheel's scroll
+      await scroller.evaluate((el) => {
+        const seen = { moved: [] as string[] };
+        (window as unknown as { __seen: typeof seen }).__seen = seen;
+        let own = 3;
+        el.addEventListener('wheel', () => void (own = 3), { passive: true });
+        const first = () => {
+          const { top, bottom } = el.getBoundingClientRect();
+          return Array.from(el.querySelectorAll<HTMLElement>('[data-row-id]')).filter(({ dataset }) => !/^(time|divider|activity):/.test(dataset.rowId!)).find((row) => row.getBoundingClientRect().top >= top - 1 && row.getBoundingClientRect().top < bottom);
+        };
+        let last: { id: string; top: number } | null = null;
+        const painted = () => {
+          own -= 1;
+          const row = last === null ? null : el.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(last.id)}"]`);
+          const by = last === null ? 0 : row == null ? NaN : row.getBoundingClientRect().top - last.top;
+          if (own < 0 && !(Math.abs(by) <= 1)) seen.moved.push(`${last!.id} by ${by}`);
+          const now = first();
+          last = now === undefined ? null : { id: now.dataset.rowId!, top: now.getBoundingClientRect().top };
+          requestAnimationFrame(() => setTimeout(painted));
+        };
+        requestAnimationFrame(() => setTimeout(painted));
+      });
+      let landed = 0;
+      for (let step = 0; step < 200 && (await prompt(1).count()) === 0; step += 1) {
+        const comesLate = step % 2 === 0; // else while the list still takes the reader for one who scrolls
+        await hold(comesLate);
+        const before = (await gate()).pages;
+        await scroller.hover();
+        await page.mouse.wheel(0, -500);
+        await page.waitForTimeout(150);
+        const asked = (await gate()).pages > before || (await line.count()) > 0;
+        const reading = await scroller.evaluate((el) => {
+          const top = el.getBoundingClientRect().top;
+          const row = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id^="text:"], [data-row-id^="user:"]')).find((each) => each.getBoundingClientRect().top >= top - 1);
+          return row === undefined ? null : { id: row.dataset.rowId!, top: row.getBoundingClientRect().top, height: el.scrollHeight };
+        });
+        await hold(false);
+        if (!asked || reading === null || !comesLate) continue;
+        await expect(async () => {
+          expect(await scroller.evaluate((el) => el.scrollHeight)).toBeGreaterThan(reading.height);
+        }).toPass({ timeout: 10_000 }).catch(() => {}); // the page may hold no more rows, or this step asked for none
+        await expect.poll(async () => Math.abs((await pane.locator(`[data-row-id="${reading.id}"]`).evaluate((el) => el.getBoundingClientRect().top)) - reading.top), { message: `the row being read as page ${landed + 1} came` }).toBeLessThanOrEqual(1);
+        landed += 1;
+      }
+      expect(landed, 'pages that came under the reader').toBeGreaterThan(1);
+      expect(await page.evaluate(() => (window as unknown as { __seen: { moved: string[] } }).__seen.moved), 'what moved under the reader').toEqual([]);
+      await expect(prompt(1)).toHaveCount(1);
+      await expect(line).toHaveCount(0);
+
+      // ---- find: what is loaded, then back to the first turn
+      await show(s, sought);
+      await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toBeVisible();
+      await pickTranscriptRow(maws.app, 'transcript.find');
+      const bar = findBar(page);
+      await findField(bar).fill(journals[1]!.phrase);
+      const earlier = bar.getByRole('button', { name: 'Search earlier messages' });
+      await expect(earlier).toBeVisible();
+      await earlier.click();
+      await expectFindAt(bar, 1, 1);
+      await expect(pane.getByText(journals[1]!.phrase, { exact: false }).first()).toBeVisible();
+      await page.keyboard.press('Escape');
+
+      // ---- a rewind to before what a fresh window holds: the turns it takes back are gone, the one before it is there
+      await page.reload();
+      await show(s, sought);
+      await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toBeVisible();
+      await expect(prompt(REWIND_TO)).toHaveCount(0);
+      expect(value(await invoke(page, 'session.rewind', { appSessionId: sought, targetMessageUuid: written[1]![REWIND_TO - 1]!, lastSeenMessageUuid: written[1]!.at(-1)!, files: false }))).toMatchObject({ rewound: true });
+      await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toHaveCount(0);
+      await expect(pane.getByText(`Shard ${REWIND_TO - 1} is sound.`)).toBeVisible({ timeout: 20_000 });
+      value(await invoke(page, 'session.send', { appSessionId: sought, content: 'turn 17' }));
+      await expect(pane.locator('.transcript-user').filter({ hasText: 'turn 17' })).toBeVisible();
     } catch (error) {
       await s.maws.cleanup();
       throw error;

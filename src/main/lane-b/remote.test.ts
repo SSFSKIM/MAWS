@@ -766,7 +766,7 @@ describe('session.events', () => {
       if (after === 1) return { ok: false, error: { code: 'too-large' } }; // row 2, alone
       return { ok: true, output: { events: row(after + 1), lastSeq: after + 1, complete: after + 1 === 3 } };
     });
-    expect(await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null })).toEqual({ ok: true, value: { events: [...row(1), ...row(3)], lastSeq: 3, complete: true } });
+    expect(await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null })).toEqual({ ok: true, value: { events: [...row(1), ...row(3)], lastSeq: 3, complete: false } });
     expect(l.of('remote.gap')).toEqual([{ appSessionId: APP, launchId: 'L1', at: { seq: 2 } }]);
     expect(l.base).toEqual([]); // not the manager's one call
   });
@@ -779,8 +779,36 @@ describe('session.events', () => {
     expect(l.of('remote.historyTooLarge')).toEqual([{ appSessionId: APP, window: 'older' }]);
   });
 
-  // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
-  // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
+  it.each(['session.earlier', 'session.content'] as const)('%s: a late negative answer belongs only to the telling that asked', async (name) => {
+    const l = lab();
+    l.link.peers.push('rl2.light-opening', 'rl2.first-answer');
+    await vi.advanceTimersByTimeAsync(0);
+    const [sub] = l.link.open();
+    const at = { epoch: 'L1', seq: 3, idx: 0 };
+    const tell = (build: string) => {
+      sub!.sink.subbed('snapshot', at);
+      sub!.sink.snapshot(at, { status: statusOf(APP, 'L1'), rows: [], opening: { launchId: 'L1', build, kind: 'whole', events: [permission], light: [], lastSeq: 3, lastIdx: 0, lightThrough: null } });
+    };
+    const read = (build: string) => l.cmd(name, { appSessionId: APP, launchId: 'L1', build, before: { seq: 0, idx: -1 }, after: 0, through: 3, maxBytes: 4096 });
+    l.link.answers.set('session.appEvents', () => ({ ok: true, output: { events: [] } }));
+    tell('a');
+    for (const build of ['a', 'b']) {
+      let release!: () => void;
+      l.link.answers.set(name, () => new Promise((done) => (release = () => done({ ok: true, output: { page: null } }))));
+      const late = read('a');
+      await vi.advanceTimersByTimeAsync(0);
+      tell(build); // another telling, even under the same build
+      release();
+      expect(await late).toMatchObject({ ok: true, value: { page: null } });
+      expect(sub!.closed).toBe(false);
+    }
+    l.link.answers.set(name, () => ({ ok: true, output: { page: null } }));
+    await read('a'); // a poll from the displaced window
+    expect(sub!.closed).toBe(false);
+    await read('b');
+    expect(sub!.closed).toBe(true);
+  });
+
   // RW5, "Coming back to a session"
   it('ends the subscription of a session its last tab let go, and gives a tab that comes back what it had before the machine is heard: a launch, continued from its cursor; a transcript, once', async () => {
     const l = lab({ kept: true });
@@ -837,6 +865,8 @@ describe('session.events', () => {
     expect(l.of('remote.session').at(-1)).toMatchObject({ controls: { interrupt: { available: false } } });
   });
 
+  // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
+  // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
   it('reads again a history read refused `grade` while a tab holds the session, on the record read’s steps', async () => {
     const l = lab();
     await live(l);

@@ -6,6 +6,17 @@ Child G13 of [RW10](2026-12-30-rw10-supervision-depth-peers-design.md), taken on
 
 Somebody opens a session to see what it is doing now. That takes the same time whether it began an hour ago or has run for a week. Today it doesn't: the opening carries every event of the launch in a light form, every stage before the page works on all of it, and past 16 MiB of light form it is given up for reading the whole history (21 s at 100 MB dense, 68 s at 300 MB ordinary). On the owner's Mac, half of the conversations worked in over more than a day are past 36 MB.
 
+## Progress
+
+- [x] Approved by RW10's coordinator (2026-12-30, at `dbdbf9791e`), with Find's row and local openings.
+- [x] The first pull request is built: contract, host, endpoint, main, window, paging. Three reviews (11, 17 and 13 findings) and a generated test of the whole chain (200 orders of 40 steps) are worked in.
+- [x] After-figures of the opening and of paging, on the baseline's rig (Outcomes).
+- [x] The second pull request is not built: the figures leave too little to win (2026-12-30, agreed with RW10's coordinator).
+
+**What the build settled.** Most faults the reviews found were of two sorts, and each now has one place that rules it out. *Which opening is this of?* One value, `OpeningBasis` (session, launch, the host's build), is made where an answer is received and nowhere else; everything that was read of a launch holds it, and it is compared there alone. *Was nothing there, or could it not be read?* Every read of a launch answers what was read, that it is gone, or that it failed, and an answer covers a stretch only where it says so.
+
+**Beside the text below.** A page's content is up to 192 KiB of it, and a longer single text stays a head until it is opened. With the host's build known, the newest content is read by its place (`session.content`). Numbers from the tally stand beside "Earlier ones aren't loaded", also where nothing of the sort is loaded at all; for agents, reviews count with them. Of what the host leaves out, jobs and blocked calls are said; turns, waits and teammates never came near their bounds. Reading two screens ahead holds for every transcript, and only for somebody who moves up.
+
 ## The decision
 
 **The old part of an opening becomes sparse.** An opening is still a list of the launch's own events, in order, taken by the same reducers. From a place `from` on, it has every event, as today. Before `from`, it has only the **witnesses**: the events that what is open now, or anything from `from` on, can't be read rightly without. The rest is paged when somebody goes there.
@@ -30,7 +41,7 @@ It holds for this Mac's own sessions too: one path, and a long local conversatio
 
 `earlier` (the transcript before the launch) is absent: it isn't waited for any more (up to 50 ms of every opening today).
 
-**The bound.** `FIRST_ANSWER_BYTES` = 384 KiB of JSON for the events: at most 128 KiB of witnesses, the rest for the newest, of which 128 KiB may be whole as today. Every kind has a smallest form of at most 2 KiB with all its ids, so an answer and every page always get past any one event. That includes MAWS's own question tools, which the light form never cuts today: a question that crosses cut is read whole before its card takes an answer. The app's own rows (side threads) come from `from`'s time on, at most 64 KiB, and the older ones with the pages of their time. So what comes before the paint is these two, and state that doesn't grow with the conversation.
+**The bound.** `FIRST_ANSWER_BYTES` = 384 KiB of JSON for the events: at most 128 KiB of witnesses, the rest for the newest, of which 128 KiB may be whole as today. Every kind has a smallest form of at most 2 KiB with all its ids, so an answer and every page always get past any one event. (An event that can't be made that small, which no real kind is, would be left out and counted in `short`.) That includes MAWS's own question tools, which the light form never cuts today: a question that crosses cut is read whole before its card takes an answer. The app's own rows (side threads) come from `from`'s time on, at most 64 KiB, and the older ones with the pages of their time. So what comes before the paint is these two, and state that doesn't grow with the conversation.
 
 **The newest content** (`session.recentContent`) isn't asked with a first answer any more. It fills a first screen whose whole part went into few rows; that is read after the paint, as RW5's read ahead does, and measured as a time of its own (acceptance 1).
 
@@ -88,12 +99,12 @@ A telling gains a fourth `how` beside `live`, `missed` and `whole`: **`first`**.
 
 | | With the first pull request |
 |---|---|
-| Find in the conversation | As today with older pages: matches in what is loaded, and "Search earlier messages", which pages back. It is offered whenever `from` is there. G4's Find, which asks the host, replaces the walk and lands next |
+| Find in the conversation | Matches in what is loaded; "Search earlier messages" is G4's Find, which asks the host from where the loaded part begins. An older machine that can't is paged back, as before. (Planned to land after this; it landed before) |
 | The prompts to rewind to | Loads back to the launch's beginning while it is open, and says that it does |
 | Stepping from prompt to prompt, ↑ recall | Stepping pages back at the top as today; recall has the history list already |
 | Fork, edit and resend, rewind | By the message's id, on the host; not by what is loaded |
 | Ended agents, sources, files and documents made | What is loaded, the number from the tally where it has one, and "Earlier ones aren't loaded" with a way to load them |
-| A saved copy of a session | Says from where it holds it, as it does for text left out |
+| A saved copy of a session | As before: it was always the newest part alone. It ends where the first answer's own rows begin, so no witness gets into it |
 
 The build looks for more of these before it starts (whatever reads the store's turns outside the transcript's view) and adds them here.
 
@@ -110,19 +121,18 @@ Capabilities, not numbers: `engine.first-answer` for the host, `rl2.first-answer
 
 ## Memory
 
-- **Host:** the light form stays in memory as today: about 10% of an ordinary launch and 20% of a dense one, 29 MB at 300 MB (up to twice that as strings). The table of places adds a few MB at 300 MB. The second pull request moves light events older than the newest 4 MiB to a file; the places and message ids stay in memory and are stated.
+- **Host:** the light form stays in memory as today: about 10% of an ordinary launch and 20% of a dense one, 29 MB at 300 MB (up to twice that as strings). The table of places adds 9 MB of heap at 300 MB ordinary and 22 MB dense, more than the few MB this design expected. So that a page far back doesn't read the journal from its start, the host also writes where the reading stood, every 2,500 rows, to its scratch folder: 5 and 46 MB at 300 MB. Moving light events older than the newest 4 MiB to a file would save most of that, and isn't built.
 - **Main and the window:** the first answer, what came live since, and what somebody paged in. Today it is the whole light form in each.
 
-## In two pull requests
+## In one pull request
 
-1. **The first answer:** the contract, the host's table, pages and tally, the endpoint and main, every reader's `first` and `more`, paging. It removes the cliff and most of the growth.
-2. **The rest of the time and memory:** what the page draws before it is seen, the first opening after the app's launch (twice the ordinary one today), the light form's older part on disk, documents made in the tally. Cut by the per-stage figures taken after the first.
+The contract, the host's table, pages and tally, the endpoint and main, every reader's `first` and `more`, paging. A second one was to follow for the rest of the time and memory: what the page draws before it is seen, the first opening after the app's launch, the light form's older part on disk, documents made in the tally. It was to be cut by the per-stage figures, and those say to leave it (Outcomes).
 
 ## Acceptance
 
 On the rig of G4's baseline (hosted Macs, 100 Mbit/s, 40 ms, 20 a cell), over both routes:
 
-1. **Opening.** 3, 30 and 300 MB in one launch, press to newest work on screen: medians within 100 ms of each other, ordinary and dense; ordinary 30 and 300 MB at one round trip + 300 ms or within 100 ms of it. The first opening after the app's launch is held to it after the second pull request. A first screen filled with whole rows is measured beside it and doesn't grow either.
+1. **Opening.** 3, 30 and 300 MB in one launch, press to newest work on screen: medians within 100 ms of each other, ordinary and dense; ordinary 30 and 300 MB at one round trip + 300 ms or within 100 ms of it. The first opening after the app's launch is held to it too. A first screen filled with whole rows is measured beside it and doesn't grow either.
 2. **Paging back.** The next screen of older work within one round trip + 300 ms of the ask at the median, the same at 3, 30 and 300 MB and as far back as somebody goes; the row under the reader's eyes doesn't move by a pixel when it comes.
 3. **The bound.** The events never pass `FIRST_ANSWER_BYTES`: generated launches, with one turn of 300 MB, a thousand agents at work, a prompt of 9 MB, a question of a megabyte. What comes down before the paint is the same at 30 and 300 MB within 10%.
 4. **The same present.** Launches generated from every real event kind (the generator fails when a kind has no case), cut at every place: the fold of a first answer equals the whole launch's for every reader, and still does after every later event, live rewind and retraction, and page. Where `short` isn't empty, nothing false is said. **Each rule of the table is taken out once, and the test fails**; that run is kept with the test.
@@ -132,5 +142,24 @@ On the rig of G4's baseline (hosted Macs, 100 Mbit/s, 40 ms, 20 a cell), over bo
 
 ## Known limits
 
-- An engine host that starts again reads the launch's journal once before it can answer, as today. Opening in those seconds waits.
+- An engine host that starts again reads the launch's journal once before it can answer, as today. Opening in those seconds waits, any session on that Mac for the longest ones: about 9 s with 660 MB held, a third of a second with 60 MB.
 - What was paged in stays in the window until its tab closes.
+- A page scrolled back costs more the more is already here, since every page makes the rows anew.
+
+## Outcomes & Retrospective
+
+Hosted Macs, 100 Mbit/s and 40 ms, 24 launches a route, 288 of 288 openings (runs 52707327818 and 52707897794, at `4029a1ba3a`):
+
+| Acceptance | Measured |
+|---|---|
+| 1. Opening, 3 to 300 MB | direct 136 to 146 ms at the median, relay 247 to 301 ms, dense and ordinary: met. It was 230 to 423 ms at 3 MB, 678 to 1,351 at 30 MB dense, and 73 s at 300 MB ordinary |
+| 1. The first after the app's launch | direct 175 ms: met. **Relay 412 ms against 340: not met to the letter.** The Mac that ran the relay's cells was slower in every stage; the way itself adds about 20 ms |
+| 2. Paging back at 300 MB | 102 to 153 ms at the median; the row being read never moved |
+| 2. As far back as somebody goes | the far machine answers a page in 17 to 29 ms at any depth. **Drawing it grows with what is here:** about 70 ms at first, 230 ms after 100 pages, 1.2 s after 550 (a pool machine under heavy load, job 22415). Read to the very first prompt: none missing, none twice, nothing moved |
+| 3 to 7 | as the tests named in the pull request say; a session's memory as under Memory |
+
+Before and after taking turns on one pool machine (24 a cell, jobs 22556 and 22479), direct: 3 MB 189 to 215 ms before, 156 to 161 after; 30 MB 488 to 916 before, 157 to 162 after. The relay's are the same within 10 ms. An engine host that ended under a reader: 16 of 16 went on from where they were, with a quarter of a megabyte, where it had been 64 to 77 MB.
+
+**Why there is no second pull request.** Of a direct opening's 143 ms, 45 to 70 are the way here and about 70 the drawing, on a slow hosted Mac: 30 to 50 ms are left to win, which nobody sees. The light form's older part on disk would save 29 MB (up to twice that as strings) for a session of 300 MB, and 3 MB for one of 30 MB. The cost of a page far back is the one worth building should somebody meet it; a jump and Find read back in one step and don't have it.
+
+**What it taught.** Hand-picked cases found few of the faults that mattered. The generated test of the whole chain did (40 of 56 short runs failed on code two reviews had passed), and so did the scenes in the real app: the pool's own found a row that ended 31 px off after a cut link, which no figure had shown. For a protocol that several processes play in any order, that generator belongs at the beginning, not after the reviews.
