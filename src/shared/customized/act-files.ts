@@ -64,6 +64,7 @@ export const WHY_FILES = [
   'elsewhere', // it lies, or a link leads, where MAWS doesn't write there
   'linked', // a part of the skill that would be changed is a link there
   'alias', // this volume takes two different names for one entry
+  'too-large', // the combined skill would exceed the look's limits
   'taken', // something else has its name there
   'disk', // it couldn't be written there, or what is there couldn't be kept
   'here', // it changed on the asking Mac since, so it wasn't sent
