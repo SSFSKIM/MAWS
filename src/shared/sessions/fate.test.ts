@@ -56,8 +56,13 @@ describe('a person’s words', () => {
 
   it('puts the machine’s own sentence after the reason', () => {
     expect(fateWords({ step: 'undelivered', why: 'failed' }, 'mini', 'no space left').why).toBe('it couldn’t be handed over on mini: no space left');
+    expect(fateWords({ step: 'undelivered', why: 'start-failed' }, 'mini', 'claude: command not found').why).toBe('mini couldn’t start the session: claude: command not found');
     expect(fateWords({ step: 'undelivered' }, 'mini', 'no space left').why).toBe('no space left');
     expect(fateWords({ step: 'undelivered', why: 'cwd' }, null).why).toBe('the session’s folder is gone on its machine');
+  });
+
+  it('says what can be done where the session ended before the message came', () => {
+    expect(fateWords({ step: 'undelivered', why: 'ended' }, 'mini').why).toBe('the session ended first; if it is started again, send the message again');
   });
 
   it('ranks every step once and counts each', () => {

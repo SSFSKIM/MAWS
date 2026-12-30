@@ -16,7 +16,7 @@ export type FateStep = (typeof FATE_STEPS)[number];
 export const FATE_WHYS = [
   'read-only', 'ended', 'lost', 'failed', 'not-reachable', // sminos's, of a message that did not arrive
   'config', 'transcript', 'cwd', 'protected', 'mode', 'lane', // and `cwd` and `failed`: why its machine holds one
-  'stopped', 'moved', 'archived', 'elsewhere', 'trust', 'relay', 'busy', 'older', 'no-wake', // of a person's Send to a session at rest
+  'stopped', 'moved', 'archived', 'elsewhere', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake', // of a person's Send to a session at rest
 ] as const;
 export type FateWhy = (typeof FATE_WHYS)[number];
 
@@ -64,7 +64,7 @@ const WORDS: Readonly<Record<FateStep, Words>> = {
     text: () => 'not delivered', some: 'not delivered',
     why: {
       'read-only': (machine) => `${machine} takes nothing from other machines`,
-      ended: () => 'the session ended first',
+      ended: () => 'the session ended first; if it is started again, send the message again', // nothing hands it over when the session returns
       lost: () => 'it was given to the session several times and never taken in',
       failed: (machine) => `it couldn’t be handed over on ${machine}`,
       'not-reachable': () => 'no session that can be reached there has that name',
@@ -75,6 +75,7 @@ const WORDS: Readonly<Record<FateStep, Words>> = {
       cwd: (machine) => `the session’s folder is gone on ${machine}`,
       trust: (machine) => `${machine} asks whether to trust the session’s folder; open the session there`,
       relay: (machine) => `${machine} can’t reach the session’s model`,
+      'start-failed': (machine) => `${machine} couldn’t start the session`,
       busy: (machine) => `${machine} is busy; try again in a moment`,
       older: (machine) => `MAWS here is older than on ${machine}, and can’t start this session there; update MAWS here`,
       'no-wake': (machine) => `the session was started in a terminal, and can’t be started from here; start it on ${machine}`,
