@@ -248,4 +248,15 @@ describe('the changes of it', () => {
     await a.channel.send({ t: 'unsub', sub: 'f2' });
     await until(() => follows.at(-1)!.on === false, 'the following let go');
   });
+
+  it('are let go when two feeds of one app stop being the owner’s at once', async () => {
+    const { follows, f, share } = await world();
+    const a = await open(f, 'A');
+    await feed(a, 'f1', APP);
+    await feed(a, 'f2', APP);
+    await until(() => told(a, 'f2').length === 1 && told(a, 'f1').length === 1, 'both');
+    share({ owners: [org.B], access: 'listed', shares: [{ member: org.A, grade: 'view' }], policyRev: 2 });
+    await until(() => told(a, 'f2').length === 2 && told(a, 'f1').length === 2, 'the word that it ended, to both');
+    await until(() => follows.at(-1)!.on === false, 'the following let go');
+  });
 });

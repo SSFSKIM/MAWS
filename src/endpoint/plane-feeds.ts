@@ -338,8 +338,8 @@ export class PlaneFeeds implements Plane {
       if (fates.owner && !owner) tell(); // they may view the session still, or the feed would have ended
       fates.owner = owner;
       if (owner !== fates.on) {
-        if (!(await this.#askFates(open, owner))) return;
-        fates.on = fates.owed = owner;
+        fates.on = fates.owed = owner; // before the ask: another feed of the session letting go meanwhile goes by it
+        if (!(await this.#askFates(open, owner))) return void (fates.on = !owner);
         if (owner && !this.#live(open)) return void this.#askFates(open, false); // closed meanwhile
       }
       if (!fates.on || !fates.owed) return;
