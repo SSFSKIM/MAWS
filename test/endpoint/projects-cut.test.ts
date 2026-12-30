@@ -24,6 +24,7 @@ const NOBODY = { access: 'private', shares: [] };
 async function machine() {
   const f = await startEndpoint(org, started, { sheetBindings: { ready: () => true, of: () => null } });
   f.spine.handle('session.projects.list', () => ({ projects: FOLDERS, revision: 4711, rows: FOLDERS }));
+  f.spine.handle('session.list', () => ({ sessions: [...f.spine.records.values()], revision: 4711 }));
   const record = (app: string, engine: string | null, projectId: string | null, more: Record<string, unknown> = {}) => f.spine.set(app, engine, { appId: app, projectId, archived: false, ...more });
   record('app-term', T1, 'term');
   record('app-term-private', T2, 'secret');
@@ -72,7 +73,9 @@ describe('the folders of a machine, to another machine’s member', () => {
     await expect.poll(() => named(b)).toEqual(['put-away']);
     run('eng-private', 'app-private', { access: 'private', shares: [{ member: org.B, grade: 'list' }] });
     expect(await named(b)).toEqual(['put-away', 'secret']);
-    run('eng-old', 'app-old', { access: 'private', shares: [{ member: org.B, grade: 'manage' }] }); // archived: its manager's alone, as `session.list` has it
+    run('eng-old', 'app-old', { access: 'private', shares: [{ member: org.B, grade: 'approve' }] });
+    expect(await named(b)).toEqual(['put-away', 'secret']); // archived: listed to who manages it alone
+    run('eng-old', 'app-old', { owners: [org.B] });
     expect(await named(b)).toEqual(['put-away', 'secret', 'old']);
   });
 
@@ -84,9 +87,42 @@ describe('the folders of a machine, to another machine’s member', () => {
         run('eng-next', 'app-run', NOBODY);
         f.host.emitMachine('session.changed', { record: record('app-run', 'eng-next', 'run'), cause: 'facts', revision: 2 });
       });
-      return { sessions, revision: 1 };
+      return { sessions, revision: 4711 };
     });
     expect(await named(b)).toEqual(['term', 'put-away']);
+  });
+
+  // what happens to its session between the machine's answer and the endpoint's
+  const between = async (change: (m: Awaited<ReturnType<typeof machine>>) => void) => {
+    const m = await machine();
+    m.f.spine.handle('session.list', () => {
+      const sessions = [...m.f.spine.records.values()].map((r) => ({ ...r }));
+      queueMicrotask(() => change(m));
+      return { sessions, revision: 4711 };
+    });
+    return named(m.b);
+  };
+  const told = (m: Awaited<ReturnType<typeof machine>>, projectId: string, more: Record<string, unknown> = {}) => m.f.host.emitMachine('session.changed', { record: m.record('app-run', 'eng-run', projectId, more), cause: 'facts', revision: 4712 });
+  it('a session archived, moved to another folder or removed meanwhile counts as it is now', async () => {
+    expect(await between((m) => told(m, 'run', { archived: true }))).toEqual(['term', 'put-away']);
+    expect(await between((m) => told(m, 'taxes'))).toEqual(['taxes', 'term', 'put-away']);
+    expect(await between((m) => m.f.host.emitMachine('session.removed', { appSessionId: 'app-run', revision: 4712 }))).toEqual(['term', 'put-away']);
+  });
+
+  it('a listed terminal’s folder is theirs whatever the index says of its record', async () => {
+    const { b, record } = await machine();
+    record('app-term', T1, 'term', { archived: true });
+    expect(await named(b)).toEqual(['term', 'run', 'put-away']);
+  });
+
+  it('joins a folder and a session of one state of the index alone, asking again for it', async () => {
+    const { f, b } = await machine();
+    let revision = 4711;
+    f.spine.handle('session.projects.list', () => ({ projects: [project('run', 0, { directory: `/Users/a/at-${revision}` })], revision, rows: [] }));
+    f.spine.handle('session.list', () => ({ sessions: [...f.spine.records.values()], revision: (revision = 4712) }));
+    expect(((await folders(b)).output as { projects: unknown }).projects).toEqual([project('run', 0, { directory: '/Users/a/at-4712' })]);
+    f.spine.handle('session.list', () => ({ sessions: [...f.spine.records.values()], revision: (revision += 1) }));
+    expect((await folders(b)).error).toEqual({ code: 'unavailable' });
   });
 
   it('says that it can’t be answered, and nothing else, where the machine can’t say what sessions there are', async () => {
@@ -96,6 +132,10 @@ describe('the folders of a machine, to another machine’s member', () => {
     });
     expect((await folders(b)).error).toEqual({ code: 'unavailable' });
     expect(await named(a)).toHaveLength(FOLDERS.length);
+    f.spine.handle('session.projects.list', () => {
+      throw new Error('row 3 is no folder: /Users/a/taxes');
+    });
+    expect((await folders(b)).error).toEqual({ code: 'unavailable' });
   });
 
   it('who was given the right to start work there has them whole, from the grant on', async () => {

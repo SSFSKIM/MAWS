@@ -389,6 +389,8 @@ const EACH_SESSION: Record<string, EachSession> = {
 export class Calls {
   /** Each `each-session` call in flight: every placement its sessions' records gave since its reads began. */
   readonly #heard = new Set<Map<string, Placement[]>>();
+  /** RW10: each call for the folders in flight, the sessions' records as last told since its reads began; null, removed. */
+  readonly #moved = new Set<Map<string, Fields | null>>();
   /** P5 O8 M7b fix wave: each `channel.history` call in flight, its placements read by read (channel-view.ts). */
   readonly #books = new Set<PlacementBook>();
   /** The question sheet's C7: each `channel.history` call's epoch, which its verdicts on sheet rows are taken against. */
@@ -407,6 +409,7 @@ export class Calls {
     if (message.name === 'session.changed' || message.name === 'session.removed' || message.name === 'sheet.changed') for (const epoch of this.#epochs) epoch.move();
     if (message.name === 'session.removed' && isText(message.payload.appSessionId, 512)) {
       for (const book of this.#books) book.heard(message.payload.appSessionId, null);
+      for (const moved of this.#moved) moved.set(message.payload.appSessionId, null);
       return;
     }
     if (message.name !== 'session.changed' || (this.#heard.size === 0 && this.#books.size === 0)) return;
@@ -414,6 +417,7 @@ export class Calls {
     if (!isObject(record) || !isText(record.appId, 512)) return;
     const placement = recordedPlacement(record.appId, record);
     for (const heard of this.#heard) heard.set(record.appId, [...(heard.get(record.appId) ?? []), placement]);
+    for (const moved of this.#moved) moved.set(record.appId, record);
     for (const book of this.#books) book.heard(record.appId, placement);
   }
 
@@ -728,37 +732,52 @@ export class Calls {
   /**
    * RW10 X8: the machine's folders whole for who owns it or may start work here; for any other member those a session they
    * may list is in, by the rule the listing itself goes by. The answer says nothing of the rest: `order` is counted anew,
-   * and `revision`, which every change of the index moves, is 0.
+   * `revision`, which every change of the index moves, is 0, and a read that failed says only that. Both reads are asked
+   * together (they share one discovery wake, discovery-wake.ts) and must tell of one revision of the index: a folder's id
+   * can be given another place (`session.projects.relocate`).
    */
   async #projects(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage): Promise<Result | (() => Result)> {
     const unavailable = (): Result => ({ ok: false, code: 'unavailable' });
     const heard = new Map<string, Placement[]>();
+    const moved = new Map<string, Fields | null>();
     this.#heard.add(heard);
-    const done = (result: Result): Result => (this.#heard.delete(heard), result);
+    this.#moved.add(moved);
+    const stop = () => (this.#heard.delete(heard), this.#moved.delete(moved));
+    const done = (result: Result): Result => (stop(), result);
     try {
       const ranks = await this.ctx.ranks(member);
-      const all = () => ranks.ownsMachine() || ranks.holdsRight('spawn');
-      const result = await this.#forward(dispatch, 'machine', m);
-      if (!result.ok || !isObject(result.output)) return done(result);
-      const output = result.output;
-      const listed = all() ? null : await dispatch('machine', 'session.list', { includeArchived: true });
-      if (listed !== null && !listed.ok) return done(unavailable());
-      const records = listed !== null && isObject(listed.value) && Array.isArray(listed.value.sessions) ? listed.value.sessions.filter(isObject) : [];
+      if (ranks.ownsMachine() || ranks.holdsRight('spawn')) {
+        const whole = await this.#forward(dispatch, 'machine', m);
+        return () => done(ranks.current() ? whole : unavailable());
+      }
+      let read: { folders: Fields; sessions: Fields[] } | null = null;
+      for (let tries = 0; read === null && tries < 3; tries += 1) {
+        const [folders, listed] = await Promise.all([this.#forward(dispatch, 'machine', m), dispatch('machine', 'session.list', { includeArchived: true })]);
+        if (!folders.ok || !isObject(folders.output) || !listed.ok || !isObject(listed.value) || !Array.isArray(listed.value.sessions)) return done(unavailable());
+        if (folders.output.revision === listed.value.revision) read = { folders: folders.output, sessions: listed.value.sessions.filter(isObject) };
+      }
+      if (read === null) return done(unavailable());
+      const { folders, sessions } = read;
       return () => {
-        this.#heard.delete(heard);
+        stop();
         if (!ranks.current()) return unavailable();
-        if (listed === null) return result;
-        const gone = new Set(this.ctx.members().flatMap(({ member: reported, target }) => (listingWithdrawn(reported) ? [target.session] : [])));
+        const gone = new Set<string>();
+        const terminals = new Set<string>();
+        for (const { member: reported, target } of this.ctx.members()) {
+          if (listingWithdrawn(reported)) gone.add(target.session);
+          else if (target.lane === 'A') terminals.add(target.session);
+        }
         const theirs = new Set<unknown>();
-        for (const record of records) {
-          if (!isText(record.appId, 512) || !isText(record.engineSessionId, 512) || theirs.has(record.projectId)) continue;
-          if (gone.has(record.engineSessionId)) continue;
-          // an archived session is listed to nobody but who manages it (`session.list`)
-          const grade = record.archived === true ? 'manage' : 'list';
-          if ([recordedPlacement(record.appId, record), ...(heard.get(record.appId) ?? [])].every((placement) => holdsSession(ranks, placement, grade))) theirs.add(record.projectId);
+        for (const listed of sessions) {
+          if (!isText(listed.appId, 512)) continue;
+          const record = moved.has(listed.appId) ? moved.get(listed.appId) : listed;
+          if (!record || !isText(record.engineSessionId, 512) || theirs.has(record.projectId) || gone.has(record.engineSessionId)) continue;
+          // An archived session is listed to nobody but who manages it (`session.list`); a terminal by its state alone.
+          const grade = record.archived === true && !terminals.has(record.engineSessionId) ? 'manage' : 'list';
+          if ([recordedPlacement(listed.appId, listed), recordedPlacement(listed.appId, record), ...(heard.get(listed.appId) ?? [])].every((placement) => holdsSession(ranks, placement, grade))) theirs.add(record.projectId);
         }
         const kept = (rows: unknown) => (Array.isArray(rows) ? rows.filter((row) => isObject(row) && theirs.has(row.id)).map((row: Fields, order) => ({ ...row, order })) : []);
-        return { ok: true, output: { projects: kept(output.projects), revision: 0, ...(output.rows !== undefined && { rows: kept(output.rows) }) } };
+        return { ok: true, output: { projects: kept(folders.projects), revision: 0, ...(folders.rows !== undefined && { rows: kept(folders.rows) }) } };
       };
     } catch (error) {
       this.ctx.log(`endpoint: the list of folders could not be cut: ${(error as Error).message}`);
