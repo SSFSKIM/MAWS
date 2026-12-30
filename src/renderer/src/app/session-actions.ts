@@ -54,7 +54,11 @@ const canTakeOver = (record: SessionRecord): boolean => (record.holder.kind === 
 // P5 O7 M2: a lane B session on another machine (`remote`) answers `remoteSessionActions` for a record; `mine` is its
 // listing's (the UX wave, U9).
 export function sessionActionsFor(record: SessionRecord, { bridged = false, remote = false, remoteReading = false, mine = false }: { bridged?: boolean; remote?: boolean; remoteReading?: boolean; mine?: boolean } = {}): SessionActionId[] {
-  if (remote) return remoteSessionActions({ lane: 'B', record: true, mine, remoteReading });
+  if (remote) {
+    const actions = remoteSessionActions({ lane: 'B', record: true, mine, remoteReading });
+    if (mine && record.worktree !== null) actions.push('removeWorktree');
+    return actions;
+  }
   const notice: SessionActionId[] = bridged && isForeign(record) ? [...(canTakeOver(record) ? (['takeOver'] as const) : []), 'fork'] : [];
   // C10 start: a background job with a known id is attached beside the opens; nothing else holds a job to attach to
   if (canAttach(record)) return [...OPENS, 'attach', ...notice];
@@ -91,6 +95,7 @@ export const REMOTE_ACTION_COMMAND: Readonly<Partial<Record<SessionActionId, Com
   fork: 'session.fork',
   archive: 'session.archive',
   deleteConversation: 'session.delete',
+  removeWorktree: 'session.worktree.remove',
 };
 
 const registry = createHandlerRegistry<SessionActionId, [AppSessionId]>('session actions');

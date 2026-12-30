@@ -1,5 +1,5 @@
 // RW10 G10 P6: A asks from a listed row; only B has a session, with its own Git repository and profile.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -18,7 +18,7 @@ const SOURCE = 'b0c0d0e0-0000-4000-8000-0000000000d1';
 const FORK = 'b0c0d0e0-0000-4000-8000-0000000000d2';
 
 for (const carrier of ['direct', 'relay'] as const) {
-  for (const action of ['fork to a new worktree', 'delete a conversation'] as const) test(`RW10 G10: ${action} on B, ${carrier}`, async () => {
+  for (const action of ['fork to a new worktree', 'delete a conversation', 'remove a worktree'] as const) test(`RW10 G10: ${action} on B, ${carrier}`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-worktrees-')));
     const repo = await ScratchRepo.create({ sentinels: false });
     let scene: RemoteScene | undefined;
@@ -26,7 +26,8 @@ for (const carrier of ['direct', 'relay'] as const) {
     try {
       const aUserData = join(root, 'a');
       mkdirSync(aUserData);
-      const cwd = repo.root;
+      const removing = action === 'remove a worktree';
+      const cwd = removing ? await repo.addManagedWorktree('existing') : repo.root;
       const data = join(root, 'data');
       const files = join(data, 'Trash', 'files');
       mkdirSync(files, { recursive: true });
@@ -38,12 +39,12 @@ for (const carrier of ['direct', 'relay'] as const) {
       const fork = new SideJournal(FORK, target);
       const fixture = [source.write(root, 'source'), fork.write(root, 'fork')].join(',');
       const route = new NativeRoute(`macos/${carrier}/quick`);
-      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { root: '/tmp', env: { ...trash, MAWS_E2E: '1', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' }, prepare: trust(cwd) } });
+      scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { root: '/tmp', env: { ...trash, MAWS_E2E: '1', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' }, prepare: trust(repo.root) } });
       const { b } = scene;
       route.bindTarget(b.ref);
       await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
-      const project = await b.request<{ id: string }>('session.projects.add', { directory: cwd });
-      const app = (await b.request<{ appSessionId: string }>('session.create', { projectId: project.id, location: null })).appSessionId;
+      const project = await b.request<{ id: string }>('session.projects.add', { directory: repo.root });
+      const app = (await b.request<{ appSessionId: string }>('session.create', { projectId: project.id, location: removing ? { kind: 'existingWorktree', path: cwd, repoRoot: repo.root } : null })).appSessionId;
       await b.request('session.intent.patch', { appSessionId: app, patch: { gateway: 'direct' } });
       await b.request('session.start', { appSessionId: app, message: { content: 'Read the notes.', display: 'Read the notes.' }, options: {} });
       const status = (appSessionId: string) => b.request<{ process: string; turn: unknown }>('session.status', { appSessionId }).catch(() => null);
@@ -69,6 +70,41 @@ for (const carrier of ['direct', 'relay'] as const) {
         return page.getByRole('menuitem', { name, exact: true });
       };
       const del = 'Delete conversation…';
+      if (removing) {
+        const remove = 'Remove worktree…';
+        const open = async () => {
+          const item = await menu(remove);
+          await quoting(expect(item).toBeVisible({ timeout: 20_000 }), said);
+          await item.click();
+          return page.getByRole('dialog', { name: 'Remove worktree on B?' });
+        };
+        const held = await open();
+        await quoting(expect(held.getByText(/Running here: 1 session/)).toBeVisible({ timeout: 20_000 }), said);
+        await expect(held.getByRole('checkbox')).toBeDisabled();
+        await held.getByRole('button', { name: 'Cancel' }).click();
+        await b.request('session.stop', { appSessionId: app, reason: 'stop' });
+        const file = join(cwd, 'README.md');
+        writeFileSync(file, 'first draft');
+        const changed = await open();
+        const submit = changed.getByRole('button', { name: 'Discard and remove' });
+        await quoting(expect(submit).toBeDisabled({ timeout: 20_000 }), said);
+        await changed.getByRole('checkbox').check();
+        await picture('remove-worktree');
+        writeFileSync(file, 'later draft');
+        await submit.click();
+        await quoting(expect(changed.getByText(/worktree changed/)).toBeVisible({ timeout: 20_000 }), said);
+        expect(readFileSync(file, 'utf8')).toBe('later draft');
+        await picture('removal-refused');
+        await changed.getByRole('button', { name: 'Cancel' }).click();
+        const fresh = await open();
+        await fresh.getByRole('checkbox').check();
+        await fresh.getByRole('button', { name: 'Discard and remove' }).click();
+        await quoting(expect(fresh).toBeHidden({ timeout: 30_000 }), said);
+        expect(existsSync(cwd)).toBe(false);
+        expect(await repo.hasBranch('worktree-existing')).toBe(true);
+        expect(await b.request('session.get', { appSessionId: app })).toMatchObject({ archived: false });
+        return;
+      }
       if (action === 'delete a conversation') {
         await row.click();
         const tab = mainTabs(page).locator(`[role="tab"][data-tab-id="session:${addressOf(b.ref, app)}"]`);

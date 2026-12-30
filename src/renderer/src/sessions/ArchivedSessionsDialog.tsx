@@ -203,9 +203,10 @@ const NoneArchived = ({ saidElsewhere }: { saidElsewhere: boolean }) => (saidEls
 function ArchivedRow({ record: r, onUnarchive }: { record: SessionRecord; onUnarchive(): void }) {
   const unarchiveUnavailable = useRemoteUnavailable(r.appId, 'session.update');
   const deleteUnavailable = useRemoteUnavailable(r.appId, 'session.delete');
-  const elsewhere = useIsOverRl2(r.appId); // the UX wave, U9: removing a worktree on another machine is not offered
+  const elsewhere = useIsOverRl2(r.appId);
+  const whyNotRemove = useRemoteUnavailable(r.appId, 'session.worktree.remove');
   const title = displayTitle(r);
-  const removable = !elsewhere && r.worktree !== null && isManagedWorktree(r.worktree.path);
+  const removable = r.worktree !== null && isManagedWorktree(r.worktree.path);
   return (
     <li aria-label={title} className="flex items-center gap-2 border-b border-border py-1.5 last:border-b-0">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -220,7 +221,8 @@ function ArchivedRow({ record: r, onUnarchive }: { record: SessionRecord; onUnar
       </UnavailableButton>
       <ArchivedRowMenu
         label={ARCHIVED_WORDS.actions(title)}
-        removeWorktree={removable ? () => openDialog({ kind: 'cleanup', target: cleanupTargetOf(r)! }) : null}
+        removeWorktree={removable ? () => openDialog(elsewhere ? { kind: 'removeThere', appSessionId: r.appId } : { kind: 'cleanup', target: cleanupTargetOf(r)! }) : null}
+        whyNotRemove={whyNotRemove}
         remove={() => openDialog({ kind: 'delete', appSessionId: r.appId })}
         refused={deleteUnavailable}
       />
@@ -234,7 +236,7 @@ const MENU_ITEM = 'flex h-7 cursor-default items-center rounded-sm px-2 outline-
 
 // The row's "…" menu, its trigger named and tipped by the session it acts on (Settings' row menus' form). Choosing an
 // item hands the keyboard back to the trigger before the sheet opens, so the sheet returns it there.
-function ArchivedRowMenu({ label, removeWorktree, remove, refused }: { label: string; removeWorktree: (() => void) | null; remove(): void; refused: string | null }) {
+function ArchivedRowMenu({ label, removeWorktree, whyNotRemove, remove, refused }: { label: string; whyNotRemove: string | null; removeWorktree: (() => void) | null; remove(): void; refused: string | null }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const run = (action: () => void) => {
     trigger.current?.focus({ preventScroll: true });
@@ -251,11 +253,13 @@ function ArchivedRowMenu({ label, removeWorktree, remove, refused }: { label: st
       </Tip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
-          {removeWorktree !== null && (
+          {removeWorktree !== null && (whyNotRemove !== null ? (
+            <RefusedMenuItem kit={DropdownMenu} label={ARCHIVED_WORDS.removeWorktree} reason={whyNotRemove} className={MENU_ITEM} />
+          ) : (
             <DropdownMenu.Item className={MENU_ITEM} onSelect={() => run(removeWorktree)}>
               {ARCHIVED_WORDS.removeWorktree}
             </DropdownMenu.Item>
-          )}
+          ))}
           {refused !== null ? (
             <RefusedMenuItem kit={DropdownMenu} label={ARCHIVED_WORDS.delete} reason={refused} className={`${MENU_ITEM} text-fg-faint`} />
           ) : (

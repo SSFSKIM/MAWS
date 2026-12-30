@@ -204,6 +204,7 @@ export const ENDPOINT_CAPABILITIES = [
   // it too (`Endpoint.fatesListed`).
   'rl2.fates', // FATES_CAPABILITY
   'rl2.delete-conversation', // a preview and a press pinned to the launch shown
+  'rl2.remove-worktree', // checks a session's worktree on the machine at preview and removal
   'rl2.worktree-fork', // session.fork also accepts a newWorktree target
   'rl2.run-acts', // RUN_ACTS_CAPABILITY (RW10 G10): session.tellAgent, Fast, Reload skills, a plan's answer with a mode
 ] as const;

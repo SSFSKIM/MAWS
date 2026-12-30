@@ -104,6 +104,21 @@ const ran = (f: Fixture, name: string) => f.host.calls.some((c) => (c.name === '
 const AUTHORIZATION = ['grade', 'not-offered', 'act-required', 'ungraded', 'no-target', 'no-rule', 'malformed', 'class'];
 
 describe('lane B’s offer rows (M2)', () => {
+  it('the worktree preview and removal are the machine and session owners’ alone, not even a shared reader’s', async () => {
+    const { f, s, a, b } = await setup();
+    const name = 'session.worktree.preview';
+    const shown = { conversation: s.engineSessionId!, path: '/repo/.claude/worktrees/notes', head: 'a'.repeat(40), branch: 'notes', dirty: 1, ignored: 0, unpushed: 1, other: 0, running: 0, terminals: 0, locked: false, stamp: 'b'.repeat(64) };
+    f.spine.handle(name, () => shown);
+    f.spine.handle('session.worktree.remove', () => ({ removed: true }));
+    const press = (r: Remote) => r.device.action({ machine: f.ref, action: 'session.worktree.remove', args: at({ shown, discard: true }) });
+    expect(await call(a, name, at())).toMatchObject({ ok: true, output: shown });
+    expect(await act(a, press(a))).toBe('ok');
+    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [org.B], shares: [{ member: org.A, grade: 'approve' }] }, APP);
+    expect((await call(a, name, at())).error).toMatchObject({ code: 'grade' });
+    expect(await act(a, press(a))).toBe('grade');
+    expect((await call(b, name, at())).error).toMatchObject({ code: 'owners-only' });
+    expect(await act(b, press(b))).toBe('owners-only');
+  });
   it('admit each read for a caller who views the session, and refuse it for one who doesn’t', async () => {
     const { f, a, b } = await setup();
     for (const [name, input] of Object.entries(CALLS)) {
