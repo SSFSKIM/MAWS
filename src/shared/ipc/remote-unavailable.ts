@@ -106,6 +106,7 @@ export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
 export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
 export const COMPOSER_ACTS_CAPABILITY = 'rl2.composer-acts';
 export const ADD_DIRECTORY_CAPABILITY = 'rl2.add-directory';
+export const WORKTREE_FORK_CAPABILITY = 'rl2.worktree-fork';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 /**
@@ -305,7 +306,7 @@ const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperC
  * (U6f) for a person the roster does not say owns it, unknown included, since this build offers it to owners alone. The
  * `removed` phase is main's to word. RW5: an answer, while what asks for it is drawn from what was kept of the session.
  */
-export function disabledWords(command: CommandName, standing: RemoteStanding, label?: string): string | null {
+export function disabledWords(command: CommandName, standing: RemoteStanding, label?: string, needs = REMOTE_NEEDS[command]): string | null {
   if (command === 'session.stop') return routeSwitch(standing.machine);
   if (command === 'mods.list' || command.startsWith('session.ui.')) return modWindows(standing.machine);
   const declared = REMOTE_UNAVAILABLE[command];
@@ -313,7 +314,6 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   const words = ACT_WORDS[command];
   const act = label ?? words?.act;
   const { machine, phase, capabilities } = standing;
-  const needs = REMOTE_NEEDS[command];
   if (needs !== undefined && capabilities !== null && !capabilities.includes(needs)) return `Can’t ${act ?? 'do this'} on ${machine} yet. Update MAWS on ${machine} and try again.`;
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;

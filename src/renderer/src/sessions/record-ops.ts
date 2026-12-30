@@ -181,19 +181,21 @@ export async function adoptFork(source: AppSessionId, outcome: StartOutcome, mes
 }
 
 // A session's record: the shell's copy, else (an archived session, which the shell's list leaves out) main's.
-export function useRecord(appSessionId: AppSessionId): SessionRecord | null {
+export function useRecord(appSessionId: AppSessionId, onError?: (message: string) => void): SessionRecord | null {
   const held = useSessions((s) => s.records.get(appSessionId) ?? null);
   const [fetched, setFetched] = useState<SessionRecord | null>(null);
   useEffect(() => {
     if (held !== null) return;
     let live = true;
     void ipc.invoke('session.get', { appSessionId }).then((result) => {
-      if (live && result.ok) setFetched(result.value);
+      if (!live) return;
+      if (result.ok && result.value !== null) setFetched(result.value);
+      else onError?.(result.ok ? 'This session is no longer available.' : result.error.message);
     });
     return () => {
       live = false;
     };
-  }, [appSessionId, held]);
+  }, [appSessionId, held, onError]);
   return held ?? (fetched?.appId === appSessionId ? fetched : null);
 }
 

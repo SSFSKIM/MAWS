@@ -1985,6 +1985,18 @@ describe('the fork (`rl2.session-acts`)', () => {
     expect(l.base).toEqual([]);
   });
 
+  it('sends a worktree target only to an endpoint that takes it, as one signed fork', async () => {
+    const l = lab({ tabs: [] });
+    const request = { ...FORK, message: null, rewindTo: null, target: { kind: 'newWorktree', name: 'copy', branch: { kind: 'existing', name: 'topic' } } };
+    l.link.onAct = settleWith({ state: 'done', result: STARTING });
+    l.link.relink(SESSION_ACTS);
+    expect(await l.cmd('session.fork', request)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on mini/i) } });
+    expect(l.link.acts).toHaveLength(0);
+    l.link.relink([...SESSION_ACTS, 'rl2.worktree-fork']);
+    expect(await l.cmd('session.fork', request)).toEqual({ ok: true, value: STARTING });
+    expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'session.fork', args: request, executor: 'machine', stepUp: 'required', requires: 'rl2.worktree-fork' }]);
+  });
+
   it('waits for its answer within the fork’s budget past the pending bound, where another act reads pending', async () => {
     const l = lab({ tabs: [] });
     l.link.relink(SESSION_ACTS);

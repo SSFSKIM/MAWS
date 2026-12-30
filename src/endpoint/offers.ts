@@ -247,11 +247,10 @@ const recordAct = (change: Readonly<Record<string, (value: unknown) => boolean>>
  */
 const isUnarchive = (input: unknown): boolean => isFields(input, ['appSessionId', 'patch']) && isFields(input.patch, ['archived']) && Object.keys(input.patch as object).length === 1 && (input.patch as { archived?: unknown }).archived === false;
 const isArchivedList = (input: unknown): boolean => isFields(input, ['includeArchived']) && (input as { includeArchived?: unknown }).includeArchived === true;
-/**
- * The UX wave (U9, M2): a fork from another machine is in place alone (a new worktree's sheet checks names and branches
- * on the asking Mac); its `rewindTo` and first message are as the schema has them.
- */
-const isInPlaceFork = (input: unknown): boolean => isFields(input, ['appSessionId', 'target', 'message', 'rewindTo']) && isFields(input.target, ['kind']) && (input.target as { kind?: unknown }).kind === 'inPlace';
+// A worktree fork is the sheet's whole conversation only. The schema takes a name and a branch, never a path.
+const isFork = (input: unknown): boolean =>
+  isFields(input, ['appSessionId', 'target', 'message', 'rewindTo']) && isFields(input.target, ['kind', 'name', 'branch']) &&
+  (input.target.kind === 'inPlace' || (input.target.kind === 'newWorktree' && input.rewindTo === null && input.message === null));
 
 /** P5 O8 M4b: the call that reads the machine's grant ledger back (grants.ts), and its input: none. */
 export const ENDPOINT_GRANTS = 'endpoint.grants';
@@ -625,10 +624,10 @@ export const OFFERS: Offers = {
     // adds only what an interrupt allows, ending the running turn), on the session's live launch; the engine host's queue
     // answers `nothing_waiting` for any uuid that is not a pending steer of that session.
     'session.steer.sendNow': laneB('act'),
-    // M2: a fork in place (graded `spawn`, a right on the machine), the machine's owners' alone, who must also view the
+    // A fork in place or into a worktree (graded `spawn`, a right on the machine), the machine's owners' alone, who must also view the
     // source (authorize.ts): a fork names no starter, so it is the owners'. Composed by the services under the operation,
     // answered at its setup's `launching` and held there to the machine's ceiling on the record it copies its mode from.
-    'session.fork': { kind: 'act', executor: 'machine', target: 'appSessionId', owners: true, accepts: isInPlaceFork },
+    'session.fork': { kind: 'act', executor: 'machine', target: 'appSessionId', owners: true, accepts: isFork },
     // The question sheet's C6.1 (§P5): a session's sheet for a native device, by the one resolver. The view and its
     // lookups and a body at `view`, a put at `converse` whatever its lines say, under the services' ledger with the
     // session as its target; the list admitted at `list` and cut per session (calls.ts). `sheet.read` (the whole model)

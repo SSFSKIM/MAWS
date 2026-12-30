@@ -74,7 +74,7 @@ export function sessionActionsFor(record: SessionRecord, { bridged = false, remo
  * The acts a session on another machine offers, whether this Mac holds its record or only its listing (the UX wave, U9:
  * docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces §6). In SESSION_ACTIONS' order: with a
  * record, the three opens; for lane B, Pin with a record whose machine keeps the member's reading (P5 O8 M6a), Rename…
- * when the session is yours (`mine`, the listing's: nobody else holds `manage`), Fork, Archive when yours. A terminal
+ * when the session is yours (`mine`, the listing's: nobody else holds `manage`), either Fork, Archive when yours. A terminal
  * session there (lane A) has nothing more: a link act finds a session by a MAWS session id, which it has none of here
  * (UC-7.4). The record's other writes, a delete and a worktree's removal stay declared. U7 adds its opens and Hide to the
  * case with no record.
@@ -82,7 +82,7 @@ export function sessionActionsFor(record: SessionRecord, { bridged = false, remo
 export function remoteSessionActions({ lane, record, mine, remoteReading }: { lane: 'A' | 'B'; record: boolean; mine: boolean; remoteReading: boolean }): SessionActionId[] {
   const opens: SessionActionId[] = record ? [...OPENS] : [];
   if (lane === 'A') return opens;
-  return [...opens, ...(record && remoteReading ? (['pin'] as const) : []), ...(mine ? (['rename'] as const) : []), 'fork', ...(mine ? (['archive'] as const) : [])];
+  return [...opens, ...(record && remoteReading ? (['pin'] as const) : []), ...(mine ? (['rename'] as const) : []), 'fork', 'forkToWorktree', ...(mine ? (['archive'] as const) : [])];
 }
 
 /** The command an action issues for a session on another machine: what a menu's item asks the window's helper about. */

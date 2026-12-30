@@ -21,7 +21,7 @@
 // else; test/lane-b/renderer-guards.test.ts holds the renderer to it.
 import { useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { disabledWords, REMOTE_NEEDS, type RemoteStanding } from '@shared/ipc/remote-unavailable';
+import { disabledWords, REMOTE_NEEDS, WORKTREE_FORK_CAPABILITY, type RemoteStanding } from '@shared/ipc/remote-unavailable';
 import type { CommandName } from '@shared/ipc/schema';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -29,7 +29,6 @@ import { REMOTE_ACTION_COMMAND, type SessionActionId } from '../app/session-acti
 import { heardNotOffered, notOfferedRefusals, REMOTE_SURFACE_WORDS, useNotOfferedRefusals } from '../artifacts/remote-surfaces';
 import { isMidTurn } from '../sessions/listed-state';
 import { useSessions } from '../stores/sessions';
-import { useIsOverRl2 } from './remote-session';
 import { remoteStandingOf, useRemoteStanding } from './remote-standing';
 
 /** UC-7.5's Fork while the session's turn runs: the composer's own words (composer/InlineEdit.tsx `BUSY_REASON`). */
@@ -82,12 +81,14 @@ export function useRemoteUnavailableAs(label: string, appSessionId: AppSessionId
  * words while the one reader of its state says it works (sessions/listed-state.ts). Null for a session on this Mac, where
  * Fork is unchanged.
  */
-export function useForkUnavailable(appSessionId: AppSessionId | null): string | null {
+export function useForkUnavailable(appSessionId: AppSessionId | null, worktree = false): string | null {
   const id = appSessionId ?? NONE;
-  const words = useRemoteUnavailable(appSessionId, 'session.fork');
-  const remote = useIsOverRl2(id);
+  const standing = useRemoteStanding(id);
   const working = useSessions((s) => isMidTurn(s.digests.get(id), s.listed.get(id)));
-  if (!remote) return null;
+  if (standing === null) return null;
+  const words = worktree
+    ? disabledWords('session.fork', standing, 'fork to a new worktree', WORKTREE_FORK_CAPABILITY)
+    : disabledWords('session.fork', standing);
   return words ?? (working ? TURN_RUNS : null);
 }
 
@@ -98,7 +99,8 @@ export function useSessionActionUnavailable(id: SessionActionId, appSessionId: A
     const command = id === 'fork' ? undefined : REMOTE_ACTION_COMMAND[id];
     return command === undefined ? [] : [command];
   }, [id]);
-  const fork = useForkUnavailable(id === 'fork' ? appSessionId : null);
+  const isFork = id === 'fork' || id === 'forkToWorktree';
+  const fork = useForkUnavailable(isFork ? appSessionId : null, id === 'forkToWorktree');
   const other = useUnavailable(undefined, appSessionId, commands);
-  return id === 'fork' ? fork : other;
+  return isFork ? fork : other;
 }
