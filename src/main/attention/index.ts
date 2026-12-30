@@ -15,6 +15,7 @@ import { appWindows, isAppWindow } from '../windows'; // E2
 import { createNavigationRelay } from './navigation';
 import type { NotificationActions } from './actions';
 import type { RemoteAttention } from '../lane-b/remote-attention';
+import type { RemoteSummaries } from '../lane-b/remote-summaries';
 import { startModNotices, type ModNoticeDeps } from './mod-notices'; // mod client repair, U4
 import { startNotifier, type NotifierDeps, type NotifierView } from './notifier';
 
@@ -23,7 +24,7 @@ import { startNotifier, type NotifierDeps, type NotifierView } from './notifier'
 // question sheet's C6.2: `remoteQuestions`, the sheet questions of other machines accounted for (./remote-questions.ts).
 export function startAttention(
   view: NotifierView,
-  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'>; mods?: Pick<ModNoticeDeps, 'hosts' | 'view'>; onShowAsked?(listener: (appSessionId: AppSessionId) => void): () => void },
+  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions' | 'isMine'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'>; remoteTurns?: Pick<RemoteSummaries, 'onChange' | 'sayAgain'>; mods?: Pick<ModNoticeDeps, 'hosts' | 'view'>; onShowAsked?(listener: (appSessionId: AppSessionId) => void): () => void },
 ): () => void {
   const viewing = new Map<ClientId, { appSessionId: AppSessionId | null; release(): void }>();
   registerMainHandler('attention.viewing', ({ appSessionId }, { client }) => {
@@ -53,6 +54,7 @@ export function startAttention(
   // told it again too, which a reloaded page or a new window would otherwise lack until the machine's next snapshot
   registerMainHandler('attention.pendingNavigate', () => {
     deps.remote?.sayAgain();
+    deps.remoteTurns?.sayAgain(); // RW10 G3
     return { navigate: relay.take() };
   });
   followAppPages(app, relay.pageGone);
@@ -65,7 +67,7 @@ export function startAttention(
 
   const isFocused = () => appWindows().some((win) => win.isFocused()); // E2: app windows only
   // Listen immediately, including during store retries; only restored arrivals are silent.
-  const stop = startNotifier(view, { port: deps.port, actions: deps.actions, isFocused, isViewing, navigate: relay.deliver, failure: relay.failure, settings: deps.settings, emit, emitFrom, remote: deps.remote, remoteTitle: deps.remoteTitle, remoteQuestions: deps.remoteQuestions });
+  const stop = startNotifier(view, { port: deps.port, actions: deps.actions, isFocused, isViewing, navigate: relay.deliver, failure: relay.failure, settings: deps.settings, emit, emitFrom, remote: deps.remote, remoteTitle: deps.remoteTitle, remoteTurns: deps.remoteTurns, isMine: deps.isMine, remoteQuestions: deps.remoteQuestions });
   const tellOne: ModNoticeDeps['emit'] = (name, payload) => {
     const windows = appWindows();
     const window = windows.find((win) => win.isFocused()) ?? windows[0];

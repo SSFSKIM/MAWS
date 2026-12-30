@@ -9,7 +9,8 @@
 // once the rows say so.
 //
 // RW9 F6: a chat just started there is held too, tab or none, until its first message has gone or is the person's again
-// (`starting`, ../intents/starts.ts): its record is here before its pane is, and the message goes with no pane open.
+// (`starting`, ../intents/starts.ts): its record is here before its pane is, and the message goes with no pane open. RW10
+// G3: so is a session a reply field is in, on a row or a card (./replying.ts).
 //
 // `open` is called for every address a tab holds at each read (opening is the adapter's to make idempotent, and a
 // re-read is how a later click retries a session that could not be placed); `close` once, after the linger, or at once
@@ -79,7 +80,7 @@ export interface RemoteInterestDeps {
   /** Whether the org rows list the session as lane A. */
   isLaneA(machine: MachineRef, session: string): boolean;
   lingerMs: number;
-  /** The chats started there whose first message is still to go. */
+  /** The chats started there whose first message is still to go, and the sessions being replied to from outside a tab. */
   starting?(): readonly string[];
   open(machine: MachineRef, app: string): void;
   close(machine: MachineRef, app: string): void;

@@ -144,6 +144,7 @@ import type { ClientRef } from '@shared/ipc/client';
 import { DOCUMENT_OPEN_MS } from '../artifacts/remote-open';
 import { createRemoteArtifacts, type RemoteArtifacts } from './remote-artifacts';
 import { createRemoteAttention, type RemoteAttention } from './remote-attention';
+import { createRemoteSummaries, type RemoteSummaries } from './remote-summaries'; // RW10 G3
 import { closeLease, createRemoteConnectors, MACHINE_CALLS, reportWindow, type MachineActOptions } from './remote-connectors';
 import { createRemotePort, type CallbackServer, type CallbackHandler, type RemotePortTiming } from './remote-port';
 import { createRemoteWindows } from './remote-windows';
@@ -228,7 +229,7 @@ export interface RemoteLaneBDeps {
   local: MachineRef;
   /** `main.tabs`: the addresses of RL2 machines are the interest. */
   layout: Pick<LayoutFileStore, 'get' | 'onChange'>;
-  /** RW9 F6: the chats started on other machines whose first message is still to go; `refresh` reads them again. */
+  /** RW9 F6: the chats started on other machines whose first message is still to go, and (RW10 G3) the sessions replied to with no tab; `refresh` reads them again. */
   starting?(): readonly string[];
   /** Machines.remote. */
   remote(machine: MachineRef): RemoteLink | null;
@@ -310,6 +311,8 @@ export interface RemoteLaneB {
   };
   /** P5 O7 M6: every RL2 machine's attention, from its feed, for the badge and the notifier. */
   attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain' | 'join' | 'terminalRequest'>;
+  /** RW10 G3: what every RL2 machine's sessions say of themselves, for the notifier. */
+  summaries: Pick<RemoteSummaries, 'of' | 'onChange' | 'sayAgain'>;
   /** The hosted store's H8: each machine's word on its questions, from its `sheet` feed. */
   sheetWords: Pick<RemoteSheets, 'words' | 'onWords' | 'names'>;
   /** P5 O7 M5a: `remote.openCopy` (main's handler's) and a remote artifact's files for Save As (src/main/library/files.ts). */
@@ -615,6 +618,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     holds: (machine, app) => machines.get(machine)?.lanes.get(app)?.open === true, // a lane a tab holds, not one a send keeps
     log: deps.log,
   });
+  const summaries = createRemoteSummaries({ remote: deps.remote, onRemote: deps.onRemote, emit: deps.emit, timing, log: deps.log }); // RW10 G3
   const statedAs = new Map<string, string>(); // RW6: the terminal session each feed's statement is held for, by the feed
   const folders = createRemoteFolders({ save: (link, fields) => save(link, 'folder.write', fields), remote: deps.remote, emit: deps.emit, log: deps.log, feedRetryMs: timing.feedRetryMs }); // RW9 F1
   const checkout = createRemoteCheckout({
@@ -1627,6 +1631,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, 'binding' in source ? source : { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
     },
     attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain(), join: (waits) => attention.join(waits), terminalRequest: (...request) => attention.terminalRequest(...request) },
+    summaries: { of: (machine, app) => summaries.of(machine, app), onChange: (listener) => summaries.onChange(listener), sayAgain: () => summaries.sayAgain() },
     sheetWords: { names: (machine, session) => sheets.names(machine, session), words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },
     replay(machine, app) {
       const lane = machines.get(machine)?.lanes.get(app);
@@ -1641,6 +1646,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       checkout.stop();
       folders.stop();
       attention.stop();
+      summaries.stop();
       sheets.stop(); // C6.2
       spawns.stop();
       ptys.stop();
