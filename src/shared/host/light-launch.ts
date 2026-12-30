@@ -150,13 +150,13 @@ export class LightLaunch {
       const small = smallestOf(light);
       held.small = small === null ? null : JSON.stringify(small);
     }
-    this.things.add(event, held);
     this.held.push(held);
     if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {
       const pieces = this.streaming.get(blockOf(event, event.blockType));
+      this.things.add(event, held, pieces?.[0]);
       if (pieces === undefined) this.streaming.set(blockOf(event, event.blockType), [held]);
       else pieces.push(held);
-    }
+    } else this.things.add(event, held);
     // an aborted one is what an interrupt had of it
     if (event.kind === 'assistant.block.complete' && !event.aborted) this.finish(blockOf(event, event.block.type));
     if (event.kind === 'process.exited') this.dropWaiting(0); // none of them is answered now

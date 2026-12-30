@@ -372,7 +372,7 @@ export function smallestOf(event: OpeningEvent): OpeningEvent | null {
     cuts.set(key, cuts.get(key) ?? length);
     fields[key] = value;
   };
-  const answer = (): LightEvent => ({ ...fields, light: [...cuts] }) as LightEvent;
+  const answer = (): LightEvent => ({ ...base, ...fields, light: [...cuts] }) as LightEvent;
   // Long text, an arbitrary tool payload and the content block that repeats it. Keep
   // the block's type and call id even when the input consists of a million small fields.
   for (const [key, value] of Object.entries(fields)) {
