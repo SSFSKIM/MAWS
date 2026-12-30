@@ -286,6 +286,18 @@ describe('one of Discover’s', () => {
     await app.change((again as { question: string }).question, [0]);
     expect(app.machine.asked[1]!.items).toMatchObject([{ from: 'tide-tools/plugins', accept: sha256 }]);
   });
+  it('does not fall back to an installed plugin when the item that asked to run a command has left Discover', async () => {
+    const app = new App(new Machine());
+    const of = { do: 'plugin-add', id: 'new@tools' } as const;
+    app.listed = { ...LISTED, install: { kind: 'plugin', marketplaceSource: 'acme/tools', marketplaceName: 'tools', pluginName: 'new', ref: null, present: true } };
+    const first = await app.setups.list(MINI, app.held!.at, of, undefined, LISTED.id);
+    if (first.is !== 'list') throw Error(first.why);
+    const sha256 = 'c'.repeat(64);
+    app.machine.ends = [{ is: 'asks', command: { sha256, text: 'npm ci' } }];
+    await app.change(first.question, [0]);
+    app.listed = null;
+    expect(await app.setups.list(MINI, app.held!.at, of, sha256)).toEqual({ is: 'none', why: 'nothing' });
+  });
   const connector = { url: 'https://one.example/mcp', transport: 'http' as const };
   const on = { bound: 'owner', channel: 1, connector };
   const add = { do: 'connector-add', id: 'linear' } as const;
@@ -642,6 +654,38 @@ describe('skills and instructions', () => {
     const pressed = app.setups.change(MINI, question, [0]);
     await app.setups.changing(MINI, { question });
     expect(await pressed).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    expect(machine.asked).toEqual([]);
+  });
+
+  it('Cancel still withdraws the list in flight after another window previews a different question', async () => {
+    file('here', 'CLAUDE.md', 'mine');
+    const { machine, app, question } = await start();
+    const touch = vi.fn(() => true);
+    app.confirming = touch;
+    const pressed = app.setups.change(MINI, question, [0]);
+    const preview = await app.question();
+    expect(preview).not.toBe(question);
+    await app.setups.changing(MINI, { question });
+    expect(await pressed).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    expect(touch).not.toHaveBeenCalled();
+    expect(machine.asked).toEqual([]);
+    expect((await app.setups.change(MINI, preview, [0])).is).not.toBe('refused');
+    expect(touch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask for a touch after Cancel while the last file part awaits its answer', async () => {
+    file('here', 'CLAUDE.md', 'mine');
+    const { machine, app, question } = await start();
+    const touch = vi.fn(() => true);
+    app.confirming = touch;
+    const hear = machine.hear.bind(machine);
+    machine.hear = (message) => {
+      const answer = hear(message);
+      if (machine.staged.length > 0) void app.setups.changing(MINI, { question });
+      return answer;
+    };
+    expect(await app.setups.change(MINI, question, [0])).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    expect(touch).not.toHaveBeenCalled();
     expect(machine.asked).toEqual([]);
   });
 

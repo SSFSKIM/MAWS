@@ -93,6 +93,26 @@ export function planOf({ key, beside, here, there, markets, home, options, conne
     return new Set(theirs == null ? [] : here.plugins.rows.find((each) => each.id === id)?.set?.map(({ name }) => name).filter((name) => !theirs.some((each) => each.name === name)));
   };
 
+  // A Discover press is for the item that is still listed, even if this Mac also has it installed.
+  if (of?.do === 'plugin-add' && catalog !== undefined) {
+    const route = catalog.install;
+    if (catalog.kind !== 'plugin' || catalog.scanBlocked !== null || route.kind !== 'plugin' || of.id !== `${route.pluginName}@${route.marketplaceName}`) return [];
+    if (!there.plugins.read || there.plugins.rows.some(({ id }) => id === of.id)) return [];
+    const { marketplaceName: name, marketplaceSource } = route;
+    const theirs = there.marketplaces.rows.find((each) => each.name === name);
+    // Discover lists a locator without its branch. Only where there is no marketplace here is that the whole source.
+    const own = markets.find((each) => each.name === name);
+    const mine = here.marketplaces.rows.find((each) => each.name === name);
+    const installed = here.plugins.rows.find(({ id }) => id === of.id);
+    const absent = installed === undefined && !route.present && here.marketplaces.read && mine === undefined && own === undefined;
+    const from = absent ? listedAt(marketplaceSource) : own?.locator === marketplaceSource && still(of.id) ? source(name) : { no: 'source' as const };
+    const same = theirs !== undefined && (mine !== undefined ? mine.mark === theirs.mark : 'from' in from && marksOfSource(mark, name, from.from).includes(theirs.mark));
+    const at = 'no' in from || theirs === undefined ? from : same ? { market: marketplaceWord(mark, theirs) } : { no: 'other-marketplace' as const };
+    const { options: beside, own: values, ...set } = installed === undefined || 'no' in at ? { options: [], own: {} } : optionsOf(of.id, null, true);
+    line(of, 'no' in at ? null : { do: 'plugin-add', id: of.id, was: 'absent', ...at, ...accept, ...set }, { options: beside, runs: installed === undefined ? runsOf(catalog) : (installed.runs ?? null), needs: needsOf(of.id), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) }, values);
+    return planned;
+  }
+
   for (const row of beside.plugins.rows) {
     const { id } = row;
     if (of !== undefined && of.id !== id) continue;
@@ -140,20 +160,6 @@ export function planOf({ key, beside, here, there, markets, home, options, conne
       const raised = [...values].every((name) => less.has(name));
       if (beside.length > 0) line({ do: 'plugin-set', id }, { do: 'plugin-set', id, was, values: set }, { group: raised ? 'raised' : 'otherwise', ticked: raised && Object.keys(set).length > 0, options: beside }, own);
     }
-  }
-  // P6: one that this Mac hasn't got, from where Discover lists it. Nothing of this Mac's goes with it.
-  const route = catalog?.scanBlocked === null ? catalog.install : undefined;
-  if (of?.do === 'plugin-add' && planned.length === 0 && route?.kind === 'plugin' && of.id === `${route.pluginName}@${route.marketplaceName}` && there.plugins.read && !there.plugins.rows.some(({ id }) => id === of.id)) {
-    const { marketplaceName: name, marketplaceSource } = route;
-    const theirs = there.marketplaces.rows.find((each) => each.name === name);
-    // Discover lists a locator without its branch. Only where there is no marketplace here is that the whole source.
-    const own = markets.find((each) => each.name === name);
-    const mine = here.marketplaces.rows.find((each) => each.name === name);
-    const absent = !route.present && here.marketplaces.read && mine === undefined && own === undefined;
-    const from = absent ? listedAt(marketplaceSource) : own?.locator === marketplaceSource && still(of.id) ? source(name) : { no: 'source' as const };
-    const same = theirs !== undefined && (mine !== undefined ? mine.mark === theirs.mark : 'from' in from && marksOfSource(mark, name, from.from).includes(theirs.mark));
-    const at = 'no' in from || theirs === undefined ? from : same ? { market: marketplaceWord(mark, theirs) } : { no: 'other-marketplace' as const };
-    line(of, 'no' in at ? null : { do: 'plugin-add', id: of.id, was: 'absent', ...at, ...accept }, { runs: runsOf(catalog!), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) });
   }
   for (const { id, is, withPlugin } of beside.marketplaces.rows) {
     if (of !== undefined ? of.id !== id : is !== 'absent' || withPlugin) continue;

@@ -82,6 +82,20 @@ it('is no line where it is there already, where what is there wasn’t read, whe
   expect(from({ pluginName: 'another' })).toEqual([]);
 });
 
+it('checks a fresh Discover listing even for a plugin already installed on this Mac', () => {
+  const own = market('tide-tools', 'tide-tools/plugins', 'github', 'next');
+  const here = look([own], { plugins: { read: true, rows: [plugin(ADD.id)] } });
+  const listed = (install: CatalogItem['install'], scanBlocked: string | null = null) => plan({ ...ITEM, install, scanBlocked }, here, look([]), [own]);
+  expect(listed(route({ present: true }))[0]?.item).toMatchObject({ ...ADD, from: 'tide-tools/plugins#next' });
+  expect(listed(route(), 'malware')).toEqual([]);
+  expect(listed(route({ pluginName: 'another' }))).toEqual([]);
+  expect(listed(route({ marketplaceName: 'another' }))).toEqual([]);
+  expect(listed({ kind: 'manual', docsUrl: null, reason: 'not installable' })).toEqual([]);
+  expect(listed(route({ marketplaceSource: 'another/tools' }))[0]?.item).toBeNull();
+  const orphan = look([], { plugins: here.plugins });
+  expect(from({}, undefined, orphan), 'an installed plugin without a verifiable source').toEqual(['source']);
+});
+
 const connector = (over: Partial<ConnectorRoute>): CatalogItem => ({ ...ITEM, kind: 'connector', install: { kind: 'connector', name: 'linear', url: null, urlPattern: null, urlOptions: [], transport: 'http', authPosture: 'auth_required', ...over } });
 const TO: Thing = { do: 'connector-add', id: 'linear' };
 it('a connector goes at its address, or at one that its rule or its choice lets through', () => {

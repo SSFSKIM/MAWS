@@ -186,9 +186,9 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
   // Newest first. Older ends stay for the open windows for a day, not on disk: a quit closes those sheets.
   let recs = was.recs;
   const questions = new Map<MachineRef, Question>();
-  const confirming = new Set<MachineRef>();
+  // Another window can replace the preview without replacing the press whose files are being sent.
+  const confirming = new Map<MachineRef, { question: string; withdrawn: boolean }>();
   const visits = new Map<Rec, Visiting>(); // the sign-ins this Mac's browser is waited for
-  const withdrawn = new Set<string>(); // the lists the person took back before they left
   const links = new Map<MachineRef, { link: RemoteLink; off(): void }>();
   let asked = 0;
   let stopped = false;
@@ -367,7 +367,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (held === null || held.at !== look || held.binding !== at.under) return none('look');
       const id = picked ?? (agreed === undefined ? null : (of(machine)?.catalog ?? null)); // its command is read, and it is the same one
       const catalog = id === null || thing === undefined ? null : await deps.catalog(id).catch(() => null);
-      if (picked !== undefined && catalog === null) return none('nothing');
+      if (id !== null && catalog === null) return none('nothing');
       const markets = thing?.do.startsWith('connector-') === true ? [] : await deps.marketplaces(held.here.look.folder).catch(() => null);
       if (markets === null) return none('here');
       if (deps.held(machine) !== held) return none('look');
@@ -409,7 +409,8 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (chosen.length === 0 || !chosen.every((each) => each !== null) || ticked.some((at) => held.lines[at]?.listed.file?.both === true && !held.seen.has(at))) return { is: 'refused', why: 'changed' };
       const last = of(machine);
       if (confirming.has(machine) || (last !== undefined && last.over === null)) return { is: 'refused', why: 'busy' };
-      confirming.add(machine);
+      const press = { question, withdrawn: false };
+      confirming.set(machine, press);
       try {
         const at = await reach(machine);
         if (typeof at === 'string') return { is: 'refused', why: at };
@@ -417,7 +418,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         if (at.under !== under) return { is: 'refused', why: 'rebound' };
         const away = moved(machine, held.on);
         if (away !== null) return { is: 'refused', why: away };
-        const stillGoes = () => moved(machine, held.on) === null && boundNow(machine, under) && deps.mineNow(machine) && !withdrawn.has(question);
+        const stillGoes = () => moved(machine, held.on) === null && boundNow(machine, under) && deps.mineNow(machine) && !press.withdrawn;
         const sends = chosen.flatMap(({ item, files }) => (files === undefined ? [] : [{ item: item as FileItem, files }]));
         if (sends.length > 0 && !at.files) return { is: 'refused', why: 'not-offered' };
         const packed = sends.length === 0 ? { items: [], bundles: [] } : await deps.files.pack(held.held.here.look.folder, held.key, sends);
@@ -427,7 +428,8 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         const args: CustomizeArgs = { key: held.key, folder: held.folder, items: items.filter((item) => item !== null) };
         if (args.items.length === 0) return { is: 'refused', why: 'here-changed' };
         const kept = await sendBundles(at.link, packed.bundles, deps.now, stillGoes); // they are there before the person confirms: from then on nothing takes long
-        if (kept !== null) return { is: 'refused', why: withdrawn.has(question) ? 'step-up-cancelled' : kept === 'withdrawn' ? 'rebound' : kept };
+        if (press.withdrawn) return { is: 'refused', why: 'step-up-cancelled' };
+        if (kept !== null) return { is: 'refused', why: kept === 'withdrawn' ? 'rebound' : kept };
         let rec: Rec | null = null;
         let told = false;
         const handle = at.link.act({
@@ -444,7 +446,6 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
               throw error;
             }
             rec = next;
-            confirming.delete(machine); // its record keeps the next one away from here on
           },
           noted: ({ ledger }) => {
             if (rec === null) return;
@@ -465,12 +466,11 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
           const refused = outcome.state === 'refused' ? outcome.reason : null;
           if (refused !== 'step-up-cancelled' && questions.get(machine) === held) questions.delete(machine);
           const answer = rec === null ? { is: 'refused' as const, why: refused ?? 'offline' } : end(rec, outcome, told);
-          return answer.is === 'refused' && answer.why === 'withdrawn' ? { is: 'refused', why: withdrawn.has(question) ? 'step-up-cancelled' : 'rebound' } : answer;
+          return answer.is === 'refused' && answer.why === 'withdrawn' ? { is: 'refused', why: press.withdrawn ? 'step-up-cancelled' : 'rebound' } : answer;
         });
         return await Promise.race([ended, left]);
       } finally {
         confirming.delete(machine);
-        withdrawn.delete(question);
       }
     },
 
@@ -497,7 +497,8 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
     },
 
     async changing(machine, { stop, open, question, op } = {}) {
-      if (question !== undefined && confirming.has(machine) && questions.get(machine)?.id === question) withdrawn.add(question);
+      const press = confirming.get(machine);
+      if (press !== undefined && press.question === question) press.withdrawn = true;
       const rec = of(machine, op);
       if (rec === undefined || !boundNow(machine, rec.under) || !deps.mineNow(machine)) return null;
       if (rec.over !== null && deps.now() - rec.over > TOLD_MS) {
