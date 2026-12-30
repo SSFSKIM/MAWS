@@ -75,7 +75,7 @@ it('a row offers what fits how the thing is there, and only on a machine that ta
 it('a line says what goes, what of it is a program, what is newer there and what stays', () => {
   const says = (thing: Listed, linux = false) => { const { words, runs, label } = lineOf(thing, 'studio', linux, NOW); return runs === null ? words : `${words} ${label} ${runs}`; };
   expect(THINGS.map((each) => says(each))).toEqual([
-    'Skill, 7 files. Has a program: place.py', 'Agent', '2 files differ, one is newer on studio. notes.md is only there and stays', 'Newer on studio, Dec 28', '23.0 MB in 12 files, which is too much to send. A skill goes up to 20 MB and 500 files',
+    'Skill, 6 files. Has a program: place.py', 'Agent', '2 files differ, one is newer on studio. notes.md is only there and stays', 'Newer on studio, Dec 28', '23.0 MB in 12 files, which is too much to send. A skill goes up to 20 MB and 500 files',
   ]);
   expect(says(line({ group: 'raised' }, { files: 5, goes: 2, programs: ['a', 'b', 'c', 'd'] }))).toBe('2 files it doesn’t have. Has programs: a, b and 2 more');
   const gone = line({ do: 'skill-remove', group: 'asked' });

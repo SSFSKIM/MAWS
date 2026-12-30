@@ -148,7 +148,7 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | P1 | `97bffafe23` | #1469 | built; IPC 149, RL2 1.61 |
 | P2 | `4610756aee` | — | built; IPC 150, RL2 1.62 |
 | P3 | — | — | not begun |
-| P4 | — | — | not begun |
+| P4 | `c6332097cd` (P2) | — | built; IPC 152, RL2 1.64 |
 | P5 | — | — | not begun |
 | P6 | — | — | not begun |
 
@@ -177,3 +177,14 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *The confirmation of macOS* lists a change thing by thing. It names options and never shows a value, nor the look's key.
 - *What came along* (a plugin another one needs) is named before by what this Mac's own says it depends on, and after by comparing with the look that follows.
 - *What is told after* stands on the page for a day, also after a quit, and goes with the next list.
+
+**P4, what building it settled.**
+- *The bytes go before the list and before the touch.* `machine.customizePart` brings them in X10's parts, packed into bundles that the items name by digest and place; they wait on X in a private file, its sender's alone, for ten minutes at most, and go with the list. Nothing is taken from them before the list with its touch is taken. So the touch comes last: an act may be no older than a minute, and twenty megabytes over the relay can take longer. A cut that lasts beyond a few seconds ends it before anybody is asked: nothing was done, and it is pressed again.
+- *Only what differs goes.* A skill's item has the files that X lacks or has otherwise; the word of its state covers all of them. A skill that only lacks files is brought up to this Mac's and is ticked, since nothing of it is lost.
+- *A file that changed here since* is found as the list is pressed: every file is read once more and must have the mark it was shown under. That one thing isn't sent, the others are, and it is told among their ends.
+- *Put in place.* A file by one rename. A folder by two, since Node has no exchange of two names: a process that ends between them leaves the old one beside, and the next change in that folder puts it back. A folder is a copy of the old one with the new files in it, so what only X has stays, `node_modules` and `.git` too.
+- *Links.* One that leads to a skill's folder or to an instruction is kept, and what it leads to is written. One inside a skill is left: a file behind it belongs to something else as well, so an item that would change it isn't done and says so. Removing a linked thing removes the link.
+- *See both* reads X's text at the press (`machine.customizedText`), against the mark it was shown under, and main lets the tick through only after it. A text that holds a key, or is longer than 512 KB, is said to be so, and then may be replaced: X keeps it. From an instruction's own row the two texts are in the sheet at once, so that row has no act of its own for it.
+- *Where it is kept* on Linux is `~/.local/share/maws/replaced`, a folder for each, for 30 days.
+- *That machine's own `.env`* is neither compared nor offered to be replaced. This Mac's `.env` is offered, unticked, where X has none.
+- *An engine host has a capability of its own for it* (`engine.customizeFiles`) and a command beside the plugins' (`customization.applyFiles`), since what a command takes and answers may not grow under one name.

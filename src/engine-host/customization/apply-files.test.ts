@@ -148,6 +148,17 @@ it('changes nothing behind a link in a skill, and takes the place of nothing els
   expect(await names(at('skills/notes'))).toEqual(['todo.txt']);
 });
 
+it('puts what was there into the Trash of a Mac, by its name', async () => {
+  await file(at('skills/labels/SKILL.md'), '# Old\n');
+  await file(at('CLAUDE.md'), 'old\n');
+  const words = await shown();
+  expect(await act(await skill('labels', words.skill('labels'), [['SKILL.md', '# New\n']]), { platform: 'darwin' })).toEqual({ is: 'done', kept: 'trash' });
+  expect(await act(await instruction('CLAUDE.md', words.text('CLAUDE.md'), 'new\n'), { platform: 'darwin' })).toEqual({ is: 'done', kept: 'trash' });
+  expect(await act({ item: ItemSchema.parse({ do: 'text-remove', id: 'CLAUDE.md', was: (await shown()).text('CLAUDE.md') }) }, { platform: 'darwin' })).toEqual({ is: 'done', kept: 'trash' });
+  const trash = join(home, '.Trash');
+  expect([(await names(trash)).length, await text(join(trash, 'labels/SKILL.md')), await text(join(trash, 'CLAUDE.md'))]).toEqual([3, '# Old\n', 'old\n']);
+});
+
 it('puts the old one back where it can’t be kept, and says so', async () => {
   await file(at('skills/labels/SKILL.md'), '# Old\n');
   await file(at('CLAUDE.md'), 'old\n');

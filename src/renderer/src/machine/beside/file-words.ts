@@ -48,7 +48,7 @@ export function fileLine(thing: Listed, machine: string, linux: boolean, now: nu
   const sentences: string[] = [];
   if (thing.do === 'skill-remove' || thing.do === 'text-remove') sentences.push(file.kind === 'skill' ? `Skill, ${count(file.files)}` : KIND[file.kind], linux ? `It is kept in ${REPLACED_FOLDER} there for ${REPLACED_DAYS} days` : `It goes to the Trash there`);
   else if (file.kind !== 'skill') sentences.push(!file.both ? KIND[file.kind] : file.newer === null ? 'Another text there' : `Newer on ${machine}, ${atWords(file.newer.at, now)}`);
-  else if (thing.group === 'added' || (file.differ === 0 && file.goes === file.files)) sentences.push(`Skill, ${count(file.files)}`);
+  else if (thing.group === 'added' || (thing.group === 'asked' && file.differ === 0 && file.goes + thing.options.length === file.files)) sentences.push(`Skill, ${count(file.goes)}`);
   else {
     const newer = file.newer === null ? '' : `, ${file.newer.files === file.differ ? (file.differ === 1 ? 'and it is' : 'all') : file.newer.files === 1 ? 'one is' : `${file.newer.files} are`} newer on ${machine}`;
     if (file.differ > 0) sentences.push(`${count(file.differ)} ${file.differ === 1 ? 'differs' : 'differ'}${newer}`);

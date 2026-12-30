@@ -433,7 +433,7 @@ describe('skills and instructions', () => {
     app.link!.peers = [...app.link!.peers, MACHINE_CUSTOMIZE_FILES_CAPABILITY, 'rl2.paced'];
     const [here, there] = [await looked('here'), await looked('there')];
     app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
-    app.link!.answers.set(MACHINE_CUSTOMIZED_TEXT_CALL, async ({ key, id }: { key: string; id: string }) => ({ ok: true, output: await textOf((await lookingAt({ home: join(dir, 'there'), folder: join(dir, 'there/.claude'), platform: process.platform }, key))!, id, 1024) }) as CallResult);
+    app.link!.answers.set(MACHINE_CUSTOMIZED_TEXT_CALL, async (input) => ({ ok: true, output: await textOf((await lookingAt({ home: join(dir, 'there'), folder: join(dir, 'there/.claude'), platform: process.platform }, String(input.key)))!, String(input.id), 1024) }) as CallResult);
     const list = await app.list();
     if (list.is !== 'list') throw new Error(list.why);
     return { machine, app, question: list.question, things: list.things };
