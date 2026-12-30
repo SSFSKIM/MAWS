@@ -29,7 +29,7 @@ vi.mock('../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), r
 
 const offersConnect = (rights: MachineState['rights'] = ['machine-admin', 'shell']) => {
   const machine = useMachines.getState().machines.get(OTHER_MACHINE)!;
-  useMachines.setState({ machines: new Map([[OTHER_MACHINE, { ...machine, owner: true, capabilities: ['rl2.delivery-connect', 'rl2.folder-terminals'], rights }]]) });
+  useMachines.setState({ machines: new Map([[OTHER_MACHINE, { ...machine, owner: true, capabilities: ['rl2.delivery-connect', 'rl2.folder-terminals', 'rl2.executor.pty-host', 'rl2.streams'], rights }]]) });
 };
 
 const ART = '00000000-0000-4000-8000-000000000001'; // on OTHER_MACHINE ("mini")
