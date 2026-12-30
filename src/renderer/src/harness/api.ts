@@ -34,9 +34,9 @@ export interface HarnessApi {
   // page `delayMs` away (paged.ts); `turns` how many of its `total` turns the open drew
   loadPaged(fixture: string, delayMs: number): Promise<HarnessLoad & { turns: number; total: number }>;
   // The one way to a place (RW10), to the first text of the fixture's `n`-th turn, as an attention item's mark makes one, or
-  // to a message in none of its history (`'missing'`); not awaited. The page's machine is an older peer, whose present is
+  // to a message in none of its history (`'missing'`), or to the last one `places` wrote (`'written'`); not awaited. The page's machine is an older peer, whose present is
   // walked back, until `places`
-  reach(n: number | 'missing'): void;
+  reach(n: number | 'missing' | 'written'): void;
   rowOfText(n: number): string | null; // the row the n-th turn's first text is drawn in, null while it is not loaded
   // RW10: from the first call on, the session shown is in a conversation its machine serves places of (harness/places.ts),
   // and the transcript stands in what a tab wraps it in; each call then changes what is so there

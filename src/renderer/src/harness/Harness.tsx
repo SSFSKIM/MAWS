@@ -147,7 +147,7 @@ export function Harness() {
       },
       reach: (n) => {
         const session = current();
-        const { messageUuid, blockIndex } = n === 'missing' ? { messageUuid: 'harness-missing-message' as MessageUuid, blockIndex: 0 } : textOfTurn(session.events, n);
+        const { messageUuid, blockIndex } = typeof n === 'number' ? textOfTurn(session.events, n) : { messageUuid: (n === 'written' ? places.current?.written : null) ?? ('harness-missing-message' as MessageUuid), blockIndex: 0 };
         void goToPlace({ tab: session.key as AppSessionId, machine: ipc.localMachine, place: { message: messageUuid, block: blockIndex } });
       },
       places: async (state = {}) => {

@@ -19,7 +19,8 @@ const TURNS = 6; // an answer's
 export class HarnessPlaces {
   private readonly host = new TestHost(TURNS);
   private readonly tab: AppSessionId;
-  private written = 0;
+  private turns = 0;
+  written: MessageUuid | null = null; // the last answer written
   readonly dispose: () => void;
 
   constructor(private readonly session: HarnessSession) {
@@ -51,13 +52,14 @@ export class HarnessPlaces {
   }
 
   private turn(words: string): SessionEvent[] {
-    const n = (this.written += 1);
+    const n = (this.turns += 1);
     const user = `harness-u${n}` as MessageUuid;
     const api = `harness-m${n}` as ApiMessageId;
+    this.written = `${api}-u0` as MessageUuid;
     const drafts = [
       { kind: 'turn.started', userMessageUuid: user, origin: 'human' },
       { kind: 'user.message', messageUuid: user, content: 'And now?', isReplay: false, isSynthetic: false, origin: 'human', bash: null },
-      { kind: 'assistant.block.complete', messageUuid: `${api}-u0`, apiMessageId: api, blockIndex: 0, model: 'claude-opus-5-5', supersedes: [], aborted: false, userMessageUuids: [], block: { type: 'text', text: words } },
+      { kind: 'assistant.block.complete', messageUuid: this.written, apiMessageId: api, blockIndex: 0, model: 'claude-opus-5-5', supersedes: [], aborted: false, userMessageUuids: [], block: { type: 'text', text: words } },
       { kind: 'turn.ended', result: 'success', isError: false, terminalReason: 'completed', resultText: null, durationMs: 4000, numTurns: 1, costUsd: 0.02, usage: { inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, thinkingTokens: null }, permissionDenials: [], errors: [], userMessageUuids: [user], origin: 'human', resultIndex: null, isEchoReceipt: false },
     ];
     const last = this.session.events.at(-1)!.at;

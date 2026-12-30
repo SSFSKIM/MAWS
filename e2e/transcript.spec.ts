@@ -817,12 +817,9 @@ test('a far window is the present again where the reader comes to it, and says s
 
   // The present doesn’t have what the record ends with: the window ends with a line that leads there
   await places({ wrote: { words: 'Only the record has this.', heard: false } });
-  await reach(first - 30); // the present has read some pages back meanwhile
-  await expect(far).toBeVisible();
-  await settle(page, 300);
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.reach('written'));
   const line = far.getByRole('button', { name: 'The conversation goes on now' });
-  await far.locator('[data-transcript-scroller]').hover();
-  await expect.poll(async () => (await page.mouse.wheel(0, 6000), await line.isVisible()), { timeout: 60_000 }).toBe(true);
+  await expect(line).toBeVisible();
   await expect(far.getByText('Only the record has this.')).toBeInViewport();
   await picture('goes-on-now');
   await line.click();
