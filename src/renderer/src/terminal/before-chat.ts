@@ -22,6 +22,7 @@ import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { folderNotice } from '../sessions/folder-words';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
+import { heldTabs } from '../stores/spaces';
 import { machineName } from '../stores/org-projects';
 import { becameOf, sayBecame } from '../sessions/became';
 import { registerPlaceWork, type StillRunning } from '../sessions/place-work';
@@ -127,12 +128,16 @@ export const hasTerminalsThere = (chat: AppSessionId): boolean => machinesOf(cha
 export const tabsThere = (chat: AppSessionId): string[] => {
   const word = wordOf(chat);
   const shown = terminals.list().flatMap((info) => (info.chat === word ? [info.label] : []));
-  return [...new Set([...shown, ...tabsUnder(word).map(({ id }) => id)])].filter((id) => !outlivesItsChat(id));
+  return [...new Set([...shown, ...tabsUnder(word).flatMap(({ id, there }) => (there.machine === ipc.localMachine ? [] : [id]))])].filter((id) => !outlivesItsChat(id));
 };
 
 /** Its terminals on this Mac, a pinned tab's too. */
 const here = (chat: AppSessionId): TerminalInfo[] => terminals.list().filter((info) => info.chat === null && info.machine === ipc.localMachine && info.appSessionId === chat);
-const itsOwnHere = (chat: AppSessionId): TerminalInfo[] => here(chat).filter(({ label }) => !outlivesItsChat(label));
+/** Those whose tab goes with the chat: not a pinned one, nor one that was unpinned beside another. */
+const itsOwnHere = (chat: AppSessionId): TerminalInfo[] => {
+  const elsewhere = new Set(heldTabs(useLayout.getState()).flatMap(({ space, tab }) => (space === chat ? [] : [tab.id])));
+  return here(chat).filter(({ label }) => !outlivesItsChat(label) && !elsewhere.has(label));
+};
 
 /** What the chat's discard would end on this Mac. */
 async function runningHere(chat: AppSessionId): Promise<StillRunning['running']> {

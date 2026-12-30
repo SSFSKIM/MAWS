@@ -310,8 +310,10 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   if (current) return current;
   // RW9 F8: a tab opened for a chat of this Mac is that chat's, whatever it is shown beside, and then its session's.
   const { there: origin } = state.params;
-  const here = origin?.machine === ipc.localMachine ? origin : null;
-  const owned = here !== null ? (here.session ?? (addressOf(ipc.localMachine, here.chat) as AppSessionId)) : (state.owner ?? shown.appSessionId ?? shown.session?.appId ?? null);
+  const chatHere = origin?.machine === ipc.localMachine ? (addressOf(ipc.localMachine, origin.chat) as AppSessionId) : null;
+  const became = chatHere === null ? null : (origin!.session ?? becameOf(chatHere)); // a Send while the shell was looked for is in the layout alone
+  const here = chatHere === null ? null : { ...origin!, ...(became !== null && { session: became }) };
+  const owned = here !== null ? (became ?? chatHere!) : (state.owner ?? shown.appSessionId ?? shown.session?.appId ?? null);
   const owner = owned === null ? null : nowOf(owned); // the session its chat became
   const place = owner === null ? null : placeOf(owner);
   // The chat was set to another machine since, or became a session there. The next shell is that one's, once this Mac has
@@ -322,7 +324,7 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   if (left && state.restored) {
     const listed = adoptionWait(state.instanceId);
     const absent = listed === null && listedLabels !== null && !listedLabels.has(state.instanceId);
-    if (listed === null && last() === undefined && !absent) sought = adoptRemote(state, { appSessionId: owner!, machine: ipc.localMachine, chat: null });
+    if (listed === null && last() === undefined && !absent) sought = adoptRemote(state, { appSessionId: chatHere!, machine: ipc.localMachine, chat: null });
     const until = listed ?? (sought !== null && !sought.done ? sought.wait : null);
     if (until !== null) {
       if (!state.ui.getState().adopting) state.ui.setState({ adopting: true });
@@ -368,7 +370,7 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   // F8: a chat's of this Mac too.
   const at = holder !== null && holder.chat !== null ? { machine: holder.machine, chat: holder.chat } : owner !== null && unstartedFolder(owner) !== null ? { machine: ipc.localMachine, chat: wordOf(owner) } : undefined;
   const moved = left && adopted === undefined && place?.at !== 'session';
-  const kept = moved ? at : (state.params.there ?? at);
+  const kept = moved ? at : (here ?? state.params.there ?? at);
   keep(state, adopted?.cwd ?? cwd, kept);
   terminals.keepWith(terminalId, ({ machine, chat, cwd: now }) => {
     const there = thereOf(useLayout.getState().panelParams[state.instanceId]);

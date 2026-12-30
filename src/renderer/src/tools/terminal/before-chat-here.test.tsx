@@ -227,6 +227,41 @@ describe('a terminal before a chat, on this Mac', () => {
     expect(ptys).toHaveLength(1);
   });
 
+  it('is the session’s on another machine though the chat was sent while its shell was looked for', async () => {
+    set(directory('/r'));
+    const tab = await running();
+    toStudio();
+    lists = false;
+    await again(tab);
+    await waitFor(() => expect(shown()).toContain(TERMINAL.unreachedWhy));
+    act(() => {
+      useSessions.setState({ records: new Map([[S, record(S, { directory: '/there' })]]) });
+      useLayout.getState().handOver(A, S);
+      void handOver(A, S);
+      dropTarget(A);
+    });
+    lists = true;
+    act(() => screen.getByRole('button', { name: 'Try again' }).click());
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'running', machine: TEST_MACHINE, appSessionId: S }));
+    expect(useLayout.getState().panelParams[tab]).toMatchObject({ there: { machine: TEST_MACHINE, session: S } });
+    expect(ptys).toHaveLength(1);
+  });
+
+  it('is no longer the chat’s to end once its tab is another’s, and isn’t vouched for before it is found', async () => {
+    const untold = tellPlaceWork();
+    set(directory('/r'));
+    const tab = await running();
+    const ref = { id: tab, toolId: 'terminal', pinned: false };
+    act(() => useLayout.setState({ panelBySession: new Map([[S, { tabs: [ref], activeTabId: tab }]]) } as never)); // pinned, and unpinned beside S
+    expect([...workTabs(A)]).toEqual([]);
+    await endAll(A);
+    expect(infoOf(tab)?.status).toBe('running');
+    lists = false;
+    await again(tab, { shown: false });
+    expect([...workTabs(A)]).toEqual([]); // so the discard asks the tab itself
+    untold();
+  });
+
   it('ends with its chat though its tab wasn’t shown since the page was loaded', async () => {
     set(directory('/r'));
     const tab = await running();
