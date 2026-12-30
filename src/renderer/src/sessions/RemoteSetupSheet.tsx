@@ -60,7 +60,7 @@ function TrustSetup({ request }: { request: Extract<SetupRequest, { kind: 'trust
     const { checkout } = target;
     if (checkout === null) return; // a refused Send had a place: only that place's trust is asked
     let live = true;
-    void checkTrust(target.machine, target.name, checkout).then((read) => {
+    void checkTrust(target.machine, target.name, checkout, target.folder?.binding).then((read) => {
       if (!live) return;
       if (read.ok) setTrust(read.trust);
       else setError(read.words);
