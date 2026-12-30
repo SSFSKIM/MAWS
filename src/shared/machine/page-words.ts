@@ -7,6 +7,7 @@ import { atTime } from './at-time';
 import { conditionOf, faultWords, lookedThen, type Condition, type Fault, type FaultName, type LinkWhy } from './condition';
 import { askedWords } from './restart-words';
 import { ACTIVITIES, type Activity, type PartSays } from './says';
+import { RUNNING } from './update-words';
 
 const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 const list = (words: readonly string[], last = 'and'): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)!}`);
@@ -59,7 +60,18 @@ export function headOf(entry: MachineState, condition: Condition, now: number, g
 }
 function standing(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
   const { name: machine, said } = entry;
-  const { phase, linking, does, first, older } = condition;
+  const { phase, linking, does, first, older, underWay } = condition;
+  if (underWay !== null && (first === null || first.name === 'under-way' || phase === 'up')) {
+    const { at, stands, quiet } = entry.upkeep!;
+    return {
+      words: underWay.words,
+      more: [
+        ...(stands === 'going' ? [RUNNING.asked(atTime(Date.parse(at), now))] : []), // else it is said with what became of it
+        phase === 'up' && quiet === null ? RUNNING.before : underWay.act !== 'update' || (phase !== 'up' && (quiet === null || Date.parse(entry.since) < Date.parse(quiet))) ? RUNNING.back(machine) : RUNNING.silence(machine),
+        ...(first === null || first.name === 'under-way' ? [] : [sentence(faultWords(first, now))]),
+      ],
+    };
+  }
   if (first !== null && (first.asOf === null || first.name === 'silent')) {
     const then = THEN[first.name]?.(machine, first);
     if (first.name === 'silent') return { words: first.words, more: silence(machine, now, given) };
