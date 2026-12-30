@@ -25,7 +25,7 @@ const LABEL: Record<OwnerKind, string> = { async_input: 'Question', essential_un
 const summaryOf = (kind: OwnerKind, head: string) => (head === '' ? LABEL[kind] : `${LABEL[kind]} — ${head}`);
 
 export interface ProjectionContext {
-  sessionId: SessionId | null; // the engine session the items name; null where the session has had several, a mark not saying which (RW10 X8)
+  sessionId: SessionId | null; // for ownership (RW10 X8), null after several engine sessions even when the mark has a place
   foreignHeld: boolean; // a terminal or a background job holds the session
 }
 
@@ -44,7 +44,8 @@ export function ownerItemsOf(appSessionId: AppSessionId, marks: readonly OwnerMa
     if (kind === null) continue;
     const id = ownerItemIdOf(appSessionId, kind, mark.id);
     items.push({
-      id, appSessionId, sessionId: ctx.sessionId, kind, request: { requestId: null, toolUseId: null, taskId: null, agentId: null }, summary: summaryOf(kind, mark.head),
+      id, appSessionId, sessionId: ctx.sessionId, ...(mark.conversation !== null && { markConversation: mark.conversation }),
+      kind, request: { requestId: null, toolUseId: null, taskId: null, agentId: null }, summary: summaryOf(kind, mark.head),
       createdAt: mark.at, state: 'pending', stateChangedAt: mark.at, expiresAt: null, anchor: { messageUuid: mark.messageUuid as MessageUuid, blockIndex: mark.blockIndex, span: mark.span },
     });
     if (!mark.live || ctx.foreignHeld) quiet.push(id);
