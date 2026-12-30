@@ -55,7 +55,7 @@ function Row({ id, listing, size, open = false, inTeam = null, via = null }: Blo
   const list = placementOf(listing);
   const place = list === null ? null : LIST_WORDS[list]; // its own, which one that waits to be left is not listed under yet
   const when = useWhen(listing);
-  const agents = useAgents(id);
+  const agents = useAgents(id) ?? 0; // a row says nothing of a number that isn't known; the status does
   const questions = useQuestions(id);
   const unread = useUnread(id);
   const team = useTeamUnread(id);

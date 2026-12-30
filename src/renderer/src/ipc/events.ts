@@ -234,6 +234,7 @@ export function connectShell(
     // P5 O7 M6: another machine's attention feed as main holds it, the whole partition and whether it is greyed (main's
     // word alone: an `up` in the roster un-greys nothing before the feed's next snapshot)
     on('remote.attention', (e) => attention().applyRemote(e)),
+    on('remote.summaries', (e) => sessions().applyTold(e)), // RW10 G3
     // E10: after a reconnect with windows open (a supervisor's crash and restart, Stop all, Restart now) the process
     // table is read again when the engine host regains ready, once per transition (X13 "Main's resync"). A host leaving
     // ready takes its statuses along, as in main: the successor's table (and its connect burst, which main relays after

@@ -45,6 +45,7 @@ export interface LaneASession {
   /** UX wave U8b M9: the main snapshot's jobs (DX4 `Job`s), the loop's background tasks sminos derives from its rows
    * (sminos_jobs.py's `derive`, whose body the plane spreads into a snapshot); none when absent. */
   jobs?: Array<Record<string, unknown>>;
+  /** RW10 G3: what its bridge declares, in its presence; an old sminos's without, which nothing can be sent through. */
   capabilities?: unknown;
   /** RW10 G1: a command another device sent the session (`decide`, `answer`), and what became of it; unanswered when absent. */
   rpc?(command: { rpc: string; args: Record<string, unknown>; context?: Record<string, unknown> }): Record<string, unknown>;

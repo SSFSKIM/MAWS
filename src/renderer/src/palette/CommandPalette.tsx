@@ -30,15 +30,17 @@ import { formatChord } from '@shared/keymap/chord';
 import { GlyphMark } from '../attention/GlyphMark';
 import { QuietSpinner } from '../ui/spinner';
 import { PALETTE } from './copy';
-import { glyphFor, listedGlyph } from '../attention/glyph';
+import { glyphFor, outOfReach } from '../attention/glyph';
+import { useListedGlyph } from '../attention/use-listed-glyph'; // RW10 G3
 import { enabledActions, runAction, subscribeActions } from '../keymap/actions-runtime';
 import { modalHandoff } from '../keymap/modal-handoff';
 import { useVisits } from '../keymap/visits'; // U6b-5a M4
 import { KindIcon } from '../library/icons'; // U6b-5a M4
 import { setLibraryView } from '../library/view'; // U6b-5a M4
 import { openArtifacts } from '../main/artifacts'; // U6b-5a M4
-import { lastActivity } from '../sessions/activity'; // U6b-5a M4: Recent's fill
-import { listedMatcher, sessionMatcher } from '../sidebar/derive';
+import { digestOf, rowDigests } from '../sessions/told'; // RW10 G3
+import { lastActivity, listedActivity } from '../sessions/activity'; // U6b-5a M4: Recent's fill
+import { listedFacts, listedMatcher, sessionMatcher, type ListedFacts } from '../sidebar/derive';
 import { revealProject } from '../sidebar/reveal';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
@@ -46,11 +48,13 @@ import { selectSeenAt, useSessions, type ListedSession } from '../stores/session
 import { useSettings } from '../stores/settings';
 import { ipc } from '../ipc/client';
 import { useNow } from '../app/use-now';
-import { formatAge, sessionAge } from '../sidebar/derive';
+import { formatAge, listedAge, sessionAge } from '../sidebar/derive';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { openListed } from '../sessions/remote-openers'; // P5 O7 M6
 import { useMachines } from '../stores/machines'; // P5 O7 M6
-import { machineName } from '../stores/org-projects'; // P5 O7 M6
+import { machineName, selectOrgIndex } from '../stores/org-projects'; // P5 O7 M6
+import { MachineChip } from '../app/MachineChip'; // RW10 G3
+import { useShownOffline } from '../app/machine-mark'; // RW10 G3
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { conversationSnippet } from './snippet';
@@ -83,12 +87,12 @@ export interface PaletteEntries {
 
 export function paletteEntries(
   query: string,
-  input: { records: ReadonlyMap<AppSessionId, SessionRecord>; listed?: ReadonlyMap<AppSessionId, ListedSession>; projects: ReadonlyMap<ProjectId, ProjectRecord>; channels?: PaletteEntries['channels'] },
+  input: { records: ReadonlyMap<AppSessionId, SessionRecord>; listed?: ReadonlyMap<AppSessionId, ListedSession>; facts?: ListedFacts; projects: ReadonlyMap<ProjectId, ProjectRecord>; channels?: PaletteEntries['channels'] },
   table: ActionTable = ACTIONS,
 ): PaletteEntries {
   const q = query.trim().toLowerCase();
   const matches = sessionMatcher(query, input.projects);
-  const matchesListed = listedMatcher(query);
+  const matchesListed = listedMatcher(query, input.facts);
   return {
     sessions: ranked([...input.records.values()].filter((r) => !r.archived && matches(r)), query, (r) => r.title.text),
     // a record at an address takes its listing's place, archived or not (the sidebar's yield rule)
@@ -298,7 +302,9 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const projects = useSessions((s) => s.projects);
   const machines = useMachines((s) => s.machines); // P5 O7 M6
   const channels = usePaletteChannels(); // U11a M5
-  const entries = paletteEntries(query, { records, listed, projects, channels });
+  const told = useSessions((s) => s.told); // RW10 G3
+  const index = useSessions((s) => selectOrgIndex(s, ipc.localMachine));
+  const entries = paletteEntries(query, { records, listed, facts: listedFacts({ told }, index), projects, channels });
   const handled = useHandled(); // U6b-5a M4: a row is listed while it has a handler
   const actions = entries.actions.filter((id) => handled.has(id));
   const recent = press?.recent ?? recentNow;
@@ -482,10 +488,10 @@ function Palette({ run }: { run(id: ActionId): void }) {
         {recent.length > 0 && (
           <Command.Group heading={PALETTE.recent} className={GROUP}>
             {recent.map((row) =>
-              row.kind === 'session' ? (
-                <SessionItem recent key={row.record.appId} record={row.record} project={row.record.projectId ? (projects.get(row.record.projectId) ?? null) : null} onOpen={openSession} />
-              ) : row.kind === 'listed' ? (
-                <ListedItem recent key={row.listed.appId} listed={row.listed} snippet={null} onOpen={openSession} />
+              row.kind === 'listed' ? (
+                <ListedItem key={row.listed.appId} listed={row.listed} snippet={null} project={listedFacts({ told }, index).projectName(row.listed)} recent onOpen={openSession} />
+              ) : row.kind === 'session' ? (
+                <SessionItem key={row.record.appId} record={row.record} project={row.record.projectId ? (projects.get(row.record.projectId) ?? null) : null} recent onOpen={openSession} />
               ) : (
                 <ArtifactItem key={artifactKey(row.machine, row.artifactId)} row={row.row} machine={row.machine} onOpen={openArtifact} />
               ),
@@ -543,12 +549,6 @@ function Palette({ run }: { run(id: ActionId): void }) {
   );
 }
 
-function RecentMachine({ app }: { app: AppSessionId }) {
-  const machine = machineOf(app);
-  const name = useMachines((s) => machineName(s.machines, machine, ipc.localMachine));
-  return machine === ipc.localMachine ? null : <span className="max-w-[30%] shrink-0 truncate text-ui-sm text-fg-muted">@{name}</span>;
-}
-
 function Snippet({ text }: { text: string }) {
   const query = usePalette((s) => s.query.trim());
   const line = conversationSnippet(text);
@@ -558,34 +558,40 @@ function Snippet({ text }: { text: string }) {
   )}</span>;
 }
 
-function SessionItem({ record, project, snippet, onOpen, recent }: { recent?: boolean; snippet?: string | null; record: SessionRecord; project: ProjectRecord | null; onOpen(id: AppSessionId, here: boolean): void }) {
+function SessionItem({ record, project, snippet, recent = false, onOpen }: { snippet?: string | null; recent?: boolean; // in Recent, which no heading of a machine stands over
+  record: SessionRecord; project: ProjectRecord | null; onOpen(id: AppSessionId, here: boolean): void }) {
   const now = useNow();
-  const digest = useSessions((s) => s.digests.get(record.appId) ?? null);
+  const digest = useSessions((s) => digestOf(s, record.appId) ?? null);
+  const away = useShownOffline(record.appId);
   const seenAt = useSessions((s) => selectSeenAt(s, record.appId)); // P5 O7 M10
   const listing = useSessions((s) => s.listed.get(record.appId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const pending = useAttention((s) => selectPendingOf(s, record.appId));
+  const said = glyphFor(record, digest, pending, listing);
   return (
     <Command.Item value={ROW.session(record.appId)} onSelect={() => onOpen(record.appId, false)} className={`${ITEM} ${snippet ? "h-auto min-h-(--row-h) py-1.5" : ""}`}>
-      <GlyphMark glyph={glyphFor(record, digest, pending, listing)} className="w-4 shrink-0" />
+      <GlyphMark glyph={away ? outOfReach(said) : said} className="w-4 shrink-0" />
       <span className="min-w-0 flex-1"><span className="block truncate">{displayTitle(record)}</span>{snippet && <Snippet text={snippet} />}</span>
-      {recent && <RecentMachine app={record.appId} />}
+      {recent && <MachineChip address={record.appId} className="max-w-[30%] shrink!" />}
       {project && <span className="ml-auto max-w-[30%] shrink-0 truncate text-ui-sm text-fg-muted">{project.name}</span>}
-      <span className="shrink-0 text-ui-sm text-fg-faint">{sessionAge(record, digest, now, seenAt, listing)}</span>
+      <span className="shrink-0 text-ui-sm text-fg-faint">{sessionAge(record, digest, now, seenAt, listing, away)}</span>
     </Command.Item>
   );
 }
 
 // P5 O7 M6: another machine's session the search found with no record, drawn from its listing as the sidebar's listed row
-function ListedItem({ listed, snippet, onOpen, recent }: { recent?: boolean; listed: ListedSession; snippet: string | null; onOpen(id: AppSessionId, here: boolean): void }) {
+function ListedItem({ listed, snippet, project = null, recent = false, onOpen }: { listed: ListedSession; snippet: string | null; project?: string | null; recent?: boolean; onOpen(id: AppSessionId, here: boolean): void }) {
   const now = useNow();
-  const pending = useAttention((s) => selectPendingOf(s, listed.appId));
-  const issued = Date.parse(listed.issued);
+  const glyph = useListedGlyph(listed);
+  const digest = useSessions((s) => digestOf(s, listed.appId));
+  const told = useSessions((s) => s.told.get(listed.appId));
+  const away = useShownOffline(listed.appId);
   return (
     <Command.Item value={ROW.session(listed.appId)} onSelect={() => onOpen(listed.appId, false)} className={`${ITEM} ${snippet ? 'h-auto min-h-(--row-h) py-1.5' : ''}`}>
-      <GlyphMark glyph={listedGlyph(listed.state, pending)} className="w-4 shrink-0" />
+      <GlyphMark glyph={away ? outOfReach(glyph) : glyph} className="w-4 shrink-0" />
       <span className="min-w-0 flex-1"><span className="block truncate">{listedTitle(listed)}</span>{snippet && <Snippet text={snippet} />}</span>
-      {recent && <RecentMachine app={listed.appId} />}
-      <span className="ml-auto shrink-0 text-ui-sm text-fg-faint">{Number.isFinite(issued) ? formatAge(now - issued) : null}</span>
+      {recent && <MachineChip address={listed.appId} className="max-w-[30%] shrink!" />}
+      {project !== null && <span className="ml-auto max-w-[30%] shrink-0 truncate text-ui-sm text-fg-muted">{project}</span>}
+      <span className={`${project === null ? 'ml-auto ' : ''}shrink-0 text-ui-sm text-fg-faint`}>{listedAge(listed, digest, told, now, away)}</span>
     </Command.Item>
   );
 }
@@ -618,14 +624,15 @@ function ArtifactItem({ row, machine, onOpen }: { row: LibraryRow; machine: Mach
 function useRecent(on: boolean): RecentRow[] {
   const opened = useVisits((s) => s.opened);
   const records = useSessions((s) => s.records);
-  const digests = useSessions((s) => s.digests);
+  const digests = useSessions(rowDigests); // RW10 G3: another machine's among them
+  const told = useSessions((s) => s.told);
   const listed = useSessions((s) => s.listed);
   const turnsSeen = useSessions((s) => s.turnsSeen);
   const [answered, setAnswered] = useState<ReadonlyMap<string, LibraryRow | null>>(() => new Map());
   const asked = useRef(new Set<string>());
   const live = useRef(true);
-  const activity = (record: SessionRecord) => lastActivity(record, digests.get(record.appId), selectSeenAt({ listed, turnsSeen }, record.appId));
-  const { rows, ask } = on ? recentRows({ opened, records, listings: listed, activity, answered }) : { rows: [], ask: [] };
+  const activity = (record: SessionRecord) => lastActivity(record, digests.get(record.appId), selectSeenAt({ listed, turnsSeen, told }, record.appId));
+  const { rows, ask } = on ? recentRows({ opened, records, listed, activity, listedActivity: (far) => listedActivity(far, told.get(far.appId)), answered }) : { rows: [], ask: [] };
   const askKey = ask.map(({ machine, artifactId }) => artifactKey(machine, artifactId)).join('\n');
   useEffect(() => {
     live.current = true;

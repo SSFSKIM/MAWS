@@ -42,6 +42,7 @@ export const CARD = {
   failed: 'Its last turn stopped on an error',
   reminder: 'Your snooze has run out',
   wrote: 'It wrote to you',
+  tooOld: (machine: string) => `State not known. The MAWS on ${machine} is too old to say.`,
 } as const;
 
 // The word cut (W41): the row under the search field while it holds a query, which it does not repeat
