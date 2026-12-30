@@ -27,6 +27,8 @@ export type KeysOf = {
   pending: Pick<ProvisioningFile['redeemed'], 'machine' | 'org'> | null;
   delegation: Pick<DelegationFile, 'id'> | null;
   key: { keyId: string; heldKeys: number } | null; // the machine key's id and the ledger's count, while enrolled
+  /** An enrollment under way beside the one in force (RW11 H3); one with nothing in force is `pending` and `key`. */
+  attempt?: { name: string; org: string; keyId: string; since: string };
   refusing: string | null;
 };
 
@@ -40,11 +42,13 @@ export function keysAnswer(of: KeysOf, json: boolean): string {
     ref: of.ref,
     delegated: delegation !== null,
     ...(key === null ? {} : { keyId: key.keyId, heldKeys: key.heldKeys }),
+    ...(of.attempt === undefined ? {} : { attempt: of.attempt }),
     ...(refusing === null ? {} : { refusing }),
   };
   if (json) return JSON.stringify(view);
   const lines = [`enrollment: ${view.enrollment}`, ...(named === null ? [] : [`machine: ${named.name} in ${named.org}`]), `ref: ${view.ref}`];
   if ('keyId' in view) lines.push(`machine key: ${view.keyId} (${view.heldKeys} held over its enrollments)`);
+  if (of.attempt !== undefined) lines.push(`a new key waits to be approved: ${of.attempt.keyId}, as ${of.attempt.name} in ${of.attempt.org} (since ${of.attempt.since}); the one above is in use until then`);
   if (delegation !== null) lines.push(`delegated: under the delegation ${delegation.id}`);
   if (refusing !== null) lines.push(`refusing its state: ${refusing} (the log names the path)`);
   return lines.join('\n');

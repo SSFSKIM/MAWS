@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -128,6 +128,68 @@ it('waits, as the host that goes on with a launch, for the last message its jour
   write('s', 'b');
   expect(await stated(successor)).toEqual({ name, mark: 'b' });
 });
+
+it('recovers at rest when the transcript comes back after a failed read', async () => {
+  const k = keeper();
+  const { name } = await turn(k, 'a');
+  const path = join(dir, 's.jsonl');
+  const away = join(dir, 'away');
+  renameSync(path, away);
+  await vi.waitFor(() => expect(k.point).toEqual({ name: null, mark: null }), { timeout: 8000 });
+  write('s', 'b');
+  await vi.waitFor(() => expect(k.point.name).toEqual(expect.any(String)), { timeout: 8000 });
+  expect(k.point.name).not.toBe(name);
+  expect(k.point.mark).toBeNull(); // a replacement is a cut
+  write('s', 'c');
+  await vi.waitFor(() => expect(k.point.mark).toBe('c'), { timeout: 8000 });
+}, 30_000);
+
+it('still waits for the final row when the transcript itself took longer than the write retries to return', async () => {
+  const path = join(dir, 's.jsonl');
+  const away = join(dir, 'away');
+  let missing = false;
+  let reads = 0;
+  const k = keeper({ transcript: () => {
+    if (missing && ++reads === 8) renameSync(away, path);
+    if (reads === 9) write('s', 'b');
+    return path;
+  } });
+  const { name } = await turn(k, 'a');
+  k.note('s', false);
+  k.message('b');
+  renameSync(path, away);
+  missing = true;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    k.note('s', true);
+    await vi.waitFor(async () => {
+      await vi.advanceTimersToNextTimerAsync();
+      expect(k.point).toEqual({ name, mark: 'b' });
+    }, { timeout: 3000, interval: 10 });
+  } finally {
+    k.leave();
+    vi.useRealTimers();
+  }
+});
+
+it('finds the inherited journal row even when a long message puts its uuid outside the last megabyte', async () => {
+  const first = keeper();
+  first.note('s', false);
+  first.message('journal');
+  const rows = [
+    { type: 'assistant', uuid: 'journal', message: 'x'.repeat(2 << 20) },
+    { type: 'system', subtype: 'local_command', uuid: 'later' },
+  ];
+  writeFileSync(join(dir, 's.jsonl'), rows.map((row) => JSON.stringify(row) + '\n').join(''));
+  first.note('s', true);
+  const before = await stated(first);
+  expect(before.mark).toBe('later');
+  first.leave();
+  const next = keeper({ adopted: true, resumed: true });
+  next.message('journal');
+  next.note('s', true);
+  await vi.waitFor(() => expect(next.point).toEqual(before), { timeout: 5000 });
+}, 10_000);
 
 it('follows what another process adds to the transcript while it rests', async () => {
   const k = keeper();

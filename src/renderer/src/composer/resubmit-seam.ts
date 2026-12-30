@@ -83,7 +83,8 @@ const at = (appSessionId: AppSessionId, state: ResubmitState) => record(appSessi
 // in hand). Ticket 733a (Design 5): the row is the transcript store's, read by its message id, never one a caller hands
 // over (a surface mod's rewrite is a drawing, not the message); a message the store does not hold opens no edit. The
 // row's form, read by its own reader, goes with the edit and says what its resend is.
-export function startInlineEdit(appSessionId: AppSessionId, messageUuid: MessageUuid, kind: InlineEdit['kind']): boolean {
+// A dialog's edit was requested before its answer was delivered: a turn since then needs confirmation too.
+export function startInlineEdit(appSessionId: AppSessionId, messageUuid: MessageUuid, kind: InlineEdit['kind'], seenCursor?: MessageUuid): boolean {
   if (inFlight(appSessionId)) {
     toast({ level: 'info', text: record(appSessionId).sending ? 'Your edited message is being sent' : 'A rewind is in progress', actions: [], dismissible: true });
     return false;
@@ -94,7 +95,7 @@ export function startInlineEdit(appSessionId: AppSessionId, messageUuid: Message
   const opened = storedRowEdit(row);
   dispose(appSessionId);
   const framing = row.anchor && row.anchorFrame ? { framing: { anchor: row.anchor, ...row.anchorFrame } } : {}; // E11: the bubble edits the comment alone
-  setInlineEdit(appSessionId, { messageUuid, seenCursor: kind === 'edit' ? newestUserUuid(rows) : null, kind, ...opened, ...framing });
+  setInlineEdit(appSessionId, { messageUuid, seenCursor: kind === 'edit' ? seenCursor ?? newestUserUuid(rows) : null, kind, ...opened, ...framing });
   setResubmit(appSessionId, 'idle');
   return true;
 }

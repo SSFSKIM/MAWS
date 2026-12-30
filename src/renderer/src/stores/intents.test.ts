@@ -88,6 +88,16 @@ describe('which lines stand', () => {
     expect(useIntents.getState().intents.size).toBe(0);
   });
 
+  it('a reload snapshot cannot put the files back after a newer event confirmed the upload', async () => {
+    const doc = { from: 'content', content: 'read', options: { origin: 'reply' } };
+    add(1, { stands: 'out', text: 'read', doc: { ...doc, content: [{ type: 'document' }, { type: 'text', text: 'read' }] } });
+    off = followIntents(fake.client);
+    fake.intents.set(id(1), { asking: true });
+    fake.intents.set(id(1), { asking: false, stands: 'not-sent', less: true, doc });
+    await settled();
+    expect(intentOf(id(1))).toMatchObject({ stands: 'not-sent', less: true, doc });
+  });
+
   // the defect: main leaves a document out of an event that did not change it, and Edit then gives back an empty box
   it('keeps a message’s document through events that leave it out, one heard of before the list included', async () => {
     const doc = { from: 'content', content: 'hello', options: { origin: 'typed' } };

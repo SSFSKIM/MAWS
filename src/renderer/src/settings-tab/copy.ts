@@ -463,6 +463,9 @@ export const ARTIFACTS = {
 // The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1; G147 to G196): the wait is a quiet spinner
 // named by `reading`; the identifiers wait behind a chevron named by what it shows; a row's actions are one "…" menu
 // named by what they act on; a non-signer reads one view-only line at the top of the page.
+// RW11 H3: how an enrollment's signature ends, in the tables of every signature's reasons; a delegation's never does.
+const ENROLL_ONLY = { 'enroll-ended': '', overtaken: '' } as const;
+
 export const ORG = {
   reading: 'Reading the org…', // the quiet spinner's name (G153)
   readFailed: (why: string) => `Could not read the org · ${why}`,
@@ -553,6 +556,9 @@ export const ORG = {
     // M4c, a delegation's create
     'secret-store': 'Its provisioning code has nowhere to go yet: fix what’s named, then try again.',
     unsent: 'Signed, but its provisioning code isn’t stored: Write the code again from its row.',
+    // RW11 H3, an enrollment's
+    'enroll-ended': 'The enrollment had ended by the time the hub had your approval. Nothing was changed.',
+    overtaken: 'Another change to the org was signed first. Nothing was changed: approve again.',
   },
   pending: 'Pending',
   pendingWaits: (version: number) => `Version ${version} is signed and waits for the hub.`,
@@ -658,6 +664,7 @@ export const ORG = {
   enrollAdmins: 'An admin enrolls machines from their Org page.',
   enrollingUntil: (name: string, time: string) => `Enrolling ${name} until ${time}`,
   reenrollingUntil: (time: string) => `Re-enrolling until ${time}`,
+  enrollReady: (name: string) => `${name} waits for you to approve it`, // RW11 H3: its key came
   enrollShow: 'Show…',
   hubRowLeft: (name: string) => `Signed. The hub still lists ${name}:`,
   retry: 'Retry',
@@ -746,7 +753,7 @@ export const ORG = {
   pairCompare: 'Compare it with the new device’s screen. Approve only if the two match.',
   approve: 'Approve…',
   // Beside the approval (M4a's "Once the slot is written the proposal is durable"): what a cancel no longer withdraws.
-  pairDurable: 'Once Touch ID is given and the signed state is kept, cancelling no longer withdraws it: it settles like any pending state, and Discard (Org › Pending) is the way back.',
+  pairDurable: 'After Touch ID, closing this doesn’t undo it. Until the hub has it, you can discard it under Org › Pending.',
   approved: (version: number) => `Paired. Signed version ${version}.`,
   pairProblems: {
     'two-entries': 'Two devices answered this code. Start over.',
@@ -786,16 +793,47 @@ export const ORG = {
   reenrollTitle: (name: string) => `Re-enroll ${name}`,
   machineName: 'Name',
   enrollNameNote: 'The name the org lists it by, bound to it for the life of the org.',
-  reenrollNote: (name: string) => `${name} keeps its ref and its owners. The key it posts replaces its old one, which is retired.`,
+  reenrollNote: (name: string) => `${name} gets a new key. It stays the same machine, with the same owners and the same rights for others.`,
+  // RW11 H3: what a new key interrupts, said before its code is made
+  reenrollWorks: 'It keeps working under its old key until you approve the new one.',
+  reenrollStops: {
+    hub: 'It stops working when the code is used there, until you approve. The hub is older than this MAWS.',
+    machine: 'It stops working when the code is used there, until you approve. MAWS on it is older than on this Mac.',
+  },
+  reenrollUnknown: {
+    hub: 'MAWS couldn’t ask the hub whether it keeps working until you approve.',
+    machine: (name: string) => `MAWS can’t reach ${name} now. If ${name} runs an older MAWS, it stops working when the code is used there, until you approve.`,
+  },
+  reenrollStolen: 'If someone else may have its key, don’t replace it: drop the machine, and choose “Its key may be compromised”.',
   enrollRun: 'On the machine, run',
   enrollCommand: 'mawsd enroll',
   enrollPaste: 'and paste the code at its prompt, which hides it. Never pass the code as an argument. Add --replace while the machine is still enrolled.',
+  // RW11 H3: a listed machine's new key is asked for with --replace
+  enrollReplaceCommand: 'mawsd enroll --replace',
+  enrollReplacePaste: 'and paste the code at its prompt, which hides it. Never pass the code as an argument.',
   enrollCodeNote: 'Shown once, here only.',
   enrollExpires: (time: string) => `The code works until ${time}.`,
   enrollWaiting: (name: string) => `Waiting for ${name} to post its key…`,
   enrollCodeGone: 'The code was shown once, when it was made. For a new one, cancel and enroll again.',
   enrollFields: { name: 'Name', ref: 'Ref', keyId: 'Key id' },
   enrollCompare: 'Compare these with mawsd keys --json on the machine. Approve only if all three match.',
+  enrollApproveBy: (time: string) => `You can approve it until ${time}. Until then nothing changes.`, // RW11 H3
+  enrollApproveStopped: (time: string) => `You can approve it until ${time}. It works again once you do.`, // RW11 H3: the machine's MAWS is older
+  rightsOwner: 'owner',
+  enrollRights: (names: string) => `These people keep their rights on it: ${names}.`, // RW11 H3
+  // RW11 H3: a name whose machine is gone, and a name another enrollment holds
+  nameBound: (name: string) => `${name} was the name of a machine that is no longer in your org. A name stays with its computer. One that was erased or set up anew counts as another.`,
+  sameComputer: 'It’s the same one',
+  otherComputer: (suggest: string) => `Use ${suggest}`,
+  underWay: (name: string, who: string | null, time: string) => `${who ?? 'Someone'} has been enrolling ${name} since ${time}.`,
+  underWayMine: (name: string, time: string) => `You have been enrolling ${name} since ${time}, here or on another Mac.`,
+  underWayAs: (as: string, who: string | null, time: string) => `${who ?? 'Someone'} has been enrolling that computer as ${as} since ${time}.`,
+  underWayAsMine: (as: string, time: string) => `You have been enrolling that computer as ${as} since ${time}, here or on another Mac.`,
+  computerHeld: (host: string, as: string) => `${host} is already being enrolled as ${as}`, // the SSH card's title
+  underWayOpen: { mine: 'It isn’t approved yet.', theirs: 'It isn’t approved yet. If you end it, theirs stops.' },
+  endAndStart: 'End it and start again',
+  endListed: (name: string) => `${name} was approved in the meantime and is in your org.`,
+  endFailed: 'It couldn’t be ended: the hub didn’t answer, or refused. Try again.',
   enrollApproved: (name: string, version: number) => `Enrolled ${name}. Signed version ${version}.`,
   enrollProblems: {
     expired: 'The enrollment expired before it was approved. Start over.',
@@ -803,7 +841,18 @@ export const ORG = {
     'unknown-enrollment': 'The hub no longer knows this enrollment. Start over.',
     'key-changed': 'Another key was posted after the one shown. Start over.',
     'machine-names': 'That name is bound to another machine for the life of the org. Start over with a different name.',
+    // RW11 H3
+    ended: 'This enrollment was ended. Nothing was changed.',
+    'ref-taken': 'That computer has the same MAWS identity as another machine, copied with its folder. Only one of the two can be in your org.',
+    'name-retired': 'That computer isn’t the one this name belonged to. Choose a different name.',
+    held: 'That computer is already being enrolled. Finish or end that one first.',
   },
+  enrollEnded: (who: string) => `${who} ended this enrollment. Nothing was changed.`,
+  enrollEnders: {
+    machine: 'The machine dropped this enrollment: another code was used there, or it was unenrolled.',
+    time: 'It wasn’t approved within a day, so it ended. Nothing was changed.',
+  },
+  enrollCopied: (holder: string) => `That computer has the same MAWS identity as ${holder}, copied with its folder. Only one of the two can be in your org.`,
   enrollSignedOut: 'The sign-in ended, so the enrollment stopped. Nothing was signed.',
   enrollGone: 'This enrollment is no longer running.',
   enrollSignInEnded: 'The sign-in this sheet opened under ended. Close it to enroll again.',
@@ -819,6 +868,9 @@ export const ORG = {
     'no-machine': 'The org no longer lists this machine. Close this sheet and enroll it as a new machine.',
     refused: 'The hub refused the enrollment. Try again; if it is refused again, sign in to the hub again under Org.',
     cancelled: 'The enrollment was cancelled before its code was shown.',
+    // RW11 H3
+    'name-bound': 'That name belonged to another computer, and stays its name. Choose another.',
+    'attempt-open': 'Someone is already enrolling a machine of that name.',
   },
   enrollEndedDuring: 'The enrollment ended while Touch ID was open. Nothing was signed.',
   enrollEndedBefore: 'The enrollment ended, or its key changed, before Touch ID. Nothing was signed.',
@@ -934,6 +986,7 @@ export const ORG = {
   notWritten: 'Not written',
   // "Write the code again"'s refusals (SignResult's reasons), each with its next step
   rewriteReasons: {
+    ...ENROLL_ONLY,
     'not-root': 'This Mac can’t sign now: sign in again, then write it again.',
     unmarked: 'This Mac’s keys can’t sign: make new keys, then discard it and create the delegation again.',
     signing: 'The record of signed states is damaged: reset it (Org › Problem).',
@@ -1018,6 +1071,7 @@ export const ORG = {
   notCreated: 'Not created',
   // A create's refusals (SignResult's reasons), each with its next step
   createReasons: {
+    ...ENROLL_ONLY,
     'not-root': 'This Mac can’t sign now: sign in again, then Create.',
     unmarked: 'This Mac’s keys can’t sign: make new keys first.',
     signing: 'The record of signed states is damaged: reset it (Org › Problem), then Create.',
