@@ -142,7 +142,7 @@ On the rig of G4's baseline (hosted Macs, 100 Mbit/s, 40 ms, 20 a cell), over bo
 
 ## Known limits
 
-- An engine host that starts again reads the launch's journal once before it can answer, as today. Opening in those seconds waits.
+- An engine host that starts again reads the launch's journal once before it can answer, as today. Opening in those seconds waits, any session on that Mac for the longest ones: about 9 s with 660 MB held, a third of a second with 60 MB.
 - What was paged in stays in the window until its tab closes.
 - A page scrolled back costs more the more is already here, since every page makes the rows anew.
 
@@ -157,6 +157,8 @@ Hosted Macs, 100 Mbit/s and 40 ms, 24 launches a route, 288 of 288 openings (run
 | 2. Paging back at 300 MB | 102 to 153 ms at the median; the row being read never moved |
 | 2. As far back as somebody goes | the far machine answers a page in 17 to 29 ms at any depth. **Drawing it grows with what is here:** about 70 ms at first, 230 ms after 100 pages, 1.2 s after 550 (a pool machine under heavy load, job 22415). Read to the very first prompt: none missing, none twice, nothing moved |
 | 3 to 7 | as the tests named in the pull request say; a session's memory as under Memory |
+
+Before and after taking turns on one pool machine (24 a cell, jobs 22556 and 22479), direct: 3 MB 189 to 215 ms before, 156 to 161 after; 30 MB 488 to 916 before, 157 to 162 after. The relay's are the same within 10 ms. An engine host that ended under a reader: 16 of 16 went on from where they were, with a quarter of a megabyte, where it had been 64 to 77 MB.
 
 **Why there is no second pull request.** Of a direct opening's 143 ms, 45 to 70 are the way here and about 70 the drawing, on a slow hosted Mac: 30 to 50 ms are left to win, which nobody sees. The light form's older part on disk would save 29 MB (up to twice that as strings) for a session of 300 MB, and 3 MB for one of 30 MB. The cost of a page far back is the one worth building should somebody meet it; a jump and Find read back in one step and don't have it.
 
