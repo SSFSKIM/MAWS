@@ -32,7 +32,7 @@
 //   are stored as a block read back from disk is: once by their id, never live.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, AttentionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { AppAttentionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { QueueEntry } from '@shared/engine/session-state-store';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import type { SessionRecord } from '@shared/graph/session';
