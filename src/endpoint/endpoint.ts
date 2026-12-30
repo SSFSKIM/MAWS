@@ -108,6 +108,7 @@ import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
+import { theirsAlone } from './whose-session';
 import { ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
@@ -875,6 +876,7 @@ export class Endpoint implements EndpointModule {
     const sheetCardsListed = (channel: RemoteChannel) => this.sheetCardsListed(channel);
     let folderAsker: (member: string) => Promise<FolderAsker | null> = () => Promise.resolve(null);
     this.authorizer = new Authorizer({
+      alone: async (member, now) => this.#state ? theirsAlone(this.#state, member, now) : () => false,
       folderAsker: (member) => folderAsker(member).catch(() => null),
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
@@ -1141,6 +1143,18 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      ownership: session => this.rl10.ownership(session),
+      watchEngine: (session, changed) => {
+        const services = this.#services;
+        if (!services) { changed(); return () => {}; }
+        const off = services.onEvent((owner, message) => {
+          if (owner !== 'engine-host' || message.name !== 'session.status') return;
+          const status = (message.payload as { status?: { engineSessionId?: string | null; process?: string } })?.status;
+          if (status?.process !== 'exited' && (!status?.engineSessionId || status.engineSessionId === session)) changed();
+        });
+        const link = services.onUpstream(changed);
+        return () => { off(); link(); };
+      },
       stillAdmitted: (channel) => this.channels.stillAdmitted(channel),
       standings, waits,
       dispatch,
@@ -1153,7 +1167,7 @@ export class Endpoint implements EndpointModule {
       machineOwners: () => this.#machineOwners(),
       recordFor: (report) => this.listings.recordFor(report),
       recordSays: (listingId) => this.rl10.members.recordSays(listingId), // U9: a lane B listing follows its record
-      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      ranks: (member, history) => this.authorizer.ranks(member, this.deps.now(), history),
       sessionSafe,
       leases: this.leases, // P5 O7 M5c
       artifacts: this.artifactRanks,

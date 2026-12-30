@@ -196,6 +196,8 @@ export type SessionRanks = {
   terminal?(engineSession: string): { launch: string | null } | null;
   /** RW10 X8: whether sminos holds a record of an engine session now, of either lane, or can't be told to hold none; no answer to whether it ever had one. */
   recorded?(engineSession: string): boolean;
+  /** X9: prepared only for history reads. No argument means this endpoint. */
+  theirsAlone?(machine?: string): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */
   ownsMachine(): boolean;
   /** P5 O7 M5c: whether the member holds the machine grade (a right: an owner's, or a grant's), while `current`. */
@@ -204,6 +206,7 @@ export type SessionRanks = {
 };
 
 export type AuthorizeContext = {
+  alone?(member: string, now: number): Promise<(machine?: string) => boolean>;
   ref(): string | null;
   /** The head now, its certificates, and whether it is too old for actions (M2's backstop); null while none is held. */
   org(): { head: OrgState; certificates: Certificates; tooOld: boolean } | null;
@@ -480,13 +483,14 @@ export class Authorizer {
    * with the machine's owners as the head at `now` gives them. Read again, once, when what it rests on moved meanwhile;
    * moved again, it is not `current`.
    */
-  async ranks(member: string, now: number): Promise<SessionRanks> {
+  async ranks(member: string, now: number, history = false): Promise<SessionRanks> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const org = this.ctx.org();
       const ref = this.ctx.ref();
       const before = this.#stamp();
       const current = () => sameStamp(before, this.#stamp());
       const owners = org === null || ref === null ? [] : await machineOwnerMembers(org.head, org.certificates, ref, new Date(now));
+      const alone = history && org && !org.tooOld ? await this.ctx.alone?.(member, now) : undefined;
       const rights = await this.ctx.rights(member); // P5 O7 M5c: the owners' and the grants', each in the stamp
       if (!current()) continue;
       const records = this.ctx.records;
@@ -502,6 +506,7 @@ export class Authorizer {
           const record = current() ? peekRecord(records, { lane: 'A', session }) : null;
           return record === null ? null : { launch: record.launch ?? null };
         },
+        theirsAlone: name => current() && alone?.(name) === true,
         recorded: (session) => records.knows?.(session) === false || (peekRecord(records, { lane: 'A', session }) ?? peekRecord(records, { lane: 'B', session, appSessionId: '' })) !== null,
         ownsMachine: () => current() && owners.includes(member),
         holdsRight: (grade) => current() && rights.includes(grade),

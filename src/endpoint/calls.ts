@@ -165,7 +165,9 @@ export type CallsContext = {
   /** U9: what a lane B session's spine record says of its listing (rl10/members.ts' `recordSays`); absent in a suite. */
   recordSays?(listingId: string): RecordSays | null;
   /** P5 O7 M6: the member's ranks on the machine's sessions (`Authorizer.ranks`), for the `each-session` cut. */
-  ranks(member: string): Promise<SessionRanks>;
+  ranks(member: string, history?: boolean): Promise<SessionRanks>;
+  ownership?(session: string): Promise<import('./rl10/ownership').OwnershipRead | null>;
+  watchEngine?(session: string, changed: () => void): () => void;
   /** P5 O7 M5a2 fix wave 1: what an artifact answer says of sessions (session-safe.ts). */
   sessionSafe: SessionSafe;
   /** P5 O7 M5c: the leases each channel holds (leases.ts), and the `artifact` rule's placements (`delivery.receipts`' cut). */

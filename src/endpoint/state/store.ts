@@ -40,6 +40,7 @@ import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-p
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
 import { MESSAGES, moveAnsweredAside, moveRecordsAside, moveStoreAside, removeMessagesDirectory, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
+import { rememberOwner, type OwnerNote } from './owner-note';
 import { FleetPaceSchema } from '../fleet/kept';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
@@ -409,6 +410,8 @@ export class EndpointState {
   #machineKey: MachineKeyFile | null = null;
   #ledger: LedgerFile | null = null;
   #enrollment: EnrollmentFile | null = null;
+  #ownerNote: OwnerNote = null;
+  get ownerNote(): OwnerNote { return this.#ownerNote; }
   #org: OrgFile | null = null;
   #policy: PolicyFile | null = null;
   #listings: ListingsFile = {};
@@ -489,6 +492,7 @@ export class EndpointState {
       const projectsHeld = read(FILES.projectsHeld, ProjectsHeldSchema);
 
       // A pending provisioning's set may be half written: it is completed from its record, never moved aside.
+      const note = rememberOwner(dir, enrollment, org);
       const alone = provisioning === null && (machineKey === null) !== (ledger === null);
       const state = new EndpointState(dir, null, alone);
       if (alone) {
@@ -504,6 +508,7 @@ export class EndpointState {
         state.#ledger = ledger;
         state.#enrollment = enrollment;
       }
+      state.#ownerNote = note;
       state.#org = org;
       state.#policy = policy;
       state.#listings = listings ?? {};
@@ -690,11 +695,16 @@ export class EndpointState {
     this.#ledger = value;
   }
   setEnrollment(value: EnrollmentFile): void {
-    this.#write(FILES.enrollment, EnrollmentSchema.parse(value));
+    this.#refuseWrites();
+    this.#ownerNote = rememberOwner(this.dir, EnrollmentSchema.parse(value), this.#org);
+    this.#write(FILES.enrollment, value);
     this.#enrollment = value;
   }
-  setOrg(value: OrgFile): void {
-    this.#write(FILES.org, OrgSchema.parse(value));
+  setOrg(value: OrgFile, beforePruning?: SignedOrgState[]): void {
+    this.#refuseWrites();
+    const checked = OrgSchema.parse(value);
+    this.#ownerNote = rememberOwner(this.dir, this.#enrollment, checked, beforePruning);
+    this.#write(FILES.org, checked);
     this.#org = value;
   }
   setPolicy(value: PolicyFile): void {
