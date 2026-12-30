@@ -139,7 +139,7 @@ const PERSON_SENDS: Record<string, Entry> = {
   'src/renderer/src/session/controls/controls-for.ts': { kind: 'carrier', verbs: { seam: 1, port: 3 }, from: '`sendToSession` and the noting port: content from projects/reply-follow, CardThread, side/actions, setup-actions' },
   'src/renderer/src/session/controls/lane-a.ts': { kind: 'carrier', verbs: { port: 1 }, from: 'lane A: a terminal session’s message through the sminos bridge, whose rows carry the plugin’s origin (shared/engine/sminos-delivery.ts) and are never the person’s own (named.ts `personsOwn`)' },
   'src/renderer/src/tools/agents/client.ts': { kind: 'carrier', verbs: { command: 1 }, from: 'the agents tool’s steer: relay-store.ts’s relay' },
-  'src/main/lane-b/remote.ts': { kind: 'carrier', verbs: { command: 7, start: 9 }, from: 'the window’s sends, starts, forks and side threads forwarded to another machine’s endpoint' },
+  'src/main/lane-b/remote.ts': { kind: 'carrier', verbs: { command: 7, start: 10 }, from: 'the window’s sends, starts, forks and side threads forwarded to another machine’s endpoint' },
   'src/main/lane-b/remote-side.ts': { kind: 'carrier', verbs: { start: 1 }, from: 'a side thread forwarded there, its screenshots read here' },
   'src/main/intents/ways.ts': { kind: 'carrier', verbs: { command: 3 }, from: 'a window’s send under its record (RW6), handed on unread to this Mac’s hosts or another machine’s' },
   'src/main/lane-b/remote-spawn.ts': { kind: 'carrier', verbs: { start: 5 }, from: 'a spawn forwarded to another machine’s endpoint, a stepped-up act; its brief the window’s (sessions/remote-spawn.ts)' },
