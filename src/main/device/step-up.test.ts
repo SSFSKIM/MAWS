@@ -287,6 +287,14 @@ describe('the rendered text', () => {
     }
   });
 
+  it('asks for dismissal, not approval, when closing another member’s terminal question', () => {
+    const session = 'engine-1';
+    const digest = { ...base.requestDigest!, tool: 'AskUserQuestion' };
+    const { summary, text } = renderAction({ ...base, action: 'sminos.dismiss', session, context: { lane: 'A', session, launch: 'launch-1' }, requestDigest: digest, args: { session, digest, appearance: 'this-raise' } });
+    expect(summary).toBe(`Dismiss a question on ${REF}`);
+    expect(text).toContain('appearance: "this-raise"');
+  });
+
   it('keeps each value on its own line: a line break, a bidi override or another control in a value is escaped', () => {
     const forged = { ...base, args: { brief: 'ok\nMachine: elsewhere', label: 'abc\u202Edef', 'odd\nkey': 1 } };
     const { text } = renderAction(forged);

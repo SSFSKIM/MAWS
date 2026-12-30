@@ -51,6 +51,7 @@ export const PATH_COMMANDS = [
   'render.answer', // P5 O5 M3: main-only (the render host's answer to mawsd), never bridged; an export's answer's `path`
   'session.projects.resolve', // the project registry (Interfaces §G): design §8's rule for a directory on that machine
   'projects.forward', // the project registry's M12: main-only (`maws` aimed at another machine), never bridged; a path there
+  'session.terminalDraft.get', 'session.terminalDraft.set', // RW10 G9: as terminalRecord, by the engine session there
   'session.terminalRecord', // 2026-12-23: main's own (src/main/lane-b/remote-terminal.ts), by the engine's session id on that machine
   'history.find',
   'history.window', // RW10 X9: the engine session on that machine

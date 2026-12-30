@@ -7,6 +7,7 @@
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { OFFERS, TERMINAL_ROWS } from '../../src/endpoint/offers';
+import { FileLister } from '../../src/services/git/ls-files';
 import { registerGitHandlers } from '../../src/services/git/register';
 import { GitService } from '../../src/services/git/service';
 import { registerIndexHandlers } from '../../src/services/index/register';
@@ -74,6 +75,8 @@ async function world(member: Record<string, unknown> = {}): Promise<World> {
   const env = git.serviceEnv();
   const f = await startEndpoint(org, started);
   registerGitHandlers(new GitService({ env }), f.spine.bus as never);
+  const lister = new FileLister({ run: createGitRunner({ env }), roots: () => [git.root] });
+  f.spine.handle('git.lsFiles', (input) => lister.list(input as Parameters<FileLister['list']>[0]));
   registerWorktreeHandlers(new WorktreeService({ git: createGitRunner({ env }), holders: { dispatch: () => Promise.reject(new Error('no holders here')), sessions: { list: () => [] } } as never }), f.spine.bus as never);
   f.spine.set(P, E, { appId: P, directory: git.root, additionalDirectories: [], worktree: null });
   for (const name of ['files.list', 'files.read', 'files.watch', 'files.unwatch', 'scm.status', 'scm.remote.last', 'scm.pr.state', 'scm.push.plan', 'scm.pr.plan', 'session.capabilities', 'session.observedFacts']) f.spine.handle(name, () => null);
@@ -92,6 +95,7 @@ const CALLS: Readonly<Record<string, (root: string) => { input: unknown; checkou
   'files.list': () => ({ input: { appSessionId: P } }),
   'files.read': (root) => ({ input: { appSessionId: P, path: join(root, 'a.txt') } }),
   'scm.status': () => ({ input: { appSessionId: P } }),
+  'git.lsFiles': (root) => ({ input: { directory: root, query: 'read', limit: 10 }, checkout: true }),
   'git.status': (root) => ({ input: { directory: root }, checkout: true }),
   'git.log': (root) => ({ input: { directory: root, limit: 5 }, checkout: true }),
   'git.worktree.list': (root) => ({ input: { repoRoot: root }, checkout: true }),
@@ -157,6 +161,18 @@ describe('the requests that name a terminal session’s record', () => {
     expect(f.host.calls.slice(from)).toEqual([]);
     expect(await feed(b, 'f1')).toMatchObject({ t: 'ended', reason: 'grade' });
     expect(await feed(b, 'f2', 'app-nowhere')).toMatchObject({ t: 'ended', reason: 'grade' });
+  });
+
+  it('serves mentions and the branch to a viewer, but only the machine owner can list or choose outside', async () => {
+    const { f, git, a, b } = await world(shared('view'));
+    expect(await ask(b, 'git.lsFiles', git.root)).toMatchObject({ output: { paths: ['README.md'] } });
+    expect(await ask(b, 'git.status', git.root)).toMatchObject({ output: { branch: 'main' } });
+    for (const name of ['files.listOutside', 'files.chooseOutside']) {
+      f.spine.handle(name, () => null);
+      const args = { appSessionId: P, path: '/outside' };
+      expect(await machineAct(f, b, name, args)).toBe('grade');
+      expect(await machineAct(f, a, name, args)).toBe('done');
+    }
   });
 
   it('runs a write for who may manage the session, and refuses it to a viewer', async () => {

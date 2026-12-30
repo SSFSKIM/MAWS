@@ -52,6 +52,17 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('the discovery wake', () => {
+  it('waits for the index on a cold terminal draft read, sharing discovery with the folder', async () => {
+    let answered = false;
+    const draft = before('session.terminalDraft.get', false, Date.now()).then(() => void (answered = true));
+    const folder = before('session.terminalRecord', false, Date.now());
+    await vi.advanceTimersByTimeAsync(100);
+    expect([wakes, answered]).toEqual([1, false]);
+    pass();
+    await Promise.all([draft, folder]);
+    expect([wakes, answered]).toEqual([1, true]);
+  });
+
   it('wakes once for concurrent reads, answers them at the pass, asks the park, and a fresh read wakes nothing', async () => {
     let answered = 0;
     const reads = [before('session.list', false, Date.now()), before('session.projects.list', false, Date.now())].map((read) => read.then(() => void (answered += 1)));

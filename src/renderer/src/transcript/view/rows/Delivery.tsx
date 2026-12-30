@@ -8,11 +8,9 @@
 // `urgency: 'high'` takes the accent border. It stays in view when its turn folds (isPersistentRow). E2 (M5): once the
 // host recorded a file (it has a deliverable id), its name is a button that opens it; P3-L M6b: the id is the File
 // artifact's, opened in the panel's Artifacts tool.
-// P5 O7 M4: on a lane B session on another machine both buttons would act on that machine's desktop. P5 O7 M5a (A10):
+// P5 O7 M4: on a session on another machine both buttons would act on that machine's desktop. P5 O7 M5a (A10):
 // Open externally opens a copy of the file here (the actions' `openDelivered`, lane-b/open-copy.ts); Reveal in Finder
-// stays greyed, and the line says where the file is ("on <machine>", in view whether or not the buttons show). Ticket
-// 627: a terminal (lane A) session there over RL2 has no copy route here: both are greyed, each with the window's
-// helper's sentence. The word cut (T101): a greyed button keeps the keyboard (`aria-disabled`, as UnavailableButton
+// stays greyed, and the line says where the file is ("on <machine>", in view whether or not the buttons show). The word cut (T101): a greyed button keeps the keyboard (`aria-disabled`, as UnavailableButton
 // draws it), its sentence its tooltip and description, and the copy's sentence is Open externally's tooltip the same way;
 // where nothing points, each tip's sentence stands after its button, the two one unit of the actions so a wrap keeps
 // them together (the touch rule, ticket 830). Ticket 815: the full path is the name's tip, the name taking the keyboard
@@ -56,7 +54,7 @@ function FileLine({ file, appSessionId, actionable }: { file: DeliveryRow['files
   const [problem, setProblem] = useState<{ text: string } | null>(null); // a new object per refusal, so each one is shown its full time
   const recorded = actionable ? file.id : null; // E2: the artifact id the name opens; none while pending or refused
   const elsewhere = useElsewhereMachine(appSessionId); // P5 O7 M4
-  const notOpened = useRemoteUnavailable(appSessionId, 'files.openExternal'); // a lane B session's opens a copy instead
+  const notOpened = useRemoteUnavailable(appSessionId, 'files.openExternal'); // a remote session's opens a copy instead
   const notRevealed = useRemoteUnavailable(appSessionId, 'files.reveal');
   // why a button is greyed, else what it does here (a copy of a file on another machine), else nothing
   const opens = elsewhere !== null ? { reason: null, fact: COPY_WORDS.title(elsewhere) } : { reason: notOpened, fact: null };

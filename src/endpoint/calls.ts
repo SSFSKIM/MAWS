@@ -557,6 +557,9 @@ export class Calls {
         return failed(error);
       }
       if (made instanceof Promise) return void made.then(settle, failed);
+      // A draft may be the owners' private words. A share or ownership change while the index read it
+      // invalidates the answer as well as admission. Decide again with the current reader (at most once).
+      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get') && decision.stands?.() === false) return failed(new DecisionMoved());
       answer(made);
     };
     run.then(settle, failed);
