@@ -534,6 +534,8 @@ test('a Linux machine this Mac has no link to is updated in a terminal there, wi
       await picture(page, 'terminal-done');
       console.log(`[machine-update] the sheet said ${JSON.stringify(await page.evaluate(() => (window as unknown as { __says: string[] }).__says))}, behind it ${JSON.stringify(await heard())}`);
       expect([m.runs(), m.current(), starts()], 'started once').toEqual([next.release, next.release, 1]);
+      // The new build can answer while the installer is still running. Closing then asks before ending it.
+      await expect(sheet.locator('[data-setup-terminal]')).toHaveCount(0);
       await sheet.getByRole('button', { name: 'Done' }).click();
       await expect(sheet).toHaveCount(0);
       await followed();
