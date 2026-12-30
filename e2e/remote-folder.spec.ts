@@ -82,6 +82,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await d.browse();
         await d.page('B’s page');
         await d.signIn();
+        await s.shot('1-the-page');
         await s.write(ASKED);
         pid = await d.pid();
         await d.show('files');
