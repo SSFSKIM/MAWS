@@ -1,6 +1,7 @@
 // A message between sessions, or between a session and an agent of its own (spec 2026-12-23, binding 4): its direction in
 // the gutter, whom it went to or came from, how they stand now, and its first two lines; pressing it opens the whole of
-// it. A name opens its session or agent. Whether it got there is said only where it did not, is held or cannot be told.
+// it. A name opens its session or agent. How far it is known to have come is said until it is known to be in the
+// conversation, for the least far of those it went to; opened, each has its own (RW10 G7). Only one that did not arrive is red.
 // The state is drawn on the newest row that names the party, and on an older one while it is pointed at (binding 5). A
 // peer's name is followed by the owners its sminos frame names, by the sidebar's rule (P5 O15 M2b, §J: a display of the
 // frame, not a verification); every owner with its email, and why a message is held or not confirmed, are tips the keyboard
@@ -11,7 +12,8 @@
 import { useMemo } from 'react';
 import { peerLabel } from '@shared/engine/peer-envelope';
 import { MESSAGE, messageArrowWords, peerMessageCopy } from '../../model/copy';
-import { deliveryOf, partiesOf, previewOf, whoOf, withoutAddress } from '../../model/message';
+import { deliveryOf, partiesOf, partyWords, previewOf, reachOf, whoOf, withoutAddress } from '../../model/message';
+import { handedOver } from '@shared/sessions/fate'; // RW10 G7
 import { askedAt, newestNaming } from '../../model/newest';
 import { messageWhole, type Row } from '../../model/rows';
 import { useSessions } from '../../../stores/sessions';
@@ -54,7 +56,7 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
   // closed, its line has already said whom it went to, and Markdown's marks would stand raw
   const preview = useMemo(() => (open ? null : previewOf(withoutAddress(words))), [open, words]);
   const whole = preview === null || preview.map((piece) => piece.text).join('') === words;
-  const more = hasMore(words) || (delivery !== null && parties.length > 1);
+  const more = hasMore(words) || parties.length > 1; // each of several has its own standing, whether or not the closed line has one to say
   const later = asked === null ? 0 : Date.parse(row.at) - Date.parse(asked);
   const reply = peer !== null && peer.replyTo !== null && acts === undefined ? peer.replyTo : null; // Peers M3: a mount that withholds the session's acts draws no Reply
   const everyOwner = owners !== null && owners.every !== owners.label ? owners.every : null; // more than the drawn label
@@ -97,15 +99,20 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
       <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched && whole ? 'body' : undefined}>
         {preview === null ? words : preview.map((piece, i) => (piece.code ? <code key={i}>{piece.text}</code> : piece.text))}
       </p>
-      {open && delivery !== null && parties.length > 1 && (
-        <ul className="transcript-peer-parties" aria-label="Who got it">
-          {parties.map((party, i) => (
-            <li key={i} data-delivery={party.delivery}>
-              <span className="transcript-peer-got">{party.delivery === 'sent' ? '✓' : party.delivery === 'failed' ? '✕' : <StateDot state="unknown" />}</span>
-              <PartyName party={party} />
-              {party.why !== null && <span className="transcript-peer-why">{party.why}</span>}
-            </li>
-          ))}
+      {open && parties.length > 1 && (
+        <ul className="transcript-peer-parties" aria-label="Who it is for">
+          {parties.map((party, i) => {
+            const reach = reachOf(party);
+            const got = handedOver(reach) ? 'sent' : reach === 'undelivered' ? 'failed' : reach;
+            const words = partyWords(party);
+            return (
+              <li key={i} data-delivery={got}>
+                <span className="transcript-peer-got">{got === 'sent' ? '✓' : got === 'failed' ? '✕' : <StateDot state="unknown" />}</span>
+                <PartyName party={party} />
+                {words !== null && <span className="transcript-peer-why">{words}</span>}
+              </li>
+            );
+          })}
         </ul>
       )}
       {reply !== null && replying && (

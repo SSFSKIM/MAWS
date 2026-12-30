@@ -120,6 +120,13 @@ export async function createSigningStore(deps: {
 }
 
 /**
+ * RW11 H3: whether the signed state that waits lists the machine key `pub`. An update that changes nothing, so it is read
+ * behind every write under way: a slot renamed into place while its write still runs counts. What can't be read is taken to.
+ */
+export const waitingStateLists = (store: SigningStore, pub: string): Promise<boolean> =>
+  store.update((file) => ({ next: file, value: file.pending !== null && file.pending.signed.state.machines.some((m) => m.pub === pub) })).catch(() => true);
+
+/**
  * Inside an update: `file` (the update's private copy) with the pending slot's exposure grown by `where`, when the slot
  * holds `signed`: `{hub: true}` before its POST, `{machine}` before an `endpoint.state` act that carries it (the
  * deliveries'). Written before the send, so a send whose answer never came counts as exposed.

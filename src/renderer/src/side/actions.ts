@@ -18,6 +18,7 @@ import type { FirstMessage } from '@shared/sessions/intent';
 import { ipc } from '../ipc/client';
 import { isRemoteLaneA } from '../lane-a/remote-session';
 import { panelHost, shownSession, usePanelHost } from '../panel/host';
+import { REMOTE_TERMINAL_TEXT_MAX } from '../session/controls/lane-a';
 import { screenshotRoom, sendToSession, sessionControls } from '../session/controls/controls-for';
 import { adoptFork, titleOf } from '../sessions/record-ops';
 import { displayTitle, listedTitle } from '../sessions/title';
@@ -96,9 +97,7 @@ export type SendOutcome =
   | { ok: true; to: 'thread'; child: AppSessionId }
   | { ok: false; error: string };
 
-// Decision 10: the longest text a terminal session on another machine takes, in UTF-16 units (its endpoint's
-// `SEND_TEXT_MAX`, src/endpoint/rl10/link.ts, which a test pins), checked here so its refusal is said in words.
-export const REMOTE_TERMINAL_TEXT_MAX = 65_536;
+export { REMOTE_TERMINAL_TEXT_MAX };
 
 const COPY = SIDE_COPY.composer;
 const failed = (error: unknown): SendOutcome => ({ ok: false, error: error instanceof Error ? error.message : String(error) });
@@ -144,16 +143,17 @@ function withinRoom(comments: CommentInput[], max: number): CommentInput[] {
 }
 
 async function sendToMain(parent: AppSessionId, comments: CommentInput[], client: MawsBridge): Promise<SendOutcome> {
-  const room = screenshotRoom(parent, sessionControls(parent, client));
+  const controls = sessionControls(parent, client);
+  const room = screenshotRoom(parent, controls);
+  const remoteTerminal = !useSessions.getState().records.has(parent) && isRemoteLaneA(parent);
   const built = await client.invoke('side.comment.content', { comments: room === null ? comments : withinRoom(comments, room.max) });
   if (!built.ok) return { ok: false, error: built.error.message };
   const { content } = built.value;
   // a terminal session on another machine (a listed row of lane A, with no record): its endpoint's bound on the words
-  const remoteTerminal = !useSessions.getState().records.has(parent) && isRemoteLaneA(parent);
   const words = content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
   if (remoteTerminal && words.length > REMOTE_TERMINAL_TEXT_MAX) return { ok: false, error: COPY.tooLongRemote };
   try {
-    const result = await sendToSession(parent, content, { origin: 'comment' }, client);
+    const result = await sendToSession(parent, content, { origin: 'comment' }, client, remoteTerminal ? controls : undefined);
     switch (result.disposition) {
       case 'sent':
       case 'steered':

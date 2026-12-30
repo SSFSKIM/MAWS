@@ -114,15 +114,14 @@ export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 export const TERMINAL_RECORDS_CAPABILITY = 'rl2.terminal-records';
 /** RW10 G9: read and conditionally write a member's terminal draft; relay a dismissal where sminos offers it too. */
 export const TERMINAL_TOOLS_CAPABILITY = 'rl2.terminal-tools';
-export const TERMINAL_UPLOAD_GAP = 'Attachments to a session on another machine wait for uploads across machines';
 /**
  * The commands such an endpoint serves by that record's app session id, for a caller the terminal session's own record
  * admits (src/endpoint/offers.ts' TERMINAL_ROWS): each is answered by the machine's services or its stores. One that
  * reaches an engine process MAWS runs, or changes the session itself, is never one, and stays refused.
  */
 export const TERMINAL_RECORD_COMMANDS = [
-  'session.get', 'session.observedFacts', 'session.capabilities',
-  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write',
+  'session.get', 'session.observedFacts', 'session.capabilities', 'session.fates',
+  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write', 'files.writePart', 'files.writeOutsidePart',
   'scm.status', 'scm.push.plan', 'scm.pr.plan', 'scm.remote.last', 'scm.pr.state',
   'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
   'git.status', 'git.branches', 'git.diff', 'git.log', 'git.watch', 'git.unwatch', 'git.lsFiles',
@@ -140,10 +139,17 @@ export const servedByTerminalRecord = (name: string): boolean => BY_RECORD.has(n
  * (docs/protocol/whose-session.md).
  */
 export const WHOSE_SESSION_CAPABILITY = 'rl2.whose-session';
+/**
+ * RW10 G1: the capability an endpoint lists once it serves `attention.request` for a terminal session's request, by the
+ * app session its feed groups it under. A device asks for terminal sessions' items (`rl2.whose-session`) only of one that
+ * lists this too, since it could show such an item and neither draw nor answer it.
+ */
+export const TERMINAL_REQUESTS_CAPABILITY = 'rl2.terminal-requests';
 /** The capability an endpoint lists once it opens a folder before any chat runs in it (RW9 F1; ./schema/folder.ts). */
 export const FOLDERS_CAPABILITY = 'rl2.folders';
 /** RW9 F3: and once a file in one can be saved there. */
 export const FOLDER_WRITES_CAPABILITY = 'rl2.folders.write';
+export const SAVE_PARTS_CAPABILITY = 'rl2.save-parts';
 /** And once it reads the checkout such a folder is in (RW9 F4). */
 export const FOLDER_GIT_CAPABILITY = 'rl2.folders.git';
 export const folderNeeds = (name: string): string => (name.startsWith('folder.git.') ? FOLDER_GIT_CAPABILITY : FOLDERS_CAPABILITY);
@@ -151,6 +157,8 @@ export const folderNeeds = (name: string): string => (name.startsWith('folder.gi
 export const FOLDER_STARTS_CAPABILITY = 'rl2.folders.start';
 /** The capability an endpoint lists once it opens a terminal in such a folder (RW9 F5; ./schema/pty.ts). */
 export const FOLDER_TERMINALS_CAPABILITY = 'rl2.folder-terminals';
+/** And once it tells a session's owner what became of the messages the session sent (RW10 G7; ../sessions/fates.ts). */
+export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
 
@@ -181,6 +189,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.terminalDraft.get': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
+  'session.fates': FATES_CAPABILITY, // RW10 G7: a read, so no ACT_WORDS row
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
   // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);
   // reads and the one act, so no ACT_WORDS row
@@ -193,6 +202,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
   'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
+  'files.writePart': SAVE_PARTS_CAPABILITY,
+  'files.writeOutsidePart': SAVE_PARTS_CAPABILITY,
+  'folder.writePart': SAVE_PARTS_CAPABILITY,
   'folder.write': FOLDER_WRITES_CAPABILITY, // RW9 F3
   // RW9 F5: a terminal in one, through main's adapter (src/main/lane-b/remote-pty.ts)
   'pty.spawnIn': FOLDER_TERMINALS_CAPABILITY,

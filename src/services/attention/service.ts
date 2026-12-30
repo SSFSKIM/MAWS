@@ -51,6 +51,8 @@ import { messageLine } from '@shared/owner/preview';
 import type { TranscriptAttention } from '@shared/wire/store'; // MAWS #1047
 import type { AttentionStore } from './store';
 import type { Settling } from '../work'; // P5 O3-D M2
+import type { LaneAEntry } from '@shared/lane-a/attention-entry';
+import { askedOf } from '@shared/lane-a/asked'; // RW10 G1
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 
 // SPEC 45.25.4 `qpn`: the terminal reasons that are hard failures (an interrupt is not one).
@@ -165,7 +167,7 @@ interface SessionState {
   broker: AttentionItem[];
   derived: Map<string, AttentionItem>;
   owner: AttentionItem[]; // P2-C: the owner channel's projection
-  laneA: { item: AttentionItem; request: SessionEvent; launch?: string }[]; // P5 O9 M6
+  laneA: LaneAEntry[]; // P5 O9 M6
   sheet: AttentionItem[]; // the question sheet's C3 M4
   board: AttentionItem[]; // the Task Board's B3
   signature: string;
@@ -460,7 +462,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   };
   deps.register('attention.request', async ({ appSessionId, requestId }) => {
     const laneA = sessions.get(appSessionId as AppSessionId)?.laneA.find((e) => e.item.request.requestId === (requestId as RequestId)); // P5 O9 M6
-    if (laneA) return { event: laneA.request };
+    if (laneA) return { event: laneA.request, asked: await askedOf(laneA.raised, laneA.launch ?? null) };
     const brokered = sessions.get(appSessionId as AppSessionId)?.broker.some((item) => item.request.requestId === (requestId as RequestId));
     if (!brokered) return { event: null };
     const answer = await deps.dispatch('engine-host', 'session.pendingRequest', { appSessionId, requestId });
@@ -542,7 +544,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   // P2-C end
 
   // P5 O9 M6: a live projection, as the owner channel's
-  const setLaneAItems = (id: AppSessionId, entries: readonly { item: AttentionItem; request: SessionEvent; launch?: string }[]) => {
+  const setLaneAItems = (id: AppSessionId, entries: readonly LaneAEntry[]) => {
     const state = stateOf(id);
     state.laneA = [...entries];
     changed(id, state);

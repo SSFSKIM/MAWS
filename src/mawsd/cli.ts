@@ -34,6 +34,7 @@ import { readTolerant } from '@shared/ipc/tolerant';
 import { IDENTITY_FILE, readMachineRef } from '@shared/machine/identity-file';
 import { machineName } from '@shared/machine/identity';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets'; // board ticket 934: the budgets alone, not the endpoint
+import { enrollmentProblems, enrollmentRefusals, readLocalEnrollment } from '@shared/machine/local-enrollment';
 import { SUPERVISOR_FILES } from '../engine-host/supervisor-files';
 import { PTY_HOST_FILES } from '../pty-host/files';
 import { installDaemon, InstallRefusal, resolveLabel, uninstallDaemon, unitFor, type InstallDeps, type InstallResult } from './install';
@@ -553,8 +554,41 @@ async function withSecret(context: Context, command: SecretCommand, rawArgs: rea
     const secret = (deps.stdin.isTTY ? await deps.stdin.prompt(question) : await deps.stdin.read()).trim();
     if (secret === '') return failed(deps, `no ${code} was given (pipe it on stdin, or type it at the prompt)`);
     const timeoutMs = workMs + (waitS ?? 0) * 1000 + REQUEST_TIMEOUT_MS;
+    if (command === 'enroll' && deps.stdin.isTTY && !args.includes('--json')) {
+      const sent = await link.request('daemon.endpoint', { command: 'local-enrollment', args: ['prompt', ...args], secret }, timeoutMs);
+      return followEnrollment(deps, link, sent, waitS);
+    }
     return answered(deps, await link.request('daemon.endpoint', { command, args, secret }, timeoutMs));
   });
+}
+
+// The daemon owns the wait. Stopping this terminal stops only the local reads, never the enrollment.
+async function followEnrollment(deps: CliDeps, link: MachineLink, sent: HostResponse, waitS: number | null): Promise<number> {
+  const read = (answer: HostResponse) => readLocalEnrollment(answer.ok ? answer.value as CommandOutput<'daemon.endpoint'> : { code: 1, out: '' });
+  const first = read(sent);
+  if (first.state === 'refused') return failed(deps, enrollmentRefusals[first.reason]);
+  if (first.state === 'empty') return failed(deps, enrollmentRefusals.ended);
+  if (first.org) deps.out(`Org (unverified)  ${first.org}\n`);
+  deps.out(`Compare the name, ref and key id with the Mac that made the code. Approve there only if all three match.\nName    ${first.name}\nRef     ${first.ref}\nKey id  ${first.keyId}\n`);
+  const until = waitS === null ? Infinity : deps.now() + waitS * 1000;
+  let status = first;
+  if (status.state === 'waiting') deps.out('Ctrl-C stops this display only. This machine will keep checking. Run the line again to come back.\n');
+  let shown = '';
+  while (status.state === 'waiting') {
+    const line = status.problem ? enrollmentProblems[status.problem] : 'Waiting for approval.';
+    if (shown !== line) deps.out(`${line}\n`);
+    shown = line;
+    if (deps.now() >= until) return EXIT.notListed;
+    await deps.sleep(Math.min(2000, until - deps.now()));
+    const next = read(await link.request('daemon.endpoint', { command: 'local-enrollment', args: ['watch', first.keyId] }, SYNC_TIMEOUT_MS));
+    if (next.state === 'refused') return failed(deps, enrollmentRefusals[next.reason]);
+    if (next.state !== 'waiting' && next.refusal) return failed(deps, enrollmentRefusals[next.refusal]);
+    if (next.state === 'empty') return failed(deps, enrollmentRefusals.ended);
+    if (next.keyId !== first.keyId || next.ref !== first.ref) return failed(deps, enrollmentRefusals.ended);
+    status = next;
+  }
+  deps.out(`${first.name} was approved.\n`);
+  return EXIT.done;
 }
 
 // A `<file|->` command: `-`'s content from stdin as the `secret` (a terminal's typing ends at ^D), a file by the

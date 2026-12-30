@@ -28,7 +28,14 @@ export interface LocalOrg {
    * `--wait` long enough for the listing); once the machine has posted its key, the member checks its MAC and lists it.
    * Resolves with what `run` printed, after it ended with status 0. `again`: the org has it already, and it takes a new key.
    */
+  /** The named, attended code a machine can enter without any flags. */
+  attempt(name: string): Promise<{ code: string; compare(): Promise<{ name: string; ref: string; keyId: string }>; approve(): Promise<void>; end(): Promise<string> }>;
   enroll(name: string, run: (code: string) => Promise<Ran>, again?: 'again'): Promise<Ran>;
+  /**
+   * RW11 H3: a new key for the listed machine `name`, as the admin's app begins one: `run` enters the code on the machine and
+   * returns once its key is posted (no `--wait`). It then waits to be approved (`list`) or ended (`end`, the hub's answer).
+   */
+  replace(name: string, run: (code: string) => Promise<Ran>): Promise<{ ran: Ran; list(): Promise<void>; end(): Promise<string> }>;
   /** The admin's member id and the email the hub's stand-in for Access signs it in by. */
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
@@ -52,9 +59,10 @@ type Member = {
   readonly device: { stepUp: { privateKey: CryptoKey; pub: string } };
   readonly person: { json<T>(path: string): Promise<T> };
   head(): Promise<{ state: OrgStateLike }>;
-  code(machine?: string): Promise<IssuedCode>;
-  awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string } | null>;
-  list(enrollment: string, k: Uint8Array): Promise<unknown>;
+  code(machine?: string, attempt?: boolean, name?: string): Promise<IssuedCode>;
+  end(enrollment: string): Promise<string>;
+  awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string; ref: string; pub: string } | null>;
+  list(enrollment: string, k: Uint8Array, keptS?: number): Promise<unknown>;
   amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
 };
 type LocalHubModule = {
@@ -97,6 +105,19 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           state.revoked.push(...revoked);
         });
       },
+      async attempt(name) {
+        const issued = await member.code(undefined, true, name);
+        return {
+          code: issued.code,
+          async compare() {
+            const key = await member.awaitPosted(issued.enrollment);
+            if (!key) throw new Error('No key arrived');
+            return { name: key.machine, ref: key.ref, keyId: await keyId(key.pub) };
+          },
+          approve: async () => void (await member.list(issued.enrollment, issued.k)),
+          end: () => member.end(issued.enrollment),
+        };
+      },
       async enroll(name, run, again) {
         const issued = await member.code(again && name); // a machine the hub has enrolls again by a code that names it
         const running = run(issued.code);
@@ -109,6 +130,12 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
         const ran = await running;
         if (ran.status !== 0) throw new Error(`${name}'s enrollment ended ${ran.status}: ${ran.stdout}${ran.stderr}`);
         return ran;
+      },
+      async replace(name, run) {
+        const issued = await member.code(name, true);
+        const ran = await run(issued.code);
+        if ((await member.awaitPosted(issued.enrollment, 0)) === null) throw new Error(`${name} posted no key to the hub: ${ran.status}: ${ran.stdout}${ran.stderr}`);
+        return { ran, list: async () => void (await member.list(issued.enrollment, issued.k, 25 * 3600)), end: () => member.end(issued.enrollment) };
       },
       admin: { member: member.id, email: LOCAL_ADMIN },
       async listDevice(device) {

@@ -27,6 +27,13 @@ describe('dispatch over an RL2 link', () => {
     expect(await dispatchOverLink(link({ ok: true, output: null }), 'engine.ping' as CommandName, undefined)).toMatchObject({ ok: false, error: { code: 'internal' } });
   });
 
+  it('a palette query belongs to one channel: no backlog of superseded text is replayed on reconnect', async () => {
+    const peer = link({ ok: false, error: { code: 'offline' } });
+    await dispatchOverLink(peer, 'session.search', { query: 'build' });
+    await dispatchOverLink(peer, 'library.list', { filter: { query: 'build' } });
+    expect(peer.calls.map((call) => call[2])).toEqual([{ oneChannel: true }, { oneChannel: true }]);
+  });
+
   it('maps each refusal (§F)', async () => {
     const mapped = async (code: string) => (await dispatchOverLink(link({ ok: false, error: { code, message: 'm' } }), STATUS, { appSessionId: 'a' })) as { ok: false; error: unknown };
     expect((await mapped('offline')).error).toMatchObject({ code: 'host_unavailable' });

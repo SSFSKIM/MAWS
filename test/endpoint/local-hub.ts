@@ -142,12 +142,12 @@ export class Member {
     return this.admin.read();
   }
 
-  /** A v2 enrollment code, naming `machine` for a re-enrollment in place. */
-  async code(machine?: string): Promise<IssuedCode> {
-    const issued = await this.person.json<EnrollmentIssued>('/api/enrollments', { body: machine === undefined ? {} : { machine } }, 201);
+  /** A v2 enrollment code, naming `machine` for a re-enrollment in place; `attempt`, as an app that knows attempts asks for it (RW11 H3). */
+  async code(machine?: string, attempt = false, name?: string): Promise<IssuedCode> {
+    const issued = await this.person.json<EnrollmentIssued>('/api/enrollments', { body: { ...(machine === undefined ? {} : { machine }), ...(attempt ? { attempt } : {}), ...(name ? { name } : {}) } }, 201);
     const k = crypto.getRandomValues(new Uint8Array(32));
     const { root } = (await this.head()).state;
-    const code = encodeEnrollmentCodeV2({ hub: this.person.hub, token: issued.token, roots: root.keys, recoveryPub: root.recoveryPub, k: base64urlEncode(k) });
+    const code = encodeEnrollmentCodeV2({ hub: this.person.hub, token: issued.token, roots: root.keys, recoveryPub: root.recoveryPub, k: base64urlEncode(k), ...(name ? { machine: name } : {}) });
     return { code, k, token: issued.token, enrollment: issued.enrollment.id };
   }
 
@@ -170,13 +170,18 @@ export class Member {
     return { key, macOk };
   }
 
-  /** Signs the machine the hub holds for `enrollment` into the state, after its MAC checks out; throws otherwise. */
-  async list(enrollment: string, k: Uint8Array): Promise<SignedOrgState> {
+  /** An attempt ended by the member, and what the hub answered (RW11 H3). */
+  async end(enrollment: string): Promise<string> {
+    return (await this.person.json<{ state: string }>(`/api/enrollments/${enrollment}/end`, { body: {} })).state;
+  }
+
+  /** Signs the machine the hub holds for `enrollment` into the state, after its MAC checks out (a key it replaces good for `keptS` more); throws otherwise. */
+  async list(enrollment: string, k: Uint8Array, keptS = 0): Promise<SignedOrgState> {
     const { key, macOk } = await this.posted(enrollment, k);
     if (!macOk) throw new Error('the key the hub holds is not the one the machine posted under the pairing secret');
     // A re-enrolled machine's entry takes its new key, the old one retiring in the same step (RL DL 24).
     const before = (await this.head()).state.machines.find((m) => m.ref === key.ref);
-    const retired = before === undefined || before.pub === key.pub ? null : { keyId: await keyId(before.pub), pub: before.pub, notAfter: new Date().toISOString(), holder: { machine: key.ref } };
+    const retired = before === undefined || before.pub === key.pub ? null : { keyId: await keyId(before.pub), pub: before.pub, notAfter: new Date(Date.now() + keptS * 1000).toISOString(), holder: { machine: key.ref } };
     const signed = await this.amend(`${key.machine} listed`, (s) => {
       const at = s.machines.findIndex((m) => m.ref === key.ref);
       if (at >= 0) s.machines[at] = { ...s.machines[at], pub: key.pub };

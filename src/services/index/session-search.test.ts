@@ -139,3 +139,45 @@ describe('conversation search', () => {
     expect(index.sessionSearch.search('needle')).toEqual([]);
   });
 });
+
+it('lands on the very occurrence it quotes through a page edge, an extension, and a title match, across a restart', () => {
+  const s = summary({ customTitle: 'Needle' });
+  const { appId } = index.sessions.upsertFromSummary(s).record;
+  index.sessionSearch.replace(appId, s.sessionId, 100, 1000, 'a'.repeat(1040) + '\nNeed', true, { offset: 100, ino: '1', head: 'h', started: true }, [[0, 'before'], [1040, 'right', 2]]);
+  index.sessionSearch.extend(appId, s.sessionId, 200, 2000, 100, 'Le here\nnot this one', true, null, [[0, 'right', 2], [7, 'after']]);
+  index.close();
+  index = new Index(join(dir.path, 'index.sqlite'));
+  const search = (q: string) => index.sessionSearch.search(q, undefined, undefined, undefined, true);
+  expect(search('needle')).toMatchObject([{ appSessionId: appId, snippet: expect.stringContaining('NeedLe here'), place: { conversation: s.sessionId, message: 'right', block: 2, words: 'NeedLe' } }]);
+  expect(search('is')).toMatchObject([{ place: { message: 'after', words: 'is' } }]);
+  expect(search('aaa')).toMatchObject([{ place: { message: 'before' } }]);
+  expect(index.sessionSearch.search('needle')).toEqual([{ appSessionId: appId, sessionId: s.sessionId, snippet: null }]);
+});
+
+it('does not report pending or failed indexing outside the reader’s view', () => {
+  const s = summary();
+  const { appId } = index.sessions.upsertFromSummary(s).record;
+  expect(index.sessionSearch.indexing([])).toBe(false);
+  expect(index.sessionSearch.indexing([{ app: appId, session: s.sessionId }])).toBe(true);
+  index.sessionSearch.fail(appId, s.sessionId, s.size, s.mtimeMs);
+  expect(index.sessionSearch.incomplete([{ app: appId, session: null }])).toBe(false);
+  expect(index.sessionSearch.incomplete([{ app: appId, session: s.sessionId }])).toBe(true);
+});
+
+it('finds punctuation literally and marks only that occurrence', () => {
+  const s = summary();
+  const { appId } = index.sessions.upsertFromSummary(s).record;
+  index.sessionSearch.replace(appId, s.sessionId, 100, 1000, 'axb\na.b', true, null, [[0, 'wrong'], [3, 'right']]);
+  expect(index.sessionSearch.search('a.b', undefined, undefined, undefined, true)).toMatchObject([{ place: { message: 'right', words: 'a.b' } }]);
+});
+
+it('keeps an FTS hit even when the literal occurrence cannot be located', () => {
+  const s = summary();
+  const { appId } = index.sessions.upsertFromSummary(s).record;
+  // SQLite reads this noncharacter as U+FFFD when tokenizing, but not when returning the body.
+  index.sessionSearch.replace(appId, s.sessionId, 100, 1000, 'ab\ufffe', true, null, [[0, 'not-a-literal']]);
+  expect(index.sessionSearch.search('ab\ufffd')).toHaveLength(1);
+  expect(index.sessionSearch.search('ab\ufffd', undefined, undefined, undefined, true)).toEqual([
+    { appSessionId: appId, sessionId: s.sessionId, snippet: null },
+  ]);
+});
