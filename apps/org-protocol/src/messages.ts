@@ -84,7 +84,7 @@ export const isMachineFeed = (feed: unknown): feed is MachineFeed => MACHINE_FEE
  * `light` (behind `rl2.light-opening`; RL2_PROTOCOL 1.25; docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md): on
  * a lane B session's `full` stream, that its first `snap` after a `subbed` that starts over carries the launch as one
  * `opening`, up to the `subbed` position, and that the device reads messages that come packed (sealed-channel.ts).
- * `first` (rl2.first-answer, 1.36) opts into sparse openings; `build` is the engine build that gave the cursor.
+ * `first` (rl2.first-answer, 1.48) opts into sparse openings; `build` is the engine build that gave the cursor.
  */
 export type SessionSubMessage = { t: 'sub'; sub: string; session: SessionRef; view?: 'full' | 'cards'; feed?: SessionFeed; agentId?: string; light?: true; first?: true; build?: string; cursor: Cursor | null; credit: number; as?: SendClass };
 /**
