@@ -14,7 +14,7 @@ let dir;
 const write = (name, value) => writeFileSync(join(dir, name), JSON.stringify(value));
 const before = () => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => [f.name, readFileSync(join(f.parentPath, f.name), 'utf8')]);
 const intents = (rows, rest = {}) => write('intents/intents.json', { version: 1, intents: rows, ...rest });
-const op = { opId: 'o', opCreated: '2026-12-30T12:00:00.000Z', ledger: 'l' };
+const op = { opId: 'o', opCreated: new Date().toISOString(), ledger: 'l' };
 const row = {
   id: '11111111-1111-4111-8111-111111111111', kind: 'message', to: far + '/a', machine: secret, pressedAt: 1234, stands: 'out', conversation: null,
   named: null, draft: null, doubt: false, hidden: false, after: false, less: false, why: secret, messageUuid: null, queueId: null, request: null,
@@ -61,6 +61,65 @@ test('an exception covers only its exact remote, not an action, a second machine
   assert.equal(check(1, '--accept-offline', far).unknown, 1);
   intents([{ ...row, to: local + '/a', machine: null }]);
   check(1, '--accept-offline', far);
+});
+
+test('no offline waiver for a visible submission the current app can settle without its machine', () => {
+  for (const attempt of [
+    { ...row.attempt, opCreated: new Date(Date.now() - 86_400_000).toISOString() },
+    null, { plain: true, name: 'session.send' }, { ...row.attempt, executor: 'machine' },
+  ]) {
+    for (const stands of ['out', 'taken']) {
+      intents([{ ...row, stands, attempt }]);
+      check(1, '--accept-offline', far);
+    }
+  }
+  intents([{ ...row, attempt: { ...row.attempt, opCreated: secret } }]);
+  check(3, '--accept-offline', far);
+});
+
+test('a dismissed, unpinned unknown needs no receipt unless a draft or delivery remains', () => {
+  const dismissed = { ...row, stands: 'unknown', hidden: true, machine: null, to: 'a' };
+  intents([dismissed]);
+  check(0);
+  intents([dismissed], { starts: [{ tab: 't', machine: far, name: secret, message: row.id, pressedAt: 123, stands: 'started', session: 'a', why: null, op }] });
+  assert.equal(check(1, '--accept-offline', far).unknown, 1);
+  intents([{ ...dismissed, draft: secret }]);
+  check(1);
+  intents([{ ...dismissed, attempt: { ...row.attempt, key: { writer: secret, seq: 1 } } }]);
+  check(1);
+});
+
+test('delegated provisioning and an unlisted legacy enrollment block unless removal is current', () => {
+  const enrollment = {
+    version: 1, state: 'hub-confirmed', name: secret, org: secret, ref: local, hub: secret, enrollment: 'e',
+    credentials: { clientId: secret, clientSecret: secret }, at: op.opCreated,
+  };
+  const endpoint = (name, value) => write('mawsd/endpoint/' + name + '.json', value);
+  endpoint('enrollment', { ...enrollment, state: 'org-listed' });
+  check(0);
+  endpoint('provisioning', { version: 1, private: secret });
+  assert.equal(check(1).endpointEnrollment, 1);
+  rmSync(join(dir, 'mawsd/endpoint/provisioning.json'));
+  endpoint('enrollment', enrollment);
+  assert.equal(check(1, '--accept-offline', far).endpointEnrollment, 1);
+  const state = {
+    org: secret, version: 1, prev: null, issued: op.opCreated, root: { keys: [], recoveryPub: 'B' + 'A'.repeat(86) },
+    members: [], machines: [], machineNames: [], retired: [], revoked: [], delegations: [], projects: [],
+  };
+  const org = {
+    version: 1, org: secret, pinned: { roots: [secret], recoveryPub: secret }, chain: [], hashes: [], acceptedTransitions: [],
+    head: { state, sigs: [{ kid: 'A'.repeat(22), value: 'A'.repeat(86) }] }, certificates: { certs: [], retirements: [] }, highWater: 1,
+  };
+  const removed = { version: 1, enrollment: 'e', at: 1, told: true };
+  endpoint('removed', removed);
+  check(1);
+  endpoint('org', org);
+  check(0);
+  state.machines.push({ ref: local, owners: 'org', name: 'desk', pub: state.root.recoveryPub });
+  endpoint('org', org);
+  check(1);
+  endpoint('enrollment', { ...enrollment, state: secret });
+  check(3);
 });
 
 test('one intent under two keys counts once; review and a missing caption are not settled', () => {
@@ -131,6 +190,8 @@ test('a missing or malformed required signing store and a torn enrollment are ne
   const signing = { version: 1, pending: null, deliveries: [], abandoned: [], lastAsked: null, lastNotified: null };
   write('org/signing.json', signing);
   check(0);
+  write('org/signing.json', { ...signing, [secret]: true });
+  check(3);
   write('org/signing.json', { ...signing, pending: secret });
   check(3);
   write('org/signing.json', signing);
