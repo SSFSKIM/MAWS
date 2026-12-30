@@ -15,7 +15,7 @@ import { FakeRenderer } from '../../terminal/renderer.fake';
 import { openUpdate } from '../update';
 import { READY } from './copy';
 import { useSetupRuns } from './run';
-import { AWAY, begins, checks, ends, enter, facts, iso, MAY, mini, past, prints, pty, replies, roster, written } from './there.fake';
+import { AWAY, begins, checks, ends, enter, facts, iso, main, MAY, mini, past, prints, pty, replies, roster, written } from './there.fake';
 
 vi.mock('../../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
 vi.mock('../../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), readDocumentFont: () => ({ family: 'mono', size: 12 }) }));
@@ -115,6 +115,22 @@ it('gives the line to copy where the terminal can’t be opened after all', asyn
   await past(50);
   expect(dialog()!.textContent, 'the right is asked for before each try').toContain('You may not manage mini-linux from here.');
   expect(pty.alive).toBe(false);
+});
+
+it('gives the line to copy where the shell ends before its first prompt', async () => {
+  await question();
+  press('Open a terminal there');
+  await past(50);
+  pty.alive = false;
+  act(() => main!.emit('pty.exit', { ptyId: pty.id, exitCode: 1, signal: null }, OTHER_MACHINE));
+  await past(50);
+  expect(dialog()!.textContent).toContain(READY.gone('mini-linux'));
+  expect(dialog()!.querySelector('[data-setup-line] code')!.textContent).toBe(LINE);
+  press(READY.tryAgain);
+  await past(50);
+  prints('$ ');
+  await past(1_000);
+  expect(written, 'and types it once tried again').toEqual([LINE]);
 });
 
 describe('something else that runs in the machine’s setup terminal', () => {

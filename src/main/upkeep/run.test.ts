@@ -109,8 +109,15 @@ describe('a question that is open', () => {
     expect(first).not.toBe(second);
     w.confirming = async () => (expect(await w.runs.ask(M)).toEqual({ answered: false, why: 'busy' }), true);
     expect(await w.runs.begin(M, first)).toMatchObject({ is: 'begun' });
+    expect(w.withdrawn, 'the other window is told').toEqual([second]);
     await w.ended();
     expect(await w.runs.begin(M, second), 'what it asked about is over').toEqual({ is: 'refused', why: 'changed' });
+  });
+  it('isn’t held where the right went while the machine said what stops', async () => {
+    w = await world();
+    w.app();
+    w.stopping = () => w.says({ said: { heard: { at: '', live: true, may: { ...MANAGES, manage: false } } } });
+    expect(await w.runs.ask(M)).toEqual({ answered: false, why: 'no-right' });
   });
   it('that was taken back while the person thought about the confirmation says so, whatever they answered', async () => {
     w = await world();
@@ -511,6 +518,17 @@ describe('a look', () => {
     w.start = { start: 'start-2', live: true };
     w.says({ state: 'up', capabilities: [MACHINE_SAYS_CAPABILITY] });
     expect(upkeep()).toMatchObject({ act: 'start', stands: 'done' });
+  });
+  it('put away in another window while its press is confirmed leaves the press alone', async () => {
+    w = await world({ state: SILENT });
+    w.host.release(NEW, APP.sha!, APP.order);
+    w.host.makeCurrent(NEW);
+    w.host.stops();
+    w.app();
+    const { press } = await finding();
+    w.confirming = async () => (w.runs.dismiss(M), true);
+    expect(await w.runs.begin(M, press!.question)).toMatchObject({ is: 'begun' });
+    expect(await w.ended()).toEqual({ is: 'in' });
   });
   it('a start of one that runs by then does nothing', async () => {
     w = await world({ state: SILENT });

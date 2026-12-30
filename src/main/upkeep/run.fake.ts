@@ -81,6 +81,7 @@ export async function world({ os = 'Linux' as 'Linux' | 'Darwin', state = {} as 
     states: [] as MachineState[],
     start: null as { start: string; live: boolean } | null,
     stops: null as CallResult | null,
+    stopping: () => {}, // as the machine is asked what stops
     called: [] as unknown[],
     statuses: [] as UpkeepStatus[],
     changes: 0,
@@ -110,7 +111,7 @@ export async function world({ os = 'Linux' as 'Linux' | 'Darwin', state = {} as 
         session: w.session, bound: (machine) => boundTo(binding, machine), boundAt: (machine) => boundAt(w.session, binding.certified, machine),
         onBound: (listener) => (onBound.add(listener), () => void onBound.delete(listener)),
         start: () => w.start,
-        remote: () => ({ peerCapabilities: () => w.states[0]!.capabilities ?? null, call: async (_name, input) => (w.called.push(input), w.stops ?? { ok: false, error: { code: 'offline', message: '' } }) }),
+        remote: () => ({ peerCapabilities: () => w.states[0]!.capabilities ?? null, call: async (_name, input) => (w.called.push(input), w.stopping(), w.stops ?? { ok: false, error: { code: 'offline', message: '' } }) }),
         links: w.links, packs,
         async open(_target, ask, signal) {
           w.opens += 1;

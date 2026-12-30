@@ -43,6 +43,7 @@ export const READY = {
   // under it
   terminal: (machine: string) => `A terminal on ${machine}. MAWS looks again when the command ends.`,
   signIn: (machine: string) => `A terminal on ${machine}. ⌘-click the link it gives, sign in, and paste the code back here.`,
+  gone: (machine: string) => `The terminal on ${machine} ended before it was ready.`,
   byHand: (machine: string) => `Run this on ${machine}:`,
   stillRuns: (machine: string) => `Something still runs in the terminal on ${machine}. Closing this ends it.`,
   keep: 'Keep it open',
