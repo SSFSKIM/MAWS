@@ -198,7 +198,7 @@ async function start(options: Options = {}): Promise<Fixture> {
 }
 
 /** The fake sminos on the endpoint's RL10 socket, welcomed, reporting one lane A session `la-1` with a bridge `L1`. */
-async function sminos(f: Fixture, launch: string | undefined = 'L1'): Promise<FakeSminos> {
+async function sminos(f: Fixture, launch: string | undefined = 'L1', capabilities: string[] = []): Promise<FakeSminos> {
   const path = join(f.services.machine.stateDir, 'rl10.json');
   for (let i = 0; !fs.existsSync(path); i++) {
     if (i > 300) throw new Error('rl10.json never appeared');
@@ -206,7 +206,7 @@ async function sminos(f: Fixture, launch: string | undefined = 'L1'): Promise<Fa
   }
   const info = JSON.parse(fs.readFileSync(path, 'utf8')) as { socket: string; token: string };
   const s = await FakeSminos.open(info.socket);
-  s.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: 'test' }, policy: { read_only: false, ceiling: 'settings' } });
+  s.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities, token: info.token, sminos: { version: 'test' }, policy: { read_only: false, ceiling: 'settings' } });
   await s.next((x) => x.t === 'welcome', 'welcome');
   s.send({ t: 'session', message: { project: PROJECT, machine: 'mini', session: null, kind: 'machine', sub: null, n: null, body: { online: true, policy: { read_only: false, ceiling: 'settings' }, checkouts: [{ path: CHECKOUT, branch: 'main' }], desk: {} } } });
   member(s, launch);
@@ -532,6 +532,45 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     await s.next((x) => x.t === 'rpc' && (x.rpc as Record<string, unknown>).nonce === alice.nonce, 'Alice’s rpc');
     s.send({ t: 'rpc-result', project: PROJECT, opId: alice.opId, nonce: alice.nonce, outcome: { state: 'done', result: {} } });
     expect(await done(a, alice)).toEqual({ state: 'done', result: {} });
+  });
+
+  it('a waking Send asks about the new launch, under the original operation, and loses its right to send and hear', async () => {
+    const f = await start();
+    const s = await sminos(f, 'L1', ['send.waking']);
+    member(s, undefined);
+    await until(() => f.endpoint.rl10.members.get('la-1')?.launch === undefined, 'stopped');
+    const a = await open(f, a1, A);
+    const b = await open(f, b1, B);
+    const press = (r: Remote, session = 'la-1', text = 'ordinary words') =>
+      r.device.action({ machine: f.ref, action: 'sminos.send.waking', args: { session, text } });
+    expect(await act(b, press(b))).toBe('grade');
+    expect(await act(b, press(b, 'missing'))).toBe('grade');
+    expect(await act(a, press(a, 'la-1', ' /clear'))).toBe('malformed');
+    const message = press(a);
+    expect(await actA(a, s, message)).toBe('ok');
+    const rpc = (await s.next((x) => x.t === 'rpc', 'one wake')).rpc as Record<string, unknown>;
+    expect(rpc).toMatchObject({ rpc: 'send.waking', opId: message.opId, args: message.args });
+    expect(rpc.context).toBeUndefined();
+    const ask = async (id: string, launch: string) => {
+      s.send({ t: 'wake?', id, session: 'la-1', launch, nonce: message.nonce, opId: message.opId });
+      return (await s.next((x) => x.t === 'wake' && x.id === id, 'the right after launch')).allow;
+    };
+    member(s, 'L2');
+    expect(await ask('stale', 'L1')).toBe(false);
+    expect(await ask('right', 'L2')).toBe(true);
+    s.send({ t: 'member', session: 'la-1', alias: 'main', project: PROJECT, lane: 'A', state: 'idle', cwd: CHECKOUT, launch: 'L2', owners: [B], ownersProof: [], origin: { kind: 'terminal' }, access: 'private' });
+    expect(await ask('changed', 'L2')).toBe(false);
+    s.send({ t: 'rpc-result', project: PROJECT, opId: message.opId, nonce: message.nonce, outcome: { state: 'done', result: { step: 'undelivered', why: 'cwd' } } });
+    expect(await done(a, message)).toEqual({ state: 'refused', reason: 'grade' });
+  });
+
+  it('an older sminos is never asked to wake', async () => {
+    const f = await start();
+    const s = await sminos(f);
+    const a = await open(f, a1, A);
+    const press = a.device.action({ machine: f.ref, action: 'sminos.send.waking', args: { session: 'la-1', text: 'hi' } });
+    expect(await act(a, press)).toBe('not-offered');
+    expect(s.received.filter((x) => x.t === 'rpc')).toEqual([]);
   });
 
   it('hands a send down as an `rpc` named `send` with its args, context and fingerprint, and answers sminos’s result, its refusal of an RPC it lacks too', async () => {

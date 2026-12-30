@@ -286,6 +286,7 @@ export class Actions {
   constructor(private readonly ctx: ActionsContext) {
     this.#laneA = new LaneA({
       rl10: ctx.rl10,
+      ranks: ctx.ranks,
       media: ctx.own.media,
       hold: (reason) => ctx.hold(reason),
       now: () => ctx.now(),
@@ -503,6 +504,10 @@ export class Actions {
     const found = answer.ok ? FolderPlaceOutputSchema.safeParse(answer.value) : null;
     if (found?.success !== true) return null;
     return found.data.status === 'placed' ? { path: found.data.path, anchor: found.data.anchor } : { refused: found.data.reason };
+  }
+
+  wake(frame: Record<string, unknown>): Promise<() => boolean> {
+    return this.#laneA.wake(frame);
   }
 
   /** sminos's result of a lane A action (lane-a.ts). */
