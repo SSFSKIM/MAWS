@@ -12,7 +12,7 @@
 // - the session's lifecycle and its record, which the machine's own app runs (launch, stop, start, take over, delete, the
 //   setup intent, replays): a remote session starts from "+ Session" and resumes by a send;
 // - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, flag settings, the working
-//   directory, the prompt history's append, a steer's cancel, the skills' reload);
+//   directory, a steer's cancel, the skills' reload);
 // - what is kept per window (visibility, the mods' surfaces and their panes, a pane's answer);
 // - what acts on the asking client (open or reveal a file on the machine, a screenshot's preview there);
 // - the owner channel, attention's acknowledgement, the side thread's open and its send to the main conversation, and
@@ -59,7 +59,6 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'session.memoryAppend': notYet('# memory notes'),
   'session.applyFlagSettings': notYet('changing the session’s settings flags'),
   'session.setCwd': notYet('changing the working directory'),
-  'session.history.append': notYet('adding to the prompt history'),
   'session.reloadSkills': notYet('reloading skills'),
   'session.tellAgent': notYet('messaging a subagent directly; it is messaged through its parent'), // the direct tell (ticket 862)
   // per window (P5 O8 M6a: a member's drafts are offered, kept per member on the machine)
@@ -198,6 +197,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.terminalDraft.get': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
+  'session.history.append': 'rl2.prompt-history',
   'session.fates': FATES_CAPABILITY, // RW10 G7: a read, so no ACT_WORDS row
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
   // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);

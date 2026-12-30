@@ -625,6 +625,7 @@ export class Authorizer {
     if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return noRank(noStanding);
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
+    if (name === 'session.history.append' && (target?.lane !== 'B' || (input as { conversation: string }).conversation !== target.session)) return no('no-target');
     // A checkout read's path, read only for a caller who views the session: in its checkout, or no target of it.
     const checkout = row.target !== 'checkout' || (target?.appSessionId !== undefined && (await withinCheckout(input, target.appSessionId, placing, this.#bounds, name)));
     if (checkout === false) return no('no-target');

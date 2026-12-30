@@ -95,7 +95,7 @@ describe('the editor submits by mode and records history', () => {
 
 // Ticket 627: a session on another machine over RL2 keeps its own prompt history, a terminal's (lane A) as lane B's
 describe('the prompt history of a session on another machine', () => {
-  it('appends nothing for a session over RL2, in either lane', () => {
+  it('appends nothing for a terminal or a prompt whose conversation is unknown', () => {
     const { bridge, calls } = client();
     for (const lane of ['B', 'A'] as const) {
       const elsewhere = addressOf(OTHER_MACHINE, `app-${lane}` as AppSessionId);

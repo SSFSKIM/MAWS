@@ -2097,7 +2097,7 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(leaving()).toBeNull());
     expect(editorOf().editor.getText()).toBe('');
     expect(lineOf()).toBeNull();
-    expect(remote.invoked('session.history.append')).toEqual([]); // the prompt history is the machine's; its link offers no write
+    expect(remote.invoked('session.history.append')).toEqual([{ appSessionId: 'app-r', conversation: 'eng-app-r', display: 'over there', pastedContents: {} }]);
   });
 
   // Board 525: another member's session refuses the words at the member's grade (View): the refusal says so with whom to

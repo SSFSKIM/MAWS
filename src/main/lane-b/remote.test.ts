@@ -1656,6 +1656,22 @@ describe('the project acts (the project registry)', () => {
 // sentence, its code in `issues.refusal`.
 describe('the session acts (`rl2.session-acts`)', () => {
   const SESSION_ACTS = ['rl2.executor.machine', 'rl2.session-acts'];
+  it('saves prompt history only over a current link to a machine that takes it, without a wake', async () => {
+    const l = lab({ tabs: [] });
+    const input = { appSessionId: APP, conversation: 'before-clear', display: 'sent', pastedContents: {} };
+    const name = 'session.history.append';
+    expect(l.adapter.handles(name)).toBe(true);
+    l.link.relink(['rl2.executor.machine']);
+    expect(await l.cmd(name, input)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    l.link.lose();
+    expect(await l.cmd(name, input)).toMatchObject({ ok: false });
+    expect(l.link.acts).toEqual([]);
+    l.link.relink(['rl2.executor.machine', 'rl2.prompt-history']);
+    l.link.onAct = settleWith({ state: 'done' });
+    await l.cmd(name, input);
+    expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: name, args: input, executor: 'machine', atOnce: true, requires: 'rl2.prompt-history' }]);
+  });
+
   const machineActs: Array<[string, Record<string, unknown>]> = [
     ['session.archive', { appSessionId: APP }],
     ['session.update', { appSessionId: APP, patch: { archived: false } }],

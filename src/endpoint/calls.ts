@@ -589,7 +589,13 @@ export class Calls {
       if (made instanceof Promise) return void made.then(settle, failed);
       // A draft may be the owners' private words. A share or ownership change while the index read it
       // invalidates the answer as well as admission. Decide again with the current reader (at most once).
-      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get') && decision.stands?.() === false) return failed(new DecisionMoved());
+      if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get' || m.name === 'session.history.list') && decision.stands?.() === false) return failed(new DecisionMoved());
+      // The spine may know a different conversation by now. Only owners may read past the one we judged.
+      if (m.name === 'session.history.list' && made.ok && decision.reader !== 'owner') {
+        const session = decision.target?.session;
+        const entries = isObject(made.output) && Array.isArray(made.output.entries) ? made.output.entries : [];
+        return answer({ ok: true, output: { entries: entries.filter((entry) => session && isObject(entry) && entry.sessionId === session) } });
+      }
       answer(made);
     };
     run.then(settle, failed);

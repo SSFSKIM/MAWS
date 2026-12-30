@@ -75,21 +75,21 @@ export function afterAccepted(client: MawsBridge, appSessionId: AppSessionId, s:
   if (s.mode === 'send') useTranscriptStore.getState().requestSendFollow(appSessionId);
   noteSent(client, appSessionId, s, project);
 }
-function noteSent(client: MawsBridge, appSessionId: AppSessionId, s: Serialized, project: string | null = null): void {
+function noteSent(client: MawsBridge, appSessionId: AppSessionId, s: Serialized, project: string | null = null, conversation: string | null = null): void {
   if (s.omitted > 0) warn(s.omitted === 1 ? '1 pasted segment was unavailable and was left out' : `${s.omitted} pasted segments were unavailable and were left out`);
-  appendHistory(client, appSessionId, s, project);
+  appendHistory(client, appSessionId, s, project, conversation);
 }
 
 // The prompt's row in MAWS's history; P2-F (L118): also written by a record card's continuation once the host accepted
 // the composer message the card held (its display and pasted segments as the composer serialized them).
-// P5 O7 M2: none for a lane B session on another machine, whose prompt history is that machine's (its link offers the
-// read, `session.history.list`, and no write); ticket 627: nor for a terminal (lane A) session there over RL2.
-export function appendHistory(client: MawsBridge, appSessionId: AppSessionId, s: Pick<Serialized, 'display' | 'pastedContents'>, project: string | null = null): void {
-  if (isOverRl2(appSessionId)) return;
-  const input = { appSessionId, display: s.display, pastedContents: s.pastedContents, ...(project === null ? {} : { project }) };
+// A remote prompt follows its press, never the session a later message might reach. Terminals keep their own history.
+export function appendHistory(client: MawsBridge, appSessionId: AppSessionId, s: Pick<Serialized, 'display' | 'pastedContents'>, project: string | null = null, conversation: string | null = null): void {
+  const remote = isOverRl2(appSessionId);
+  if (remote && (!isRemoteLaneB(appSessionId) || !conversation)) return;
+  const input = { appSessionId, display: s.display, pastedContents: s.pastedContents, ...(remote && conversation ? { conversation } : project === null ? {} : { project }) };
   void client.invoke('session.history.append', input).then((result) => {
     if (!result.ok) console.warn('[composer] session.history.append failed', result.error);
-  });
+  }).catch((error: unknown) => console.warn('[composer] session.history.append failed', error));
 }
 
 // RW6 (docs/doperpowers/specs/2026-12-27-rw6-intent-report.md): the composer's message. It goes through the session's
@@ -171,7 +171,7 @@ export const goFromBox = (client: MawsBridge, controls: SessionControls, message
     });
     if (result.disposition === 'refused') return tooLarge === null ? result : { ...result, reason: tooLarge };
     // `unconfirmed` too: a terminal has the words, and may yet take them in
-    if (result.disposition !== 'held') noteSent(client, appSessionId, s);
+    if (result.disposition !== 'held') noteSent(client, appSessionId, s, null, press.conversation);
     return result;
   } catch (error) {
     if (refusedForUploads(error)) forgetUploads(appSessionId, attachments);
