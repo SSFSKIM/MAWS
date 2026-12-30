@@ -94,4 +94,16 @@ describe('guardPage: the per-page answers', () => {
     expect(event.preventDefault).toHaveBeenCalled();
     expect(callback).toHaveBeenCalledWith();
   });
+
+  it('leaves a machine’s proxy, which main answers for every request, without a second answer', () => {
+    const webContents = new EventEmitter();
+    guardPage({ view: { webContents } } as unknown as TabEntry, (asked) => asked.isProxy && asked.port === 40001);
+    const answered = (asked: object) => {
+      const callback = vi.fn();
+      webContents.emit('login', { preventDefault: () => {} }, {}, asked, callback);
+      return callback.mock.calls;
+    };
+    expect(answered({ isProxy: true, host: '127.0.0.1', port: 40001 })).toEqual([]);
+    expect(answered({ isProxy: false, host: 'localhost', port: 40001 })).toEqual([[]]);
+  });
 });

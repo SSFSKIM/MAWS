@@ -68,10 +68,11 @@ export function tabWebPreferences(): WebPreferences {
 const TAB_WEBRTC_IP_POLICY = 'default_public_interface_only';
 
 // A tab's view in its partition; or, for an adopted `window.open` child, the view over Chromium's child webContents.
-export function createTabView(partitions: Pick<Partitions, 'session'>): (tab: BrowserTab, adopted?: WebContents) => WebContentsView {
-  return (tab, adopted) => {
-    partitions.session(tab.partition); // prepared (its preload registered) before its first page loads
-    const view = adopted ? new WebContentsView({ webContents: adopted }) : new WebContentsView({ webPreferences: { partition: tab.partition, ...tabWebPreferences() } });
+// `partition`: where the page is, a machine's own storage for its pages (RW9 F5).
+export function createTabView(partitions: Pick<Partitions, 'session'>): (tab: BrowserTab, adopted?: WebContents, partition?: string) => WebContentsView {
+  return (tab, adopted, partition = tab.partition) => {
+    partitions.session(partition); // prepared (its preload registered) before its first page loads
+    const view = adopted ? new WebContentsView({ webContents: adopted }) : new WebContentsView({ webPreferences: { partition, ...tabWebPreferences() } });
     view.webContents.setWebRTCIPHandlingPolicy(TAB_WEBRTC_IP_POLICY); // P3-F1
     return view;
   };
