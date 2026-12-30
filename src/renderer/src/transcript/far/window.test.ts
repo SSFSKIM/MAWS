@@ -27,7 +27,7 @@ async function farAt(message: string, agent?: string): Promise<FarWindow> {
   const first = (await host.ask('here', { of: { conversation: C }, from, ...(agent && { agent: agent as AgentId }) })) as HistoryStretch;
   const window = new FarWindow('here', first, { ...(agent && { agent: agent as AgentId }) });
   open.push(window);
-  window.readBy(() => message as MessageUuid);
+  window.readBy(() => ({ message: message as MessageUuid }));
   void useTranscriptStore.getState().attach(window.key, window, { agentId: window.agentId ?? null });
   await settled();
   return window;
