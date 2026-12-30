@@ -46,6 +46,21 @@ export class SearchOwners {
 
   moved(session: string): void { this.#entries.delete(session); }
 
+  #remember(ctx: CallsContext, id: string, entry: Entry, read: OwnershipRead): void {
+    const held: OwnershipRead = {
+      statement: read.statement,
+      current: () => this.#entries.get(id)?.read === held && ctx.now() < entry.until && read.current(),
+    };
+    entry.read = held;
+  }
+
+  // A changed statement supersedes the old one without extending the inventory's
+  // lifetime. A query that happened to match must not cause a visible refill.
+  revise(ctx: CallsContext, id: string, previous: OwnershipRead, next: OwnershipRead): void {
+    const entry = this.#entries.get(id);
+    if (entry?.read === previous && previous.current() && next.current()) this.#remember(ctx, id, entry, next);
+  }
+
   // Even an older sminos handles only one background ask at a time; an interactive
   // read need never queue behind the rest. The bulk lane does not share that queue.
   async #fill(ctx: CallsContext, group: boolean): Promise<void> {
@@ -64,7 +79,8 @@ export class SearchOwners {
         const single = !group ? await ctx.ownership?.(ids[0]!, false).catch(() => null) : null;
         for (const [id, entry] of batch) {
           const read = result?.held.get(id) ?? single;
-          entry.read = read ? { statement: read.statement, current: () => this.#entries.get(id) === entry && read.current() } : null;
+          if (read) this.#remember(ctx, id, entry, read);
+          else entry.read = null;
           entry.otherStores = result?.otherStores ?? !group;
           entry.until = ctx.now() + (entry.read ? 60_000 : 5000);
         }
@@ -88,7 +104,8 @@ export class SearchOwners {
     for (const [id, entry] of this.#entries) {
       if (!wanted.has(id) || entry.until <= now || entry.read?.current() === false) this.#entries.delete(id);
     }
-    scope.coverage = mode === 'many' ? 'complete' : 'partial';
+    // P6: say whether unnamed history can be covered, not whether any exists.
+    scope.coverage = mode === 'many' && ranks.theirsAlone?.() ? 'complete' : 'partial';
     let filling = false;
     for (const [app, session] of candidates) {
       let entry = this.#entries.get(session);
@@ -133,10 +150,6 @@ export class EndedScope {
     }
   }
 
-  #still(): boolean {
-    return !this.#moved && this.#parked === (this.ctx.engineParked?.() === true);
-  }
-
   close(): void { this.#stop?.(); }
 
   async confirm(apps: string[], dispatch: Dispatch): Promise<void> {
@@ -154,23 +167,31 @@ export class EndedScope {
       : new Map(await Promise.all(ids.map(async id => [id, await this.ctx.ownership?.(id, true)] as const)));
     const [running, ranks] = await Promise.all([this.ctx.engineParked?.() ? new Set<string>() : engineHolders(dispatch), this.ctx.ranks(this.member, true)]);
     this.#last = ranks;
+    if (!running || [...this.choices.values()].some(({ session }) => running.has(session))) this.#moved = true;
     for (const [app, { session, read }] of pending) {
       const next = fresh?.get(session);
-      if (next && running && !running.has(session) && JSON.stringify(next.statement) === JSON.stringify(read.statement)) {
+      if (next && JSON.stringify(next.statement) === JSON.stringify(read.statement)) {
         this.#confirmed.set(app, next);
-      } else this.owners.moved(session);
+      } else {
+        this.#moved = true;
+        if (next) this.owners.revise(this.ctx, session, read, next);
+      }
     }
   }
 
-  stands(ranks: SessionRanks): boolean {
-    return this.#still() && [...this.choices.values()].every(({ session, read }) => mine(read, session, ranks, this.member));
+  stands(ranks: SessionRanks, bound: (app: string, session: string) => boolean): boolean {
+    if (!this.choices.size) return true; // no engine watch or parked snapshot was needed
+    if (this.#moved || this.#parked !== (this.ctx.engineParked?.() === true) ||
+        this.ctx.records.settling?.() || !this.ctx.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY)) return false;
+    for (const [app, { session, read }] of this.choices) {
+      if (!bound(app, session) || !mine(read, session, ranks, this.member)) return false;
+      const last = this.#confirmed.get(app);
+      if (last && (!this.#last || !mine(last, session, this.#last, this.member))) return false;
+    }
+    return true;
   }
 
-  allowed(app: string, session: string, ranks: SessionRanks): boolean {
-    const first = this.choices.get(app);
-    const last = this.#confirmed.get(app);
-    return this.#still() && first?.session === session && !!last && !!this.#last &&
-      mine(first.read, session, ranks, this.member) && mine(last, session, this.#last, this.member) &&
-      !this.ctx.records.settling?.() && this.ctx.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY);
+  confirmed(app: string, session: string): boolean {
+    return this.choices.get(app)?.session === session && this.#confirmed.has(app);
   }
 }

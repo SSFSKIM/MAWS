@@ -30,10 +30,13 @@ async function setup(capabilities = ['ownership', 'ownerships'], shared = false)
     const hits = scope.includes(one) ? [{ appSessionId: 'a', sessionId: one, title: 'Coast', snippet: 'a dune', place: { conversation: one, message: 'm', words: 'dune' } }] : [];
     return { hits, indexing: false, incomplete: false };
   });
-  const ask = async (query = 'dune') => {
+  const request = async (query = 'dune') => {
     const id = 'search' + ++serial;
     await remote.channel.send({ t: 'call', id, name: 'session.search', input: { query, terminal: true, places: true, ended: true } });
-    const result = await waitFor(remote, m => m.t === 'result' && m.id === id, 'search');
+    return waitFor(remote, m => m.t === 'result' && m.id === id, 'search');
+  };
+  const ask = async (query?: string) => {
+    const result = await request(query);
     expect(result.ok, JSON.stringify(result)).toBe(true);
     return result.output;
   };
@@ -47,7 +50,7 @@ async function setup(capabilities = ['ownership', 'ownerships'], shared = false)
     expect(q.session).toBe(session);
     s.send({ ...q, t: 'ownership', ...fact });
   };
-  return { f, s, scopes, ask, fill, check };
+  return { f, s, scopes, ask, request, fill, check };
 }
 
 it('admits before asking the index; the shared fill is not permission to send', async () => {
@@ -61,14 +64,19 @@ it('admits before asking the index; the shared fill is not permission to send', 
   expect(scopes[1]).toEqual([one]);
   const again = ask('dunes');
   await check(one, mine(org.B));
-  expect(await again).toMatchObject({ hits: [] });
+  expect(await again).toEqual({ hits: [], ended: 'complete', indexing: false, incomplete: false });
+  expect(scopes.slice(2)).toEqual([[one], []]);
   expect(s.received.filter(m => m.t === 'ownerships?')).toHaveLength(1);
 });
 
-it('never admits unnamed on a shared machine; a personal record still admits', async () => {
-  const { ask, fill, check, scopes } = await setup(undefined, true);
+it.each([
+  { shared: true, unnamed: true, otherStores: false },
+  { shared: true, unnamed: false, otherStores: false },
+  { shared: false, unnamed: false, otherStores: true },
+])('reports partial without hiding personal records: %o', async ({ shared, unnamed, otherStores }) => {
+  const { ask, fill, check, scopes } = await setup(undefined, shared);
   await ask();
-  await fill(mine(org.A), nobody, true);
+  await fill(mine(org.A), unnamed ? nobody : mine(org.B), otherStores);
   const result = ask();
   await check(one, mine(org.A));
   expect(await result).toMatchObject({ ended: 'partial', hits: [{ ended: true }] });
@@ -109,14 +117,86 @@ it('a second query during the grouped send check cannot erase a different queryâ
 });
 
 it('a parked host stays parked, and a new record while checking invalidates the verdict', async () => {
-  const { f, ask, fill, s } = await setup();
+  const { f, ask, fill, s, scopes } = await setup();
   f.services.engineParked = () => true;
-  await ask();
+  expect(await ask()).toMatchObject({ hits: [], ended: 'filling' });
   await fill(nobody, mine(org.B));
   const answer = ask();
   const q = await s.next(m => m.t === 'ownership?', 'fresh statement', 1000);
   f.records.set({ lane: 'B', session: one, owners: [org.B], access: 'private' }, 'a');
   s.send({ ...q, t: 'ownership', ...nobody });
   expect(await answer).toMatchObject({ hits: [] });
+  expect(scopes).toEqual([[], [one], []]);
   expect(f.host.calls.some(c => c.name === 'engine.sessions')).toBe(false);
+});
+
+it('reclaims a ready pageâ€™s slot when the first hit changes binding during confirmation', async () => {
+  const { f, ask, fill, s, check } = await setup();
+  await ask();
+  await fill(nobody, nobody);
+  f.spine.handle('session.search', input => {
+    const [first] = (input as { within: { app: string; session: string }[] }).within;
+    const hits = first ? [{ appSessionId: first.app, sessionId: first.session, snippet: 'dune' }] : [];
+    return { hits, indexing: false, incomplete: false };
+  });
+  const answer = ask();
+  const q = await s.next(m => m.t === 'ownership?', 'first winner');
+  expect(q.session).toBe(one);
+  f.spine.records.delete('a');
+  f.host.emitMachine('session.removed', { appSessionId: 'a' });
+  s.send({ ...q, t: 'ownership', ...nobody });
+  await check(two, nobody);
+  expect(await answer).toEqual({ hits: [{ appSessionId: two, ended: true, snippet: 'dune' }], ended: 'complete', indexing: false, incomplete: false });
+});
+
+it('refuses a page whose binding moved between listing and placement on both attempts', async () => {
+  const { f, request, ask, fill, check, scopes } = await setup();
+  await ask();
+  await fill(nobody, mine(org.B));
+  f.spine.handle('session.get', () => f.spine.records.get('b'));
+  const answer = request();
+  await check(one, nobody);
+  await check(one, nobody);
+  expect(await answer).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+  expect(scopes).toEqual([[], [one], [one]]);
+});
+
+it('never treats an unanswered send check as a complete empty page', async () => {
+  const { request, ask, fill, scopes } = await setup();
+  await ask();
+  await fill(nobody, mine(org.B));
+  expect(await request()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+  expect(scopes).toEqual([[], [one], [one]]);
+});
+
+it('checks the whole ended scope even on a ready page without hits', async () => {
+  const { f, ask, fill } = await setup();
+  await ask();
+  await fill(nobody, mine(org.B));
+  f.spine.handle('session.search', () => {
+    const status = { process: 'running', engineSessionId: one };
+    f.host.reads.set('engine.sessions', () => [status]);
+    f.host.emitHost('session.status', { status });
+    return { hits: [], indexing: false, incomplete: false };
+  });
+  expect(await ask()).toEqual({ hits: [], ended: 'partial', indexing: false, incomplete: false });
+});
+
+it('expires the narrowing evidence even while the fresh answer is in flight', async () => {
+  // The endpoint captures Date.now on construction. Advance only its clock, not socket deadlines.
+  const now = Date.now;
+  let elapsed = 0;
+  const start = async () => {
+    Date.now = () => now() + elapsed;
+    try { return await setup(); } finally { Date.now = now; }
+  };
+  const { ask, fill, s, scopes } = await start();
+  await ask();
+  await fill(nobody, mine(org.B));
+  const answer = ask();
+  const q = await s.next(m => m.t === 'ownership?', 'fresh statement');
+  elapsed = 60_001;
+  s.send({ ...q, t: 'ownership', ...nobody });
+  expect(await answer).toMatchObject({ hits: [], ended: 'filling' });
+  expect(scopes).toEqual([[], [one], []]);
 });

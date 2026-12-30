@@ -1062,9 +1062,12 @@ export class Calls {
       this.#heard.delete(heard);
       if (ended && !this.ctx.stillAdmitted?.(channel)) return { ok: false, code: 'unavailable' };
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
-      // Index status describes the whole narrowed scope, not just the hits. A revoked share must not reveal a
-      // pending job even on an empty page. Ask anew once if the set shrank, never return the stale flags.
-      if (m.name === 'session.search' && isObject(output) && (output.indexing || output.incomplete) && (!scopeStands() || ended?.stands(ranks) === false)) {
+      // Index status describes the whole narrowed scope, even on an empty page. Ended rows can
+      // also have spent a ready page's slots. Ask anew once rather than flag a private match.
+      const bound = (app: string, session: string) => (!placed.has(app) || placed.get(app)?.target.session === session) &&
+        !heard.get(app)?.some(p => p?.target.session !== session);
+      if (ended?.stands(ranks, bound) === false ||
+          (m.name === 'session.search' && isObject(output) && (output.indexing || output.incomplete) && !scopeStands())) {
         if (!again) return { ok: false, code: 'unavailable' };
         return this.#eachSession(dispatch, channel, m, false).then((result): Step => typeof result === 'function' ? result : () => result);
       }
@@ -1078,8 +1081,8 @@ export class Calls {
           if (id === null || !isObject(hit)) continue;
           if (ended?.choices.has(id)) {
             const from = hit.sessionId;
-            if (!isText(from, 512) || !ended.allowed(id, from, ranks) || named.has(from) ||
-                seen(id).some(p => p?.target.session !== from) || (isObject(hit.place) && hit.place.conversation !== from)) continue;
+            if (!isText(from, 512) || !ended.confirmed(id, from) || named.has(from) ||
+                (isObject(hit.place) && hit.place.conversation !== from)) continue;
             named.set(from, {
               appSessionId: from, ended: true, snippet: hit.snippet, ...(isText(hit.title, 512) && { title: hit.title }),
               ...(isText(hit.lastAt, 64) && { lastAt: hit.lastAt }),
