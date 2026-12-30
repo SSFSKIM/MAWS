@@ -125,8 +125,8 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
   const entries: Entry[] = [];
   // Each machine's welcomes this run, by its ref and never reset, so a machine that comes back through another directory is
   // still a new generation (M4 resets that machine's counters on one).
-  let channel = 0;
   const generations = new Map<MachineRef, number>();
+  let channel = 0;
 
   // Every ref once: the entry that is up, else the first (a socket entry before an RL2 one).
   function listed(): Entry[] {

@@ -12,7 +12,7 @@ import { SPINNER } from '../../ui/spinner';
 import { conditionNow, useCondition } from '../condition';
 import { useChanging } from './Changes';
 import { useChange } from './ChangeSheet';
-import { endOf, nameOf } from './change-words';
+import { endOf, nameOf, whyNot } from './change-words';
 import { lookAt, seenOf, useLooks } from './looks';
 import { actsFor, addOf, isOf, ON, olderFor, whereOf, type What } from './on-words';
 import { RowActs } from './RowActs';
@@ -55,9 +55,9 @@ function Machine({ entry, what, catalog }: { entry: MachineState; what: What; ca
   const up = useCondition(machine, now)?.condition.phase === 'up';
   const seen = useLooks((s) => seenOf(entry, s));
   const out = useLooks((s) => s.out.has(machine));
-  const again = async () => { const said = await lookAt(machine); return said.is === 'read' ? said.at : null; };
-  const { changing, ask } = useChanging(entry, up, seen?.read.at ?? null, () => void again());
-  const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: seen !== null && now - seen.at < LOOK_AGAIN_MS ? seen.read.at : null, again, sent: () => void ask() });
+  const again = async () => { const said = await lookAt(machine, entry); return said.is === 'read' ? said.at : null; };
+  const { changing, ask, unknown } = useChanging(entry, up, seen?.read.at ?? null, () => void again());
+  const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: seen !== null && now - seen.at < LOOK_AGAIN_MS ? seen.read.at : null, again, sent: (op) => void ask({ op }) });
 
   const older = up ? olderFor(entry, what) : null;
   const where = seen === null ? null : whereOf(seen.read.beside, what, name, now);
@@ -69,7 +69,7 @@ function Machine({ entry, what, catalog }: { entry: MachineState; what: What; ca
   const end = thing === undefined || going ? null : endOf(thing, name, under!.stands);
   const words = !up ? [ON.away, said].filter(Boolean).join('. ') : going ? ON.going : out || change.making ? ON.looking : older ?? said ?? ON.unseen;
   const acts = up && older === null && where !== null && !going ? actsFor(seen!.read.beside, what, entry, where.has).filter((act) => act.thing.do !== 'connector-signin') : []; // a sign-in is waited for on the machine's page
-  const more = change.told ?? (end === null || end.part === 'done' ? null : end.words);
+  const more = change.told ?? (unknown ? ON.unknown : thing !== undefined && under?.refused !== undefined ? whyNot(under.refused, name) : end === null || end.part === 'done' ? null : end.words);
   return (
     <li data-on-machine={name} className="flex min-w-0 flex-col rounded-sm px-2 py-0.5 hover:bg-bg-hover">
       <span className="flex min-h-7 min-w-0 items-center gap-2.5">

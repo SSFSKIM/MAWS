@@ -50,7 +50,7 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
         {tab !== null && found !== null && (
           <button type="button" onClick={() => go({ kind: 'machine', ref: machine })} className={`${MORE} mb-1 -ml-2 inline-flex items-center gap-1`}><ChevronLeftIcon className="size-3.5" />{found.entry.name}</button>
         )}
-        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup key={found.entry.bound ?? ''} entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
+        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup key={`${machine} ${found.entry.bound ?? ''}`} entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
       </div>
     </div>
   );

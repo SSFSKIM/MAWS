@@ -17,7 +17,7 @@ export function LikeThisMac({ entry, onSee }: { entry: MachineState; onSee(): vo
   const { ref: machine, name } = entry;
   const now = useNow();
   const seen = useLooks((s) => seenOf(entry, s));
-  const again = async () => { const said = await lookAt(machine); return said.is === 'read' ? said.at : null; };
+  const again = async () => { const said = await lookAt(machine, entry); return said.is === 'read' ? said.at : null; };
   const { changing, ask, unknown } = useChanging(entry, true, seen?.read.at ?? null, () => void again(), 'active');
   const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: seen !== null && now - seen.at < LOOK_AGAIN_MS ? seen.read.at : null, again, sent: (op) => void ask({ op }) });
   const going = changing?.stands === 'going';

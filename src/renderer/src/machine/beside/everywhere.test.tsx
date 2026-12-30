@@ -74,7 +74,7 @@ beforeEach(() => {
     'catalog.sources': [],
     'catalog.icon': { dataUrl: null },
   });
-  const { client } = fake;
+  const client = fake.client as unknown as PreloadBridge;
   window.maws = { ...client, invoke: async (...asked: Parameters<typeof client.invoke>) => { const answer = await client.invoke(...asked); return answer.ok ? { ...answer, value: await answer.value } : answer; } } as unknown as PreloadBridge; // one that is answered later
 });
 afterEach(() => {
@@ -110,7 +110,7 @@ describe('a thing’s own page', () => {
   const row = (name: string) => document.querySelector<HTMLElement>(`[data-on-machine="${name}"]`)!;
 
   it('has nothing of this where the person has no other machine of their own', () => {
-    roster(studio({ mine: false }));
+    roster(studio({ mine: undefined }));
     const { container } = render(<OnMachines what={what} />);
     expect(container.innerHTML).toBe('');
   });
@@ -147,9 +147,12 @@ describe('a thing’s own page', () => {
     const sheet = screen.getByRole('dialog');
     expect(sheet.textContent).toContain('studio');
     expect(sheet.textContent).toContain('github.com/cartographers/maps');
+    last.set(OTHER_MACHINE, { op: 'other-window', sent: AT, stands: 'over', over: AT, things: [{ do: 'plugin-add', id: what.id, end: { is: 'done' } }], now: null, stopping: false, also: [] });
     fireEvent.click(within(sheet).getByRole('button', { name: /Add|studio/ }));
     await settle();
     expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: `q ${OTHER_MACHINE}`, ticked: [0] }]);
+    expect(row('studio').textContent).toContain(ON.unknown);
+    expect(fake.invoked('customization.changing').at(-1)).toMatchObject({ op: 'sent-op' });
   });
 
   it('says of an older machine that it needs a newer MAWS, and doesn’t ask it', async () => {
@@ -166,7 +169,7 @@ describe('a thing’s own page', () => {
     let finish!: (answer: unknown) => void;
     read = () => new Promise((done) => void (finish = done));
     const pending = freshLook(entry);
-    roster(studio({ mine: false }));
+    roster(studio({ mine: undefined }));
     roster(entry);
     expect(useLooks.getState().out.has(OTHER_MACHINE)).toBe(false);
     finish({ is: 'read', at: AT, beside: drawn() });
@@ -220,7 +223,7 @@ describe('“On” in the sheet that adds a thing', () => {
   const sent = (name: string) => document.querySelector<HTMLElement>(`[data-sent-to="${name}"]`)!;
 
   it('isn’t there without another machine of the person’s, and the button is the sheet’s own', () => {
-    roster(studio({ mine: false }));
+    roster(studio({ mine: undefined }));
     render(<Adds />);
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.getByRole('button', { name: 'Add' })).toHaveProperty('disabled', false);
@@ -259,7 +262,7 @@ describe('“On” in the sheet that adds a thing', () => {
   });
 
   it('says why a machine can’t be ticked, and names those that aren’t the person’s', () => {
-    roster(mini({ ...AWAY }), studio({ capabilities: [MACHINE_SAYS_CAPABILITY] }), machine('shop', 'ShopMachineRef00000000' as MachineRef, { mine: false }));
+    roster(mini({ ...AWAY }), studio({ capabilities: [MACHINE_SAYS_CAPABILITY] }), machine('shop', 'ShopMachineRef00000000' as MachineRef, { mine: undefined }));
     render(<Adds />);
     expect([box('mini').disabled, box('studio').disabled, box('This Mac').disabled]).toEqual([true, true, false]);
     expect(document.body.textContent).toContain(ON.awayLater);
@@ -466,6 +469,7 @@ describe('Discover for a machine', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: /Add|studio/ }));
     await settle();
     expect(document.querySelector('[data-add-page]')!.textContent).toContain('weather is being added to studio');
+    expect(fake.invoked('customization.changing').at(-1)).toMatchObject({ op: 'sent-op' });
     expect(fake.calls.filter((call) => /plugins\.install|marketplaces\.add/.test(call))).toEqual([]);
   });
 
@@ -474,7 +478,7 @@ describe('Discover for a machine', () => {
     await page();
     expect(document.querySelector('[data-add-page] [role="status"]')!.textContent).toContain('studio');
     expect(askedOf('customization.beside')).toEqual([]);
-    roster(studio({ mine: false }));
+    roster(studio({ mine: undefined }));
     expect(screen.queryByRole('button', { name: /to studio$/ })).toBeNull();
   });
 
@@ -499,7 +503,7 @@ it('a list is made from a new look where there was none, or the machine says ano
 });
 
 it('the person’s own machines are those they set up', () => {
-  roster(studio(), mini({ rights: [] }), machine('shop', 'ShopMachineRef00000000' as MachineRef, { mine: false }));
+  roster(studio(), mini({ rights: [] }), machine('shop', 'ShopMachineRef00000000' as MachineRef, { mine: undefined }));
   let own: string[] = [];
   const Reads = () => ((own = useOwnMachines().map(({ name }) => name)), null);
   render(<Reads />);

@@ -33,15 +33,15 @@ export function useChanging({ ref: machine, bound }: Pick<MachineState, 'ref' | 
     const at = asks.current;
     const mine = (at.made += 1);
     at.out += 1;
-    if (active && how.op !== undefined) at.active = how.op;
-    const op = pinned ?? at.active ?? how.op;
+    if (how.op !== undefined) at.active = how.op;
+    const op = pinned ?? at.active;
     const answer = await ipc.invoke('customization.changing', { machine, bound, ...how, op });
     at.out -= 1;
-    if (mine < at.heard || (active && op !== at.active)) return; // a later one was answered first
+    if (mine < at.heard || op !== (pinned ?? at.active)) return; // a later one was answered first
     at.heard = mine;
     const record = answer.ok ? answer.value : null;
     if (active && op === undefined && record?.stands === 'going') at.active = record.op;
-    const expected = pinned ?? at.active ?? how.op;
+    const expected = pinned ?? at.active;
     const value = expected === undefined ? (active ? null : record) : record?.op === expected ? record : null;
     const { stands, told, look: seen } = last.current;
     const ended = value !== null && value.stands !== 'going' && value.op !== told && (stands === 'going' || (seen !== null && value.over !== null && Date.parse(seen) < Date.parse(value.over)));

@@ -35,7 +35,7 @@ export function AddPage({ machine, show }: { machine: MachineRef; show: CatalogT
   const name = useMachines((s) => s.left.get(machine) ?? null);
   if (found === null) return <Nothing words={MACHINE.gone(name)} name={name} />;
   const { entry, condition } = found;
-  return setsUp(entry) ? <Adding key={entry.bound ?? ''} entry={entry} up={condition.phase === 'up'} now={now} show={show} /> : <Nothing words={unreadHead(entry.name, 'gone', null).words} name={entry.name} />;
+  return setsUp(entry) ? <Adding key={`${machine} ${entry.bound ?? ''}`} entry={entry} up={condition.phase === 'up'} now={now} show={show} /> : <Nothing words={unreadHead(entry.name, 'gone', null).words} name={entry.name} />;
 }
 const Nothing = ({ words, name }: { words: string; name: string | null }) => <div data-add-page="" className="mx-auto w-full max-w-3xl px-4 pt-[34px] text-ui text-fg"><Heading words={words} name={name} /></div>;
 
@@ -48,10 +48,10 @@ function Adding({ entry, up, now, show }: { entry: MachineState; up: boolean; no
   const seen = useLooks((s) => seenOf(entry, s));
   const why = useLooks((s) => s.why.get(machine) ?? null);
   const out = useLooks((s) => s.out.has(machine));
-  const look = async () => { const said = await lookAt(machine); return said.is === 'read' ? said.at : null; };
+  const look = async () => { const said = await lookAt(machine, entry); return said.is === 'read' ? said.at : null; };
   useLookAgain(up, () => seen === null || Date.now() - seen.at >= LOOK_AGAIN_MS, look);
-  const { changing, ask } = useChanging(entry, true, seen?.read.at ?? null, () => void look());
-  const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: seen?.read.at ?? null, again: look, sent: () => void ask() });
+  const { changing, ask, unknown } = useChanging(entry, true, seen?.read.at ?? null, () => void look());
+  const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: seen?.read.at ?? null, again: look, sent: (op) => void ask({ op }) });
   const setup = () => go({ kind: 'machine', ref: machine, view: 'customize' });
 
   const manage: Manage = {
@@ -71,7 +71,7 @@ function Adding({ entry, up, now, show }: { entry: MachineState; up: boolean; no
 
   const older = !up ? null : olderFor(entry, { kind: 'plugin', id: '' });
   const going = changing?.stands === 'going';
-  const said = !up ? unreadHead(name, 'offline', null).words : older ?? change.told ?? (change.making ? ON.looking : going ? goingHead(name, changing, up, now).words : changing !== null && Date.parse(changing.sent) >= now - 10 * 60_000 ? cameWords(changing, name, now) : seen === null && why !== null && !out ? unreadHead(name, why, null).words : null);
+  const said = !up ? unreadHead(name, 'offline', null).words : older ?? change.told ?? (change.making ? ON.looking : unknown ? ON.unknown : going ? goingHead(name, changing, up, now).words : changing !== null && Date.parse(changing.sent) >= now - 10 * 60_000 ? cameWords(changing, name, now) : seen === null && why !== null && !out ? unreadHead(name, why, null).words : null);
   return (
     <WhoseDiscover.Provider value={whose}>
       <ManageProvider value={manage}>
