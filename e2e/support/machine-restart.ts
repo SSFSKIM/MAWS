@@ -19,7 +19,7 @@ import { appReplay } from '../../test/support/rw/app';
 import { appHost } from '../../test/support/rw/app-host';
 import { invoke, value } from './c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './launch';
-import { isAlive } from './processes';
+import { endProfileProcesses, isAlive } from './processes';
 import { startRemoteScene, type RemoteScene } from './remote-scene';
 import { showView, sidebarOf } from './sidebar';
 
@@ -138,7 +138,7 @@ export class Stage {
       ...(this.options.appRoot !== undefined && { root: this.options.appRoot }), userData: join(this.root, which),
       env: { MAWS_DEV_ORG: this.scene.devOrgDir(this.options.direct === true, which === 'a' ? 'first' : 'second'), MAWS_MACHINE_NAME: which.toUpperCase(), MAWS_E2E_STEP_UP: 'accept' },
     });
-    this.#undo.push(() => app.cleanup());
+    this.#undo.push(() => this.#close(app));
     app.page.setDefaultTimeout(30_000); // a press that finds nothing says so, not the test's own end
     await showView(app.page, 'Projects');
     return app;
@@ -153,7 +153,15 @@ export class Stage {
     const gone = new Promise<void>((done) => child.once('exit', () => done()));
     child.kill('SIGKILL');
     await gone;
-    await this.a.cleanup().catch(() => undefined);
+    await this.#close(this.a).catch(() => undefined);
+  }
+  /** On Linux an app's close waits for the output of its own `mawsd`, which goes on without it: that one is ended once the app is gone. */
+  async #close(app: MawsLaunch): Promise<void> {
+    const child = app.app.process();
+    const over = () => void endProfileProcesses(app.userData);
+    if (child.exitCode !== null || child.signalCode !== null) over();
+    else child.once('exit', over);
+    await app.cleanup();
   }
   async linkIs(state: 'up' | 'down', page = this.page): Promise<void> {
     await expect.poll(async () => ((await entry(page, this.scene))?.state === 'up' ? 'up' : 'down'), { timeout: 90_000, message: `the link to ${NAME}\n${this.b.log().slice(-3000)}` }).toBe(state);
@@ -236,6 +244,7 @@ export class Stage {
     const text = `lost ${Date.now()}`;
     this.ledger(false);
     await write(this.page, chat, text);
+    await openPage(this.page);
     await expect(row(this.page)).toContainText('chats need a restart', { timeout: 60_000 });
     expect(this.said(chat).some((each) => each.text === text), 'it took nothing').toBe(false);
     if (again) this.ledger(true);
@@ -296,11 +305,10 @@ async function attachApp(paths: ReturnType<typeof daemonPaths>): Promise<() => v
 
 /** This checkout's build with another terminal service in it, and what puts this build's own in its place. */
 export function olderBuild(under: string): { root: string; id: string; update(): void } {
-  const root = join(under, 'build');
+  const root = join(under, 'older');
   mkdirSync(root);
   cpSync(join(REPO_ROOT, 'out'), join(root, 'out'), { recursive: true });
-  cpSync(join(REPO_ROOT, 'package.json'), join(root, 'package.json'));
-  symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'));
+  for (const name of readdirSync(REPO_ROOT)) if (!['out', 'test-results', '.git'].includes(name)) symlinkSync(join(REPO_ROOT, name), join(root, name)); // its native programs among them
   const main = join(root, 'out', 'main');
   // the two hosts are the build's own bundles, named by their contents; the terminals' is the smaller by far, and the
   // journey holds it against the build that the service which started says it is
@@ -341,21 +349,25 @@ export async function openChat(page: Page, chat: Chat): Promise<void> {
   await box.fill('');
   await expect(page.locator(`[data-composer="${chat.address}"]`).filter({ visible: true }).first()).toBeVisible({ timeout: 60_000 });
 }
-/** A message written here to a chat there; the machine's page after it, where the app has that page. */
+/** A message written here to a chat there. */
 export async function write(page: Page, chat: Chat, text: string): Promise<void> {
   await openChat(page, chat);
   const message = page.locator('[data-region="main"]').getByRole('textbox', { name: 'Message', exact: true }).filter({ visible: true });
   await message.click();
   await page.keyboard.type(text);
   await page.keyboard.press('Enter');
-  if ((await row(page).count()) > 0) await openPage(page);
+  await expect(message, 'the message left the box').not.toContainText(text);
 }
 let texts = 0;
 /** A message written here to a chat there, answered once, and drawn. */
 export async function exchange(s: Stage, chat: Chat, page = s.page): Promise<void> {
   const text = `Go on ${++texts}`;
   await write(page, chat, text);
-  await expect.poll(() => s.took(chat, text), { timeout: 60_000, message: `“${chat.title}” answers\n${s.b.log().slice(-3000)}` }).toBe(1);
+  await expect.poll(() => s.took(chat, text), { timeout: 60_000, message: `“${chat.title}” answers\n${s.b.log().slice(-3000)}` }).toBe(1).catch(async (error: unknown) => {
+    await page.screenshot({ path: test.info().outputPath('no-answer.png') });
+    throw new Error(`${String(error)}\nthe chat: ${await page.locator('[data-region="main"]').innerText()}\nmain: ${readFileSync(join(s.root, page === s.page ? 'a' : 'c', 'logs', 'main.log'), 'utf8').slice(-5_000)}`);
+  });
+  if ((await row(page).count()) > 0) await openPage(page);
 }
 
 export const PICTURES = process.env.MAWS_MACHINE_RESTART_PICTURES;

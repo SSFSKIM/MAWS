@@ -251,7 +251,7 @@ test('terminals of an older service are told on the page, named, and ended', asy
     await test.step('the question names each; Cancel ends none', async () => {
       await ask();
       await expect(stops()).toHaveCount(3);
-      for (const [words, times] of [['in atlas, opened in Tide tables', 1], ['atlas', 3]] as const) await expect(stops().filter({ hasText: words })).toHaveCount(times);
+      for (const [words, times] of [['in atlas, opened in Tide tables', 2], ['in atlas, opened in a chat that isn’t started', 1]] as const) await expect(stops().filter({ hasText: words })).toHaveCount(times);
       await expect(question(page)).toContainText('What runs in them ends with them.');
       await expect(question(page)).toContainText('Terminals other people opened there may be among them.');
       await expect(question(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
