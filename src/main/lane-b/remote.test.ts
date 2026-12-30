@@ -1667,7 +1667,7 @@ describe('the session acts (`rl2.session-acts`)', () => {
     expect(await l.cmd(name, input)).toMatchObject({ ok: false });
     expect(l.link.acts).toEqual([]);
     l.link.relink(['rl2.executor.machine', 'rl2.prompt-history']);
-    l.link.onAct = settleWith({ state: 'done' });
+    l.link.onAct = settleWith({ state: 'done', result: null });
     await l.cmd(name, input);
     expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: name, args: input, executor: 'machine', atOnce: true, requires: 'rl2.prompt-history' }]);
   });
