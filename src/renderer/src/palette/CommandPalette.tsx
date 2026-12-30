@@ -137,20 +137,48 @@ const RESULT_LIMIT = 50;
 type HitEntry = { appId: AppSessionId; snippet: string | null; hit?: SearchHit } & ({ kind: 'record'; record: SessionRecord } | { kind: 'listed'; listed: ListedSession });
 interface HitGroup { machine: MachineRef; entries: HitEntry[] }
 
-function hitGroups(search: FoundGroup[], records: ReadonlyMap<AppSessionId, SessionRecord>, listed: ReadonlyMap<AppSessionId, ListedSession>): HitGroup[] {
-  return search
-    .map(({ machine, hits }) => ({
-      machine,
-      entries: hits.flatMap((hit): HitEntry[] => {
-        const { appSessionId: appId, snippet } = hit;
-        if (accessGone(appId) !== null) return []; // RW4
-        const record = records.get(appId);
-        if (record) return record.archived ? [] : [{ appId, snippet, hit, kind: 'record', record }];
+function hitGroups(
+  search: FoundGroup[], records: ReadonlyMap<AppSessionId, SessionRecord>, listed: ReadonlyMap<AppSessionId, ListedSession>,
+  titles: ListedSession[], selected: string,
+): HitGroup[] {
+  const byMachine = new Map(search.map(({ machine }) => [machine, new Map<AppSessionId, HitEntry>()]));
+  // The listed name may not occur in the transcript. Insert titles first; a hit at the same address
+  // supplies its snippet and place without changing the title's rank or consuming a second slot.
+  for (const row of titles) {
+    if (accessGone(row.appId) !== null) continue;
+    let matches = byMachine.get(row.machine);
+    if (!matches) {
+      matches = new Map();
+      byMachine.set(row.machine, matches);
+    }
+    matches.set(row.appId, { appId: row.appId, snippet: null, kind: 'listed', listed: row });
+  }
+  for (const { machine, hits } of search) {
+    const matches = byMachine.get(machine)!;
+    for (const hit of hits) {
+      const { appSessionId: appId, snippet } = hit;
+      if (accessGone(appId) !== null) continue; // RW4
+      const record = records.get(appId);
+      if (record) {
+        if (!record.archived) matches.set(appId, { appId, snippet, hit, kind: 'record', record });
+      } else {
         const row = listed.get(appId);
-        return row ? [{ appId, snippet, hit, kind: 'listed', listed: row }] : [];
-      }),
-    }))
-    .filter((group) => group.entries.length > 0);
+        if (row) matches.set(appId, { appId, snippet, hit, kind: 'listed', listed: row });
+      }
+    }
+  }
+  const groups: HitGroup[] = [];
+  for (const [machine, matches] of byMachine) {
+    if (!matches.size) continue;
+    const entries = [...matches.values()];
+    if (entries.length > RESULT_LIMIT) {
+      const held = entries.findIndex((entry) => ROW.session(entry.appId) === selected);
+      if (held >= RESULT_LIMIT) entries[RESULT_LIMIT - 1] = entries[held]!;
+      entries.length = RESULT_LIMIT;
+    }
+    groups.push({ machine, entries });
+  }
+  return groups;
 }
 
 // The All scope's typed sessions, drawn as a search's hits are: this Mac's records and another machine's listed rows
@@ -274,22 +302,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const actions = entries.actions.filter((id) => handled.has(id));
   const recent = press && search === press.search ? press.recent : recentNow;
   const { searching } = search;
-  const groups = hitGroups(search.groups, records, listed);
-  // The name in a terminal's listing may not occur in the transcript at all. Keep the text hit if it matches too.
-  if (scope === 'sessions' && typed) {
-    const seen = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.appId)));
-    const byMachine = new Map(groups.map((group) => [group.machine, group.entries]));
-    for (const row of entries.listed) {
-      if (seen.has(row.appId) || accessGone(row.appId) !== null) continue;
-      let matches = byMachine.get(row.machine);
-      if (!matches) {
-        matches = [];
-        groups.push({ machine: row.machine, entries: matches });
-        byMachine.set(row.machine, matches);
-      }
-      matches.push({ kind: 'listed', listed: row, appId: row.appId, snippet: null });
-    }
-  }
+  const groups = hitGroups(search.groups, records, listed, scope === 'sessions' && typed ? entries.listed : [], selected);
   const local = ipc.localMachine;
   const typedGroups = scope === 'all' && typed ? sessionGroups(entries, query) : [];
   // "Sessions" while only this Mac has hits, as before machines; each machine's name once another's are drawn
@@ -312,7 +325,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
     ...recent.map((row) => (row.kind === 'session' ? ROW.session(row.record.appId) : row.kind === 'listed' ? ROW.session(row.listed.appId) : ROW.artifact(row.machine, row.artifactId))),
     ...typedGroups.flatMap((group) => group.entries.slice(0, RESULT_LIMIT).map((entry) => ROW.session(entry.appId))),
     ...artifactGroups.flatMap(({ machine, rows }) => rows.slice(0, RESULT_LIMIT).map((row) => ROW.artifact(machine, row.id))),
-    ...groups.flatMap((group) => group.entries.slice(0, RESULT_LIMIT).map((entry) => ROW.session(entry.appId))),
+    ...groups.flatMap((group) => group.entries.map((entry) => ROW.session(entry.appId))),
     ...(scope === 'all'
       ? [
           ...entries.projects.slice(0, RESULT_LIMIT).map((project) => ROW.project(project.id)),
@@ -356,16 +369,20 @@ function Palette({ run }: { run(id: ActionId): void }) {
     const list = root.current!.querySelector<HTMLElement>('[cmdk-list]');
     if (!list) return;
     const before = shown.current;
-    if (before?.key !== listKey || !moved) list.style.maxHeight = '';
+    const held = (scope === 'sessions' || moved) && before?.key === listKey && before.value === value;
+    if (!held) list.style.maxHeight = '';
     if (!row) { shown.current = null; return; }
     const offset = () => row.getBoundingClientRect().top + list.scrollTop;
     if (before?.value === value && before.key === listKey) {
-      // cmdk keeps the id, not the position. Compensate before paint; a short list can grow before the row
-      // too, in which case keep its old height while the selection is held so there is room to scroll.
+      // cmdk keeps the id, not the position. Leave enough scroll range to absorb new rows above
+      // the selection, but let the viewport grow as answers arrive below it.
       const delta = offset() - before.offset;
-      if (moved && delta !== 0) {
-        if (delta > 0 && list.clientHeight > before.height) list.style.maxHeight = `${before.height}px`;
-        list.scrollTop += delta;
+      if (held && (delta !== 0 || list.style.maxHeight)) {
+        const scroll = list.scrollTop + delta;
+        const room = Math.max(before.height, list.scrollHeight - scroll);
+        list.style.maxHeight = '';
+        if (list.clientHeight > room) list.style.maxHeight = `${room}px`;
+        list.scrollTop = scroll;
       }
       shown.current = { key: listKey, value, offset: offset(), height: list.clientHeight };
       return;

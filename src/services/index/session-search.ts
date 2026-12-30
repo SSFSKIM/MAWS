@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import type { Place } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { SearchCheckpoint, SearchSpan } from '@shared/ipc/schema/fs';
@@ -205,9 +206,10 @@ export class SessionSearchStore {
   async locate(hit: SessionSearchHit, query: string): Promise<SessionSearchHit[]> {
     const { appSessionId, sessionId } = hit;
     if (!sessionId || !hit.locate) return [];
-    const stamp = this.db.get<{ path: string; size: number; mtime: number }>(`
+    const binding = () => this.db.get<{ path: string; size: number; mtime: number }>(`
       SELECT s.transcript_path AS path, st.size, st.mtime_ms AS mtime FROM session_text_state st JOIN sessions s ON s.app_id = st.app_id
       WHERE s.app_id = ? AND st.session_id = ? AND ${SAME_STAMP} AND s.transcript_path IS NOT NULL`, appSessionId, sessionId);
+    const stamp = binding();
     if (!stamp) return [];
     const reader = new SearchTextReader();
     try {
@@ -220,7 +222,12 @@ export class SessionSearchStore {
         const text = tail + page.text;
         prior = { length: text.length, spans: joined(prior, tail.length, page.spans) };
         const match = matchIn(text, query.trim(), sessionId, prior.spans);
-        if (match) return match.place ? [{ appSessionId, sessionId, snippet: hit.snippet, place: match.place }] : [];
+        if (match) {
+          const end = await stat(stamp.path).catch(() => null);
+          const current = binding();
+          if (!match.place || end?.size !== stamp.size || end.mtimeMs !== stamp.mtime || current?.path !== stamp.path || current.size !== stamp.size || current.mtime !== stamp.mtime) return [];
+          return [{ appSessionId, sessionId, snippet: hit.snippet, place: match.place }];
+        }
         tail = text.slice(-OVERLAP);
         cursor = page.cursor ?? undefined;
       } while (cursor);

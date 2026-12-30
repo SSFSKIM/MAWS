@@ -53,6 +53,8 @@ it('indexes user and assistant text, not tool results, thinking, metadata or a t
       { type: 'user', message: { content: [{ type: 'tool_result', content: 'large log' }] } },
       { type: 'user', isMeta: true, message: { content: 'metadata' } },
       { type: 'progress', message: { content: 'progress' } },
+      { type: 'user', uuid: 'command', message: { content: '(no content)' } },
+      { type: 'assistant', uuid: 'synthetic', message: { model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } },
     ];
     await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n{"type":"user"');
     const first = await reader.read(path);

@@ -4651,7 +4651,7 @@ for (const direct of [true, false]) test(`Find it: both sessions on another mach
       if (!index) await picture('hits');
       await palette.getByRole('option').filter({ hasText: words }).click();
       await expect(main(page).locator('[data-landed]').filter({ hasText: words })).toBeVisible({ timeout: 30_000 });
-      await expect.poll(() => page.evaluate(() => CSS.highlights.get('transcript-place')?.size ?? 0)).toBe(1);
+      await expect.poll(() => page.evaluate(() => (CSS.highlights as unknown as Map<string, Set<Range>>).get('transcript-place')?.size ?? 0)).toBe(1);
       await picture(index ? 'terminal' : 'app');
     }
     await search();

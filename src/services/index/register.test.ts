@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import type { CommandName } from '@shared/ipc/schema';
@@ -12,6 +12,7 @@ import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
 import { summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from './index';
+import { SearchTextReader } from '../../engine-host/fs/search-text';
 import { registerIndexHandlers } from './register';
 
 // The handlers answer through the services bus (P5 O3-C M1), routed as main's router routes them.
@@ -46,7 +47,15 @@ describe('main answers the record side of session.* from the index', () => {
     const { locate } = (first.value as { hits: { locate: string }[] }).hits[0]!;
     expect(await invoke('session.search', { ...ask, locate, within: [] })).toMatchObject({ value: { hits: [] } });
     expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [{ place: { conversation: s.sessionId, message: 'earlier', words: 'needle' } }] } });
-    writeFileSync(transcriptPath, JSON.stringify({ type: 'user', uuid: 'a replacement', message: { content: words } }));
+    const read = SearchTextReader.prototype.read;
+    const watch = vi.spyOn(SearchTextReader.prototype, 'read').mockImplementationOnce(async function (this: SearchTextReader, ...args) {
+      const result = await read.apply(this, args);
+      writeFileSync(transcriptPath, JSON.stringify({ type: 'user', uuid: 'a replacement', message: { content: words } }));
+      return result;
+    });
+    try {
+      expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [] } });
+    } finally { watch.mockRestore(); }
     expect(await invoke('session.search', { ...ask, locate })).toMatchObject({ value: { hits: [] } });
   });
 

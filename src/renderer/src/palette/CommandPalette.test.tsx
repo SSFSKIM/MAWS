@@ -359,6 +359,81 @@ describe('conversation search across machines', () => {
     expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
   });
 
+  it('pins even the untouched first answer when earlier groups arrive, and lets the list grow below it', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    useSessions.setState({ listed: new Map([...useSessions.getState().listed, listedOn(THIRD, 'lab', 'Lab build')]) });
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    const list = within(dialog()).getByRole('listbox');
+    // Model the browser's scroll clamp: only growth below the row can enlarge the viewport without pushing it down.
+    const above = () => list.querySelector(`[data-search-machine="${TEST_MACHINE}"]`) ? 540 : 0;
+    const below = () => list.querySelector(`[data-search-machine="${THIRD}"]`) ? 90 : 0;
+    const height = () => above() + 90 + below();
+    let scroll = 0;
+    Object.defineProperties(list, {
+      scrollHeight: { get: height },
+      clientHeight: { get: () => Math.min(height(), parseFloat(list.style.maxHeight) || 420) },
+      scrollTop: { get: () => scroll, set: (n: number) => { scroll = Math.max(0, Math.min(n, height() - list.clientHeight)); } },
+    });
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top: above() - list.scrollTop }) as DOMRect);
+    offs.push(() => rect.mockRestore());
+    await act(async () => fake.reply('session.search', { hits: [{ appSessionId: 'b1', snippet: 'deploy here' }], indexing: false, incomplete: false }, 1));
+    const first = within(dialog()).getByRole('option', { selected: true });
+    const before = first.getBoundingClientRect().top;
+    const hits = nine.sessions.map(({ appId }) => ({ appSessionId: appId.slice(TEST_MACHINE.length + 1), snippet: 'deploy locally' }));
+    await act(async () => fake.reply('session.search', { hits, indexing: false, incomplete: false }));
+    expect(above()).toBeGreaterThan(420);
+    expect(within(dialog()).getByRole('option', { selected: true })).toBe(first);
+    expect(first.getBoundingClientRect().top).toBe(before);
+    await act(async () => fake.reply('session.search', { hits: [{ appSessionId: 'lab', snippet: 'deploy later' }], indexing: false, incomplete: false }));
+    expect(list.clientHeight).toBe(180);
+    expect(first.getBoundingClientRect().top).toBe(before);
+    fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'ArrowUp' });
+    expect(list.clientHeight).toBe(420);
+  });
+
+  it('keeps a listed terminal title ahead of fifty text hits and enriches a matching title only once', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const opened: AppSessionId[] = [];
+    offs.push(registerRemoteOpener('A', (row) => opened.push(row.appId)));
+    const terminal = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', title: 'Deploy' }), appId: onB('term') };
+    const hits = Array.from({ length: 50 }, (_, n) => ({ appSessionId: `hit-${n}`, snippet: `deploy here ${n}` }));
+    const others = hits.map(({ appSessionId: id }, n) => listedOn(OTHER_MACHINE, id, n === 49 ? 'Deploy again' : id));
+    useSessions.setState({ listed: new Map([[terminal.appId, terminal], ...others]) });
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    const selected = () => within(dialog()).getByRole('option', { selected: true }).dataset.value;
+    expect(selected()).toBe(`session:${terminal.appId}`);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    await act(async () => fake.reply('session.search', { hits, indexing: false, incomplete: false }, 1));
+    const rows = options('Studio');
+    expect(rows).toHaveLength(50);
+    expect(selected()).toBe(`session:${terminal.appId}`);
+    expect(rows[1]).toContain('deploy here 49');
+    expect(rows.filter((text) => text?.includes('Deploy again'))).toHaveLength(1);
+    fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'Enter', metaKey: true });
+    expect(opened).toEqual([terminal.appId]);
+  });
+
+  it('reserves a place for a held text hit when new matching titles would push it past the limit', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    act(() => openConversationSearch('deploy'));
+    render(<CommandPalette />);
+    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+    await act(async () => fake.reply('session.search', { hits: [{ appSessionId: 'b1', snippet: 'deploy here' }], indexing: false, incomplete: false }, 1));
+    const first = within(dialog()).getByRole('option', { selected: true });
+    const titles = Array.from({ length: 50 }, (_, n) => listedOn(OTHER_MACHINE, `title-${n}`, `Deploy ${n}`));
+    act(() => useSessions.setState({ listed: new Map([...useSessions.getState().listed, ...titles]) }));
+    const rows = within(group('Studio')!).getAllByRole('option');
+    expect(rows).toHaveLength(50);
+    expect(rows.at(-1)).toBe(first);
+    expect(first.getAttribute('aria-selected')).toBe('true');
+  });
+
   it('keeps missing coverage quiet and never says nothing when a returned session has left the lists', async () => {
     const fake = fakeClient();
     window.maws = fake.client as unknown as PreloadBridge;

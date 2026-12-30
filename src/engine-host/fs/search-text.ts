@@ -7,6 +7,7 @@ import { envelopeSlices, MAX_ENVELOPE_CHECKS, pastedBodies, takeEnvelopesOut } f
 import { answerOutsideTranscript } from '@shared/engine/persons-message';
 import { pluginPrompt } from '@shared/engine/plugin-prompt';
 import { answeredBlock, ASK_STEER_OPENING, askSteerOpening } from '@shared/maws/ask';
+import { NO_CONTENT } from '@shared/wire/transcript';
 import { parseBash } from './backfill';
 import type { SearchCheckpoint, SearchSpan } from '@shared/ipc/schema/fs';
 
@@ -88,6 +89,10 @@ function blocksOf(line) {
     const plugins = pluginPrompt(row);
     if (plugins !== null) return [block(plugins.text)];
     const content = row.message?.content;
+    // Backfill suppresses the engine's empty prompt and its synthetic no-response marker. Neither is a place.
+    const single = typeof content === 'string' ? content : Array.isArray(content) && content.length === 1 && content[0]?.type === 'text' ? content[0].text : null;
+    if (row.type === 'user' && single === ${JSON.stringify(NO_CONTENT)}) return [];
+    if (row.type === 'assistant' && row.isApiErrorMessage !== true && row.message?.model === '<synthetic>' && single === 'No response requested.') return [];
     const texts = typeof content === 'string' ? [block(content)] : Array.isArray(content)
       ? content.flatMap((b, i) => b && b.type === 'text' && typeof b.text === 'string' ? [block(b.text, i)] : []) : [];
     const kind = row.origin != null && typeof row.origin === 'object' ? row.origin.kind : undefined;

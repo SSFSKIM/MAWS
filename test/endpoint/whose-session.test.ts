@@ -117,6 +117,27 @@ describe('a terminal session, to a device that asks for them', () => {
     }
   });
 
+  it('rechecks whose indexing it reports even when there were no hits', async () => {
+    const m = await machine({ [E]: to(org.B, 'view') });
+    const b = await openRemote(m.f, org.b1, org.B);
+    let release!: () => void;
+    const running = new Promise<void>((resolve) => { release = resolve; });
+    let began!: () => void;
+    const reading = new Promise<void>((resolve) => { began = resolve; });
+    m.f.spine.handle('session.search', async (input) => {
+      const indexing = (input as { within: { session: string }[] }).within.some((p) => p.session === E);
+      began();
+      await running;
+      return { hits: [], indexing, incomplete: false };
+    });
+    const pending = searched(b, { query: 'needle', terminal: true, places: true });
+    await reading;
+    m.member(E, to(org.B, 'list'));
+    await until(() => m.f.endpoint.rl10.members.get(E)?.shares?.[0]?.grade === 'list', 'list alone');
+    release();
+    expect(await pending).toMatchObject({ output: { hits: [], indexing: false, incomplete: false } });
+  });
+
   it('sends a place only with its own conversation’s words, to a reader who still views it on that launch', async () => {
     const m = await machine({ [E]: to(org.B, 'view') });
     const b = await openRemote(m.f, org.b1, org.B);
