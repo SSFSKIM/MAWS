@@ -41,7 +41,7 @@ let farHeight: (id: string) => number = () => 40; // a row's height in a far win
 const rowIdOf = (element: Element) => element.closest('[data-row-id]')?.getAttribute('data-row-id') ?? '';
 // Find loads only on first use. Keep the compiler’s cold transform out of the seam test’s wait for the bar.
 beforeAll(async () => {
-  await Promise.all([chunksSettled, import('../view/find/index')]);
+  await Promise.all([chunksSettled, import('../view/find/index'), import('./find')]);
 }, 60_000);
 function layout() {
   const heightOf = (element: Element) => (element.closest('[data-far]') === null ? 40 : farHeight(rowIdOf(element)));
