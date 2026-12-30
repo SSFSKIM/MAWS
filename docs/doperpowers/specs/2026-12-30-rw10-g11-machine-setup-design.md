@@ -145,13 +145,13 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
-| P1 | `97bffafe23` | #1469 | built; IPC 149, RL2 1.61 |
-| P2 | `4610756aee` | #1484 | built, reviewed; IPC 150, RL2 1.62 |
+| P1 | `97bffafe23` | #1469 | landed; IPC 149, RL2 1.61 |
+| P2 | `4610756aee` | #1484, #1487 | landed, reviewed; IPC 150, RL2 1.62 |
 | P3 | `45e076dbff` | #1490 | merged; IPC 151, RL2 1.63 |
 | P4 | `c6332097cd` (P2) | #1495 | merged; IPC 152, RL2 1.64 |
-| P5 | `3fc82db14c` (P4) | — | built, reviewed twice; IPC 154, RL2 1.66 |
-| P6, spaces and To-human | `a9c9534715` (P2) | #1497 | built, reviewed twice; IPC 153, RL2 1.65 |
-| P6, from everywhere | `b8fff9c6d2` (P4) | #1499 | built, reviewed twice; no wire number |
+| P5 | `3fc82db14c` (P4) | #1500 | landed, reviewed twice; IPC 154, RL2 1.66 |
+| P6, spaces and To-human | `a9c9534715` (P2) | #1497 | landed, reviewed twice; IPC 153, RL2 1.65 |
+| P6, from everywhere | `b8fff9c6d2` (P4) | #1499 | landed, reviewed twice; no wire number |
 
 ## Outcomes & Retrospective
 
