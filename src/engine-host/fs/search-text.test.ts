@@ -53,6 +53,8 @@ it('indexes user and assistant text, not tool results, thinking, metadata or a t
       { type: 'user', message: { content: [{ type: 'tool_result', content: 'large log' }] } },
       { type: 'user', isMeta: true, message: { content: 'metadata' } },
       { type: 'progress', message: { content: 'progress' } },
+      { type: 'user', uuid: 'command', message: { content: '(no content)' } },
+      { type: 'assistant', uuid: 'synthetic', message: { model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } },
     ];
     await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n{"type":"user"');
     const first = await reader.read(path);
@@ -260,4 +262,20 @@ describe('made by hand: a shell row that holds a literal envelope (ticket 704)',
       expect(await wholeText(path)).toBe(`${INPUT}\n${OUTPUT}`);
     } finally { await rm(dir, { recursive: true }); }
   });
+});
+
+it('names the original message and block on each part of a page-spanning reply', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maws-search-places-'));
+  try {
+    const path = join(dir, 'session.jsonl');
+    await writeFile(path, [
+      { type: 'user', uuid: 'first', message: { content: 'hello' } },
+      { type: 'assistant', uuid: 'second', message: { content: [{ type: 'thinking', thinking: 'secret' }, { type: 'text', text: 'a'.repeat(140000) }] } },
+      { type: 'user', uuid: 'third', message: { content: 'end' } },
+    ].map((row) => JSON.stringify(row)).join('\n'));
+    const page = await reader.read(path);
+    expect(page.spans).toEqual([[0, 'first'], [5, 'second', 1]]);
+    const tail = await reader.read(path, page.cursor!);
+    expect(tail.spans).toEqual([[0, 'second', 1], [tail.text.indexOf('\nend'), 'third']]);
+  } finally { await rm(dir, { recursive: true }); }
 });

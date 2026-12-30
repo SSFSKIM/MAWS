@@ -68,7 +68,9 @@ export async function dispatchOverLink(link: Caller, name: CommandName, input: u
   const grade = gradeOf(name);
   if (grade !== 'list' && grade !== 'view') return { ok: false, error: ipcError('internal', `${name}: refused act-required by machine ${link.name}`, { refusal: 'act-required' }) };
   // A remote session's checkout is lane B's: lane A's roots are sminos's, which no `checkout` row reads.
-  return callOverLink(link, name, input, { ...(session !== undefined && { session: { lane: 'B' as const, id: session } }), ...(lacking !== undefined && { lacking }) });
+  // The palette issues the current query again on a new generation. Replaying old keystrokes would compete with it.
+  const search = name === 'session.search' || (name === 'library.list' && (input as CommandInput<'library.list'>)?.filter?.query !== undefined);
+  return callOverLink(link, name, input, { ...(search && { oneChannel: true }), ...(session !== undefined && { session: { lane: 'B' as const, id: session } }), ...(lacking !== undefined && { lacking }) });
 }
 
 /**
