@@ -112,6 +112,7 @@ export type HistoryAnswer = z.infer<typeof HistoryAnswerSchema>;
 
 /** The capability an endpoint lists once it serves `history.window` (P9). */
 export const PLACES_CAPABILITY = 'rl2.places';
+export const PLACES_ENDED_CAPABILITY = 'rl2.places.ended';
 export const PLACES_FIND_CAPABILITY = 'rl2.places.find';
 
 // P7. A window's edge can start a search. A search's next edge carries on in the same

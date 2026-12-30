@@ -3,7 +3,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { packMessage, type CallMessage } from 'org-protocol';
 import { HistoryAnswerSchema, HistoryFindAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
-import { ENGINE_PLACES_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_PLACES_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY } from '@shared/host/socket-protocol';
 import { HistoryWindowInputSchema, HistoryFindInputSchema } from '@shared/ipc/schema/history';
 import type { SessionRanks } from './authorize';
 import { writeBytes } from './bytes';
@@ -35,6 +35,7 @@ function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of:
   if (!session) return null;
   const terminal = read({ lane: 'A', session });
   if (!terminal && ranks.recorded?.(session) === false && asked === session) {
+    if (!ctx.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY)) return null;
     return { target: null, session, stamp: JSON.stringify([session, binding]) };
   }
   let target: SessionTarget;

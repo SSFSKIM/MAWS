@@ -84,7 +84,7 @@ function withoutPayload(event: SessionEvent): SessionEvent | null {
 
 export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null): Promise<HistoryAnswer> {
   const { from, maxBytes } = ask;
-  const session: HistoryStretch['session'] = ask.ended
+  const session: HistoryStretch['session'] = ask.ended && 'conversation' in ask.of && ask.of.conversation === conversation
     ? { is: 'ended', at: list.lastMessageAt, title: source.follower.transcriptTitle }
     : { is: 'there', appSessionId };
   const { positions, mark, turns } = list;
