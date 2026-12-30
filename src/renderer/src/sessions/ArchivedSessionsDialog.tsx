@@ -7,8 +7,7 @@
 // The UX wave, U9 (S-02, A9, A14): a machine reached over RL2 is asked only while its link is up and its build lists
 // `rl2.session-acts` (it answers the archived read cut to what the member may manage); any other says why as that
 // machine's line (UC-7.5's words for "list archived sessions", else the link's phase) and is asked nothing. Unarchive there
-// returns the session to this sidebar at once (the sessions store's `noteUnarchived`); removing a worktree there is not
-// offered.
+// returns the session to this sidebar at once (the sessions store's `noteUnarchived`).
 // The UX wave, U9 (the architect's ruling (A) of 2026-11-13; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-
 // machines.md, Decision Log): the footer's sheet (no project, no machine named) reaches every machine's own row, since a
 // machine's row leaves the sidebar with its last listed session and its menu with it: this Mac's section first, then
@@ -197,8 +196,7 @@ function Reading({ error }: { error: string | null }) {
 // "No archived sessions." unless a machine's line says why it wasn't asked.
 const NoneArchived = ({ saidElsewhere }: { saidElsewhere: boolean }) => (saidElsewhere ? null : <p className="m-0 text-fg-muted">No archived sessions.</p>);
 
-// P5 O7 M8: deleting a session of a machine reached over RL2 is declared not offered there (lane-b/remote-unavailable.ts):
-// the item stays, greyed with the declared words. The UX wave, U9: Unarchive is offered there, behind the capability.
+// Each action follows its own capability on the session's machine.
 // The word cut (W151): Remove worktree… and Delete… are the row's "…" menu, Unarchive its one button.
 function ArchivedRow({ record: r, onUnarchive }: { record: SessionRecord; onUnarchive(): void }) {
   const unarchiveUnavailable = useRemoteUnavailable(r.appId, 'session.update');

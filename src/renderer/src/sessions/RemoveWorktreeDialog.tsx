@@ -38,7 +38,7 @@ export function RemoveWorktreeDialog({ appSessionId }: { appSessionId: AppSessio
   if (!shown) return <Sheet title={title}>{unavailable ?? error ?? 'Reading the worktree…'}</Sheet>;
   const changes = shown.dirty + shown.ignored;
   const held = shown.running > 0 || shown.terminals > 0;
-  const why = unavailable ?? error ?? (shown.locked ? 'Git has locked this worktree.' : held ? 'Stop the running sessions and close the terminals here first.' : null);
+  const why = unavailable ?? error ?? (shown.locked ? 'Git has locked this worktree.' : held ? 'Stop any running sessions and close the terminals in this worktree first.' : null);
   const submit = async () => {
     const sheet = useDialogs.getState().open;
     wait(true);
