@@ -40,7 +40,7 @@ export interface Change {
 }
 
 /** `look`: when what the page shows was read. `again`: looks once more and says when. `sent`: it left. */
-export function useChange({ machine, name, linux, look, again, sent }: { machine: MachineRef; name: string; linux: boolean; look: string | null; again(): Promise<string | null>; sent(): void }): Change {
+export function useChange({ machine, name, linux, look, again, sent }: { machine: MachineRef; name: string; linux: boolean; look: string | null; again(): Promise<string | null>; sent(op: string): void }): Change {
   const [making, setMaking] = useState(false);
   const [told, setTold] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
@@ -61,7 +61,7 @@ export function useChange({ machine, name, linux, look, again, sent }: { machine
     if (said.is === 'refused' && said.why === 'step-up-cancelled') return setOpen((now) => now && { ...now, sending: false, note: whyNot(said.why, name) });
     setOpen(null);
     if (said.is === 'refused') setTold(whyNot(said.why, name));
-    else sent();
+    else sent(said.op);
   };
   const close = () => {
     if (open?.sending === true) void ipc.invoke('customization.changing', { machine, question: open.list.question }); // its files are on their way, and nothing is to come of them

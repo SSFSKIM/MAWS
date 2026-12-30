@@ -85,7 +85,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   // what wasn't answered is looked at again as soon as the machine is back
   useLookAgain(up && theirs, () => held === null || held.why === 'offline' || Date.now() - held.at >= LOOK_AGAIN_MS, look);
 
-  const { changing, ask } = useChanging(machine, theirs, held?.read?.at ?? null, () => void look());
+  const { changing, ask } = useChanging(entry, theirs, held?.read?.at ?? null, () => void look());
   const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: held?.read?.at ?? null, again: look, sent: () => void ask() });
   if (!theirs) return <Head told={unreadHead(name, 'gone', null)} name={name} />;
   if (changing?.stands === 'going') return (

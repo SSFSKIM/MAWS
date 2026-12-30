@@ -203,7 +203,12 @@ export function startMachines(deps: MachinesDeps): Machines {
         deps.register('customization.both', ({ machine, question, at }) => changes.both(machine as MachineRef, question, at));
         deps.register('customization.list', ({ machine, look, of, agreed, catalog, on }) => changes.list(machine as MachineRef, look, of, agreed, catalog, on));
         deps.register('customization.change', ({ machine, question, ticked, options }) => changes.change(machine as MachineRef, question, ticked, options));
-        deps.register('customization.changing', ({ machine, ...how }) => changes.changing(machine as MachineRef, how));
+        deps.register('customization.changing', async ({ machine, bound, ...how }) => {
+          const ref = machine as MachineRef;
+          if (how.question === undefined && (bound === undefined || word?.(ref) !== bound)) return null;
+          const answer = await changes.changing(ref, how);
+          return bound !== undefined && word?.(ref) === bound ? answer : null;
+        });
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
         for (const store of [said.departures, presses.departures, setups.departures]) departures.add(store); // RW11 H3
       }

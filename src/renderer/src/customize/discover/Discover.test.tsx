@@ -138,7 +138,7 @@ function answer(name: CommandName, input: unknown): unknown {
     case 'customization.list':
       return { is: 'list', question: 'q1', things: [{ ...(input as { of: object }).of, at: 0, group: 'asked', ticked: true, from: '/srv/maws-discover-test', runs: ['hooks'], needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null }] };
     case 'customization.change':
-      return { is: 'sent' };
+      return { is: 'sent', op: 'sent-op' };
     case 'customization.changing':
       return null;
     default:
@@ -304,7 +304,7 @@ describe('Customize › Discover, Show: Plugins', () => {
     await waitFor(() => expect(document.querySelector('[data-sent-to="This Mac"]')!.textContent).toContain('done'));
     expect(invoked('plugins.install')).toHaveLength(1);
     expect(invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q1', ticked: [0] }]);
-    expect(document.querySelector('[data-sent-to="studio"]')!.textContent).toContain('Under way');
+    expect(document.querySelector('[data-sent-to="studio"]')!.textContent).toContain('isn’t known');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(within(card(frontend.id)).getAllByRole('button')[0]!);
     expect((await found('[data-on-machine="studio"]')).textContent).toContain('the same');

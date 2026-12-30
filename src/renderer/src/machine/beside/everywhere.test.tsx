@@ -59,7 +59,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
   resetShellStores();
   list = ({ machine }) => ({ is: 'list', question: `q ${machine}`, things: [line()] });
-  change = () => ({ is: 'sent' });
+  change = () => ({ is: 'sent', op: 'sent-op' });
   last = new Map();
   catalog = [];
   read = () => ({ is: 'read', at: new Date().toISOString(), beside: drawn() });
@@ -283,7 +283,23 @@ describe('“On” in the sheet that adds a thing', () => {
     await press('Add to 3 machines');
     expect(fake.invoked('customization.change')).toEqual([OTHER_MACHINE, MINI].map((machine) => ({ machine, question: `q ${machine}`, ticked: [0] })));
     expect(sent('This Mac')).toBeTruthy();
-    expect(sent('studio').textContent).toContain(ON.going);
+    expect(sent('studio').textContent).toContain(ON.unknown);
+  });
+
+  it.each(['missing', 'another', 'refused'])('asks about the operation that left, never a later press of the same button: %s', async (which) => {
+    roster(studio());
+    if (which !== 'missing') last.set(OTHER_MACHINE, {
+      op: which === 'another' ? 'later' : 'sent-op', stands: 'over', sent: AT, over: AT, now: null, stopping: false, also: [],
+      ...(which === 'refused' && { refused: 'read-only' }),
+      things: [{ do: 'plugin-add', id: what.id, end: { is: which === 'another' ? 'done' : 'not-begun' } }],
+    });
+    render(<Adds />);
+    await tick('This Mac');
+    await tick('studio');
+    await press('Add to studio');
+    expect(sent('studio').textContent).toMatch(which === 'refused' ? /read-only/ : /isn’t known/);
+    expect(sent('studio').textContent).not.toContain(ON.going);
+    expect(fake.invoked('customization.changing').at(-1)).toMatchObject({ machine: OTHER_MACHINE, bound: 'owner', op: 'sent-op' });
   });
 
   it('asks one machine after another, and one that isn’t confirmed holds up no other and can be asked again', async () => {
@@ -303,8 +319,8 @@ describe('“On” in the sheet that adds a thing', () => {
     const next = async (answer: ChangeAnswer) => { answers.shift()!(answer); await settle(); };
     await next({ is: 'refused', why: 'step-up-cancelled' });
     expect(askedOf('customization.change')).toEqual(['studio', 'mini']);
-    last.set(MINI, { sent: AT, stands: 'over', over: AT, things: [{ do: 'plugin-add', id: what.id, end: { is: 'done' } }], now: null, stopping: false, also: [] });
-    await next({ is: 'sent' });
+    last.set(MINI, { op: 'sent-op', sent: AT, stands: 'over', over: AT, things: [{ do: 'plugin-add', id: what.id, end: { is: 'done' } }], now: null, stopping: false, also: [] });
+    await next({ is: 'sent', op: 'sent-op' });
     expect(within(sent('mini')).getByRole('button', { name: ON.see('mini') })).toBeTruthy();
     expect(within(sent('mini')).queryByText(ON.going)).toBeNull();
     fireEvent.click(within(sent('studio')).getByRole('button', { name: 'Try again' }));
@@ -319,13 +335,13 @@ describe('“On” in the sheet that adds a thing', () => {
   it('goes on with the others where what tells of it was closed', async () => {
     roster(studio(), mini());
     let first: (answer: ChangeAnswer) => void = () => {};
-    change = ({ machine }) => (machine === OTHER_MACHINE ? new Promise((resolve) => void (first = resolve)) : { is: 'sent' });
+    change = ({ machine }) => (machine === OTHER_MACHINE ? new Promise((resolve) => void (first = resolve)) : { is: 'sent', op: 'sent-op' });
     const { unmount } = render(<Adds />);
     await tick('studio');
     await tick('mini');
     await press('Add to 3 machines');
     unmount();
-    first({ is: 'sent' });
+    first({ is: 'sent', op: 'sent-op' });
     await settle();
     expect(askedOf('customization.change')).toEqual(['studio', 'mini']);
   });
@@ -446,7 +462,7 @@ describe('Discover for a machine', () => {
     expect(fake.invoked('customization.list')).toEqual([{ machine: OTHER_MACHINE, look: AT, of: { do: 'plugin-add', id: 'weather@claude-plugins-official' }, catalog: 'item weather' }]);
     const sheet = screen.getByRole('dialog');
     expect(sheet.textContent).toContain('studio');
-    last.set(OTHER_MACHINE, { sent: AT, stands: 'going', over: null, things: [{ do: 'plugin-add', id: 'weather@claude-plugins-official', end: null }], now: 0, stopping: false, also: [] });
+    last.set(OTHER_MACHINE, { op: 'sent-op', sent: AT, stands: 'going', over: null, things: [{ do: 'plugin-add', id: 'weather@claude-plugins-official', end: null }], now: 0, stopping: false, also: [] });
     fireEvent.click(within(sheet).getByRole('button', { name: /Add|studio/ }));
     await settle();
     expect(document.querySelector('[data-add-page]')!.textContent).toContain('weather is being added to studio');

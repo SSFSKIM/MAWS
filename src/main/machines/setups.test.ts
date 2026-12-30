@@ -233,7 +233,7 @@ describe('the list', () => {
     const second = await app.question();
     expect(await app.change(first)).toEqual({ is: 'refused', why: 'changed' });
     expect(await app.change(second, [7])).toEqual({ is: 'refused', why: 'changed' });
-    expect(await app.change(second)).toEqual({ is: 'sent' });
+    expect(await app.change(second)).toEqual({ is: 'sent', op: expect.any(String) });
     expect(await app.change(second)).toEqual({ is: 'refused', why: 'changed' });
     expect(app.machine.asked).toHaveLength(1);
   });
@@ -358,6 +358,23 @@ describe('whose it is', () => {
 });
 
 describe('the record', () => {
+  it('keeps the end of each press, even when the same thing was pressed again in another window', async () => {
+    const app = new App(new Machine());
+    app.machine.how = { failed: 'read-only' };
+    const first = await app.change();
+    if (first.is === 'refused') throw Error(first.why);
+    app.machine.how = 'done';
+    const next = await app.change();
+    if (next.is === 'refused') throw Error(next.why);
+    expect(first.op).not.toBe(next.op);
+    expect(await app.changing()).toMatchObject({ op: next.op, things: [{ end: DONE }, { end: DONE }] });
+    expect(await app.setups.changing(MINI, { op: first.op })).toMatchObject({ op: first.op, refused: 'read-only' });
+    expect(await app.setups.changing(MINI, { op: 'absent' })).toBeNull();
+    expect(kept().lists).toHaveLength(1);
+    app.rebind({ is: 'bound', binding: 'another' });
+    expect(await app.setups.changing(MINI, { op: first.op })).toBeNull();
+  });
+
   it('is on the disk before a copy leaves, for its owner alone, with no key, mark or source', async () => {
     const app = new App(new Machine());
     const hear = app.machine.hear.bind(app.machine);
@@ -380,7 +397,7 @@ describe('the record', () => {
     app.confirming = () => false;
     expect(await app.change(question)).toEqual({ is: 'refused', why: 'step-up-cancelled' });
     app.confirming = () => true;
-    expect(await app.change(question)).toEqual({ is: 'sent' });
+    expect(await app.change(question)).toEqual({ is: 'sent', op: expect.any(String) });
     expect(app.machine.asked).toHaveLength(1);
   });
   it('a channel that ends while the person confirms: nothing goes, then or on the next', async () => {
@@ -400,7 +417,7 @@ describe('the record', () => {
   it('taken, and refused whole after it: nothing was begun, and that is told', async () => {
     const app = new App(new Machine());
     app.machine.how = { failed: 'busy' };
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
     expect(await app.changing()).toMatchObject({ stands: 'over', refused: 'busy', things: [{ end: { is: 'not-begun' } }, { end: { is: 'not-begun' } }] });
     app.quit();
     expect(await new App(new Machine()).changing()).toMatchObject({ refused: 'busy' });
@@ -417,7 +434,7 @@ describe('while it goes', () => {
   it('says how far it is, passes the stop on, and tells each end once the machine has them', async () => {
     const app = new App(new Machine());
     app.machine.how = 'silent';
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
     app.machine.far = { known: true, ends: [DONE], at: 1, later: true };
     expect(await app.changing()).toMatchObject({ stands: 'going', now: 1, stopping: false, things: [{ end: DONE }, { end: null }] });
     const { op } = app.machine.calls[0] as { op: string };
@@ -506,19 +523,19 @@ describe('while it goes', () => {
     const answering = app.setups.change(MINI, await app.question(), [0]);
     await settle();
     app.cut();
-    expect(await answering).toEqual({ is: 'sent' });
+    expect(await answering).toEqual({ is: 'sent', op: expect.any(String) });
     app.back();
     await settle();
     expect(await app.changing()).toMatchObject({ stands: 'over', things: [{ end: { is: 'not-begun' } }] });
     app.machine.how = 'silent';
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
     app.cut();
     app.machine.ended({ state: 'expired' });
     app.back();
     await settle();
     expect(await app.changing()).toMatchObject({ stands: 'lost' });
     app.machine.how = 'done';
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
   });
 
   it('names the plugins that came along by the look after it, and forgets it all after a day', async () => {
@@ -735,7 +752,7 @@ describe('connectors', () => {
     const url = `https://sign.example/authorize?redirect_uri=${encodeURIComponent(back)}&state=s`;
     app.link!.answers.set(MACHINE_CUSTOMIZING_CALL, () => ({ ok: true, output: { ...(machine.far as object), visit: { url, back } } }) as CallResult);
     const answer = await app.setups.change(MINI, (list as { question: string }).question, [0]);
-    expect(answer).toEqual({ is: 'sent' });
+    expect(answer).toEqual({ is: 'sent', op: expect.any(String) });
     await expect.poll(async () => (await app.changing())?.visit).toBe('port');
     expect(app.opened).toEqual([]);
     await new Promise((resolve) => other.close(resolve));

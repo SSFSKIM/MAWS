@@ -56,7 +56,7 @@ function Machine({ entry, what, catalog }: { entry: MachineState; what: What; ca
   const seen = useLooks((s) => seenOf(entry, s));
   const out = useLooks((s) => s.out.has(machine));
   const again = async () => { const said = await lookAt(machine); return said.is === 'read' ? said.at : null; };
-  const { changing, ask } = useChanging(machine, up, seen?.read.at ?? null, () => void again());
+  const { changing, ask } = useChanging(entry, up, seen?.read.at ?? null, () => void again());
   const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: seen !== null && now - seen.at < LOOK_AGAIN_MS ? seen.read.at : null, again, sent: () => void ask() });
 
   const older = up ? olderFor(entry, what) : null;

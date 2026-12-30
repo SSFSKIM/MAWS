@@ -174,8 +174,10 @@ for (const direct of [false, true]) {
       });
 
       await test.step('no secret of either reached the window, a log or anything kept', async () => {
-        const answer = JSON.stringify(value(await invoke(page, 'customization.beside', { machine: scene.b.ref })));
-        expect(answer).not.toContain(PLANTED);
+        const bound = value(await invoke(page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.bound;
+        const answer = value(await invoke(page, 'customization.beside', { machine: scene.b.ref, bound }));
+        expect(answer.is).toBe('read');
+        expect(JSON.stringify(answer)).not.toContain(PLANTED);
         expect(await page.content()).not.toContain(PLANTED);
         expect(scene.b.log()).not.toContain(PLANTED);
         expect(holding(scene.b.userData, []), 'kept there').toEqual([]);

@@ -321,6 +321,24 @@ describe('its last row, a setup like this Mac’s', () => {
     expect(document.querySelector('[data-setup-change]')).toBeNull();
   });
 
+  it('reopens on an active list, follows that operation to its end and ignores earlier completed lists', async () => {
+    roster(mine({ bound: 'owner' }));
+    const run = { op: 'started-earlier', sent: iso(Date.now() - 60_000), stands: 'going', over: null, things: [{ do: 'plugin-add', id: things[0]!.id, end: null }], now: 0, stopping: false, also: [] };
+    replies.set('customization.changing', run);
+    const first = sheet();
+    await past(10);
+    expect(like()!.textContent).toContain(READY.far(0, 1));
+    expect(button(READY.seeList)).toBeNull();
+    replies.set('customization.changing', { ...run, stands: 'over', over: iso(), now: null, things: [{ ...run.things[0]!, end: { is: 'done' } }] });
+    await past(1_500);
+    expect(main!.callsOf('customization.changing' as never).at(-1)).toMatchObject({ op: run.op });
+    expect(like()!.dataset.state).toBe('done');
+    first.unmount();
+    sheet();
+    await past(10);
+    expect(button(READY.seeList)).not.toBeNull();
+  });
+
   it('is there for the machine’s own people once it answered, reads nothing until it is pressed, and tells how it went', async () => {
     roster(mini({}));
     sheet();
@@ -333,19 +351,19 @@ describe('its last row, a setup like this Mac’s', () => {
     expect(asked('customization.beside')).toBe(looked);
     replies.set('customization.beside', { is: 'read', at: iso(), beside: beside(twoSetups(Date.now()).here, twoSetups(Date.now()).there) });
     replies.set('customization.list', { is: 'list', question: 'q', things });
-    replies.set('customization.change', { is: 'sent' });
+    replies.set('customization.change', { is: 'sent', op: 'sent-op' });
     replies.set('customization.changing', null);
     fireEvent.click(button(READY.seeList)!);
     await past(10);
     expect(asked('customization.beside')).toBe(looked + 1);
     const list = screen.getAllByRole('dialog').at(-1)!;
     expect(list.textContent).toContain('map-review');
-    replies.set('customization.changing', { sent: iso(), stands: 'going', over: null, things: [{ do: 'plugin-add', id: things[0]!.id, end: null }], now: 0, stopping: false, also: [] });
+    replies.set('customization.changing', { op: 'sent-op', sent: iso(), stands: 'going', over: null, things: [{ do: 'plugin-add', id: things[0]!.id, end: null }], now: 0, stopping: false, also: [] });
     fireEvent.click(list.querySelector('button[type="submit"]')!);
     await past(10);
     expect(main!.callsOf('customization.change' as never).at(-1)).toEqual({ machine: OTHER_MACHINE, question: 'q', ticked: [0] });
     expect(like()!.textContent).toContain(READY.far(0, 1));
-    replies.set('customization.changing', { sent: iso(), stands: 'over', over: iso(), things: [{ do: 'plugin-add', id: things[0]!.id, end: { is: 'done' } }], now: null, stopping: false, also: [] });
+    replies.set('customization.changing', { op: 'sent-op', sent: iso(), stands: 'over', over: iso(), things: [{ do: 'plugin-add', id: things[0]!.id, end: { is: 'done' } }], now: null, stopping: false, also: [] });
     await past(10_000);
     expect(like()!.dataset.state).toBe('done');
   });

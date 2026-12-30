@@ -50,7 +50,7 @@ function Adding({ entry, up, now, show }: { entry: MachineState; up: boolean; no
   const out = useLooks((s) => s.out.has(machine));
   const look = async () => { const said = await lookAt(machine); return said.is === 'read' ? said.at : null; };
   useLookAgain(up, () => seen === null || Date.now() - seen.at >= LOOK_AGAIN_MS, look);
-  const { changing, ask } = useChanging(machine, true, seen?.read.at ?? null, () => void look());
+  const { changing, ask } = useChanging(entry, true, seen?.read.at ?? null, () => void look());
   const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: seen?.read.at ?? null, again: look, sent: () => void ask() });
   const setup = () => go({ kind: 'machine', ref: machine, view: 'customize' });
 

@@ -30,6 +30,7 @@ export const ON = {
   away: 'doesn’t answer',
   as: (words: string, at: string) => `${words}, as of ${at}`,
   going: 'Under way…',
+  unknown: 'What became of it isn’t known.',
   see: (machine: string) => `See ${machine}`,
   others: 'Other machines',
   // in the sheet that adds one

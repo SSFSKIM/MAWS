@@ -37,7 +37,7 @@ const THINGS = [
   line({ at: 3, do: 'text-put', id: 'CLAUDE.md', group: 'otherwise', ticked: false }, { kind: 'memory', files: 1, goes: 1, differ: 1, both: true, newer: { files: 1, at: NOW - 2 * DAY } }),
   line({ at: 4, id: 'maps', ticked: false, no: 'large' }, { files: 12, bytes: 23 * 1024 * 1024 }),
 ];
-const over = (things: Changing['things']): Changing => ({ sent: AT, stands: 'over', over: AT, things, now: null, stopping: false, also: [] });
+const over = (things: Changing['things']): Changing => ({ op: 'sent-op', sent: AT, stands: 'over', over: AT, things, now: null, stopping: false, also: [] });
 
 let fake: ReturnType<typeof fakeClient>;
 beforeEach(() => {

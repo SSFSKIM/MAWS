@@ -9,6 +9,7 @@ import { ipc } from '../../ipc/client';
 import { useMachines } from '../../stores/machines';
 import { listOf } from './ChangeSheet';
 import { freshLook, lookAt, stillOwn } from './looks';
+import { ON } from './on-words';
 import { lineOf, whyNot } from './change-words';
 
 export interface Going {
@@ -19,7 +20,7 @@ export interface Going {
   /** The list that was shown; null: it says no more than the sheet did, and is made as its turn comes. */
   question: string | null;
   on: OnTarget;
-  state: 'waits' | 'asks' | 'sent' | { refused: string; again: boolean };
+  state: 'waits' | 'asks' | { op: string } | { refused: string; again: boolean };
 }
 /** `here`: what this Mac's own is told by, where it is one of them. */
 interface Sending { name: string; here: string | null; rows: readonly Going[] }
@@ -37,7 +38,7 @@ useMachines.subscribe(({ machines }) => {
   const { now } = useSending.getState();
   if (now === null) return;
   const rows = now.rows.filter(({ entry }) => stillOwn(entry, machines)).map((row) =>
-    (row.state === 'waits' || (typeof row.state === 'object' && row.state.again)) && !stillThere(row.entry, machines) ? { ...row, state: away(row.entry.name) } : row);
+    (row.state === 'waits' || (typeof row.state === 'object' && 'again' in row.state && row.state.again)) && !stillThere(row.entry, machines) ? { ...row, state: away(row.entry.name) } : row);
   if (rows.length !== now.rows.length || rows.some((row, i) => row !== now.rows[i])) useSending.setState({ now: rows.length === 0 && now.here === null ? null : { ...now, rows } });
 });
 
@@ -61,8 +62,9 @@ async function ask({ entry, thing, catalog, question, on }: Going, current: () =
   }
   if (!current()) return away(name);
   const answer = await ipc.invoke('customization.change', { machine, question: id, ticked: [0] });
-  const said = answer.ok ? answer.value : { is: 'refused' as const, why: 'failed' };
-  return said.is === 'refused' ? refused(whyNot(said.why, name), said.why === 'step-up-cancelled' && current()) : 'sent';
+  if (!answer.ok) return refused(ON.unknown);
+  const said = answer.value;
+  return said.is === 'refused' ? refused(whyNot(said.why, name), said.why === 'step-up-cancelled' && current()) : { op: said.op };
 }
 
 /** Those that wait, in their order. */
@@ -95,6 +97,6 @@ export function send(sending: Sending): void {
 export function sendAgain(at: number): void {
   const { now } = useSending.getState();
   const previous = now?.rows[at]?.state;
-  if (now === null || typeof previous !== 'object' || !previous.again || now.rows.some(({ state }) => state === 'waits' || state === 'asks')) return;
+  if (now === null || typeof previous !== 'object' || !('again' in previous) || !previous.again || now.rows.some(({ state }) => state === 'waits' || state === 'asks')) return;
   send({ ...now, rows: now.rows.map((row, i): Going => (i === at ? { ...row, state: 'waits' } : row)) });
 }

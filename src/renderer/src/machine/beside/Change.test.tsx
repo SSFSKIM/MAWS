@@ -32,7 +32,7 @@ const THINGS: Listed[] = [
   line({ at: 2, do: 'plugin-update', id: 'code-review@official', group: 'raised', versions: { here: '1.4.0', there: '1.2.0' } }),
   line({ at: 3, do: 'plugin-off', id: 'loud@official', group: 'otherwise', ticked: false }),
 ];
-const changing = (over: Partial<Changing>): Changing => ({ sent: AT, stands: 'going', over: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', end: null }, { do: 'plugin-update', id: 'code-review@official', end: null }], now: 0, stopping: false, also: [], ...over });
+const changing = (over: Partial<Changing>): Changing => ({ op: 'sent-op', sent: AT, stands: 'going', over: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', end: null }, { do: 'plugin-update', id: 'code-review@official', end: null }], now: 0, stopping: false, also: [], ...over });
 
 let fake: ReturnType<typeof fakeClient>;
 beforeEach(() => {
@@ -121,7 +121,7 @@ describe('the whole list', () => {
     fireEvent.click(boxes[3]!);
     fireEvent.click(sheet.getByRole('button', { name: 'Change studio' }));
     expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q1', ticked: [0, 3] }]);
-    await answers('customization.change', { is: 'sent' });
+    await answers('customization.change', { is: 'sent', op: 'sent-op' });
     expect(screen.queryByRole('dialog')).toBeNull();
     await answers('customization.changing', changing({}));
     expect(head()).toBe('studio is being changed');
@@ -207,7 +207,7 @@ it('has a plugin’s secret typed and its own tick for what may be a key, and te
   fireEvent.click(sheet.getByRole('checkbox', { name: 'Hook' }));
   fireEvent.click(sheet.getByRole('button', { name: 'Add to studio' }));
   expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q4', ticked: [0], options: [{ at: 0, name: 'key', value: 'typed-here' }, { at: 0, name: 'hook' }] }]);
-  await answers('customization.change', { is: 'sent' });
+  await answers('customization.change', { is: 'sent', op: 'sent-op' });
   await answers('customization.changing', changing({ stands: 'over', over: AT, now: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', asks: true, end: { is: 'done' } }] }));
   expect(document.querySelector('[data-machine-part="yours"]')!.textContent).toBe('Left to youmap-reviewadded, and has options to fill in');
   expect(screen.getByText(/^map-review was added at/)).toBeTruthy();
