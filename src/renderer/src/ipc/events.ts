@@ -248,9 +248,9 @@ export function connectShell(
       }
       if (regained && !sessions().listedMachines.has(machine)) readEngineTable(machine);
     }),
-    on('machines.changed', ({ machines }) => {
+    on('machines.changed', ({ machines, reading }) => {
       rosterFreshness.advance();
-      takeRoster(machines);
+      takeRoster(machines, reading);
     }),
     on('org.rows.changed', (rows) => {
       rowsFreshness.advance();
@@ -402,9 +402,9 @@ export function connectShell(
       } else if (sheetsListed.delete(m.ref)) forgetSheets(m.ref); // it stopped serving the sheet: an older build, or the name withheld
     }
   };
-  const takeRoster = (machines: MachineState[]) => {
+  const takeRoster = (machines: MachineState[], reading?: true) => {
     const before = stores.machines.getState();
-    before.applyRoster(machines);
+    before.applyRoster(machines, reading);
     const now = stores.machines.getState();
     // RW4: a machine that left the roster, or refuses this Mac: what was read of it goes, in every tab
     const lost = [...before.machines.keys()].filter((ref) => ref !== local && now.left.has(ref));
@@ -509,7 +509,7 @@ export function connectShell(
     if (!result.ok) {
       console.warn('[shell] machines.list unavailable; keeping every other machine’s tabs', result.error);
       stores.machines.getState().rosterFailed();
-    } else if (rosterLive()) takeRoster(result.value.machines);
+    } else if (rosterLive()) takeRoster(result.value.machines, result.value.reading);
   });
 
   // P5 O6 M5 ("Migrating project-keyed state"): a layout key that is a project's address is from before M5 (U13a: the
