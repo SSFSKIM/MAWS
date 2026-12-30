@@ -62,7 +62,7 @@ export function updateQuestion(machine: string, { from, to, way, ends, asOf }: U
       names.from === null ? `To ${names.to ?? 'this Mac’s version'}, the same as on this Mac. Which version runs there now isn’t known.` : `From ${names.from} to ${names.to ?? 'this Mac’s version'}, the same as on this Mac.`,
       ...(way.by === 'ssh' ? [`It goes over SSH, to ${way.host}.`] : types ? [`It is done in a terminal on ${machine}: MAWS types the line, and you press Return to run it.`] : []),
     ].join(' '),
-    stops: [...(ends?.known.stops === true ? [] : [stops > 0 ? 'What else stops isn’t known.' : 'What this stops isn’t known.']), ...(found === 'stopped' ? [] : [drops(machine), ...(ends === null ? [SETUP] : [])]), OTHERS],
+    stops: [...(ends?.known.stops === true ? [] : [stops > 0 ? 'What else stops isn’t known.' : 'What this stops isn’t known.']), ...(found === 'stopped' ? [] : [drops(machine), SETUP]), OTHERS],
     goesOn: [...(goesOn === 0 ? [GO_ON] : ends!.known.goesOn ? [] : ['There may be more that isn’t known here.']), 'Chats take the new version by themselves at a quiet moment. Terminals stay in the older one until they end.'],
     asOf: now - Date.parse(asOf) < FRESH_MS ? null : `As of ${atTime(Date.parse(asOf), now)}.`,
     act: way.by === 'ssh' ? 'Update MAWS' : types ? 'Open a terminal there' : null,

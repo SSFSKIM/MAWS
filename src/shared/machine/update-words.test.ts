@@ -31,7 +31,7 @@ describe('the question before an update', () => {
     expect(ask()).toEqual({
       title: 'Update MAWS on studio?',
       lead: 'From 1.21.3 to 1.24.0, the same as on this Mac. It goes over SSH, to dev@build-box.',
-      stops: [DROPS, OTHERS],
+      stops: [DROPS, SETUP, OTHERS],
       goesOn: [LATER],
       asOf: 'As of 10:43 AM.',
       act: 'Update MAWS',
@@ -41,12 +41,12 @@ describe('the question before an update', () => {
   it('says of each fact that wasn’t told that it isn’t known, and claims nothing in its place', () => {
     expect(ask({ from: null }).lead).toBe('To 1.24.0, the same as on this Mac. Which version runs there now isn’t known. It goes over SSH, to dev@build-box.');
     expect(ask({ ends: null })).toMatchObject({ stops: ['What this stops isn’t known.', DROPS, SETUP, OTHERS], goesOn: ['Chats and terminals.', LATER] });
-    expect(ask({ ends: { stops: [], goesOn: [], known: { stops: false, goesOn: false } } })).toMatchObject({ stops: ['What this stops isn’t known.', DROPS, OTHERS], goesOn: ['Chats and terminals.', LATER] });
-    expect(ask({ ends: { stops: [page], goesOn: [session], known: { stops: false, goesOn: false } } })).toMatchObject({ stops: ['What else stops isn’t known.', DROPS, OTHERS], goesOn: ['There may be more that isn’t known here.', LATER] });
+    expect(ask({ ends: { stops: [], goesOn: [], known: { stops: false, goesOn: false } } })).toMatchObject({ stops: ['What this stops isn’t known.', DROPS, SETUP, OTHERS], goesOn: ['Chats and terminals.', LATER] });
+    expect(ask({ ends: { stops: [page], goesOn: [session], known: { stops: false, goesOn: false } } })).toMatchObject({ stops: ['What else stops isn’t known.', DROPS, SETUP, OTHERS], goesOn: ['There may be more that isn’t known here.', LATER] });
   });
 
   it('with nothing listed, all of it known: the moment’s cut, and that chats and terminals go on', () => {
-    expect(ask({ ends: { stops: [], goesOn: [], known: ALL } })).toMatchObject({ stops: [DROPS, OTHERS], goesOn: ['Chats and terminals.', LATER] });
+    expect(ask({ ends: { stops: [], goesOn: [], known: ALL } })).toMatchObject({ stops: [DROPS, SETUP, OTHERS], goesOn: ['Chats and terminals.', LATER] });
   });
 
   it('of a machine where MAWS isn’t running: no connection there is left to drop', () => {
