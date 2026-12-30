@@ -620,7 +620,12 @@ export class Actions {
       accept();
       const release = this.#hold();
       try {
-        channel.send(doneMessage(channel, action.opId, answered(await this.ctx.own.run(effective, who, fingerprint, channel))));
+        const outcome = answered(await this.ctx.own.run(effective, who, fingerprint, channel));
+        // RW10 G11: what came of a change to the setup is told only to one who still owns the machine
+        let may: boolean | null | undefined;
+        do may = (await this.ctx.own.told(action.action, channel.member))?.();
+        while (may === null);
+        channel.send(doneMessage(channel, action.opId, may === false ? { state: 'unknown', reason: 'owners-only' } : outcome));
       } finally {
         release();
       }

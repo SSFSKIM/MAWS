@@ -17,6 +17,7 @@ export interface StubPlugin {
   version: string | null;
   description: string | null;
   dependencies?: string[]; // plugins an install brings with it: a name in the same marketplace, or `name@marketplace`
+  userConfig?: Record<string, { type: string; title: string; sensitive?: boolean; required?: boolean; multiple?: boolean }>; // RW10 G11: its own options
   // P2-B start (2026-10-09)
   source?: string | Record<string, unknown>; // the marketplace entry's source; `./plugins/<name>` when absent
   installCount?: number; // listed only when the marketplace `countsInstalls`
@@ -49,8 +50,10 @@ export interface StubFailure {
 export interface StubState {
   version?: string;
   marketplaces: StubMarketplace[];
+  published?: StubMarketplace[]; // what an address or a repository has once it is added; one that isn't here has no plugin
   directory?: StubPlugin[]; // P2-B (M5): the engine's built-in directory, listed by `--available` only (each `source` an object)
   installed: StubInstallation[];
+  options?: Record<string, Record<string, string>>; // RW10 G11: what each plugin's options are set to, a secret's too, by its id
   fail: Partial<Record<string, StubFailure>>;
 }
 
@@ -64,6 +67,7 @@ interface StubRun {
 interface StubCtx {
   cwd: string;
   configHome: string;
+  input?: string; // what `configure --values-stdin` reads
   now?: string; // P2-B: the time an install or update records; the clock's when absent
 }
 

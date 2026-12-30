@@ -165,6 +165,39 @@ describe('PluginsRunner mutations', () => {
     expect((await nodir.done((await nodir.runner.start('enable', { plugin: 'p@m' }, join(root, 'no-such-dir'), bin)).opId)).outcome).toMatchObject({ ok: false, error: { code: 'spawn_failed', message: `no directory at ${join(root, 'no-such-dir')}` } });
   });
 
+  // RW10 G11: an item of a list from another machine
+  it('runs one for a list in its turn, tells its end to the caller alone, and reloads the sessions once when the list is over', async () => {
+    behave(`echo "PLANTED words" >&2\n${INSTALLED}\n`);
+    const reloads: string[] = [];
+    const target: ReloadTarget = { id: 'a' as AppSessionId, directory: cwd, reload: async () => (reloads.push('a'), { commands: [], agents: [], plugins: [], error_count: 0 }) };
+    const { runner, events, done } = make({ reloadTargets: () => [target] });
+    const own = await runner.start('marketplace-add', { source: 'me/m' }, cwd, bin); // which reloads nothing
+    const order: string[] = [];
+    let id = '';
+    const outcome = await runner.one('install', { plugin: 'p@m' }, cwd, bin, async () => (order.push(...calls()), null), (opId) => { id = opId; });
+    await done(own.opId);
+    expect(outcome).toMatchObject({ ok: true });
+    expect(order, 'checked once the one before it was over').toEqual(['plugin marketplace add me/m --json']);
+    expect(events.some((event) => event.opId === id || JSON.stringify(event).includes('p@m'))).toBe(false);
+    const halted = { ok: false as const, error: { code: 'spawn_failed' as const, message: '', failureCode: null, shownCommand: null } };
+    expect(await runner.one('install', { plugin: 'p@m' }, cwd, bin, async () => halted, () => {})).toEqual(halted);
+    expect(calls()).toHaveLength(2);
+    expect(reloads).toEqual([]);
+    runner.reloadAll(cwd);
+    await until(() => reloads.length === 1, 'the reload');
+  });
+
+  it('sets a plugin’s options from standard input alone, and tells no word of a refusal', async () => {
+    behave(`cat > "$(dirname "$0")/stdin"\nif grep -q bad "$(dirname "$0")/stdin"; then echo '{"refused": {"message": "PLANTED"}}'; echo PLANTED >&2; exit 1; fi\nprintf '{\\n  "saved": ["region"]\\n}\\n'\n`);
+    const { runner, events } = make();
+    const set = (values: Record<string, string>) => runner.configure('p@m', values, cwd, bin, async () => null, () => {});
+    expect(await set({ region: 'PLANTED-eu' })).toMatchObject({ ok: true });
+    expect([calls(), readFileSync(join(fake, 'stdin'), 'utf8')]).toEqual([['plugin configure p@m --values-stdin --json'], '{"region":"PLANTED-eu"}']);
+    const refused = await set({ region: 'bad' });
+    expect(refused).toMatchObject({ ok: false, error: { failureCode: 'values_refused' } });
+    expect(JSON.stringify([refused, events])).not.toContain('PLANTED');
+  });
+
   it('cancel kills the running CLI and completes it cancelled; a queued one completes cancelled without running', async () => {
     behave('sleep 30\n');
     const { runner, done, events } = make();

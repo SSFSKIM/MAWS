@@ -79,9 +79,9 @@ import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ReloadPluginsResponse } from '@shared/wire/control';
-import { availableOf, installedOf, listing, marketplacesOf, nameCheckOutcome /* UX wave U11g */ } from './plugins/cli-result';
+import { availableOf, installedOf, listing, marketplacesOf, optionsOf, nameCheckOutcome /* UX wave U11g */ } from './plugins/cli-result';
 import { PluginsRunner, SHUTDOWN_KILL_GRACE_MS, type Timers } from './plugins/runner';
-import { READ_LINES } from '@shared/plugins/cli';
+import { optionsLine, READ_LINES } from '@shared/plugins/cli';
 // E8 end
 // P2-C start (2026-10-09)
 import { journalDir } from './launcher';
@@ -109,7 +109,8 @@ import type { Stage } from './prestart'; // ticket 851, M2
 import { FIRST_ANSWER_BYTES, marksApart, OPENING_MAX_BYTES } from '@shared/graph/light-event'; // RW5
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
-import { registerLook } from './customization/look'; // RW10 G11
+import { registerApply } from './customization/apply'; // RW10 G11
+import { registerLook, type LookDeps } from './customization/look'; // RW10 G11
 
 export type DeadlineShape = 'immediate' | 'bounded' | 'operation';
 type C3Command = (typeof C3_SESSION_COMMANDS)[number] | (typeof C3_ENGINE_COMMANDS)[number];
@@ -1415,7 +1416,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // an operation beside `session.reloadPlugins`.
   const inventoryDeps = { userData: deps.userData, captureEnv };
   registerCustomizationInventory(on, inventoryDeps);
-  registerLook(on, { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items, until) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd, until), listMarketplaces: () => listMarketplaces(cwd, until) }) }); // RW10 G11
+  const lookDeps: LookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items, until) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd, until), listMarketplaces: () => listMarketplaces(cwd, until) }) }; // RW10 G11
+  registerLook(on, lookDeps);
+  registerApply(on, { ...lookDeps, binary: binaryProbe, one: (...args) => plugins.one(...args), configure: (...args) => plugins.configure(...args), options: async (id, cwd) => optionsOf(await plugins.read(optionsLine(id), cwd)), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
   on('plugins.env', async () => {
     const [check, env] = await Promise.all([binaryProbe(), captureEnv()]);
     const home = env.HOME || homedir();

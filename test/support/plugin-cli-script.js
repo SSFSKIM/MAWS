@@ -16,7 +16,7 @@
 // inside an explicit CLAUDE_CONFIG_DIR, never the owner's `~/.claude`.
 'use strict';
 const { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } = require('node:fs');
-const { homedir } = require('node:os');
+const { homedir, tmpdir } = require('node:os');
 const { basename, dirname, isAbsolute, join, resolve, sep } = require('node:path');
 
 const json = (value) => JSON.stringify(value);
@@ -25,7 +25,7 @@ const pretty = (value) => JSON.stringify(value, null, 2);
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
 const VALUE_OPTIONS = new Set(['--scope', '--accept-command']);
-const FLAG_OPTIONS = new Set(['--json', '--available', '--keep-data']);
+const FLAG_OPTIONS = new Set(['--json', '--available', '--keep-data', '--values-stdin']);
 
 function parse(rest) {
   const positional = [];
@@ -70,7 +70,7 @@ function pluginTree(plugin, version) {
   if (plugin.manifest === false) return { LICENSE: 'Apache-2.0\n', 'README.md': `# ${plugin.name}\n` };
   const front = (fields) => `---\n${Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('\n')}\n---\n`;
   return {
-    '.claude-plugin/plugin.json': pretty({ name: plugin.name, ...(version ? { version } : {}), ...(plugin.description ? { description: plugin.description } : {}), author: { name: plugin.author || 'MAWS stub' } }),
+    '.claude-plugin/plugin.json': pretty({ name: plugin.name, ...(version ? { version } : {}), ...(plugin.description ? { description: plugin.description } : {}), author: { name: plugin.author || 'MAWS stub' }, ...(plugin.dependencies ? { dependencies: plugin.dependencies } : {}), ...(plugin.userConfig ? { userConfig: plugin.userConfig } : {}) }),
     [`commands/${plugin.name}-hello.md`]: `${front({ description: `Says hello from ${plugin.name}` })}Hello.\n`,
     [`skills/${plugin.name}-skill/SKILL.md`]: `${front({ name: `${plugin.name}-skill`, description: `The skill ${plugin.name} brings` })}Use it.\n`,
     [`agents/${plugin.name}-helper.md`]: `${front({ name: `${plugin.name}-helper`, description: `Helps with ${plugin.name}` })}You help.\n`,
@@ -222,6 +222,38 @@ function run(argv, input, ctx) {
     ),
   ];
 
+  // RW10 G11: a plugin's own options (2.1.337, 2.1.358): read, or set from the object on standard input (`ctx.input`)
+  if (!marketplaceVerb && verb === 'configure') {
+    const id = positional[0];
+    if (!state.installed.some((p) => p.id === id)) {
+      err(`No installed plugin has the id "${id}". Use its full id (name@marketplace), as \`claude plugin list\` shows it.`);
+      out.code = 1;
+      return out;
+    }
+    const at = splitId(id);
+    const schema = state.marketplaces.find((m) => m.name === at.marketplace)?.plugins.find((p) => p.name === at.name)?.userConfig || {};
+    const held = (state.options ||= {})[id] ||= {};
+    const about = { pluginId: id, displayName: at.name };
+    const unset = () => Object.keys(schema).filter((name) => held[name] === undefined);
+    if (!options['values-stdin']) {
+      say(pretty({ ...about, schema, inputs: Object.fromEntries(Object.entries(schema).map(([name, { sensitive }]) => [name, sensitive ? '' : (held[name] ?? '')])), configured: Object.keys(schema).filter((name) => held[name] !== undefined), unconfigured: unset() }));
+      return out;
+    }
+    const given = JSON.parse(ctx.input);
+    const unknown = Object.keys(given).find((name) => !schema[name]);
+    const wrong = Object.keys(given).find((name) => schema[name]?.type === 'number' && !Number.isFinite(Number(given[name])));
+    if (unknown || wrong) {
+      const message = unknown ? `This plugin has no option "${unknown}".` : `${schema[wrong].title}: "${given[wrong]}" is no number.`;
+      say(pretty({ ...about, refused: { message } }));
+      err(`Failed to save configuration: ${message}`);
+      out.code = 1;
+      return out;
+    }
+    Object.assign(held, given);
+    say(pretty({ ...about, saved: Object.keys(given), unconfigured: unset() }));
+    return out;
+  }
+
   // the reads
   if (!marketplaceVerb && verb === 'list') {
     const rows = state.installed.map((p) => rowOf(p, ctx, state));
@@ -259,7 +291,8 @@ function run(argv, input, ctx) {
         entry = { name: manifest.name, source: 'directory', path: source.path, plugins: manifest.plugins };
       } else {
         const { name, ...rest } = source;
-        entry = { name, ...rest, plugins: [] };
+        const there = (state.published || []).find((m) => ['repo', 'url'].some((at) => rest[at] !== undefined && m[at] === rest[at]));
+        entry = { ...rest, name: there ? there.name : name, plugins: there ? there.plugins : [] };
       }
       const where = scope === 'user' ? 'user' : scope;
       if (state.marketplaces.some((m) => m.name === entry.name)) {
@@ -335,6 +368,18 @@ function run(argv, input, ctx) {
   return out;
 }
 
+// RW10 G11: the options that are no secret, where the engine keeps them; only in a folder of a test's own.
+function keepOptions(state, id, configHome) {
+  if (!configHome || !['/tmp/', '/private/tmp/', `${tmpdir()}/`, `${realpathSync(tmpdir())}/`].some((root) => configHome.startsWith(root))) return;
+  const file = join(configHome, 'settings.json');
+  const settings = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const { name, marketplace } = splitId(id);
+  const schema = state.marketplaces.find((m) => m.name === marketplace).plugins.find((p) => p.name === name).userConfig;
+  const options = Object.fromEntries(Object.entries(state.options[id]).filter(([option]) => !schema[option].sensitive).map(([option, value]) => [option, schema[option].type === 'number' ? Number(value) : schema[option].type === 'boolean' ? value === 'true' : value]));
+  settings.pluginConfigs = { ...settings.pluginConfigs, [id]: { options } };
+  writeFileSync(file, pretty(settings));
+}
+
 // Blocks this process for `ms` (the stub is a short-lived child; a mutation may be held for a test to watch it run).
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const HOLD_MS = 60_000; // the longest a held run lives
@@ -345,11 +390,14 @@ function main() {
   appendFileSync(join(dir, 'calls.log'), `${json(argv)}\n`);
   const stateFile = join(dir, 'state.json');
   const ctx = { cwd: process.cwd(), configHome: process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || '/', '.claude') };
-  const mutating = argv[0] === 'plugin' && argv.includes('--json') && !argv.includes('list');
+  const sets = argv.includes('--values-stdin');
+  if (sets) ctx.input = readFileSync(0, 'utf8');
+  const mutating = argv[0] === 'plugin' && argv.includes('--json') && !argv.includes('list') && (sets || argv[1] !== 'configure');
   const complete = () => {
     const out = run(argv, JSON.parse(readFileSync(stateFile, 'utf8')), ctx);
     if (mutating) writeFileSync(stateFile, pretty(out.state));
     materialise(out.state, ctx, process.env);
+    if (sets) keepOptions(out.state, argv.find((word, at) => at > 1 && !word.startsWith('-')), process.env.CLAUDE_CONFIG_DIR);
     process.stdout.write(out.stdout);
     process.stderr.write(out.stderr);
     process.exitCode = out.code;

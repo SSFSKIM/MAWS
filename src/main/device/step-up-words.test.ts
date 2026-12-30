@@ -27,6 +27,10 @@ const action = (name: string, machine = STUDIO, args: Record<string, unknown> = 
 
 describe('the sheet’s message', () => {
   it('follows a name two machines share with its ref, and takes a certificate’s name where the head names none', () => {
+    const change = renderAction(action('machine.customize', LOFT, { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'plugin-add', id: 'maps@tools', was: 'absent', from: 'acme/tools', values: { region: 'PLANTED-1', key: 'PLANTED-2' } }, { do: 'plugin-off', id: 'loud@tools', was: 'w'.repeat(22) }] }), view());
+    expect(change.summary).toBe(`Change plugins on Loft (${LOFT})`);
+    expect(change.text.split('\n').slice(-2)).toEqual(['1: "plugin-add" "maps@tools", from "acme/tools", its "region", "key"', '2: "plugin-off" "loud@tools"']);
+    expect(change.text).not.toMatch(/PLANTED|cccc/);
     expect(renderAction(action('machine.restart', LOFT), view()).summary).toBe(`Restart a part of MAWS on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', LOFT), view()).summary).toBe(`Fork a session on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', CERTIFIED), view()).summary).toBe('Fork a session on Attic');

@@ -233,6 +233,9 @@ export const LATER_CAPABILITIES = [
   // RW10 G11 (docs/doperpowers/specs/2026-12-30-rw10-g11-machine-setup-design.md): this endpoint tells a member who owns the
   // machine how it is set up (`machine.customized`), while its engine host can say it.
   'rl2.machine-customized', // MACHINE_CUSTOMIZED_CAPABILITY
+  // and takes a list of changes to it (`machine.customize`, with `machine.customizing` for how far it is), while its engine
+  // host can do each of them.
+  'rl2.machine-customize', // MACHINE_CUSTOMIZE_CAPABILITY
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

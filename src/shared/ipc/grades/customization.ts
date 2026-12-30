@@ -4,8 +4,15 @@ import type { CommandGrades } from '../grades';
 export const grades = {
   'customization.inventory': 'spawn', // a machine-wide read that feeds a spawn
   'customization.beside': 'client', // RW10 G11: what this app read of another machine under that machine's own rules
+  'customization.list': 'client',
+  'customization.change': 'client', // main's act, which that machine grades
+  'customization.changing': 'client',
   'customization.skillFile': 'client', // UX wave U11: this app's Finder, on this machine's inventory
   // main-only
   'customization.serverEndpoints': 'internal',
   'customization.look': 'internal', // RW10 G11: the endpoint's and main's own
+  'customization.apply': 'internal', // the endpoint's, as the three are
+  'customization.applyStop': 'internal',
+  'customization.options': 'internal', // a value can be a key: main's alone, for a list its person makes
+  'customization.applied': 'internal',
 } as const satisfies CommandGrades<'customization'>;

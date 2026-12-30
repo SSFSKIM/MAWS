@@ -63,9 +63,9 @@ describe('what the plugin says about itself', () => {
       'extra/two.md': md({ description: 'Two' }),
       'commands/ignored.md': md({ description: 'Not read: plugin.json names its commands' }),
     });
-    const marketplace = await tree(join(root, 'mk'), market([{ name: 'p', source: './p', version: '2.1.0', description: 'From the entry', displayName: 'Shown P', author: { name: 'Entry author' }, keywords: ['k'], commands: ['./extra/two.md'] }]));
+    const marketplace = await tree(join(root, 'mk'), market([{ name: 'p', source: './p', version: '2.1.0', description: 'From the entry', displayName: 'Shown P', author: { name: 'Entry author' }, keywords: ['k'], commands: ['./extra/two.md'], dependencies: ['own', { name: 'other', marketplace: 'mk2' }, { version: '1' }, '--flag it'] }]));
     const answer = await view({ root: plugin, marketplaceRoot: marketplace });
-    expect(answer).toMatchObject({ name: 'p', displayName: 'Shown P', version: '2.0.0', marketplaceVersion: '2.1.0', description: 'From the entry', author: 'Entry author', license: 'MIT', keywords: ['k'] });
+    expect(answer).toMatchObject({ name: 'p', displayName: 'Shown P', version: '2.0.0', marketplaceVersion: '2.1.0', description: 'From the entry', author: 'Entry author', license: 'MIT', keywords: ['k'], needs: ['own', 'other@mk2'] });
     expect(answer.components.commands).toEqual([{ name: 'one', description: 'One' }, { name: 'two', description: 'Two' }]);
   });
 });

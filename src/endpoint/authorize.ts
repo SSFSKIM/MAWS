@@ -104,6 +104,7 @@
 // reached past the floor carries `own` (`PastFloor`), so its executor judges ownership again as it sends it.
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { isMachineFeedSub, machineOwners, type Action, type Certificates, type DeviceClass, type OrgState, type RefusalReason, type Right, type SessionRef, type SubMessage } from 'org-protocol';
+import { MACHINE_CUSTOMIZE_ACT } from '@shared/customized/act';
 import { WAKING_SEND } from '@shared/sessions/waking'; // RW10 G2
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act, placed by its record
 import type { ClientRef, Reader } from '@shared/ipc/client';
@@ -203,6 +204,8 @@ export type SessionRanks = {
   theirsAlone?(machine?: string): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */
   ownsMachine(): boolean;
+  /** RW10 G11: whether the member is one of its *member* owners, as an `owners: 'member'` row asks, while `current`; absent, nobody is. */
+  ownsItself?(): boolean;
   /** P5 O7 M5c: whether the member holds the machine grade (a right: an owner's, or a grant's), while `current`. */
   holdsRight(grade: MachineGrade): boolean;
   current(): boolean;
@@ -497,6 +500,7 @@ export class Authorizer {
       const before = this.#stamp();
       const current = () => sameStamp(before, this.#stamp());
       const owners = org === null || ref === null ? [] : await machineOwnerMembers(org.head, org.certificates, ref, new Date(now));
+      const own = org === null || ref === null ? null : await machineOwners(org.head, ref, org.certificates, new Date(now));
       const alone = history && org ? await this.ctx.alone?.(member, now) : undefined;
       const rights = await this.ctx.rights(member); // P5 O7 M5c: the owners' and the grants', each in the stamp
       if (!current()) continue;
@@ -516,6 +520,7 @@ export class Authorizer {
         theirsAlone: name => current() && alone?.(name) === true,
         recorded: (session) => records.knows?.(session) === false || (peekRecord(records, { lane: 'A', session }) ?? peekRecord(records, { lane: 'B', session, appSessionId: '' })) !== null,
         ownsMachine: () => current() && owners.includes(member),
+        ownsItself: () => current() && Array.isArray(own) && own.includes(member),
         holdsRight: (grade) => current() && rights.includes(grade),
       };
     }
@@ -843,6 +848,7 @@ export class Authorizer {
     if (binding.member !== who.member) return refuse('grade');
     const destructive = request.name === 'session.delete' || request.name === 'session.worktree.remove';
     if (destructive && !(await reads.owners()).includes(who.member)) return refuse('owners-only');
+    if (request.name === MACHINE_CUSTOMIZE_ACT && !(await reads.memberOwners()).includes(who.member)) return refuse('owners-only'); // RW10 G11: what came of it tells what is set up here
     // P5 O7 M5a: an artifact act's stored target, placed again through the rule: `view` on it still (the orphan form, the
     // machine's owners alone). A web-cards device acts on no artifact.
     if (binding.artifact !== undefined) {

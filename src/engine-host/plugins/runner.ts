@@ -24,10 +24,10 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { PluginsOperationEvent, PluginsOutcome } from '@shared/ipc/schema/plugins';
-import { ADD_JSON_STDIN_VERSION, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
+import { ADD_JSON_STDIN_VERSION, configureLine, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type PluginsActionInputs, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import { compareVersions } from '../engine-compat';
-import { CONFIGURATION_UNREAD, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, tooOldForEntry, withheldLine, type CliRun } from './cli-result';
+import { CONFIGURATION_UNREAD, configureOutcome, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, tooOldForEntry, withheldLine, type CliRun } from './cli-result';
 import { RELOADING_ACTIONS, reloadAfter, SETTLE_MS, type ReloadTarget } from './reload-after';
 
 export { SETTLE_MS };
@@ -96,6 +96,8 @@ interface Operation {
   values: readonly string[] | null; // UX wave U11g: a custom add's value slots, under the rule about values; null for every other operation
   check: PreRunCheck | null; // UX wave U11g
   stdin: string | null; // a custom add's entry, which its CLI reads there and nowhere else
+  read: ((run: CliRun) => PluginsOutcome) | null; // what its output comes to, where it isn't a verb's of `PLUGINS_ACTIONS`
+  told: ((outcome: PluginsOutcome) => void) | null; // RW10 G11: `one`'s, which hears the outcome alone
 }
 
 const FAILED_WORDS = { timeout: `the CLI was still running after ${CLI_TIMEOUT_MS / 60_000} minutes and was stopped`, cancelled: 'cancelled before the CLI finished', stopped: 'stopped with the engine host' } as const;
@@ -227,13 +229,44 @@ export class PluginsRunner {
     const i = input as { plugin?: string; source?: string; name?: string };
     const mcp = isMcpAction(action) ? (input as McpActionInputs[McpAction]) : null;
     const values = mcp !== null && isMcpEntryAdd(mcp) ? mcpValueSlotsOf(mcp) : null;
-    const op: Operation = { opId: randomUUID(), action, input, argv, cwd, target: i.plugin ?? i.source ?? i.name ?? '', binary, state: 'queued', abort: null, group: null, latest: null, values, check: check ?? null, stdin: mcp === null ? null : mcpStdinOf(mcp) };
+    const op: Operation = { opId: randomUUID(), action, input, argv, cwd, target: i.plugin ?? i.source ?? i.name ?? '', binary, state: 'queued', abort: null, group: null, latest: null, values, check: check ?? null, stdin: mcp === null ? null : mcpStdinOf(mcp), read: null, told: null };
     this.hold(() => this.operations.set(op.opId, op));
     this.queue = this.queue
       .then(() => new Promise<void>((resolve) => this.timers.setTimeout(resolve, 0))) // after the receipt's answer is posted
       .then(() => this.run(op))
       .catch((error: unknown) => console.warn(`[engine-host] plugins ${op.action} failed: ${this.withheld(op, error instanceof Error ? error.message : String(error), 'its message repeats a header or variable value and is withheld')}`));
     return { opId: op.opId };
+  }
+
+  /**
+   * RW10 G11: one mutation in the same queue for a list from another machine: its outcome is its caller's alone. No event
+   * says it, since what the CLI prints there is told to nobody, and no session is reloaded after it (`reloadAll` does that
+   * once for a whole list). `ref` hears the operation's id at once, for a cancel.
+   */
+  async one<A extends PluginsAction>(action: A, input: PluginsActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
+    return this.quietly({ action, input: input as RunnerActionInputs[A], argv: runnerCommandLine(action, input as RunnerActionInputs[A]), cwd, binary, check, stdin: null, read: null }, ref);
+  }
+
+  /** RW10 G11: a plugin's own options set, as `one` runs its own; they go on standard input, and nothing Claude Code says of them is told. */
+  async configure(plugin: string, values: Readonly<Record<string, string>>, cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
+    return this.quietly({ action: 'update', input: { plugin }, argv: configureLine(plugin), cwd, binary, check, stdin: JSON.stringify(values), read: configureOutcome }, ref);
+  }
+
+  private quietly(given: Pick<Operation, 'action' | 'input' | 'argv' | 'cwd' | 'binary' | 'check' | 'stdin' | 'read'>, ref: (opId: string) => void): Promise<PluginsOutcome> {
+    if (this.closed) return Promise.reject(new Error('the engine host is stopping: no plugin operation starts'));
+    return new Promise((told) => {
+      const op: Operation = { ...given, opId: randomUUID(), target: '', state: 'queued', abort: null, group: null, latest: null, values: null, told };
+      this.hold(() => this.operations.set(op.opId, op));
+      ref(op.opId);
+      this.queue = this.queue.then(() => this.run(op)).catch(() => this.finish(op, { ok: false, error: { code: 'no_result', message: 'the run failed', failureCode: null, shownCommand: null } }));
+    });
+  }
+
+  /** RW10 G11: every ready session's plugins reloaded once, some seconds from now; nobody waits for it. */
+  reloadAll(cwd: string): void {
+    void reloadAfter({ action: 'marketplace-update', scope: 'user', cwd, plugin: null, version: null }, () => (this.closed ? [] : this.deps.reloadTargets()), {
+      sleep: (ms) => new Promise((resolve) => this.timers.setTimeout(resolve, ms)),
+    }).catch((error: unknown) => console.warn(`[engine-host] the reload after a list failed: ${error instanceof Error ? error.message : String(error)}`));
   }
 
   // UX wave U11g: a system's or a thrown error's words for a custom add, or `instead` when they hold a value slot's content
@@ -315,6 +348,7 @@ export class PluginsRunner {
     if (op.state !== 'queued') return; // cancelled while it waited
     op.state = 'running';
     const emit = (event: Omit<PluginsOperationEvent, 'opId' | 'action' | 'target'>) => {
+      if (op.told !== null) return;
       op.latest = { opId: op.opId, action: op.action, target: op.target, ...event }; // E10
       this.deps.emit(op.latest);
     };
@@ -325,13 +359,13 @@ export class PluginsRunner {
       if (op.values !== null && (stream === 'stdout' || withheldLine(raw, op.values) !== null)) return;
       emit({ phase: 'output', line });
     };
-    const read = (run: CliRun): PluginsOutcome => (isMcpAction(op.action) ? mcpOutcome(op.action, op.input as McpActionInputs[McpAction], run) : mutationOutcome(run)); // P4-AGG M4
+    const read = (run: CliRun): PluginsOutcome => (op.read !== null ? op.read(run) : isMcpAction(op.action) ? mcpOutcome(op.action, op.input as McpActionInputs[McpAction], run) : mutationOutcome(run)); // P4-AGG M4
     const refused = op.check === null ? null : await this.checkBefore(op, op.check); // UX wave U11g: a refusal starts nothing
     const outcome: PluginsOutcome = refused ?? (await this.exec(op.argv, op.cwd, hear, op).then((ended) => ('refused' in ended ? ended.refused : 'failed' in ended ? this.failedOutcome(op, ended) : read(ended.run))));
     op.state = 'ended';
     this.deps.changed(); // the CLI has ended: the lists may have moved, even after a failure (a refreshed catalogue)
     // an MCP change reloads nothing: it takes effect at the next session (fact 2)
-    if (!outcome.ok || isMcpAction(op.action) || !RELOADING_ACTIONS.has(op.action)) return this.finish(op, outcome);
+    if (op.told !== null || !outcome.ok || isMcpAction(op.action) || !RELOADING_ACTIONS.has(op.action)) return this.finish(op, outcome);
     emit({ phase: 'reloading' });
     const i = op.input as { plugin?: string; scope?: 'user' | 'project' | 'local' };
     const id = typeof outcome.result.pluginId === 'string' ? outcome.result.pluginId : (i.plugin ?? null);
@@ -369,7 +403,8 @@ export class PluginsRunner {
   private finish(op: Operation, outcome: PluginsOutcome, reload?: PluginsOperationEvent['reload']): void {
     op.state = 'ended';
     this.operations.delete(op.opId);
-    this.deps.emit({ opId: op.opId, action: op.action, target: op.target, phase: 'done', outcome, ...(reload && { reload }) });
+    if (op.told !== null) op.told(outcome);
+    else this.deps.emit({ opId: op.opId, action: op.action, target: op.target, phase: 'done', outcome, ...(reload && { reload }) });
     this.settledOne(); // E10
   }
 
@@ -389,7 +424,8 @@ export class PluginsRunner {
     // the owner confirmed a command naming one binary; Settings › Engine may have chosen another since
     if (op && op.binary !== check.path) return { failed: 'spawn_failed', message: `the engine binary changed since the sheet named it (${op.binary} → ${check.path}); open the sheet again` };
     const stdin = op?.stdin ?? null;
-    if (stdin !== null && check.version !== null && (compareVersions(check.version, ADD_JSON_STDIN_VERSION) ?? 0) < 0) return { refused: tooOldForEntry(check.version) };
+    // (a Claude Code without `plugin configure` says so itself)
+    if (stdin !== null && op?.read === null && check.version !== null && (compareVersions(check.version, ADD_JSON_STDIN_VERSION) ?? 0) < 0) return { refused: tooOldForEntry(check.version) };
     const isDirectory = await stat(cwd).then((s) => s.isDirectory(), () => false);
     const afterStat = aborted();
     if (afterStat) return afterStat;

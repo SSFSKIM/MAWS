@@ -1,0 +1,69 @@
+// A list of changes to another machine's setup as this app's own window has it (RW10 G11, P2; made in main, src/main/
+// machines/setup-list.ts): what is looked over before it goes, and how far it is. What crosses to the machine is ./act.ts's.
+import * as z from 'zod';
+import { MachineRefSchema } from '../machine/ref';
+import { EndSchema, ITEMS_MAX, ItemSchema } from './act';
+
+export type Do = z.infer<typeof ItemSchema>['do'];
+const DoSchema = z.enum(['plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-set', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove'] as const satisfies readonly Do[]);
+const ThingSchema = z.strictObject({ do: DoSchema, id: z.string().min(1).max(256) });
+export type Thing = z.infer<typeof ThingSchema>;
+
+/**
+ * An option of a plugin beside its line. `copied`: this Mac's, and it goes with the line. `chosen`: this Mac's too, but it may
+ * be a key or lead to one, so it goes only if it is ticked by itself. `typed`: a secret, which is read nowhere: it can be
+ * typed for the machine. `there`: it can't be sent from here.
+ */
+export const OptionSchema = z.strictObject({ name: z.string(), title: z.string(), is: z.enum(['copied', 'chosen', 'typed', 'there']), value: z.string().nullable() /* a copied one's */, required: z.boolean() });
+export type Option = z.infer<typeof OptionSchema>;
+
+/**
+ * One line of the list. `group`: it isn't there; it is behind this Mac's there, and nothing of it is lost; or it is
+ * otherwise there, by somebody's hand, and is only what this Mac's would take the place of.
+ */
+export const ListedSchema = ThingSchema.extend({
+  at: z.number().int().nonnegative(), // by which it is ticked
+  group: z.enum(['added', 'raised', 'otherwise', 'asked' /* the one thing that was pressed */]),
+  ticked: z.boolean(),
+  from: z.string().nullable(), // where it comes from, where that is new to the machine
+  runs: z.array(z.string()).nullable(), // what of it runs by itself there; null: that isn't known
+  needs: z.array(z.string()), // the plugins that aren't there and come with it, as far as this Mac's own names them
+  options: z.array(OptionSchema),
+  versions: z.strictObject({ here: z.string().nullable(), there: z.string().nullable() }).nullable(), // of an update
+  on: z.boolean(), // it is turned on with it
+  command: z.string().nullable(), // what its marketplace asks to run there, which was read and is agreed to with the list
+  /** Why it can't go. */
+  no: z.enum(['folder' /* its marketplace is a folder of this Mac */, 'sign-in' /* the address holds one */, 'source' /* it can't be told */, 'other-marketplace']).nullable(),
+});
+export type Listed = z.infer<typeof ListedSchema>;
+
+/** `look`: when what the window shows was read; `of`: one thing alone; `agreed`: the digest of its command, which the person read. */
+export const ListInputSchema = z.strictObject({ machine: MachineRefSchema, look: z.string(), of: ThingSchema.optional(), agreed: z.string().regex(/^[0-9a-f]{64}$/).optional() });
+/** `question` names what the press sends, held by main. `look`: what is shown isn't what is there or here any more. */
+export const ListAnswerSchema = z.discriminatedUnion('is', [
+  z.strictObject({ is: z.literal('list'), question: z.string(), things: z.array(ListedSchema) }),
+  z.strictObject({ is: z.literal('none'), why: z.enum(['look', 'nothing', 'offline', 'not-offered', 'gone', 'here']) }),
+]);
+export type ListAnswer = z.infer<typeof ListAnswerSchema>;
+
+export const ChangeInputSchema = z.strictObject({ machine: MachineRefSchema, question: z.string(), ticked: z.array(z.number().int().nonnegative()).min(1).max(ITEMS_MAX),
+  options: z.array(z.strictObject({ at: z.number().int().nonnegative(), name: z.string().max(128), value: z.string().max(8192).optional() /* typed; else this Mac's, which was ticked */ })).max(256).optional(),
+});
+/** `refused`: nothing was done there. `sent`: it left, and `customization.changing` says what comes of it. */
+export const ChangeAnswerSchema = z.discriminatedUnion('is', [z.strictObject({ is: z.enum(['over', 'sent']) }), z.strictObject({ is: z.literal('refused'), why: z.string() })]);
+export type ChangeAnswer = z.infer<typeof ChangeAnswerSchema>;
+
+/** The last list that went to the machine. `sent`: when, which is also what it is named by. `lost`: nobody can say any more what became of what has no end here. */
+export const ChangingSchema = z.strictObject({
+  sent: z.string(),
+  stands: z.enum(['going', 'over', 'lost']),
+  over: z.string().nullable(), // when it was known
+  things: z.array(ThingSchema.extend({ end: EndSchema.nullable(), asks: z.literal(true).optional() /* an option of it was left to be filled in */ })),
+  now: z.number().int().nonnegative().nullable(), // the one at work
+  stopping: z.boolean(),
+  also: z.array(z.string()), // the plugins that came with them, by the look after it
+  refused: z.string().optional(), // why the machine did nothing of it, once it had left
+});
+export type Changing = z.infer<typeof ChangingSchema>;
+/** `stop`: ends the one that was `sent` then, as the window shows it, and no later one. */
+export const ChangingInputSchema = z.strictObject({ machine: MachineRefSchema, stop: z.string().max(64).optional() });

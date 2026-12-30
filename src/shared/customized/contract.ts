@@ -37,6 +37,8 @@ export const PluginRowSchema = z.strictObject({
   on: z.boolean(),
   faulty: z.boolean(), // Claude Code lists errors for it
   runs: z.array(z.string().max(32)).nullable(), // of RUNS, or what a later MAWS knows; null: its files weren't read
+  options: z.literal(true).optional(), // it has options of its own to set
+  needs: z.array(Name).max(64).optional(), // the plugins Claude Code adds with it, `<name>@<marketplace>`
   set: z.array(z.strictObject({ name: Name, mark: Mark })).nullable(), // its plain values that are set; null: the file they are in wasn't read
 });
 export const MarketplaceRowSchema = z.strictObject({
@@ -98,3 +100,6 @@ export const MawsRowSchema = z.strictObject({ key: Name, value: Plain.nullable()
 export type MawsRow = z.infer<typeof MawsRowSchema>;
 export const CustomizedSchema = z.strictObject({ look: LookSchema, maws: z.strictObject({ read: z.boolean(), rows: z.array(MawsRowSchema).max(64), connectors: z.array(ConnectorRowSchema).max(LOOK_BOUNDS.rows) /* those of its chats alone */ }) });
 export type Customized = z.infer<typeof CustomizedSchema>;
+
+/** A value said as its mark, under the look's key (./marks.ts makes one). */
+export type Marks = (place: readonly string[], value: unknown) => string;

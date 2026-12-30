@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs';
 import { sep } from 'node:path';
 import * as z from 'zod';
+import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { AvailablePlugin, InstalledPlugin, PluginSourceRef, PluginsOutcome } from '@shared/ipc/schema/plugins';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { ADD_JSON_STDIN_VERSION, holdsValueSlot, isMcpEntryAdd, MCP_MASK, mcpByHand, mcpValueSlotsOf, type McpAction, type McpActionInputs, type McpEntryAdd } from '@shared/plugins/cli';
@@ -44,6 +45,26 @@ export function mutationOutcome(run: CliRun): PluginsOutcome {
   const failureCode = str(result.failureCode);
   const shownCommand = failureCode !== null && SHOWN_COMMAND_CODES.has(failureCode) && isRecord(result.shownCommand) ? result.shownCommand : null;
   return { ok: false, error: { code: 'cli_failed', message: str(result.message) ?? `${String(result.command)} failed`, failureCode, shownCommand } };
+}
+
+// RW10 G11: `claude plugin configure --values-stdin --json` (2.1.337, 2.1.358) prints one document: `saved` and `unconfigured`
+// by the options' names, or `refused` with a message that can quote a value, which is read by nobody.
+export function configureOutcome(run: CliRun): PluginsOutcome {
+  if (run.code !== 0) return failed('cli_failed', 'the options were not taken', 'values_refused');
+  try {
+    const said: unknown = JSON.parse(run.stdout);
+    if (isRecord(said) && Array.isArray(said.saved)) return { ok: true, result: { command: 'configure', outcome: 'ok' } };
+  } catch { /* below */ }
+  return failed('no_result', 'the options may not have been taken');
+}
+/** What `claude plugin configure <plugin> --json` tells of a plugin's options: a secret by its name, and that it is one. It throws where it tells nothing. */
+export function optionsOf(run: CliRun): PluginOption[] {
+  if (run.code !== 0) throw new Error('`claude plugin configure` told no options');
+  const { schema, inputs, configured } = documentOf(run.stdout, z.looseObject({ schema: z.record(z.string(), z.looseObject({ title: z.string().optional(), sensitive: z.boolean().optional(), multiple: z.boolean().optional(), required: z.boolean().optional() })), inputs: z.record(z.string(), z.unknown()), configured: z.array(z.string()) }), '`claude plugin configure`');
+  return Object.entries(schema).map(([name, { title, sensitive = false, multiple = false, required = false }]) => {
+    const value = inputs[name];
+    return { name, title: title ?? name, secret: sensitive, several: multiple, required, set: configured.includes(name), value: !sensitive && configured.includes(name) && typeof value === 'string' ? value : null };
+  });
 }
 
 // P4-AGG M4: `claude mcp add|remove` print a sentence, not JSON (2.1.309): on success the result on stdout's first line
