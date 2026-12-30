@@ -1141,6 +1141,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      stillAdmitted: (channel) => this.channels.stillAdmitted(channel),
       standings, waits,
       dispatch,
       subscription: (channel, sub) => this.subscriptions.get(channel, sub),

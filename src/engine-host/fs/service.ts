@@ -10,9 +10,12 @@
 // Read-only: it never writes under the config home. Its one write path is the stored index's checkpoints, through the
 // index store under userData (src/engine-host/store/index-store.ts; SB-11), never beside a transcript.
 import { createHash } from 'node:crypto';
-import { open, stat } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import type { HistoryAnswer, HistoryOf } from '@shared/graph/history-place';
+import type { HistoryWindowInput } from '@shared/ipc/schema/history';
+import { Places } from './places';
 import type { SessionEvent } from '@shared/graph/events';
 import { FOLLOW_RECOVERED, FOLLOW_RELEASED, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
@@ -260,6 +263,8 @@ export class FsService {
   private readonly emit: HostEmit;
   private readonly log: (line: string) => void;
   private readonly bindings = new Bindings();
+  private readonly places: Places;
+  private readonly cleaned = new Set<SessionId>(); // known by a scan or seen here, then no longer in the store
   private readonly discovery: Discovery;
   private readonly watcher: StoreWatcher;
   private readonly holders: HolderRegistry;
@@ -391,6 +396,7 @@ export class FsService {
     this.window = options.window;
     this.tailRungs = options.tailRungs;
     this.releaseMs = options.releaseMs ?? FOLLOW_RELEASE_MS;
+    this.places = new Places(this.releaseMs);
     this.oracle = options.oracle;
     this.followShadow = this.oracle === undefined ? options.followShadow : undefined;
     this.opening = options.openCpu === true ? new Map() : null;
@@ -484,6 +490,7 @@ export class FsService {
     this.offInterest?.();
     for (const [key, entry] of [...this.follows]) this.drop(key, entry);
     for (const sync of this.agentSyncs.values()) if (sync.timer) clearTimeout(sync.timer);
+    this.places.stop();
     this.searchReader.stop();
   }
 
@@ -1256,6 +1263,57 @@ export class FsService {
 
   readSpill(input: FsReadSpillInput): Promise<FsReadSpillOutput> {
     return readSpill(this.paths, input);
+  }
+
+  // The binding names the transcript the record describes. Its 'earlier' ids are joined
+  // continuations only, never forks or guesses from a continued-in line. Until the successor
+  // has written its own copy, keep an exact ask on the earlier transcript.
+  private conversationOf(of: HistoryOf): SessionId | null {
+    if ('appSessionId' in of) return this.bindings.chainOf(of.appSessionId).runsAs ?? this.bindings.sessionIdOf(of.appSessionId);
+    const id = of.conversation;
+    if (this.bindings.appIdOf(id) !== null) return id;
+    const later = this.bindings.laterOf(id);
+    return later.length === 1 ? later[0]! : id;
+  }
+
+  async historyWindow(ask: HistoryWindowInput): Promise<HistoryAnswer> {
+    const conversation = this.conversationOf(ask.of);
+    if (!conversation || this.stopped || this.holders.contestedBy(conversation) !== null) return { is: 'unavailable' };
+    const appSessionId = this.bindings.appIdOf(conversation);
+    try {
+      const listed = this.listed.get(conversation);
+      const transcript = await storeTranscript(this.paths, conversation, listed?.path);
+      if (!transcript) return listed || this.known.has(conversation) || this.cleaned.has(conversation) ? { is: 'gone', why: 'cleaned' } : { is: 'unread' };
+      let path = transcript;
+      let agent: FollowOptions['agent'] = null;
+      if (ask.agent !== undefined) {
+        // Never interpolate the requested id into a path, or fall back to the tab's current session.
+        const dir = join(dirname(transcript), conversation);
+        const child = (await this.subagentReader.list(dir)).find(entry => entry.agentId === ask.agent);
+        if (!child) return { is: 'gone', why: 'absent' };
+        const root = join(await realpath(dirname(transcript)), conversation, 'subagents');
+        path = await realpath(child.transcriptPath);
+        if (!path.startsWith(root + sep)) return { is: 'unavailable' };
+        agent = { agentId: ask.agent, parentToolUseId: (child.meta?.toolUseId ?? null) as ParentToolUseId | null };
+      }
+      const existing = appSessionId === null ? undefined : this.follows.get(followKey(appSessionId, ask.agent ?? null)) ?? (agent === null ? this.follows.get(historyKey(appSessionId)) : undefined);
+      // Unbound: an internal key for the quiet Follow constructor only. Never registered, sent or used to place a session.
+      const owner = appSessionId ?? (conversation as string as AppSessionId);
+      const answer = await this.places.window(ask, {
+        conversation, appSessionId, path, open: () => this.openReader(() => path),
+        live: existing?.location.path === path ? existing.follow : undefined,
+        options: {
+          sessionId: conversation, appSessionId: owner, agent, cache: this.pageCache,
+          holders: () => this.holders.liveCount(conversation),
+          runs: word => this.conversationRun(owner, conversation, word),
+          subagents: subagentLookup(() => this.agents.get(conversation) ?? [], this.subagentReader),
+        },
+      });
+      if (this.conversationOf(ask.of) !== conversation || this.holders.contestedBy(conversation) !== null) return { is: 'unavailable' };
+      return answer;
+    } catch {
+      return { is: 'unavailable' };
+    }
   }
 
   async searchText(sessionId: SessionId, cursor?: string, resume?: SearchCheckpoint) {
@@ -2260,6 +2318,7 @@ export class FsService {
   private forget(sessionId: SessionId): void {
     const path = this.listed.get(sessionId)?.path;
     this.stored?.purge(path, sessionId);
+    if (path || this.known.has(sessionId)) this.cleaned.add(sessionId);
     this.listed.delete(sessionId);
     this.known.delete(sessionId);
     this.summaries.delete(sessionId);

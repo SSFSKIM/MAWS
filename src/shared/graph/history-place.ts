@@ -30,6 +30,7 @@ export const HISTORY_WINDOW_MAX_ASK = 1024 * 1024;
 export const HistoryFromSchema = z.union([
   z.strictObject({ end: z.literal(true) }),
   z.strictObject({ around: PlaceSchema.pick({ message: true, block: true, words: true }) }),
+  z.strictObject({ on: HistoryEdgeSchema, branch: z.string().min(1) }), // around a Find match, inside a piece of text too
   z.strictObject({ before: HistoryEdgeSchema, branch: z.string().min(1) }),
   z.strictObject({ after: HistoryEdgeSchema, branch: z.string().min(1) }),
 ]);
@@ -65,15 +66,16 @@ export function pieceText(event: SessionEvent): string | null {
 
 /** One spelling for a piece and for the pieces joined. A signature belongs to a whole thought, not a part. */
 export function withPieceText(event: SessionEvent, text: string): SessionEvent {
-  if (event.kind === 'user.message') return { ...event, content: text };
+  // A bash prompt repeats the command in `bash`; a part is text, never a command of its own.
+  if (event.kind === 'user.message') return { ...event, content: text, bash: null };
   if (event.kind === 'assistant.block.complete') return { ...event, block: event.block.type === 'thinking' ? { type: 'thinking', thinking: text } : { type: 'text', text } };
   throw new TypeError('not a text event');
 }
 
 /**
- * Consecutive history: the current branch's messages, each once, in order. `before` and `after` are null where the
- * conversation begins, and where nothing is written past it yet (an ask `after` the last edge is good again once
- * something is: `after` is then the same edge and `end` true). A client joins an answer only to one of the same `branch`.
+ * Consecutive history: the current branch's messages, each once, in order. `before` is null at the beginning.
+ * At the end, `end` is true and `after` still names the edge: ask there again to read what has arrived since.
+ * A client joins an answer only to one of the same `branch`.
  */
 export const HistoryStretchSchema = z.strictObject({
   is: z.literal('window'),

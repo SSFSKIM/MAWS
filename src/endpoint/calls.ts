@@ -97,6 +97,7 @@
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
+import { sendHistoryWindow } from './history-window';
 import { randomUUID } from 'node:crypto';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
@@ -143,6 +144,7 @@ import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type
 const GIVEN_BACK: Readonly<Record<string, string>> = { 'git.watch': 'git.unwatch' };
 
 export type CallsContext = {
+  stillAdmitted?(channel: RemoteChannel): boolean;
   standings?: StandingContext;
   waits?(): boolean;
   dispatch: EndpointServices['dispatch'];
@@ -402,6 +404,7 @@ export class Calls {
     // `channel.history` call took before it, and every attempt out (channel-view.ts' `Epoch`)
     if (message.name === 'session.changed' || message.name === 'session.removed' || message.name === 'sheet.changed') for (const epoch of this.#epochs) epoch.move();
     if (message.name === 'session.removed' && isText(message.payload.appSessionId, 512)) {
+      for (const heard of this.#heard) heard.set(message.payload.appSessionId, [...(heard.get(message.payload.appSessionId) ?? []), null]);
       for (const book of this.#books) book.heard(message.payload.appSessionId, null);
       return;
     }
@@ -482,12 +485,17 @@ export class Calls {
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));
+    if (m.name === 'history.window' && row?.executor === 'endpoint') {
+      const heard = new Map<string, Placement[]>();
+      this.#heard.add(heard);
+      void sendHistoryWindow(this.ctx, channel, m, decision, dispatch, heard).finally(() => this.#heard.delete(heard));
+      return;
+    }
     // an acquisition's bound, from the call's arrival (acquire.ts), read by the two rows that acquire
     const by = () => (decision.askedAt ?? this.ctx.now()) + (this.ctx.acquireWithinMs ?? ACQUIRE_WITHIN_MS);
     // What runs answers a result, or (an `each-session` row) the step that makes it, taken as the answer goes.
     let run: Promise<Result | Step>;
     if (decision.missing === true) run = Promise.resolve({ ok: false, code: 'internal', message: failureMessage(`cannot change to '${(m.input as { directory: string }).directory}': No such file or directory`) }); // git's own words there, git not run
-    else if (m.name === 'history.window') run = Promise.resolve({ ok: true, output: { is: 'unavailable' } });
     else if (m.name === 'sheet.list' && row?.target === 'each-session') run = this.#sheetList(dispatch, channel.member, m);
     else if (row?.target === 'sheet') run = this.#sheet(dispatch, channel, m);
     else if (row?.target === 'each-session' && m.name === 'channel.history') run = this.#channelHistory(dispatch, channel.member, m);
