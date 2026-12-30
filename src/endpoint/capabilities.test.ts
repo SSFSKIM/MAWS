@@ -8,7 +8,7 @@ import { ENDPOINT_CAPABILITIES, FIRST_CAPABILITIES } from './capabilities';
 /** The names an app from before `moreCapabilities` may know, written out: a rename or a swap would cost it one as an addition would. */
 const CLOSED = `
   agent-scope artifact-undelete artifacts asset-holds attempt browser-screencast bytes call-session channel
-  client-port engine-models events-budget executor.machine executor.pty-host fates feeds folder-terminals
+  client-port engine-models events-budget executor.machine executor.pty-host fates feeds first-answer folder-terminals
   folders folders.git folders.start folders.trust folders.write git-reads ledger-names light-opening
   machine-says outside-files paced places places.ended places.find pong-clock pressed-wakes project-acts read-open
   ready-mark removal request-bound-answer results run-acts save-parts search-ended search-places send-now
