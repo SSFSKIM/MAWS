@@ -988,7 +988,7 @@ test('Find goes on past what is loaded: to a far window, on from its ends, and u
   // A place in what the present draws: the words it names are marked there, as they are in a far window
   await page.evaluate((said) => (window as unknown as HarnessWindow).__maws_harness.reach('written', said), words);
   await expect(page.locator('[data-present] [data-landed]')).toContainText(words);
-  expect(await page.evaluate(() => [...(CSS.highlights.get('transcript-place') ?? [])].map(String))).toEqual([words]);
+  expect(await page.evaluate(() => [...((CSS.highlights as unknown as Map<string, Iterable<Range>>).get('transcript-place') ?? [])].map(String))).toEqual([words]);
   await settle(page, 1500);
   await picture('words-in-the-present');
   expect(harness.consoleErrors()).toEqual([]);

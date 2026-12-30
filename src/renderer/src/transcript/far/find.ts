@@ -161,7 +161,7 @@ export async function findOnward(tab: string, source: FarWindow | null, words: s
   // Where it goes on from: the window's own edge, or the first message the present draws. As the machine reads the
   // conversation otherwise, it is found again from what is held, and what was passed over since is passed over again
   const start: End | null = source === null ? null : endOf(source, direction);
-  let first: Around | null = null;
+  let first: Around | null;
   let from: HistoryFindFrom | null = null;
   let held: (match: Match) => boolean = () => false;
   if (source === null) {
