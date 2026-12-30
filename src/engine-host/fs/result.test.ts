@@ -1,9 +1,15 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { ResultRead } from '@shared/ipc/schema/history';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SessionEventSchema } from '@shared/graph/events';
+import { ResultReadSchema, type ResultRead } from '@shared/ipc/schema/history';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import { askSteerText } from '@shared/maws/ask';
 import { StoreFixture } from '../../../test/support/store-fixture';
+import * as artifacts from './artifacts';
+import { Follow, FsFileReader } from './follow';
+import { HistoryBranch } from './history-branch';
+import { ResultBodies, resultPage } from './result';
 import { FsService } from './service';
 
 const session = '11111111-1111-4111-8111-111111111111' as SessionId;
@@ -23,11 +29,11 @@ beforeEach(async () => {
   for (const id of [session, other]) await store.addTranscript('/work/a', id, [
     JSON.stringify({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/work/a', timestamp: '2026-09-28T10:00:00.000Z', message: { role: 'user', content: 'go' } }),
   ]);
-  host = new FsService({ paths: store.paths, emit: () => true });
 });
-afterEach(async () => { host.stop(); await store.dispose(); });
+afterEach(async () => { vi.restoreAllMocks(); host?.stop(); await store.dispose(); });
 
-async function setup(line: string) {
+async function setup(line: string, pageCacheBytes?: number) {
+  host = new FsService({ paths: store.paths, emit: () => true, pageCacheBytes });
   await store.appendLines(store.transcriptPath(session), [line]);
   await host.start();
   await host.bind([{ appSessionId: 'app' as AppSessionId, sessionId: session }]);
@@ -66,17 +72,61 @@ it.each([false, true])('rejects a row pointing at another conversation even insi
   expect(await read(spill)).toMatchObject({ is: 'gone' });
 });
 
-it('reads a running job by the task in the result, fresh at the tail, then to its end', async () => {
+async function runningJob() {
   const path = join(store.paths.taskOutput, '-work-a', session, 'tasks', 'task1.output');
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, '123456');
   await setup(row({ backgroundTaskId: 'task1' }, `Output is being written to: ${path}.`));
+  return path;
+}
+
+it('reads a running job by the task in the result, fresh at the tail, then to its end', async () => {
+  const path = await runningJob();
   const job = { is: 'job', taskId: 'task1', toolUseId: 'tool1' };
   expect(await read(job, { tail: true })).toMatchObject({ is: 'part', content: '3456', offset: 2 });
   await store.appendBytes(path, Buffer.from('78'));
   expect(await read(job, { tail: true })).toMatchObject({ is: 'part', content: '5678', offset: 4 });
   expect(await read(job, { length: 16 })).toMatchObject({ is: 'part', content: '12345678', truncated: false });
   expect(await read({ ...job, taskId: 'other' })).toMatchObject({ is: 'gone' });
+});
+
+it('finds a running job by task alone only on the selected branch, before its notification', async () => {
+  await runningJob();
+  const job = { is: 'job', taskId: 'task1' };
+  expect(await read(job, { tail: true })).toMatchObject({ is: 'part', content: '3456' });
+  expect(await read({ ...job, toolUseId: 'wrong' })).toMatchObject({ is: 'gone' });
+  await store.appendLines(store.transcriptPath(session), [JSON.stringify({ type: 'user', uuid: 'fresh', parentUuid: 'u1', message: { role: 'user', content: 'again' } })]);
+  expect(await read(job)).toMatchObject({ is: 'gone' });
+});
+
+it('allows a fresh job tail to grow during the read, but not to change files or extend a versioned read', async () => {
+  const path = await runningJob();
+  const job = { is: 'job', taskId: 'task1', toolUseId: 'tool1' };
+  const readFully = artifacts.readFully;
+  const during = vi.spyOn(artifacts, 'readFully');
+  const append = async (...args: Parameters<typeof readFully>) => {
+    const data = await readFully(...args);
+    await store.appendBytes(path, Buffer.from('78'));
+    return data;
+  };
+  during.mockImplementationOnce(append);
+  expect(await read(job, { tail: true })).toMatchObject({ is: 'part', offset: 2, content: '3456', bytes: 6 });
+  const first = await read(job);
+  if (first.is !== 'part') throw new Error('no result');
+  during.mockImplementationOnce(append);
+  expect(await read(job, { offset: first.length, version: first.version })).toEqual({ is: 'changed' });
+  during.mockImplementationOnce(async (...args) => {
+    const data = await readFully(...args);
+    await writeFile(path, 'overwritten in place');
+    return data;
+  });
+  expect(await read(job, { tail: true })).toEqual({ is: 'changed' });
+  during.mockImplementationOnce(async (...args) => {
+    const data = await readFully(...args);
+    await store.rewriteFile(path, ['a much longer replacement']);
+    return data;
+  });
+  expect(await read(job, { tail: true })).toEqual({ is: 'changed' });
 });
 
 it('serves an oversized ended child picture only on that child and branch', async () => {
@@ -95,7 +145,7 @@ it('serves an oversized ended child picture only on that child and branch', asyn
   expect(first).toMatchObject({ is: 'window', omitted: [{ picture: 4_230_000 }] });
   if (first.is !== 'window') throw new Error('no window');
   const item = { is: 'event', event: first.omitted![0]!.event };
-  expect(await read(item, { agent, branch: 'old' })).toEqual({ is: 'changed' });
+  expect(await read(item, { agent, branch: 'old' })).toEqual({ is: 'stale' });
   expect(await read(item)).toMatchObject({ is: 'gone' });
   let version;
   let text = '';
@@ -115,4 +165,55 @@ it('a live result with no disk event id can be found by the same tool use, or a 
   expect(call.is === 'part' && JSON.parse(call.content)).toMatchObject({ kind: 'tool.result', content: 'a very long answer' });
   const prompt = await read({ is: 'message', message: 'u1' }, { length: 4096 });
   expect(prompt.is === 'part' && JSON.parse(prompt.content)).toMatchObject({ kind: 'user.message', content: 'go' });
+});
+
+it('reads only the human prompt by UUID, never its joined answer or an answer alone', async () => {
+  const envelope = askSteerText('ask-1', [
+    { id: 'q1', question: 'Where?', modality: 'choice', options: [{ label: 'Here' }, { label: 'There' }] },
+  ], [{ id: 'q1', question: 'Where?', status: 'answered', value: ['Here'] }]);
+  const prompt = (uuid: string, parentUuid: string, content: string) => JSON.stringify({ type: 'user', uuid, parentUuid, message: { role: 'user', content } });
+  await store.appendLines(store.transcriptPath(session), [prompt('joined', 'u1', 'my words\n' + envelope)]);
+  await setup(prompt('alone', 'joined', envelope));
+  const answer = await read({ is: 'message', message: 'joined' }, { length: 4096 });
+  expect(answer.is === 'part' && JSON.parse(answer.content)).toMatchObject({ kind: 'user.message', content: 'my words' });
+  expect(await read({ is: 'message', message: 'alone' })).toMatchObject({ is: 'gone' });
+});
+
+it('reads a multi-part event once even without the row cache, but checks its version and branch on every part', async () => {
+  await setup(row({}, 'x'.repeat(128 * 1024)), 0);
+  const item = { is: 'call', kind: 'tool.result', toolUseId: 'tool1' };
+  const first = await read(item, { length: 1024 });
+  if (first.is !== 'part') throw new Error('no result');
+  const reads = vi.spyOn(FsFileReader.prototype, 'read');
+  for (const offset of [1024, 2048, 3072]) {
+    expect(await read(item, { offset, version: first.version })).toMatchObject({ is: 'part', content: 'xxxx' });
+  }
+  expect(reads.mock.calls.filter(([, length]) => length > 4096)).toEqual([]);
+  expect(await read(item, { offset: first.length, version: 'wrong' })).toEqual({ is: 'changed' });
+  await store.appendLines(store.transcriptPath(session), [JSON.stringify({ type: 'user', uuid: 'fresh', parentUuid: 'u1', message: { role: 'user', content: 'again' } })]);
+  expect(await read(item, { offset: first.length, version: first.version })).toMatchObject({ is: 'gone' });
+});
+
+it('rejects a prompt that becomes ambiguous during a cached read on the same branch', async () => {
+  const path = store.transcriptPath(session);
+  const follow = new Follow({ reader: new FsFileReader(() => path), sessionId: session, appSessionId: 'app' as AppSessionId, agent: null, emit: () => true, index: true, holders: () => 1 });
+  try {
+    await follow.started;
+    const message = (id: string) => SessionEventSchema.parse({
+      id, sessionId: session, seq: null, at: '2026-09-28T10:01:00.000Z', agentId: null, parentToolUseId: null,
+      kind: 'user.message', messageUuid: 'shared', content: id, origin: 'human', isSynthetic: false, isReplay: false, bash: null,
+    });
+    follow.deliver([message('first')]);
+    const source = follow.forPlaces!;
+    const branch = new HistoryBranch(source);
+    const bodies = new ResultBodies();
+    const ask = ResultReadSchema.parse({ of, item: { is: 'message', message: 'shared' }, length: 4, offset: 0 });
+    const first = await resultPage(source, branch, ask, store.paths, path, bodies);
+    if (first.is !== 'part') throw new Error('no result');
+    follow.deliver([message('second')]);
+    expect(branch.extend()).toBe(true);
+    expect(await resultPage(source, branch, { ...ask, version: first.version, offset: 4 }, store.paths, path, bodies)).toMatchObject({ is: 'gone' });
+  } finally {
+    follow.stop();
+  }
 });

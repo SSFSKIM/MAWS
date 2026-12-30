@@ -4,7 +4,7 @@
 import type { HistoryAnswer } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { StorePaths } from './paths';
-import { resultPage } from './result';
+import { ResultBodies, resultPage } from './result';
 import type { HistoryWindowInput, ResultRead, ResultAnswer } from '@shared/ipc/schema/history';
 import { lineFingerprint, type FileReader, type FileStat } from './chain-follower';
 import { QuietFollow, type Follow, type FollowOptions } from './follow';
@@ -46,6 +46,7 @@ async function tailHash(reader: FileReader, end: number) {
 
 export class Places {
   private readonly leases = new Map<string, Lease>();
+  private readonly bodies = new ResultBodies();
   private stopped = false;
 
   constructor(private readonly releaseMs: number) {}
@@ -58,6 +59,7 @@ export class Places {
   private drop(path: string, lease: Lease): void {
     if (this.leases.get(path) !== lease) return;
     this.leases.delete(path);
+    if (lease.branch) this.bodies.drop(lease.branch.mark);
     clearTimeout(lease.timer);
     if (lease.owned) lease.follow.stop();
   }
@@ -119,9 +121,12 @@ export class Places {
         if (hash < 0) return restart();
         lease.tail = { end: stat.size, hash };
       }
-      if (!lease.branch?.extend()) lease.branch = new HistoryBranch(source);
+      if (!lease.branch?.extend()) {
+        if (lease.branch) this.bodies.drop(lease.branch.mark);
+        lease.branch = new HistoryBranch(source);
+      }
       const branch = lease.branch;
-      const result = resultOf ? await resultPage(source, branch, resultOf.read, resultOf.paths, resultOf.transcript)
+      const result = resultOf ? await resultPage(source, branch, resultOf.read, resultOf.paths, resultOf.transcript, this.bodies)
         : await placeWindow(source, branch, ask, file.conversation, file.appSessionId);
       const after = await reader.stat();
       if (this.stopped || this.leases.get(path) !== lease) return stale;

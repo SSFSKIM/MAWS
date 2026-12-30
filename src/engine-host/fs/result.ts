@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { isPersonsPrompt } from '@shared/engine/persons-message';
 import type { SessionEvent } from '@shared/graph/events';
+import { LINE_CAP } from '@shared/host/socket-protocol';
 import type { ResultAnswer, ResultRead } from '@shared/ipc/schema/history';
 import { readFully, utf8Cut } from './artifacts';
 import type { PlaceSource, HistoryBranch } from './history-branch';
@@ -24,6 +26,48 @@ function page(ask: ResultRead, version: string, bytes: number, offset: number, d
 }
 
 const start = (ask: ResultRead, bytes: number) => ask.tail ? Math.max(0, bytes - ask.length) : ask.offset;
+
+type Body = { bytes: Buffer; version: string; seen: number };
+
+// One LRU for all active readings. A row can exceed the page cache's charge even when its event
+// fits the engine line limit. Keep the encoded bytes, not the row, and never a file's contents.
+export class ResultBodies {
+  private readonly held = new Map<string, Body>();
+  private bytes = 0;
+
+  get(key: string): Body | undefined {
+    const body = this.held.get(key);
+    if (body) {
+      this.held.delete(key);
+      this.held.set(key, body);
+    }
+    return body;
+  }
+
+  put(key: string, body: Body): void {
+    this.remove(key);
+    this.held.set(key, body);
+    this.bytes += body.bytes.length;
+    while (this.bytes > LINE_CAP || this.held.size > 128) this.remove(this.held.keys().next().value!);
+  }
+
+  drop(mark: string): void {
+    for (const key of this.held.keys()) if (key.startsWith(mark + ':')) this.remove(key);
+  }
+
+  private remove(key: string): void {
+    const body = this.held.get(key);
+    if (body) {
+      this.bytes -= body.bytes.length;
+      this.held.delete(key);
+    }
+  }
+}
+
+function bodyPage(ask: ResultRead, { bytes, version }: Body): ResultAnswer {
+  const offset = start(ask, bytes.length);
+  return offset > bytes.length ? changed : page(ask, version, bytes.length, offset, bytes.subarray(offset, offset + ask.length + 3));
+}
 
 // Reject links below the known store root, even a link into another session on this machine.
 // macOS spells the same temporary root /tmp or /private/tmp.
@@ -50,47 +94,80 @@ async function filePage(ask: ResultRead, root: string, reported: string): Promis
     const bytes = Number(info.size);
     const offset = start(ask, bytes);
     if (offset > bytes || (ask.version && ask.version !== version)) return changed;
-    const data = await readFully(file, Math.min(ask.length + 3, bytes - offset), offset);
-    if (await realpath(path) !== path || identity(await lstat(path, { bigint: true })) !== identity(info) ||
-        identity(await file.stat({ bigint: true })) !== identity(info) || data.length !== Math.min(ask.length + 3, bytes - offset)) return changed;
+    const length = Math.min(ask.length + 3, bytes - offset);
+    const data = await readFully(file, length, offset);
+    // A fresh tail ends at the size we observed before reading, even if the writer has already
+    // appended more. A continuation, like a spill, always names the exact original version.
+    const freshTail = ask.item.is === 'job' && ask.tail && !ask.version;
+    const stands = (now: BigIntStats) => now.isFile() && now.nlink === 1n && (identity(now) === identity(info) ||
+      (freshTail && now.dev === info.dev && now.ino === info.ino && now.size > info.size));
+    if (data.length !== length || await realpath(path) !== path || !stands(await lstat(path, { bigint: true }))) return changed;
+    const after = await file.stat({ bigint: true });
+    if (!stands(after)) return changed;
+    // A longer rewrite in place also grows the inode. Confirm the requested range still stands.
+    if (after.size > info.size && !data.equals(await readFully(file, length, offset))) return changed;
     return page(ask, version, bytes, offset, data);
   } finally {
     await file.close();
   }
 }
 
-export async function resultPage(source: PlaceSource, branch: HistoryBranch, ask: ResultRead, paths: StorePaths, transcript: string): Promise<ResultAnswer> {
+export async function resultPage(source: PlaceSource, branch: HistoryBranch, ask: ResultRead, paths: StorePaths, transcript: string, cache: ResultBodies): Promise<ResultAnswer> {
   const { item } = ask;
-  if (ask.branch && ask.branch !== branch.mark) return changed;
+  if (ask.branch && ask.branch !== branch.mark) return { is: 'stale' };
   const { index } = source;
-  let position: number | undefined;
-  if (item.is === 'event') {
-    position = index.position(item.event);
-    if (position === undefined || !branch.positions.includes(position)) return gone;
-  } else {
-    // Look only at the index's placement columns. A finished task's notification names its output;
-    // before then the shell call's result names both the task and the file.
-    position = branch.positions.findLast(p => {
-      const fields = index.fields(p);
-      if (item.is === 'message') return fields.kind === 'user.message' && fields.messageUuid === item.message;
-      if (item.is === 'call') return fields.kind === item.kind && fields.toolUseId === item.toolUseId;
-      if (item.is === 'job' && fields.kind === 'task.notification' && fields.taskId === item.taskId &&
-          (!item.toolUseId || fields.toolUseId === item.toolUseId)) return true;
-      return item.toolUseId !== undefined && fields.kind === 'tool.result' && fields.toolUseId === item.toolUseId;
-    });
+  const eventPosition = item.is === 'event' ? index.position(item.event) : null;
+  if (eventPosition === undefined) return gone;
+  const matches = (p: number) => {
+    if (item.is === 'event') return eventPosition === p;
+    const fields = index.fields(p);
+    if (item.is === 'message') return fields.kind === 'user.message' && fields.messageUuid === item.message;
+    if (item.is === 'call') return fields.kind === item.kind && fields.toolUseId === item.toolUseId;
+    if (item.is === 'spill') return fields.kind === 'tool.result' && fields.toolUseId === item.toolUseId;
+    if (item.toolUseId !== undefined && fields.toolUseId !== item.toolUseId) return false;
+    return (fields.kind === 'task.notification' && fields.taskId === item.taskId) ||
+      (fields.kind === 'tool.result' && fields.backgroundTaskId === item.taskId);
+  };
+  // A mark belongs to one ordered reading. It survives only appends, so only new matches can
+  // change a cached selection. Places rechecks the lease and the file around hits as around misses.
+  const seen = branch.positions.length;
+  const key = item.is === 'job' || item.is === 'spill' ? null : branch.mark + ':' + hash(JSON.stringify([ask.of.conversation, ask.agent, item, eventPosition]));
+  const cached = key && cache.get(key);
+  if (cached && !branch.positions.slice(cached.seen).some(matches)) {
+    cached.seen = seen;
+    return bodyPage(ask, cached);
   }
-  if (position === undefined) return gone;
+  const positions = item.is === 'message' ? branch.positions.filter(matches) : [];
+  if (item.is !== 'message') {
+    const last = branch.positions.findLast(matches);
+    if (last === undefined) return gone;
+    positions.push(last);
+  }
+  const first = positions[0];
+  if (first === undefined) return gone;
   const rows = new Map<number, SessionEvent>();
-  if (!(await source.pages.readAt([position], rows))) return changed;
-  const event = rows.get(position);
+  if (!(await source.pages.readAt(positions, rows))) return changed;
+  let event = rows.get(first);
+  if (item.is === 'message') {
+    // A joined prompt and its answer envelopes are separate occurrences under the same UUID.
+    event = undefined;
+    for (const p of positions) {
+      const candidate = rows.get(p);
+      if (candidate?.kind !== 'user.message' || candidate.messageUuid !== item.message) return gone;
+      if (!isPersonsPrompt(candidate)) continue;
+      if (event) return gone;
+      event = candidate;
+    }
+  }
   if (!event || event.sessionId !== ask.of.conversation || event.agentId !== (ask.agent ?? null)) return gone;
   if (item.is === 'event' || item.is === 'message' || item.is === 'call') {
     if (item.is === 'event' && (event.id !== item.event || !['tool.result', 'tool.use', 'assistant.block.complete', 'user.message', 'subagent.started'].includes(event.kind))) return gone;
-    if (item.is === 'message' && (event.kind !== 'user.message' || event.messageUuid !== item.message)) return gone;
     if (item.is === 'call' && (event.kind !== item.kind || event.toolUseId !== item.toolUseId)) return gone;
-    const body = Buffer.from(JSON.stringify(event));
-    const offset = start(ask, body.length);
-    return offset > body.length ? changed : page(ask, hash(body), body.length, offset, body.subarray(offset, offset + ask.length + 3));
+    const bytes = Buffer.from(JSON.stringify(event));
+    if (bytes.length > LINE_CAP) return { is: 'unavailable' };
+    const body = { bytes, version: hash(bytes), seen };
+    if (key && bytes.length > ask.length) cache.put(key, body);
+    return bodyPage(ask, body);
   }
   try {
     if (item.is === 'spill') {
