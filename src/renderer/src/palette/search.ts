@@ -1,6 +1,7 @@
-// One independent read per machine and per query. A roster change replaces only the readers whose link changed.
+// One independent read per machine and per query. Replace only the readers whose link or listing rights changed.
 // A sent IPC read cannot be recalled; the next query never waits for it and its answer cannot paint, even for A → B → A.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import type { LibraryRow } from '@shared/ipc/schema/library';
 import { SEARCH_PLACES_CAPABILITY } from '@shared/ipc/schema/session';
@@ -13,7 +14,7 @@ import { ipc } from '../ipc/client';
 import { useHubAccess } from '../stores/hub-access';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
-import { useSessions } from '../stores/sessions';
+import { useSessions, type SessionsState } from '../stores/sessions';
 import { QUIET_MS } from '../ui/spinner';
 
 type Scope = 'all' | 'sessions';
@@ -41,15 +42,49 @@ export async function ask(client: MawsBridge, scope: Scope, query: string, machi
   } catch { return { gap: 'failed' }; }
 }
 
+// Observe each listing change in the store, not just each render: removing and restoring an
+// address in one batch still breaks continuity. A new title, activity or row order does not.
+type Rights = Map<AppSessionId, { stamp: string }>;
+function listingRights() {
+  let last: SessionsState['listed'] | undefined;
+  let byMachine = new Map<MachineRef, Rights>();
+  return ({ listed }: SessionsState) => {
+    if (listed === last) return byMachine;
+    last = listed;
+    const next = new Map<MachineRef, Rights>();
+    for (const row of listed.values()) {
+      const stamp = JSON.stringify([row.lane, row.mine, row.owners.toSorted(), row.policyRev, row.audience?.toSorted()]);
+      const before = byMachine.get(row.machine)?.get(row.appId);
+      const rights = next.get(row.machine) ?? new Map<AppSessionId, { stamp: string }>();
+      next.set(row.machine, rights);
+      rights.set(row.appId, before?.stamp === stamp ? before : { stamp });
+    }
+    for (const [machine, rights] of next) {
+      const old = byMachine.get(machine);
+      if (old?.size === rights.size && [...rights].every(([id, key]) => old.get(id) === key)) next.set(machine, old);
+    }
+    if (next.size !== byMachine.size || [...next].some(([m, rights]) => byMachine.get(m) !== rights)) byMachine = next;
+    return byMachine;
+  };
+}
+
 type Request = { scope: Scope; query: string };
-interface Reader { request: Request; generation: number; stop(): void }
-type Heard = Answer & { reader: Reader };
+interface Reader { request: Request; generation: number; rights?: Rights; stop(): void }
+type Heard = Answer & { reader: Reader; refreshing?: boolean };
+
+// New listings can push an unchanged, selected hit past the page limit. Keep it during
+// the refresh, but never join text to an address that came back or changed hands.
+function retained(answer: Heard, rights: Rights | undefined): SearchHit[] {
+  return answer.hits?.filter(({ appSessionId }) => rights?.has(appSessionId) && rights.get(appSessionId) === answer.reader.rights?.get(appSessionId)) ?? [];
+}
 
 export function useSearch(scope: Scope, query: string) {
   const machines = useMachines((s) => s.machines);
   const listed = useSessions((s) => s.listedMachines);
   const records = useSessions((s) => s.records);
   const rows = useSessions((s) => s.listed);
+  const [selectRights] = useState(listingRights);
+  const rights = useSessions(selectRights);
   const member = useSessions((s) => s.member);
   const standing = useHubAccess((s) => s.standing);
   useHubAccess((s) => s.access);
@@ -70,20 +105,25 @@ export function useSearch(scope: Scope, query: string) {
     const active = readers.current;
     for (const [machine, reader] of active) {
       const entry = machines.get(machine);
-      if (reader.request === request && targets.includes(machine) && (machine === local || entry?.state === 'up') && reader.generation === (entry?.generation ?? 0)) continue;
+      if (reader.request === request && targets.includes(machine) && (machine === local || entry?.state === 'up') && reader.generation === (entry?.generation ?? 0)
+        && (scope !== 'sessions' || reader.rights === rights.get(machine))) continue;
       reader.stop();
       active.delete(machine);
     }
-    setHeard((old) => [...old].some(([m, h]) => active.get(m) !== h.reader) ? new Map([...old].filter(([m, h]) => active.get(m) === h.reader)) : old);
     for (const machine of targets) {
       const entry = machines.get(machine);
       if (active.has(machine) || (machine !== local && entry?.state !== 'up')) continue;
       let timer: ReturnType<typeof setTimeout>;
       const publish = (answer: Answer) => {
-        if (active.get(machine) === reader) setHeard((old) => new Map(old).set(machine, { ...answer, reader }));
+        if (active.get(machine) === reader) setHeard((old) => {
+          // A slow refresh isn't a replacement page: don't displace an unchanged selection.
+          const previous = old.get(machine);
+          const hits = answer.gap === 'slow' && previous?.reader === reader ? previous.hits : answer.hits;
+          return new Map(old).set(machine, { ...answer, reader, hits });
+        });
       };
       const slow = setTimeout(() => publish({ gap: 'slow' }), QUIET_MS);
-      const reader: Reader = { request, generation: entry?.generation ?? 0, stop: () => { clearTimeout(timer); clearTimeout(slow); } };
+      const reader: Reader = { request, generation: entry?.generation ?? 0, rights: rights.get(machine), stop: () => { clearTimeout(timer); clearTimeout(slow); } };
       active.set(machine, reader);
       const read = async () => {
         const answer = await ask(ipc, scope, query, machine, entry?.capabilities);
@@ -94,7 +134,20 @@ export function useSearch(scope: Scope, query: string) {
       };
       timer = setTimeout(() => void read(), 150);
     }
-  }, [request, targets, local, machines, scope, query]);
+    setHeard((old) => {
+      if (![...old].some(([m, h]) => active.get(m) !== h.reader)) return old;
+      const next = new Map<MachineRef, Heard>();
+      for (const [machine, answer] of old) {
+        const reader = active.get(machine);
+        if (reader === answer.reader) next.set(machine, answer);
+        else if (reader && reader.request === answer.reader.request && reader.generation === answer.reader.generation && answer.hits) {
+          const hits = retained(answer, reader.rights);
+          if (hits.length) next.set(machine, { reader, hits, refreshing: true });
+        }
+      }
+      return next;
+    });
+  }, [request, targets, local, machines, scope, query, rights]);
 
   const groups: HitGroup[] = [];
   const artifacts: { machine: MachineRef; rows: LibraryRow[] }[] = [];
@@ -116,9 +169,14 @@ export function useSearch(scope: Scope, query: string) {
       searching = true;
       continue;
     }
+    if (scope === 'sessions' && answer.reader.rights !== rights.get(machine)) {
+      groups.push({ machine, hits: retained(answer, rights.get(machine)) });
+      searching = true;
+      continue;
+    }
     if (answer.hits) groups.push({ machine, hits: answer.hits });
     if (answer.rows) artifacts.push({ machine, rows: answer.rows });
-    if (answer.gap === 'slow') searching = true;
+    if (answer.gap === 'slow' || answer.refreshing) searching = true;
     const missing = answer.hits?.some(({ appSessionId: id }) => !records.has(id) && !rows.has(id) && accessGone(id) === null);
     if (missing && (!answer.gap || answer.gap === 'place')) add('unlisted', name);
     else if (answer.gap && !(answer.gap === 'partial' && answer.hits?.length && !missing)) add(answer.gap, name);
@@ -138,5 +196,8 @@ export function useSearch(scope: Scope, query: string) {
     }
   }
   const words = [...lines].join(' · ');
-  return { groups, artifacts, searching, words: words && scope === 'all' ? `Artifacts · ${words}` : words };
+  // Pointer-down freezes the result page, not the identity or rights it was read under.
+  const links = JSON.stringify(targets.map((m) => [m, machines.get(m)?.generation, machines.get(m)?.state]));
+  const context = useMemo(() => ({ request, rights, links }), [request, rights, links]);
+  return { context, groups, artifacts, searching, words: words && scope === 'all' ? `Artifacts · ${words}` : words };
 }
