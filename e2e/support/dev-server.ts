@@ -4,6 +4,7 @@
 export const DEV_SERVER = `import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+let loads = 0;
 const [, , port, asked, apiPort, signIn] = process.argv;
 const api = createServer((req, res) => {
   appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
@@ -22,7 +23,7 @@ createServer((req, res) => {
   appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url === '/front') {
-    return res.end('<title>Front end</title><h1>Served from ' + process.cwd() + '</h1><p>Signed in: ' + (req.headers.cookie ?? 'nobody') + '</p><p id="api"></p><p id="live"></p><a id="sign-in" href="/sign-in">Sign in</a><script>'
+    return res.end('<title>Front end</title><h1>Served from ' + process.cwd() + '</h1><p>Load ' + ++loads + '.</p><p>Signed in: ' + (req.headers.cookie ?? 'nobody') + '</p><p id="api"></p><p id="live"></p><a id="sign-in" href="/sign-in">Sign in</a><script>'
       + 'const say = (id) => (text) => { document.getElementById(id).textContent = text; };'
       + 'fetch("http://localhost:' + apiPort + '/data").then((r) => r.text()).then((t) => say("api")("API " + t), (e) => say("api")(String(e)));'
       + 'new WebSocket("ws://localhost:' + apiPort + '/live").onmessage = (m) => say("live")("Socket " + m.data);'

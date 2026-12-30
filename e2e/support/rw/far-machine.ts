@@ -40,7 +40,7 @@ export async function farMachine(config = process.env.MAWS_FAR ?? ''): Promise<F
   const close = () => {
     helper?.stdin?.end();
     ways?.kill();
-    spawnSync('ssh', [...ssh, `rm -rf '${root}'`]);
+    spawnSync('ssh', [...ssh, `rm -rf ${there(root)}`]);
   };
   const ground: Ground = {
     root, tree,
@@ -65,7 +65,7 @@ export async function farMachine(config = process.env.MAWS_FAR ?? ''): Promise<F
         alias: { '@shared': join(REPO_ROOT, 'src/shared') },
       });
       write(`${tree}/e2e/support/far-host.cjs`, readFileSync(bundle, 'utf8')); // where the modules it holds look for the checkout from
-      const child = (helper = spawn('ssh', [...ssh, `cd '${tree}' && exec node e2e/support/far-host.cjs`], { stdio: ['pipe', 'pipe', 'inherit'] }));
+      const child = (helper = spawn('ssh', [...ssh, `cd ${there(tree)} && exec node e2e/support/far-host.cjs`], { stdio: ['pipe', 'pipe', 'inherit'] }));
       const waiting = new Map<number, { done(value: unknown): void; fail(error: Error): void }>();
       let next = 0;
       let log = '';
@@ -80,9 +80,18 @@ export async function farMachine(config = process.env.MAWS_FAR ?? ''): Promise<F
         if (said.error === undefined) one?.done(said.value);
         else one?.fail(new Error(said.error));
       });
-      child.once('exit', (code) => { for (const one of waiting.values()) one.fail(new Error(`B's helper ended (${code})`)); });
+      let ended: Error | null = null;
+      const end = (why: string) => {
+        ended ??= new Error(`B's helper ended (${why})`);
+        for (const one of waiting.values()) one.fail(ended);
+        waiting.clear();
+      };
+      child.once('exit', (code) => end(String(code)));
+      child.once('error', (error) => end(error.message));
+      child.stdin!.on('error', (error) => end(error.message));
       const ask = <T>(op: string, input: object = {}) =>
         new Promise<T>((done, fail) => {
+          if (ended !== null) return fail(ended);
           const id = ++next;
           waiting.set(id, { done: done as (value: unknown) => void, fail });
           child.stdin!.write(`${JSON.stringify({ id, op, input })}\n`);

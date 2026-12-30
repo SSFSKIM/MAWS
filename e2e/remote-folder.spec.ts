@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { deskAt, ownPorts } from './support/remote-desk';
 import { q, startScene, START_REPO, type Held } from './support/remote-folder';
-import { chatText, composerOf, invoke, mainSaid, quietPort, quoting } from './support/remote-page';
+import { chatText, composerOf, invoke, linesWith, quietPort, quoting } from './support/remote-page';
 import { farMachine } from './support/rw/far-machine';
 import { moveSideTab, sideColumn } from './support/shell';
 
@@ -37,6 +37,7 @@ for (const carrier of ['relay', 'direct'] as const) {
     const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-fl-'));
     const held: Held = { scene: null, a: null };
     const far = await farMachine();
+    const leaks = linesWith(MARK); // what the app writes, over both its starts
     let own: Awaited<ReturnType<typeof ownPorts>> | null = null;
     try {
       const engine = process.env.MAWS_E2E_REAL_ENGINE;
@@ -47,7 +48,7 @@ for (const carrier of ['relay', 'direct'] as const) {
           git update-ref refs/remotes/origin/main HEAD; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
           git worktree add -q -b side ${q(join(bHome, NAME))}`);
         return [{ folder: join(bHome, NAME), reply: REPLY }];
-      }, held, { root, aUserData, shots: 'rw9-f7', trusted: [START_REPO], ...(far && { far }), ...(engine !== undefined && { engine }) });
+      }, held, { root, aUserData, shots: 'rw9-f7', trusted: [START_REPO], onLaunch: leaks.watch, ...(far && { far }), ...(engine !== undefined && { engine }) });
       const { b, ground, ways } = s;
       const ports = [await quietPort(), await quietPort()] as const;
       own = await ownPorts(ports, far !== undefined);
@@ -127,7 +128,8 @@ for (const carrier of ['relay', 'direct'] as const) {
         // each act a person may still try
         await d.show('files');
         await expect(d.firstLine(), 'the text stays').toHaveText('typed before the swap');
-        await d.save().catch(() => {});
+        await d.save();
+        await quoting(expect(d.viewer().getByText('Not saved: Another folder is here now')).toBeVisible({ timeout: 60_000 }), said);
         await composerOf(s.page).click();
         await s.page.keyboard.press('Enter');
         await s.page.waitForTimeout(3_000);
@@ -145,6 +147,8 @@ for (const carrier of ['relay', 'direct'] as const) {
         await s.shot('4-this-one-opened');
         expect(d.whole(), 'opening it writes nothing either').toBe(planted);
         await d.save();
+        await s.page.waitForTimeout(2_000);
+        expect(d.whole(), 'nor does a Save, until the person keeps theirs').toBe(planted);
         await d.controls().getByRole('button', { name: 'Keep mine', exact: true }).click({ timeout: 60_000 });
         await d.save();
         await d.saved('typed before the swap\ntyped on A\nfirst line\n');
@@ -168,7 +172,7 @@ for (const carrier of ['relay', 'direct'] as const) {
       });
 
       await test.step('and on A: the same tools, the same shell, the page, the words', async () => {
-        const tabs = await d.tabs();
+        const [tabs, load] = [await d.tabs(), await d.load()];
         await held.a!.cleanup();
         held.a = null;
         await s.launch();
@@ -180,10 +184,8 @@ for (const carrier of ['relay', 'direct'] as const) {
         await quoting(expect(d.viewer()).toHaveAttribute('data-editable', 'true', { timeout: 60_000 }), said);
         await sameShell();
         await d.show('browser');
-        const before = d.asks();
         await d.tool('browser').locator('[data-browser-page="suspended"]').getByRole('button').click();
-        await quoting(expect.poll(d.asks, { timeout: 60_000 }).toBeGreaterThan(before), said);
-        await d.page('the page after a restart, still signed in');
+        await d.loaded(load);
         itsOwn();
       });
 
@@ -194,24 +196,29 @@ for (const carrier of ['relay', 'direct'] as const) {
         const hold = (dir: string) => execFileSync('/bin/bash', ['-c', 'grep -rlaF "$1" "$2" || true', '-', MARK, dir], { encoding: 'utf8' }).split('\n').filter(Boolean);
         for (const hub of readdirSync(tmpdir()).filter((name) => name.startsWith('endpoint-hub-'))) expect(hold(join(tmpdir(), hub)), 'the hub’s own files').toEqual([]);
         expect(hold(join(aUserData, 'mawsd')).filter((path) => path.endsWith('.log')), 'A’s log').toEqual([]);
-        expect(mainSaid(s.page)).not.toContain(MARK);
+        expect(leaks.said, 'and what the app wrote since its first start').toEqual([]);
       });
 
       await test.step('Send: one chat in that folder, the words in it once, and all that was open goes on', async () => {
         await d.typed('typed before the chat');
-        const loads = d.asks();
+        const [loads, load] = [d.asks(), await d.load()];
         await composerOf(s.page).click();
         const from = Date.now();
         await s.page.keyboard.press('Enter');
         const app = await s.session(0);
         await since('sendToChat', from, s.moved(app));
         await quoting(expect(chatText(s.page, ASKED).first()).toBeVisible({ timeout: 60_000 }), said);
+        if (engine !== undefined) {
+          const pid = (await b.request<{ appSessionId: string; pid: number | null }[]>('engine.sessions')).find((one) => one.appSessionId === app)?.pid;
+          const [stands, is] = inFolder(`stat -Lc %i /proc/${pid}/cwd 2>/dev/null || lsof -a -p ${pid} -d cwd -Fi | sed -n 's/^i//p'; ls -di . | awk '{ print $1 }'`).split('\n');
+          expect(stands, 'the engine’s own process stands in the folder').toBe(is);
+        }
         if (engine === undefined) await quoting(expect(chatText(s.page, REPLY).first()).toBeVisible({ timeout: 60_000 }), said);
         await quoting(expect.poll(() => s.written(app), { timeout: 60_000 }).toHaveLength(1), said);
         expect(await s.directory(app)).toBe(folder);
         expect(await s.registered(), 'the worktree is registered nowhere').not.toContain(folder);
         expect((await s.running()).filter(Boolean)).toHaveLength(1);
-        expect(d.asks(), 'the page is not loaded again').toBe(loads);
+        expect([d.asks(), await d.load()], 'the page is not loaded again').toEqual([loads, load]);
         await d.show('files');
         await expect(d.viewer()).toHaveAttribute('data-dirty', 'true');
         await s.shot('5-the-chat');

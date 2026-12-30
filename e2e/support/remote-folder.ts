@@ -57,6 +57,8 @@ export interface SceneOptions {
   aUserData: string;
   env?: Record<string, string>;
   untrusted?: string;
+  /** Told of each start of the app, before anything is asked of it. */
+  onLaunch?: (launch: MawsLaunch) => void;
   /** Folders trusted on B beside those a chat starts in: a linked worktree's trust is its repository's. */
   trusted?: string[];
   /** Where the pictures go, under test-results/. */
@@ -120,6 +122,7 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
   const launch = async (which: 'first' | 'second' = 'first') => {
     const a = await launchMaws({ userData: which === 'first' ? opts.aUserData : opts.secondUserData!, ...(opts.aRoot !== undefined && { root: opts.aRoot }), env: { MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct', which), MAWS_MACHINE_NAME: which === 'first' ? 'A' : 'C', MAWS_E2E_STEP_UP: 'accept' } });
     keepMainLines(a);
+    opts.onLaunch?.(a);
     turnTo(a);
     await linkIs('up');
     return page;

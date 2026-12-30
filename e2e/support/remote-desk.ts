@@ -140,16 +140,22 @@ export function deskAt(s: Awaited<ReturnType<typeof startScene>>, held: Held, na
       signedIn = 'round=trip';
       await desk.page('signed in');
     },
+    /** Which of the server's answers the page on screen is; 0: none. */
+    load: async () => Number(/Load (\d+)\./.exec(await desk.served())?.[1] ?? 0),
+    /** The page is a later answer than `before`, whole. */
+    async loaded(before: number) {
+      await quoting(expect.poll(desk.load, { timeout: 60_000, message: 'the page is loaded again' }).toBeGreaterThan(before), said);
+      await desk.page('its page, loaded again');
+    },
     /** How often the page was asked for. */
     asks: () => (ground.read(asked) ?? '').split('\n').filter((line) => line.endsWith(' /front')).length,
     /** What B's servers were asked by another name than their own. */
     misnamed: () => (ground.read(asked) ?? '').split('\n').filter((line) => line !== '' && !line.startsWith(`localhost:${port} `) && !line.startsWith(`localhost:${api} `)),
     async reload() {
       await show('browser');
-      const before = desk.asks();
+      const before = await desk.load();
       await tool('browser').getByRole('button', { name: 'Reload page' }).click();
-      await quoting(expect.poll(desk.asks, { timeout: 60_000, message: 'B’s server is asked again' }).toBeGreaterThan(before), said);
-      await desk.page('its page, loaded again');
+      await desk.loaded(before);
     },
     async browse(address = `localhost:${port}/front`) {
       await show('browser');

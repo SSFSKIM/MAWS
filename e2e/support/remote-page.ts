@@ -31,6 +31,18 @@ export function keepMainLines(launch: MawsLaunch): void {
   launch.app.process().stderr?.on('data', keep);
 }
 export const mainSaid = (page: Page) => (mainLines.get(page) ?? []).slice(-60).join('\n');
+/** Each line in full that holds `text`, of all the app has written since `watch`. */
+export function linesWith(text: string): { watch(launch: MawsLaunch): void; said: string[] } {
+  const said: string[] = [];
+  const keep = (chunk: Buffer) => said.push(...chunk.toString('utf8').split('\n').filter((line) => line.includes(text)));
+  return {
+    said,
+    watch: ({ app }) => {
+      app.process().stdout?.on('data', keep);
+      app.process().stderr?.on('data', keep);
+    },
+  };
+}
 
 export const main = (page: Page) => page.locator('[data-region="main"]');
 // Words of the conversation itself: the session's cards, beside it, say the last of them too
