@@ -31,6 +31,12 @@ export const asRanThen = (use: Extract<SessionEvent, { kind: 'tool.use' }>): Lef
   const result: SessionEvent = { id, sessionId, at, seq, agentId, parentToolUseId, kind: 'tool.result', toolUseId, content: '', isError: false, structured: null, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid };
   return Object.assign(asLeftOut(result), { ranThen: true as const });
 };
+/** The same of a call a far window holds no result of (RW10 P5): what it was given is there, and that it runs is not for history to say. */
+export const asNotFinished = (use: Extract<SessionEvent, { kind: 'tool.use' }>): Head & { ranThen: true } => {
+  const result: Partial<LeftOut> & Head & { ranThen: true } = asRanThen({ ...use, id: `${use.id}:then` as EventId });
+  delete result.leftOut;
+  return result;
+};
 /** The same of the result of a call that started an agent and did not wait for it. */
 export const asRunsOn = (event: SessionEvent): LeftOut & { ranThen: true } => Object.assign(asLeftOut(event), { ranThen: true as const });
 export const isRanThen = (event: SessionEvent): boolean => 'ranThen' in event;

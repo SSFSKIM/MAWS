@@ -3,7 +3,10 @@
 // `executor`, a new optional field an older endpoint would find malformed, or a stream, only to an endpoint whose `h2`
 // listed it, since an older one would close the channel; each milestone that adds one appends it here and moves
 // `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
+import { PLACES_CAPABILITY } from '@shared/graph/history-place';
+
 export const ENDPOINT_CAPABILITIES = [
+  PLACES_CAPABILITY, // RW10 X9: with an engine host that serves history.window
   // M2: `query.executor` may be `machine`, the services' ledger (`machine.op`, `machine.opQuery`).
   'rl2.executor.machine',
   // M4: a `call` may name its session (`session`), which the `checkout` target rule reads (git.*'s reads).
@@ -179,4 +182,5 @@ export const ENDPOINT_CAPABILITIES = [
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.
   'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
+  'rl2.terminal-tools', // RW10 G9: TERMINAL_TOOLS_CAPABILITY
 ] as const;

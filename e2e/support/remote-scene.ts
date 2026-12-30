@@ -103,8 +103,17 @@ export interface RemoteScene {
   stop(): Promise<void>;
 }
 
-/** B's daemon on another Mac: how to start it, and where its listener and this Mac's hub are. */
-export interface Elsewhere { hubPort: number; address: string; port: number; start(): Promise<ProfileDaemon> }
+/** B's daemon on another computer: how to start it, and where its listener and this one's hub are. */
+export interface Elsewhere {
+  hubPort: number; address: string; port: number;
+  /** B's daemon there, with the scene's own environment for it. */
+  start(env: Record<string, string>): Promise<ProfileDaemon>;
+  /** Where this computer dials B's listener, when not at the address B advertises. */
+  dial?: string;
+  /** B's sminos and B's files, for a scene that plays its sminos (`attach` brings one of its own). */
+  sminos?(rl10Path: string): Promise<FakeSminos>;
+  read?(path: string): string | null;
+}
 
 /** What a spec does with one of A's ways (test/support/loopback-pipe.ts). */
 export type PipeControl = Pick<LoopbackPipe, 'cut' | 'stall' | 'hold' | 'restore' | 'requests'>;
@@ -206,12 +215,14 @@ export async function startRemoteScene(opts: {
     const localB = elsewhere !== undefined ? '' : bRoot === null ? mkdtempSync(join(tmpdir(), 'maws-rb-')) : join(bRoot, 'p');
     if (bRoot !== null) mkdirSync(localB);
     if (localB !== '') undo.push(() => rmSync(bRoot ?? localB, { recursive: true, force: true }));
-    const daemon = elsewhere !== undefined ? await elsewhere.start() : await startProfileDaemon({
+    const read = (path: string): string | null => (elsewhere?.read ? elsewhere.read(path) : existsSync(path) ? readFileSync(path, 'utf8') : null);
+    const bEnv = { MAWS_MACHINE_NAME: name, MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(directPort), ...opts.b?.env };
+    const daemon = elsewhere !== undefined ? await elsewhere.start(bEnv) : await startProfileDaemon({
       userData: localB,
       // under `b.root`, B's tmpdir is the scene's root too: a replay seeds its transcripts only where the config home is
       // under the process's tmpdir (src/engine-host/replay-transcript.ts), and the sockets' short fallbacks are made there;
       // whatever B leaves in it goes with the scene
-      env: { MAWS_MACHINE_NAME: name, MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(directPort), ...(bRoot !== null && { TMPDIR: bRoot }), ...opts.b?.env },
+      env: { ...(bRoot !== null && { TMPDIR: bRoot }), ...bEnv },
       ...(opts.b?.prepare === undefined ? {} : { prepare: opts.b.prepare }),
       nodeArgs: ['--require', preload, ...(opts.b?.nodeArgs ?? [])],
       ...(opts.b?.buildRoot !== undefined && { buildRoot: opts.b.buildRoot }), // UX wave U6f
@@ -242,7 +253,7 @@ export async function startRemoteScene(opts: {
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
       claudeConfigDir: daemon.claudeConfigDir, machine: name, member: org.admin.member,
     });
-    const attachFake = () => startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name);
+    const attachFake = () => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name);
     let fake = producer ? undefined : await attachFake();
     const plane = (): FakeSminos => {
       if (!fake) throw new Error('fake plane not available with X2');
@@ -252,7 +263,7 @@ export async function startRemoteScene(opts: {
 
     const aHub = await (opts.route?.pipe('relay', org.url) ?? pipeTo(org.url));
     undo.push(() => aHub.close());
-    const target = `http://${elsewhere?.address ?? '127.0.0.1'}:${directPort}`;
+    const target = elsewhere?.dial ?? `http://${elsewhere?.address ?? '127.0.0.1'}:${directPort}`;
     const aDirect = opts.route?.direct ? await opts.route.pipe('direct', target) : opts.directPipe === true ? await pipeTo(target) : null;
     if (aDirect !== null) undo.push(() => aDirect.close());
     const directTarget = aDirect === null ? directPort : Number(new URL(aDirect.url).port);
@@ -301,15 +312,15 @@ export async function startRemoteScene(opts: {
     // terminal session's engine session, a lane B session's app session
     type Kept = Record<string, { revision: number; record: { body: { fields: { owners: string[]; project: string | null } } } }>;
     const listingsPath = join(dirname(rl10Path), 'listings.json');
-    const kept = (): Kept => (existsSync(listingsPath) ? (JSON.parse(readFileSync(listingsPath, 'utf8')) as Kept) : {});
+    const kept = (): Kept => JSON.parse(read(listingsPath) ?? '{}') as Kept;
     const restartDaemon = daemon.restart.bind(daemon);
     /** sminos as it follows an endpoint that closed its socket and opened another: from what stands now, and then done. */
     const follows = () => {
-      const before = readFileSync(rl10Path, 'utf8');
+      const before = read(rl10Path);
       const restated = [...listedA.map((held) => held.session.engine), ...[...listedB.values()].map((session) => session.app)];
       const listedBefore = kept();
       return async () => {
-        await expect.poll(() => existsSync(rl10Path) && readFileSync(rl10Path, 'utf8') !== before, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
+        await expect.poll(() => { const now = read(rl10Path); return now !== null && now !== before; }, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
         if (producer) {
           await producer.reconnected(launch());
           // A byte-identical report need not be re-signed. Check authority here;

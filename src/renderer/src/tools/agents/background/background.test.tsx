@@ -6,7 +6,7 @@
 // seeded directly.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
@@ -35,6 +35,7 @@ import { backgroundTool, type BackgroundHandle, type BackgroundParams } from './
 import { useTranscriptStore } from '../../../transcript';
 import { cellId } from '../../../transcript/model/keys';
 import { pagedSource } from '../../../harness/paged';
+import { olderPeer } from '../../../harness/places';
 // E7 end
 import { QUIET_MS } from '../../../ui/spinner';
 
@@ -567,13 +568,14 @@ describe('scheduled jobs', () => {
     const now = Date.parse(ONE_SHOT.at) + 1; // before the one-shot's fire in any zone
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(now);
+    onTestFinished(olderPeer()); // RW10: which is walked back to it; one that serves places answers with it (transcript/far/go.test.ts)
     const history = CRON.filter((e) => (e.seq ?? 0) < 384); // turns 1 to 5: the one-shot made in 1, the tick deleted in 5
     const source = pagedSource(A, history, 0, { soft: 1, hard: 1024 * 1024 }, TEST_MACHINE); // one turn a page
     await act(() => useTranscriptStore.getState().attach(A, source));
     const seen = () => useTranscriptStore.getState().entries[A]!.state.seen;
     expect(seen().has(ONE_SHOT.id)).toBe(false); // the open: the newest window, without the turn that made the job
     expect(seen().size).toBeLessThan(history.length / 2);
-    await mount({ status: null });
+    await mount({ status: null, engineSessionId: ONE_SHOT.sessionId });
     await waitFor(() => expect(heading('scheduled')).toBe('Scheduled 1'));
     expect(scheduled().map(({ id, kind, link }) => ({ id, kind, link }))).toEqual([{ id: '8d1a2582', kind: 'one-shot · session-only', link: 'Open creating turn' }]);
     fireEvent.click(within(document.querySelector<HTMLElement>('[data-scheduled="8d1a2582"]')!).getByRole('button', { name: 'Open creating turn' }));
