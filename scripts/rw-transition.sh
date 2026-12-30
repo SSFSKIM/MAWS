@@ -17,6 +17,8 @@ trap cleanup EXIT
 export CI=1 MAWS_E2E_FOREGROUND=1 MAWS_ENGINE_REPLAY=1 RW_TRANSITION=1 MAWS_CROSS_BUILD_E2E=1 MAWS_E2E_PEER_ROOT="$peer"
 export NODE_OPTIONS=--max-old-space-size=6144
 unset MAWS_E2E_EXECUTABLE MAWS_E2E_BUILD_CACHE MAWS_E2E_BUILD_KEY MAWS_E2E_BUILD_REQUIRE RW_HUB_ROOT RW_MACHINE RW_CLIENT
+# A checkout reused after another job can have its install marker but no root toolchain.
+if [[ ! -x node_modules/.bin/vitest || ! -x node_modules/.bin/playwright ]]; then pnpm install --frozen-lockfile --prefer-offline | tail -4; fi
 (cd "$peer"; ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile --prefer-offline | tail -4)
 node scripts/rw-transition-stores.mjs "$peer"
 for tree in "$PWD" "$peer"; do
@@ -31,7 +33,7 @@ case ${1:-} in
   --built)
     # Reuse only a named product build with no changes to application inputs.
     current=$(git rev-parse --verify "${2:?supply the product build commit}^{commit}")
-    git diff --exit-code "$current" HEAD -- src native apps mods plugins packaging patches build package.json pnpm-lock.yaml electron.vite.config.ts
+    git diff --exit-code "$current" -- src native apps mods plugins packaging patches build package.json pnpm-lock.yaml electron.vite.config.ts
     cp -R test-results/stage20 "$peer/out"
     grep -qRF "$pin" "$peer/out/main"
     grep -qRF "$current" out/main

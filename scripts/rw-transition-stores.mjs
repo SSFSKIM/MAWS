@@ -29,6 +29,8 @@ async function readers(root, name) {
         export { OpLedger } from './src/shared/host/op-ledger';
         export { openRemoteQuestions } from './src/main/attention/remote-questions';
         export { openLinks } from './src/main/ssh-add/links';
+        export { TabStore } from './src/main/browser/tabs';
+        export { SessionMachines } from './src/main/browser/machines';
         export { DEFAULT_PARTITION } from './src/shared/browser/tab';
         export { readTabsFile, TabsFileWriter } from './src/main/browser/persist';
         export { createKeptStore } from './src/main/keep/sealed-store';
@@ -192,9 +194,14 @@ function remembered(old, current) {
   const read = old.readTabsFile(tabs);
   assert.equal(read.broken, false);
   assert.equal(read.file.tabs[0].forward.machine, ref);
-  save(old, read.file);
-  assert.deepEqual(current.readTabsFile(tabs), { broken: false, file: data });
-  console.log('RW12: SSH link, remembered question, browser tabs and their departure marks');
+  // The browser rewrites its snapshot, not the parsed object: the difference matters for fields unknown to it.
+  const keys = (file) => [...file.tabs.map((one) => one.appSessionId), ...Object.keys(file.selected)];
+  const machines = new old.SessionMachines('l'.repeat(22), read.file.machines, keys(read.file));
+  const snapshot = new old.TabStore({ restored: read.file }).snapshot();
+  save(old, { ...snapshot, ...machines.kept(keys(snapshot)) });
+  const after = { version: 1, selected: data.selected, tabs: [{ ...tab, url: 'http://localhost:9000/' }] };
+  assert.deepEqual(current.readTabsFile(tabs), { broken: false, file: after });
+  console.log('RW12: SSH link, remembered question and its mark; browser keeps machine, loses mark and rewrites 127.0.0.1 to localhost');
 }
 
 async function sealed(old, current) {
