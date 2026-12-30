@@ -72,8 +72,8 @@ export const BOTH = {
 export function bothWhy(why: Extract<BothAnswer, { is: 'none' }>['why'], machine: string): string {
   switch (why) {
     case 'key': return `What ${machine} has holds a key, so it isn’t shown here. It is kept there if you replace it.`;
-    case 'too-large': return `What ${machine} has is too long to be shown here. It is kept there if you replace it.`;
-    case 'unread': return `What ${machine} has couldn’t be read as text. It is kept there if you replace it.`;
+    case 'too-large': return `One of the two is too long to be shown here. What ${machine} has is kept there if you replace it.`;
+    case 'unread': return `One of the two couldn’t be read as text. What ${machine} has is kept there if you replace it.`;
     case 'look': return `It was changed on ${machine} since this was looked at. Close this and look again.`;
     case 'here': return 'It was changed on this Mac since this was looked at. Close this and look again.';
     case 'offline': return `${machine} doesn’t answer now.`;

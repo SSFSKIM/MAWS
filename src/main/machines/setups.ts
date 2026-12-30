@@ -388,9 +388,9 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (!there.ok) return none('unread');
       if (there.value.is === 'absent') return none('look');
       if (there.value.is === 'text' && there.value.mark !== asked.held.there.look.instructions.rows.find((row) => row.id === id)?.file?.mark) return none('look');
-      if (here === null) return none('here');
+      if ('why' in here && here.why === 'here') return none('here');
       asked.seen.add(line); // also where the other one isn't shown: the person was told why, and it is kept there
-      return there.value.is === 'text' ? { is: 'both', here, there: there.value.text } : none(there.value.is);
+      return there.value.is !== 'text' ? none(there.value.is) : 'why' in here ? none(here.why) : { is: 'both', here: here.text, there: there.value.text };
     },
 
     async changing(machine, stop, question) {
