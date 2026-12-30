@@ -146,29 +146,17 @@ const before = async (handle: FileHandle, offset: number, length: number): Promi
 /** What stands right before the cursor: other bytes there, and what was read is no longer what the file holds. */
 const tailOf = (bytes: Buffer): string => (bytes.length === 0 ? '' : createHash('sha256').update(bytes).digest('base64url'));
 
-/** Whether the last megabyte before `offset` names `row`. */
-export async function heldBefore(path: string, offset: number, row: string): Promise<boolean> {
-  let handle: FileHandle | null = null;
-  try {
-    handle = await open(path, 'r');
-    return (await before(handle, offset, CHUNK)).includes(`"uuid":"${row}"`);
-  } catch {
-    return false;
-  } finally {
-    await handle?.close().catch(() => {});
-  }
-}
-
 /**
  * `read` brought up to `path`'s last whole line; `saw`, whether a line past it names `row`. Null when there is no file to
- * read, though one was read before; `read` as it is when none was.
+ * read, though one was read before; `read` as it is when none was. A host taking over a journal can also look back
+ * from `searchBefore` for an inherited row, one chunk per read; pass the remaining offset back on the next try.
  */
-export async function advancePoint(path: string, read: PointRead, row: string | null = null): Promise<{ read: PointRead; saw: boolean } | null> {
+export async function advancePoint(path: string, read: PointRead, row: string | null = null, searchBefore = 0): Promise<{ read: PointRead; saw: boolean; searchBefore: number } | null> {
   let handle: FileHandle;
   try {
     handle = await open(path, 'r');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && read.file === '') return { read, saw: false };
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && read.file === '') return { read, saw: false, searchBefore: 0 };
     return null;
   }
   try {
@@ -187,7 +175,7 @@ export async function advancePoint(path: string, read: PointRead, row: string | 
     for (let at = next.offset; ; ) {
       const chunk = Buffer.allocUnsafe(CHUNK);
       const { bytesRead } = await handle.read(chunk, 0, CHUNK, at);
-      if (bytesRead === 0) return { read: { ...next, cut: next.cut || replaced, tail: tailOf(tail) }, saw };
+      if (bytesRead === 0) break;
       at += bytesRead;
       const held = Buffer.concat([rest, chunk.subarray(0, bytesRead)]);
       const whole = held.lastIndexOf(NEWLINE) + 1;
@@ -199,6 +187,16 @@ export async function advancePoint(path: string, read: PointRead, row: string | 
       }
       rest = held.subarray(whole);
     }
+    let remaining = 0;
+    if (row !== null && !saw && !replaced && searchBefore > 0) {
+      const needle = Buffer.from(`"uuid":"${row}"`);
+      const bytes = await before(handle, searchBefore, CHUNK);
+      if (bytes.length !== Math.min(searchBefore, CHUNK)) return null;
+      saw = bytes.includes(needle);
+      // Overlap the boundary so a split uuid is still found.
+      if (!saw && searchBefore > CHUNK && needle.length <= CHUNK) remaining = searchBefore - CHUNK + needle.length - 1;
+    }
+    return { read: { ...next, cut: next.cut || replaced, tail: tailOf(tail) }, saw, searchBefore: remaining };
   } catch {
     return null;
   } finally {
