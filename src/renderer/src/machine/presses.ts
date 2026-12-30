@@ -11,7 +11,7 @@ import { useLayout } from '../stores/layout';
 import { useTerminals } from '../stores/terminals';
 import { offerOf, useUpkeep } from '../stores/upkeep';
 import { chatsHeldOn } from './there';
-import { isPressed, lookOverSsh, openUpdate } from './update';
+import { lookOverSsh, openUpdate, updateOffered } from './update';
 
 export interface PressAct {
   label: string;
@@ -49,10 +49,7 @@ export const PRESSES: Partial<Record<Press, PressAct>> = {
   'update-maws': {
     label: PRESS_LABELS.update,
     going: 'Asking…',
-    offered: (machine) => {
-      const update = offerOf(useUpkeep.getState(), machine)?.update ?? null;
-      return update !== null && isPressed(update.way);
-    },
+    offered: (machine) => updateOffered(useUpkeep.getState(), machine),
     run: (machine, name) => openUpdate(machine, name),
   },
   // one more beside what a silent machine's fault offers first, where this Mac has the way (./MachinePage.tsx)

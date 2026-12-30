@@ -8,8 +8,9 @@
 //   chat while that machine is among the machine menu's ready choices (read again as the roster changes), it is chosen
 //   for the chat as the menu chooses (`chooseSpawnTarget`: the machine already chosen keeps its place and setup);
 //   otherwise it can't be picked, with the menu's reason where the menu greys it. A machine the menu does not list (not
-//   up) reads "Not connected" in that slot. Its Update mawsd, while main's live links (`ssh.links.changed`) offer it, is
-//   an option of its own on the same line: the hosts' read is a snapshot, the links follow the machine.
+//   up) reads "Not connected" in that slot. Its Update MAWS…, while main offers it (../stores/upkeep.ts), is an
+//   option of its own on the same line: the hosts' read is a snapshot, the offers follow the machine. It asks first
+//   (../machine/update.ts), in this dialog's place, and what is begun is told on the machine's page.
 // - Any other row, or a typed target confirmed, starts the run (start.ts), whose sheet replaces this dialog. A typed
 //   target main refuses, and the org's refusals, are said under the field; a call that failed, under what sent it (§13).
 // - The list is a listbox the field's keyboard drives as the machine menu's submenu does: ↓ enters it, ↑ from the first
@@ -20,6 +21,7 @@ import { ipc } from '../ipc/client';
 import { closeDialog, openDialog, type AddMachineChat } from '../sessions/dialogs';
 import type { MachineRef } from '@shared/machine/ref';
 import { closedNow, NOT_LINKED } from '@shared/machine/condition';
+import { PRESS_LABELS } from '@shared/machine/update-words';
 import { closedFor, useCondition } from '../machine/condition';
 import { readMachines, tabProject } from '../sessions/remote-setup';
 import type { SpawnTarget } from '../sessions/spawn-target';
@@ -29,12 +31,13 @@ import { PRIMARY } from '../sessions/ui';
 import { INPUT } from '../settings-tab/parts';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
-import { linkOf, useSshAdd } from '../stores/ssh-add';
+import { useUpkeep } from '../stores/upkeep';
+import { openUpdate, updateOffered } from '../machine/update';
 import { ADD } from './copy';
 import { startRun, unanswered } from './start';
 
 type Host = SshHosts['hosts'][number];
-/** What sent a start: a row's pick or its Update mawsd (by alias), or the typed target's Connect. */
+/** What sent a start: a row's pick or its Update MAWS… (by alias), or the typed target's Connect. */
 type Sender = { alias: string } | 'typed';
 
 /** A6: what an alias's own block writes of where it leads, `user@hostname` (`:port` when not 22); empty where it writes none. */
@@ -116,13 +119,25 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
         if (!gone.current) return openDialog({ kind: 'sshAdd', chat, run });
         if (started) void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
       },
-      linkGone: () => !gone.current && closeDialog(), // an update whose link went: this picker closes, never another
     });
     setStarting(false);
     if (refused === null) return;
     if (refused[0] === ADD.couldNot) setFailed({ from, line: ADD.couldNot });
     else setRefusal(refused);
     field.current?.focus({ preventScroll: true });
+  };
+  const update = async ({ ref, name }: NonNullable<Host['machine']>, alias: string) => {
+    if (starting) return;
+    setStarting(true);
+    setRefusal(null);
+    setFailed(null);
+    const back = document.activeElement;
+    if (opener?.isConnected) opener.focus({ preventScroll: true }); // the question hands the keyboard back there
+    const words = await openUpdate(ref, name, { shows: true, gone: () => gone.current });
+    setStarting(false);
+    if (words === null) return;
+    setFailed({ from: { alias }, line: words });
+    if (back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
   };
   const choose = (machine: NonNullable<Host['machine']>) => {
     const choice = choices?.find((c) => c.machine === machine.ref);
@@ -240,7 +255,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
                     failed={failedFrom(host.alias)}
                     onPick={() => void start({ target: { alias: host.alias }, purpose: 'add' }, { alias: host.alias })}
                     onChoose={choose}
-                    onUpdate={(ref) => void start({ machine: ref, purpose: 'update' }, { alias: host.alias })}
+                    onUpdate={(machine) => void update(machine, host.alias)}
                   />
                 ))}
                 {emptyLine !== null && <p className="m-0 px-2 py-1 text-fg-muted">{emptyLine}</p>}
@@ -262,7 +277,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
 
 /**
  * One alias. With no machine: an option that starts the run. With one (A4): chosen for the chat when the menu offers it
- * ready, else drawn as the menu draws a machine that can't be chosen, with the menu's reason; and its Update mawsd.
+ * ready, else drawn as the menu draws a machine that can't be chosen, with the menu's reason; and its Update MAWS….
  */
 function HostRow({
   host,
@@ -279,15 +294,14 @@ function HostRow({
   failed: string | null;
   onPick(): void;
   onChoose(machine: NonNullable<Host['machine']>): void;
-  onUpdate(ref: string): void;
+  onUpdate(machine: NonNullable<Host['machine']>): void;
 }) {
   const aliasId = useId();
   const reasonId = useId();
   const detail = hostDetail(host);
   const machine = host.machine;
   const found = useCondition((machine?.ref ?? '') as MachineRef);
-  // main's live word on Update mawsd (§10's rule is main's): it goes as the machine disconnects, not at the next open
-  const update = useSshAdd((s) => machine !== null && linkOf(s, machine.ref)?.update === true);
+  const update = useUpkeep((s) => machine !== null && updateOffered(s, machine.ref));
   const fault = found === null ? null : closedNow(found.condition, 'chat');
   const ready = machine !== null && chat !== null && found !== null && fault === null && choices?.some((c) => c.machine === machine.ref) === true;
   // the coordinator's ruling: "Enrolled as {name} · Not connected", in the condition's own short words where the app knows the machine
@@ -335,8 +349,8 @@ function HostRow({
           {label}
         </div>
         {machine !== null && update && (
-          <div role="option" aria-selected={false} aria-describedby={aliasId} tabIndex={-1} onClick={() => onUpdate(machine.ref)} className={`${OPTION} shrink-0 text-fg-muted hover:text-fg`}>
-            {ADD.update}
+          <div role="option" aria-selected={false} aria-describedby={aliasId} tabIndex={-1} onClick={() => onUpdate(machine)} className={`${OPTION} shrink-0 text-fg-muted hover:text-fg`}>
+            {PRESS_LABELS.update}
           </div>
         )}
       </div>

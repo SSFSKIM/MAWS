@@ -232,7 +232,7 @@ export function App() {
   useEffect(() => connectLocalOwner(), []); // P5 O8 M5b: this Mac's one owner, for Add owner on its own sessions
   useEffect(() => connectOrgEnroll(), []); // 2026-12-01: whether this Mac may enroll a machine, for the machine menu's Add machine…
   useEffect(() => connectUpkeep(), []); // RW11 H5: what may be done to the other machines' MAWS over SSH, and what runs
-  useEffect(() => connectSshAdd(), []); // board 934: ssh.add.status and ssh.links, followed
+  useEffect(() => connectSshAdd(), []); // board 934: ssh.add.status, followed
   useEffect(() => connectReaderGrades(), []); // board 525: what another member's session refused is asked afresh when its listing or the member moves
   useEffect(() => persistLayout(ipc), []); // C5: changed layout keys back to main
   useEffect(() => connectVisits(), []); // UX wave U6b-5a (M3): the record of places Back and Forward walk, from the hydrated layout
