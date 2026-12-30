@@ -17,6 +17,9 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, RequestId, TaskId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { GitStatus } from '@shared/ipc/schema/git';
+import { RESULTS_CAPABILITY } from '@shared/ipc/schema/history';
+import { useMachines } from '../../stores/machines';
+import { backgroundTool } from '../../tools/agents/background/BackgroundTool';
 import { addressOf, bareOf } from '@shared/machine/address';
 import { item, record, remoteRow, status, T0 } from '../../../../../test/support/builders';
 import { event } from '../../../../../test/support/agents-events';
@@ -264,6 +267,52 @@ describe('the Agents card', () => {
 });
 
 describe('the Background card', () => {
+  it.each(['A', 'B'] as const)('a remote %s shell reads a fresh tail by job and opens that same Log from both lists without a path', async lane => {
+    const id = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+    const engine = lane === 'B' ? live({ appSessionId: id }) : null;
+    const before = useMachines.getState();
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Lab', local: false, state: 'up', since: T, generation: 1, capabilities: [RESULTS_CAPABILITY] }]);
+    offs.push(() => useMachines.setState(before));
+    useSessions.setState({
+      listed: new Map([[id, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane, availability: lane === 'A' ? 'foreign_held' : null }), appId: id }]]),
+      engine: engine ? new Map([[id, engine]]) : new Map(),
+      records: engine ? new Map([[id, record(id)]]) : new Map(),
+    });
+    if (lane === 'A') {
+      applyLaneAState(id, laneAState(id, { engineSessionId: 'eng-r', turn: { running: true, unknown: false } }));
+      noteLaneAJobs(id, [{ taskId: 's1', kind: 'shell', toolUseId: 'toolu_s1', startedAt: T, description: 'Shell s1', outputFile: null, status: 'running' }]);
+    }
+    const graph = applyTaskEvents(emptyGraph(), lane === 'B' ? [shellOf('s1', null, 1)] : []);
+    offs.push(registerRemoteTaskFeed((session) => session === id ? (onGraph) => (onGraph(graph), () => {}) : null));
+    const handle = backgroundTool.createState({ appSessionId: id, instanceId: 'test', session: null, params: {} });
+    offs.push(() => backgroundTool.dispose(handle));
+    const Body = backgroundTool.render;
+    render(<QueryClientProvider client={queryClient}>
+      <Summary appSessionId={id} />
+      <Body state={handle} ctx={{ appSessionId: id, session: null, status: engine, pinned: false, visible: true, focusRequest: 0, setTitle: () => {}, close: () => {}, openTool: panelHost.addTool, editorHost: { surface: 'panel', tabId: 'background:test' } }} />
+    </QueryClientProvider>);
+    await act(async () => {});
+    pressTask('s1');
+    const ref = { of: { conversation: lane === 'A' ? 'eng-r' : 'sess-1' }, item: { is: 'job', taskId: 's1', toolUseId: 'toolu_s1' } };
+    expect(bridge.invoked('history.result')).toEqual([{ ...ref, offset: 0, length: 4096, tail: true }]);
+    expect(bridge.machines('history.result')).toEqual([OTHER_MACHINE]);
+    await act(async () => bridge.reply('history.result', { is: 'part', content: 'done', offset: 9000, bytes: 9004, length: 4, truncated: false, version: 'one' }));
+    expect(screen.getByLabelText('Last output of Shell s1').textContent).toBe('done');
+    for (const name of ['Open all of it', 'Output']) {
+      addTool.mockClear();
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(addTool).toHaveBeenCalledWith('log', { appSessionId: id, params: expect.objectContaining({ ref, title: 'Shell s1' }) });
+    }
+    if (lane === 'A') expect(within(taskRow('s1')).getByRole('button', { name: 'Stop Shell s1' }).getAttribute('aria-disabled')).toBe('true');
+    if (lane === 'B') {
+      pressTask('s1');
+      pressTask('s1');
+      await act(async () => bridge.reply('history.result', { is: 'unavailable' }));
+      expect(screen.getByLabelText('Last output of Shell s1').textContent).toBe('This result isn’t available.');
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    }
+  });
+
   it('a command’s row opens its last output in place, read again while it runs, and closes it', async () => {
     const reads: number[] = [];
     fake.client.readSpill = (_, { offset = 0 }) => (reads.push(offset), Promise.resolve({ content: 'one\ntwo\n', bytes: 8, offset, length: 8, truncated: false }));

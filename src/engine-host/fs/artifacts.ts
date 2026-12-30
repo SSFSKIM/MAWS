@@ -52,7 +52,7 @@ export async function readSpill(paths: StorePaths, { path, offset = 0, length = 
   }
 }
 
-async function readFully(file: FileHandle, length: number, position: number): Promise<Buffer> {
+export async function readFully(file: FileHandle, length: number, position: number): Promise<Buffer> {
   const buffer = Buffer.alloc(length);
   let filled = 0;
   while (filled < length) {
@@ -65,7 +65,7 @@ async function readFully(file: FileHandle, length: number, position: number): Pr
 
 // Where `page` must end so it does not end inside a UTF-8 sequence, and how many bytes that last sequence lacks (0 when
 // the page ends on a boundary). Bytes that are not valid UTF-8 are left as they are.
-function utf8Cut(page: Buffer): { end: number; missing: number } {
+export function utf8Cut(page: Buffer): { end: number; missing: number } {
   const whole = { end: page.length, missing: 0 };
   let start = page.length - 1;
   while (start >= 0 && page.length - start <= 4 && (page[start] & 0xc0) === 0x80) start--; // back over continuation bytes

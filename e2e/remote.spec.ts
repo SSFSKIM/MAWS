@@ -54,6 +54,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { SessionEvent } from '../src/shared/graph/events';
+import type { SessionRecord } from '../src/shared/graph/session'; // RW10 G3
 import { addressOf } from '../src/shared/machine/address';
 import { machineProjectId } from '../src/shared/machine/project-ids'; // the UX wave, U9: a plain folder's project, as sminos derives it
 import type { MachineRef } from '../src/shared/machine/ref';
@@ -72,6 +73,7 @@ import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
 import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openAppDestination, openSurface, showSessionCards, sideColumn, sideGroup, sideTabNames, surface, unfoldSessionCard } from './support/shell';
 import { terminalSession, type TerminalSession } from './support/lane-a'; // RW10 G1
+import { FULL_CAPABILITIES } from '../test/support/fake-bridge'; // RW10 G3
 import { rowOf as fleetRow } from './support/fleet-scene'; // RW10 G1
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
 import { FINISHED_TURN_LINE } from './support/turn-line';
@@ -3417,6 +3419,8 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
 // B's keeps its pane through the link's drop, one status line above it, and the reader keeps their place (A4); a Stop
 // pressed in A reaches B's engine and the turn ends (A11). A's way to B is the hub alone (the relay), so cutting its pipe
 // takes the link down.
+const PAST_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d7';
+const PAST_REPLY = 'The lighthouse was repainted last week.';
 const PLACE_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d5';
 const PLACE_TURNS = 10; // enough of B's history for the pane to scroll
 const longReply = (turn: number) => Array.from({ length: 12 }, (_, k) => `B’s reply ${turn}, paragraph ${k + 1}.`).join('\n\n');
@@ -3494,12 +3498,16 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   const scene = (held.scene = await startRemoteScene({
     scratch: join(opts.root, 'scene'),
     aUserData: opts.aUserData,
-    directPipe: opts.direct ?? opts.search?.direct,
+    directPipe: opts.direct ?? opts.search?.direct, ended: opts.search ? PAST_SESSION : undefined,
     b: {
       root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
       env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', ...opts.bEnv },
       prepare: ({ claudeConfigDir }) => {
-        if (opts.search) seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, opts.search.terminal);
+        if (opts.search) {
+          seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, opts.search.terminal);
+          seedTranscript(claudeConfigDir, checkout, PAST_SESSION,
+            [terminalRow(1, 'user', 'Read the logbook.', checkout), terminalRow(2, 'assistant', PAST_REPLY, checkout)].map(row => ({ ...row, sessionId: PAST_SESSION })));
+        }
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
         opts.prepare?.({ claudeConfigDir, checkout });
@@ -5056,6 +5064,16 @@ for (const direct of [true, false]) test(`Find it: both sessions on another mach
       await picture(index ? 'terminal' : 'app');
     }
     await search();
+    await input.fill('lighthouse');
+    const earlier = palette.getByRole('option').filter({ hasText: PAST_REPLY });
+    await expect(earlier).toContainText('Ended', { timeout: 30_000 });
+    await picture('ended');
+    await earlier.click();
+    await expect(main(page).locator('[data-landed]').filter({ hasText: PAST_REPLY })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (CSS.highlights as unknown as Map<string, Set<Range>>).get('transcript-place')?.size ?? 0)).toBe(1);
+    await expect(main(page).getByRole('heading', { name: 'Read the logbook.' })).toBeVisible();
+    await picture('earlier');
+    await search();
     scene.aDirect?.cut();
     scene.aHub.cut();
     await expect(palette.getByRole('status')).toContainText(B_NAME, { timeout: 60_000 });
@@ -5103,6 +5121,356 @@ for (const direct of [true, false]) test(`Find it: both sessions on another mach
   } finally {
     held.transcript?.();
     await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// RW10 G3 (docs/doperpowers/specs/2026-12-30-rw10-supervision-depth-peers-design.md; docs/protocol/session-summaries.md):
+// B's sessions followed from A without being opened, of both kinds: which failed, which finished and waits to be read, what
+// runs in one, what each last said, in the sidebar, on the card, on Fleet and under Recent; a turn that ends there told as
+// one here; a reply from the card, to one at rest, which only the Send wakes; and what isn't known drawn as not known.
+const TOLD = {
+  works: { engine: 'b0c0d0e0-0000-4000-8000-0000000001a1', title: 'Sort the invoices', first: 'Sort the invoices', says: 'I have an agent reading them.' },
+  fails: { engine: 'b0c0d0e0-0000-4000-8000-0000000001a2', title: 'Move the archive', first: 'Move the archive', why: 'The disk of the archive is full.' },
+  rests: { engine: 'b0c0d0e0-0000-4000-8000-0000000001a3', title: 'Name the folders', first: 'Name the folders', says: 'They are named after the clients.' },
+  terminal: { engine: 'b0c0d0e0-0000-4000-8000-0000000001a4', title: 'Tidy the desk folder', says: 'The desk folder is tidy.', launch: 'L-terminal-told' },
+};
+const AGENT_DONE = 'The invoices are sorted.';
+const WOKEN = 'Named again, by year.';
+type Told = { tag: string; session: string; delivery: string };
+
+async function toldScene(opts: { root: string; aUserData: string; direct: boolean; env?: Record<string, string> }, held: Held & { terminal?: TerminalSession | null }) {
+  const checkout = join(opts.root, 'b-checkout');
+  const journals = join(opts.root, 'journals');
+  for (const dir of [checkout, journals]) mkdirSync(dir);
+  git(checkout, 'init', '-q', '-b', 'invoices');
+  git(checkout, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'first');
+  const works = new SideJournal(TOLD.works.engine, checkout);
+  const asked = works.prompt();
+  const agent = works.agent('a000000000000001', 'Read the invoices');
+  works.reply(asked, TOLD.works.says);
+  works.completed(asked);
+  const next = works.prompt();
+  agent.completed('All of them are read.');
+  works.reply(next, AGENT_DONE);
+  works.completed(next);
+  works.turn('By year, then.');
+  const fails = new SideJournal(TOLD.fails.engine, checkout);
+  fails.failedTurn(TOLD.fails.why);
+  const rests = new SideJournal(TOLD.rests.engine, checkout);
+  rests.turn(TOLD.rests.says);
+  const woken = new SideJournal(TOLD.rests.engine, checkout, [], 1);
+  woken.turn(WOKEN);
+  const fixtures = [works, fails, rests, woken].map((journal, n) => journal.write(journals, `launch-${n}`)).join(',');
+  const rows = [terminalRow(1, 'user', TOLD.terminal.title, checkout), terminalRow(2, 'assistant', TOLD.terminal.says, checkout)].map((row, n) => ({ ...row, gitBranch: 'invoices', sessionId: TOLD.terminal.engine, timestamp: new Date(Date.now() - (30 - n) * 60_000).toISOString() }));
+  const paths = { claudeConfigDir: '', sminosHome: '' };
+  const scene = (held.scene = await startRemoteScene({
+    scratch: join(opts.root, 'scene'),
+    aUserData: opts.aUserData,
+    directPipe: opts.direct,
+    b: {
+      root: '/tmp', // as laneBOpened's
+      env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixtures, DISABLE_AUTOUPDATER: '1', ...opts.env },
+      prepare: (at) => {
+        Object.assign(paths, at);
+        writeFileSync(join(at.claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
+        writeFileSync(join(at.claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        void seedTranscript(at.claudeConfigDir, checkout, TOLD.terminal.engine, rows);
+      },
+    },
+  }));
+  const { b } = scene;
+  await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
+  const project = await b.request<{ id: string }>('session.projects.add', { directory: checkout });
+  type Status = { process: string; turn: unknown; engineSessionId: string | null };
+  const status = (app: string) => b.request<Status>('session.status', { appSessionId: app }).catch(() => null);
+  const turnOver = async (app: string) => { const s = await status(app); return s !== null && s.process === 'ready' && s.turn === null; };
+  const runs = async (app: string) => (await status(app))?.process === 'ready';
+  const ends: (() => void)[] = [];
+  held.transcript = () => ends.forEach((end) => end());
+  const bProject = machineProjectId((await scene.org.chain()).org, B_NAME);
+  const start = async (one: { engine: string; title: string; first: string }) => {
+    const app = (await b.request<{ appSessionId: string }>('session.create', { projectId: project.id, location: null })).appSessionId;
+    await b.request('session.intent.patch', { appSessionId: app, patch: { gateway: 'direct' } });
+    ends.push(goOnWithTranscript({ userData: b.userData, configHome: b.claudeConfigDir, directory: checkout, app, sessionId: one.engine, entrypoint: 'sdk-ts' }));
+    const started = await b.request<{ status: string }>('session.start', { appSessionId: app, message: { content: one.first, display: one.first }, options: {} });
+    expect(started.status, `B's session starts: ${JSON.stringify(started)}`).not.toBe('needs_trust');
+    await expect.poll(() => turnOver(app), { timeout: 60_000, message: `${one.title}: its first turn ends\n${b.log().slice(-4000)}` }).toBe(true);
+    await scene.sminos.list({ engine: one.engine, app, owners: [scene.member], project: bProject, title: one.title, cwd: checkout });
+    return app;
+  };
+  const app = { works: await start(TOLD.works), fails: await start(TOLD.fails), rests: await start(TOLD.rests), terminal: TOLD.terminal.engine };
+  await expect.poll(async () => (await b.request<{ conversation?: { mark: string | null } }>('session.status', { appSessionId: app.rests })).conversation?.mark ?? null, { timeout: 30_000 }).not.toBeNull();
+  await b.request('session.stop', { appSessionId: app.rests, reason: 'archive' }); // as MAWS lets an idle one go: nobody stopped it
+  await expect.poll(() => runs(app.rests), { timeout: 30_000 }).toBe(false);
+  const registry = (pid: number) => join(paths.claudeConfigDir, 'sessions', `${pid}.json`);
+  mkdirSync(join(paths.claudeConfigDir, 'sessions'), { recursive: true });
+  const { bridge } = (held.terminal = await terminalSession({
+    store: { addRegistryRecord: async (pid: number, record: unknown) => (writeFileSync(registry(pid), JSON.stringify(record)), registry(pid)), removeRegistryRecord: async (pid: number) => rmSync(registry(pid), { force: true }) } as never,
+    sminosHome: paths.sminosHome, sessionId: TOLD.terminal.engine, cwd: checkout, bridge: { launch: TOLD.terminal.launch },
+  }));
+  const sent: { rpc: string; args: Record<string, unknown> }[] = []; // to the terminal's bridge, through sminos
+  scene.sminos.laneA(PROJECT, { engine: TOLD.terminal.engine, title: TOLD.terminal.title, cwd: checkout, owners: [scene.member], launch: TOLD.terminal.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES, rpc: (command) => (sent.push(command), { state: 'done', result: {} }) });
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct), MAWS_MACHINE_NAME: 'A' } }));
+  keepMainLines(a);
+  const { page } = a;
+  page.setDefaultTimeout(30_000);
+  await page.evaluate(() => {
+    const told: Told[] = ((window as unknown as { __told: Told[] }).__told = []);
+    window.maws.on('attention.notified', (payload, from) => void told.push({ tag: String((payload as { attentionId: unknown }).attentionId), session: `${JSON.stringify(from ?? null)} ${(payload as { appSessionId: string }).appSessionId}`, delivery: (payload as { delivery: string }).delivery }));
+  });
+  const at = { works: addressOf(b.ref, app.works), fails: addressOf(b.ref, app.fails), rests: addressOf(b.ref, app.rests), terminal: addressOf(b.ref, app.terminal) };
+  await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B\n${mainSaid(page)}` }).toBe('up');
+  for (const id of Object.values(app)) await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === id), { timeout: 60_000, message: `${id} is a row of A's\n${mainSaid(page)}` }).toBe(true);
+  const told = () => page.evaluate(() => (window as unknown as { __told: Told[] }).__told);
+  const said = async () => `${mainSaid(page)}\nA shows: ${(await page.locator('body').innerText()).slice(0, 5000)}\nnotices: ${JSON.stringify(await told())}\nB's log:\n${b.log().slice(-3000)}`;
+  /** The hover card of a session's sidebar row. */
+  const card = async (key: keyof typeof at) => {
+    const dialog = page.getByRole('dialog', { name: TOLD[key].title });
+    await page.mouse.move(900, 500);
+    // one that is written in stays with the pointer gone; the first Escape is a notice's, where one is up
+    await expect(async () => {
+      if ((await page.locator('[data-hover-card]').count()) > 0) await page.keyboard.press('Escape');
+      await expect(page.locator('[data-hover-card]')).toHaveCount(0, { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await sessionRow(page, at[key]).hover();
+    await quoting(expect(dialog).toBeVisible({ timeout: 15_000 }), said);
+    return dialog;
+  };
+  /** What its engine was asked in this launch of it. */
+  const wrote = async (key: 'works' | 'rests') => (await writtenOnB(b, app[key])).flatMap(({ type, message }) => (type !== 'user' ? [] : [typeof message?.content === 'string' ? message.content : ((message?.content as { text?: string }[])[0]?.text ?? '')]));
+  return { scene, b, a, page, app, at, bridge, told, said, card, runs, turnOver, sent, wrote };
+}
+
+for (const direct of [false, true]) {
+  test(`RW10 G3: B’s sessions followed from A without being opened, ${direct ? 'straight to B' : 'through the hub'}: failed, finished, at work, what each last said, a turn’s end told once, and a reply that alone wakes`, async () => {
+    test.setTimeout(420_000);
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-told-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-told-'));
+    const held: Held & { terminal?: TerminalSession | null } = { scene: null, a: null };
+    try {
+      const s = await toldScene({ root, aUserData, direct }, held);
+      const { page, at, app, b } = s;
+      const shots = join(REPO_ROOT, 'test-results', 'rw10-g3');
+      mkdirSync(shots, { recursive: true });
+      const shoot = async (name: string, again?: () => Promise<unknown>) => {
+        if (direct) return;
+        for (const theme of ['dark', 'light'] as const) {
+          await invoke(page, 'settings.set', { theme });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await again?.();
+          await page.waitForTimeout(400);
+          await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+        }
+      };
+      const row = (key: keyof typeof at) => sessionRow(page, at[key]);
+      const marks = async (key: keyof typeof at) => row(key).getByRole('img').first().getAttribute('aria-label', { timeout: 5_000 }).catch(() => null);
+      /** What B holds of it, for a mark that is another. */
+      const onB = async (key: keyof typeof at) => {
+        const { person, unread, lastSeen, updatedAt, holder } = (await b.request<Partial<SessionRecord> | null>('session.get', { appSessionId: app[key] })) ?? {};
+        return `B holds of it: ${JSON.stringify({ person, unread, lastSeen, updatedAt, holder })}`;
+      };
+      const isMarked = (key: keyof typeof at, says: string | RegExp, message?: string) => quoting(expect.poll(() => marks(key), { timeout: 150_000, message }).toMatch(typeof says === 'string' ? new RegExp(`^${says}$`) : says), async () => `${await onB(key)}\n${await s.said()}`);
+      const noticesOf = async (key: keyof typeof at) => (await s.told()).filter(({ session }) => session.includes(app[key])).length;
+      await expandMachine(page, b.ref);
+      await isMarked('fails', 'Stopped on an error');
+      await isMarked('works', 'Running');
+      await isMarked('rests', 'Wrote to you');
+      await isMarked('terminal', 'Wrote to you');
+      await expect(row('terminal'), 'when it last did something, not when it was listed').toContainText('29m');
+      await shoot('sidebar');
+      const says: Record<keyof typeof at, string[]> = {
+        works: ['⎇ invoices', 'Waits for a subagent', TOLD.works.says],
+        fails: ['⎇ invoices', 'The turn ended with an error'],
+        rests: ['⎇ invoices', TOLD.rests.says],
+        terminal: ['⎇ invoices', 'Running in Terminal', TOLD.terminal.says],
+      };
+      for (const key of ['works', 'fails', 'rests', 'terminal'] as const) {
+        const card = await s.card(key);
+        for (const words of says[key]) await quoting(expect(card.getByText(words, { exact: true }), `${key}: ${words}`).toBeVisible({ timeout: 15_000 }), s.said);
+        await expect(card.getByRole('textbox')).toBeVisible();
+        await shoot(`card-${key}`, () => s.card(key));
+      }
+      await page.mouse.move(900, 500);
+      await showView(page, 'Attention');
+      await openEveryList(page);
+      await expect(listHeading(page, 'Needs attention')).toHaveAccessibleName('Needs attention, 3');
+      await expect(listHeading(page, 'Working')).toHaveAccessibleName('Working, 1, 1 running');
+      await shoot('lists');
+      await fleetRow(page).click();
+      const onFleet = page.locator('[data-fleet-session]').filter({ visible: true });
+      await quoting(expect(onFleet).toHaveCount(4, { timeout: 30_000 }), s.said);
+      for (const name of [/^Move the archive, Stopped on an error/, /^Tidy the desk folder, Wrote to you, .*29m$/, /^Name the folders, Wrote to you/, /^Sort the invoices, Running, .*1 subagent running/]) await expect(page.getByRole('row', { name })).toHaveCount(1);
+      await shoot('fleet');
+      for (const key of ['works', 'fails', 'rests', 'terminal'] as const) {
+        await page.locator(`[data-fleet-session="${at[key]}"]`).first().click();
+        await page.mouse.move(400, 700);
+        const status = page.locator('[data-fleet-status]').filter({ visible: true });
+        await quoting(expect(status.getByText('says' in TOLD[key] ? (TOLD[key] as { says: string }).says : 'The turn ended with an error').first()).toBeVisible({ timeout: 15_000 }), s.said);
+        await expect(status.locator('[data-status-facts]')).toContainText({ works: '1 subagent running', fails: 'No subagents', rests: 'No subagents', terminal: 'Subagents not known' }[key]);
+        await expect(status.getByRole('textbox')).toBeVisible();
+        await shoot(`status-${key}`);
+      }
+      await backToTabs(page);
+      await menu(s.a.app, 'palette.open');
+      const recent = page.getByRole('dialog', { name: 'Command palette' }).getByRole('group', { name: 'Recent' });
+      for (const { title } of Object.values(TOLD)) await expect(recent.getByRole('option', { name: title }), `Recent: ${title}`).toContainText(`@${B_NAME}`);
+      await shoot('recent');
+      await page.keyboard.press('Escape');
+      expect(await s.told(), 'what was so when A started is told to nobody').toEqual([]);
+      expect(await s.runs(app.rests), 'nothing A drew has started it').toBe(false);
+      await showProjectList(page);
+
+      await test.step('a turn that ends on B is told once, and its row and card say what came of it', async () => {
+        await b.request('session.send', { appSessionId: app.works, content: 'Go on.' });
+        await quoting(expect.poll(() => noticesOf('works'), { timeout: 60_000 }).toBe(1), s.said);
+        await isMarked('works', 'Wrote to you');
+        const card = await s.card('works');
+        await quoting(expect(card.getByText(AGENT_DONE)).toBeVisible({ timeout: 30_000 }), s.said);
+        await expect(card.getByTestId('hover-behind')).toHaveCount(0);
+        await page.waitForTimeout(6_000);
+        expect(await noticesOf('works')).toBe(1);
+      });
+
+      await test.step('a terminal session at work, and at rest again', async () => {
+        s.bridge.emit({ type: 'turn', phase: 'start', turnId: 'told-1', agentId: null });
+        await isMarked('terminal', /running$/);
+        s.bridge.emit({ type: 'turn', phase: 'complete', turnId: 'told-1', agentId: null });
+        await isMarked('terminal', 'Wrote to you');
+      });
+
+      await test.step('a reply from the card, to one at rest: writing starts nothing, the words stay, and Enter wakes it', async () => {
+        await s.card('rests');
+        const field = () => page.getByRole('dialog', { name: TOLD.rests.title }).getByRole('textbox', { name: `Reply to ${TOLD.rests.title}` });
+        await field().click();
+        await page.keyboard.type('By year, ');
+        await page.waitForTimeout(4_000);
+        expect(await s.runs(app.rests), 'written in, and it rests').toBe(false);
+        await shoot('reply');
+        await page.keyboard.press('Escape');
+        const card = await s.card('rests');
+        await expect(field(), 'the card closed and opened again').toHaveValue('By year, ');
+        await field().click();
+        await page.keyboard.press('End');
+        await page.keyboard.type('please.');
+        const from = Date.now();
+        await page.keyboard.press('Enter');
+        await quoting(expect.poll(() => s.runs(app.rests), { timeout: 60_000 }).toBe(true), s.said);
+        await quoting(expect(card.getByText(WOKEN)).toBeVisible({ timeout: 60_000 }), s.said);
+        console.log(`[g3] ${direct ? 'direct' : 'relay'}: the reply to one at rest, from Enter to its answer on the card: ${Date.now() - from} ms`);
+        expect(await mainTabs(page).filter({ hasText: TOLD.rests.title }).count(), 'opened nowhere').toBe(0);
+        expect(await s.wrote('rests'), 'once').toEqual(['By year, please.']);
+      });
+
+      await test.step('a reply to the terminal’s from the card', async () => {
+        const card = await s.card('terminal');
+        const field = card.getByRole('textbox', { name: `Reply to ${TOLD.terminal.title}` });
+        await field.click();
+        await page.keyboard.type('Thank you.');
+        await page.keyboard.press('Enter');
+        await quoting(expect.poll(() => s.sent.length, { timeout: 30_000 }).toBe(1), s.said);
+        expect(s.sent[0]).toMatchObject({ rpc: 'send', args: { session: TOLD.terminal.engine, text: 'Thank you.' } });
+        await expect(card.getByText(`The terminal on ${B_NAME} has it`)).toBeVisible({ timeout: 15_000 });
+      });
+
+      await test.step('B out of hearing: its rows are as last heard, and the turn that ends meanwhile is told when it is back, once', async () => {
+        s.bridge.emit({ type: 'turn', phase: 'start', turnId: 'told-2', agentId: null });
+        await isMarked('terminal', /running$/);
+        const ways = [s.scene.aHub, ...(s.scene.aDirect === null ? [] : [s.scene.aDirect])];
+        for (const way of ways) way.cut();
+        await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 60_000 }).not.toBe('up');
+        await isMarked('terminal', /when last heard$/);
+        const card = await s.card('terminal');
+        await expect(card.getByText(TOLD.terminal.says), 'its last words stay').toBeVisible();
+        await expect(card.getByRole('textbox'), 'nothing can be sent there now').toHaveCount(0);
+        await shoot('cut', () => s.card('terminal'));
+        await b.request('session.send', { appSessionId: app.works, content: 'And now?' });
+        await expect.poll(() => s.turnOver(app.works), { timeout: 60_000 }).toBe(true);
+        for (const way of ways) way.restore();
+        await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 90_000 }).toBe('up');
+        await quoting(expect.poll(() => noticesOf('works'), { timeout: 60_000 }).toBe(2), s.said);
+        s.bridge.emit({ type: 'turn', phase: 'complete', turnId: 'told-2', agentId: null });
+        await isMarked('terminal', 'Wrote to you');
+        await isMarked('works', 'Wrote to you');
+      });
+
+      await test.step('B’s MAWS started again: the rows say the same, and nothing is told a second time', async () => {
+        const before = await s.told();
+        await b.restart();
+        await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 90_000 }).toBe('up');
+        await page.waitForTimeout(8_000);
+        await isMarked('fails', 'Stopped on an error');
+        await isMarked('works', 'Wrote to you');
+        expect(await s.told()).toEqual(before);
+      });
+
+      await test.step('words left on the card are in its composer once it is opened', async () => {
+        const card = await s.card('works');
+        await card.getByRole('textbox', { name: `Reply to ${TOLD.works.title}` }).click();
+        await page.keyboard.type('Then send them.');
+        await page.keyboard.press('Escape');
+        await row('works').click();
+        await quoting(expect(composerOf(page)).toContainText('Then send them.', { timeout: 60_000 }), s.said);
+      });
+      expect(s.a.consoleErrors()).toEqual([]);
+    } finally {
+      held.transcript?.();
+      await held.a?.cleanup();
+      await held.terminal?.close();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('RW10 G3: a B from before says of its sessions what its listing does, and what it doesn’t say is not known', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-told-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-told-'));
+  const held: Held & { terminal?: TerminalSession | null } = { scene: null, a: null };
+  try {
+    const s = await toldScene({ root, aUserData, direct: false, env: { MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.summaries' } }, held);
+    const { page, at } = s;
+    await expandMachine(page, s.b.ref);
+    const card = await s.card('works');
+    await expect(card.getByTestId('hover-answer'), 'its last words').toHaveCount(0);
+    await page.mouse.move(900, 500);
+    await fleetRow(page).click();
+    await page.getByRole('searchbox', { name: 'Find a session' }).or(page.getByPlaceholder('Find a session')).first().fill(TOLD.works.title.slice(0, 8)); // nothing says that it runs: it has no row here until it is looked for
+    await page.locator(`[data-fleet-session="${at.works}"]`).first().click();
+    const status = page.locator('[data-fleet-status]').filter({ visible: true });
+    await quoting(expect(status.locator('[data-status-facts]')).toContainText('Subagents not known', { timeout: 30_000 }), s.said);
+    mkdirSync(join(REPO_ROOT, 'test-results', 'rw10-g3'), { recursive: true });
+    const shoot = async (name: string) => {
+      for (const theme of ['dark', 'light'] as const) {
+        await invoke(page, 'settings.set', { theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(REPO_ROOT, 'test-results', 'rw10-g3', `${name}-${theme}.png`) });
+      }
+    };
+    await shoot('older-status');
+    await backToTabs(page);
+    // and a word for its state that this app doesn't know says nothing of whether it runs
+    const project = machineProjectId((await s.scene.org.chain()).org, B_NAME);
+    await s.scene.sminos.list({ engine: TOLD.works.engine, app: s.app.works, owners: [s.scene.member], project, title: TOLD.works.title, state: 'hibernating' });
+    await quoting(expect(sessionRow(page, at.works).getByRole('img', { name: 'Open elsewhere, its state not known' })).toBeVisible({ timeout: 30_000 }), s.said);
+    await expect((await s.card('works')).getByTestId('hover-too-old')).toHaveText('State not known. The MAWS on B is too old to say.');
+    await shoot('older-unknown');
+    await s.b.request('session.send', { appSessionId: s.app.works, content: 'Go on.' });
+    await expect.poll(() => s.turnOver(s.app.works), { timeout: 60_000 }).toBe(true);
+    const field = (await s.card('works')).getByRole('textbox', { name: `Reply to ${TOLD.works.title}` });
+    await field.click();
+    await page.keyboard.type('By year?');
+    await page.keyboard.press('Enter');
+    await quoting(expect.poll(() => s.wrote('works'), { timeout: 60_000, message: 'the reply reaches it all the same' }).toEqual([TOLD.works.first, 'Go on.', 'By year?']), s.said);
+    expect(await s.told(), 'a turn nobody told of is not announced').toEqual([]);
+  } finally {
+    held.transcript?.();
+    await held.a?.cleanup();
+    await held.terminal?.close();
     await held.scene?.stop();
     rmSync(aUserData, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });

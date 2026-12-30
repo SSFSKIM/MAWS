@@ -113,7 +113,7 @@ import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -177,7 +177,7 @@ export type EndpointOptions = {
   /** MAWS's own projects as checkouts (P5 O3-D M4, `mawsd` injects them), known beside RL10's; `authorization.checkouts` replaces both. */
   projects?: CheckoutSource;
   /** The suites' seams for subscriptions: the resume window, lane A's ring and the unsent stream's bound. */
-  subscriptions?: { resumeMs?: number; ringBytes?: number; backlogBytes?: number; recheckRetryMs?: readonly number[]; transmitDeadlineMs?: number };
+  subscriptions?: { resumeMs?: number; ringBytes?: number; backlogBytes?: number; recheckRetryMs?: readonly number[]; transmitDeadlineMs?: number; summariesPaceMs?: { now: number; steps: number } };
   /** P5 O7 M5c review 1: the suites' seam for a remote acquisition's bound (acquire.ts' ACQUIRE_WITHIN_MS). */
   acquireWithinMs?: number;
   /** P5 O18 M2: the suites' seam for the log plane's uplink (uplink.ts' cap, reserve and ask wait). */
@@ -1064,7 +1064,7 @@ export class Endpoint implements EndpointModule {
         this.artifactRanks.dropSession(target);
         this.streams.accessMoved();
         ended.moved(target.session); // RW10 X8
-        this.calls.accessChanged(); // the question sheet's C7: a history read's sheet verdicts taken before it are none
+        this.calls.accessChanged(target.session); // the question sheet's C7: a history read's sheet verdicts taken before it are none
       }),
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
@@ -1167,6 +1167,8 @@ export class Endpoint implements EndpointModule {
       // the question sheet's C6.1: the `sheet` feed and the `attention` feed's sheet items, by the one resolver
       sheetListed,
       bindings: sheetBindings,
+      sessions: () => this.rl10.members.sessions(), // RW10 G3
+      summariesPaceMs: seams.summariesPaceMs,
       records: recordSource,
       recheckRetryMs: seams.recheckRetryMs,
       fatesListed: (channel) => this.fatesListed(channel),
@@ -1193,6 +1195,29 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      engineParked: () => this.#services?.engineParked?.() === true,
+      searchOwners: () => {
+        const can = this.rl10.sminosCapabilities();
+        return can?.includes('ownership') ? can.includes('ownerships') ? 'many' : 'single' : null;
+      },
+      ownerships: sessions => this.rl10.ownerships(sessions),
+      ownership: (session, afterPacking) => this.rl10.ownership(session, afterPacking),
+      watchEngine: (session, changed) => {
+        const services = this.#services;
+        if (!services) { changed(); return () => {}; }
+        const off = services.onEvent((owner, message) => {
+          if (owner !== 'engine-host' || message.name !== 'session.status') return;
+          const status = (message.payload as { status?: { engineSessionId?: string | null; process?: string } })?.status;
+          if (status?.process !== 'exited' && (!status?.engineSessionId || (typeof session === 'string' ? status.engineSessionId === session : session.has(status.engineSessionId)))) changed();
+        });
+        // mawsd reports the current generation synchronously on attachment.
+        let generation: number | undefined;
+        const link = services.onUpstream(status => {
+          if (!status.connected || (generation !== undefined && generation !== status.generation)) changed();
+          generation = status.generation;
+        });
+        return () => { off(); link(); };
+      },
       stillAdmitted: (channel) => this.channels.stillAdmitted(channel),
       standings, waits,
       dispatch,
@@ -1500,6 +1525,11 @@ export class Endpoint implements EndpointModule {
     return endpointStatus(this.#state, this.#headHash, links, { endpoint: this.own.closed, engineHost: this.#engineHostLedger });
   }
 
+  async historyEnded(conversation: string): Promise<boolean> {
+    const held = await this.rl10.ownership(conversation);
+    return !!held?.current() && (held.statement.standing === 'never' || held.statement.standing === 'ended');
+  }
+
   /** The enrollment held (`machine.identity`'s project id, P5 O3-D D38); null while unenrolled, a pending provisioning included. */
   enrollment(): EnrollmentState | null {
     return this.#state?.enrolled ? current(this.#state) : null;
@@ -1755,6 +1785,9 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;
+    if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;
+    if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends

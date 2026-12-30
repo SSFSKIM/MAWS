@@ -6,8 +6,10 @@ import { loadEngineJournal } from '../../../../../../test/support/fixtures';
 import { journalToEvents } from '../../../transcript/dev/journal';
 import {
   agentRows,
+  applySnapshot,
   applyTaskEvents,
   emptyGraph,
+  jobRef,
   markExited,
   mergeRuns,
   mergeSidecars,
@@ -111,6 +113,38 @@ describe('task graph', () => {
 
   describe('the background shell’s output path', () => {
     const events = replayed('pass2', 'per-task-stop-on');
+
+    it('keeps a job in the conversation that reported it, even after a new status in the app tab', () => {
+      const taskId = id('build');
+      const start = event('task.started', { taskId, toolUseId: 'first', sessionId: 'before' });
+      const tasks = [{ taskId, taskType: 'local_bash', description: 'build', ambient: false }];
+      const listed = applySnapshot(emptyGraph(), tasks, start.sessionId);
+      expect(node(listed, taskId).conversation).toBe('before');
+      const again = applySnapshot(graphOf([start], listed), tasks, event('tasks.snapshot', { sessionId: 'after' }).sessionId);
+      expect(node(again, taskId)).toMatchObject({ conversation: 'before', toolUseId: 'first' });
+      const next = graphOf([event('task.started', { taskId, sessionId: 'after' })], again);
+      expect(node(next, taskId)).toMatchObject({ conversation: 'after', toolUseId: null });
+    });
+
+    it('binds a snapshot-only job to its own result, and ignores the same id reported by a different conversation', () => {
+      const started = event('tasks.snapshot', { tasks: [{ taskId: 'build', taskType: 'local_bash', description: 'make', ambient: false }] });
+      const result = event('tool.result', { agentId: 'child', toolUseId: 'first', structured: { backgroundTaskId: 'build' }, content: 'Output is being written to: /tmp/first' });
+      const earlier = graphOf([started, result]);
+      const ref = { of: { conversation: 'sess-1' }, agent: 'child', item: { is: 'job', taskId: 'build', toolUseId: 'first' } };
+      expect(jobRef(node(earlier, 'build'))).toEqual(ref);
+      const later = graphOf([event('tool.result', { sessionId: 'other', toolUseId: 'later', structured: { backgroundTaskId: 'build' }, content: 'Output is being written to: /tmp/later' })], earlier);
+      expect(jobRef(node(later, 'build'))).toEqual(ref);
+      expect(node(later, 'build').outputFile).toBe('/tmp/first');
+    });
+
+    it('a listing without the start can learn the call from the matching end, but not a later unrelated result', () => {
+      const listed = applySnapshot(emptyGraph(), [{ taskId: id('build'), taskType: 'local_bash', description: 'build', ambient: false }]);
+      const end = event('task.notification', { taskId: 'build', toolUseId: 'original', outputFile: '/tmp/file' });
+      const other = event('task.notification', { taskId: 'build', sessionId: 'other', toolUseId: 'next', outputFile: '/tmp/next' });
+      const done = node(graphOf([end, other], listed), 'build');
+      expect(jobRef(done)).toEqual({ of: { conversation: 'sess-1' }, item: { is: 'job', taskId: 'build', toolUseId: 'original' } });
+      expect(done.outputFile).toBe('/tmp/file');
+    });
 
     it('comes from the Bash result text at seq 44 and equals the notification’s outputFile at 71, character for character', () => {
       const at44 = graphOf(upTo(events, 44));

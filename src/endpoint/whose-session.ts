@@ -55,10 +55,21 @@ export async function theirsAlone(state: EndpointState, member: string, now: num
   };
 }
 
+const hasEnded = (held: Ownership) => held.standing === 'never' ||
+  (held.standing === 'ended' && ['ended', 'retire', 'continued', 'replaced'].includes(held.reason ?? ''));
+
+/** A confirmed predecessor gives no right of its own. Its evidence can still contradict the successor’s owner. */
+export function agreesWithOwner(held: Ownership, member: string, alone: (name: string) => boolean): boolean {
+  if (!hasEnded(held) || held.record === 'unread' || held.record === 'provisional') return false;
+  if (held.named.some(owner => owner !== member) || !held.machines.every(alone)) return false;
+  const owners = held.record === 'final' ? held.owners.filter(owner => owner !== '@machine') : [];
+  return owners.length ? owners.every(owner => owner === member) : !held.bound;
+}
+
 /** P6. Neither an old share nor today's resolution of @machine confers a right.
  * The process and the freshness of this statement are the caller's to check. */
 export function mayReadEnded(held: Ownership, member: string, alone: (name?: string) => boolean): boolean {
-  if (held.standing !== 'never' && !(held.standing === 'ended' && ['ended', 'retire', 'continued', 'replaced'].includes(held.reason ?? ''))) return false;
+  if (!hasEnded(held)) return false;
   if (held.record === 'unread' || held.record === 'provisional') return false;
   if (held.record === 'final') {
     const named = held.owners.filter(owner => owner !== '@machine');

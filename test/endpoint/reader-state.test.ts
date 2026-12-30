@@ -520,8 +520,8 @@ describe('every record a member is sent carries their own reading', () => {
     const offered = (Object.keys(REGISTRY.commands) as Array<keyof typeof REGISTRY.commands>).filter((name) => Object.hasOwn(OFFERS.commands, name));
     expect(offered.filter((name) => reading(REGISTRY.commands[name].output)).sort()).toEqual(['session.get', 'session.list', 'session.reader.update', 'session.rename', 'session.terminalRecord', 'session.update']);
     const events = Object.keys(REGISTRY.events) as Array<keyof typeof REGISTRY.events>;
-    // `remote.terminal`: main's own, to its windows, of a record the machine already answered as this member reads it
-    expect(events.filter((name) => reading(REGISTRY.events[name])).sort()).toEqual(['ownerChannel.changed', 'remote.terminal', 'session.changed']);
+    // `remote.terminal` and `remote.summaries`: main's own, to its windows, of what the machine already said as this member reads it
+    expect(events.filter((name) => reading(REGISTRY.events[name])).sort()).toEqual(['ownerChannel.changed', 'remote.summaries', 'remote.terminal', 'session.changed']);
   });
 });
 

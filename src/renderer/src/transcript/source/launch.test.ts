@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest';
 import { isHead } from '../model/cut';
 import { builder, tool } from '../model/test-events';
 import { CONTENT_STEP } from '@shared/graph/light-event';
-import { LaunchPages, type ReadContent, type ReadRecent } from './launch';
+import { launchPages, LaunchPages, type ReadContent, type ReadRecent } from './launch';
 import { HistoryPager } from './older';
 
 const at = (event: SessionEvent, seq: number): SessionEvent => ({ ...event, seq, id: `app:l:${seq}:0` as EventId });
@@ -34,6 +34,24 @@ it('reads what was missed unasked, and no more: what was unread before waits, an
   pages.goesOn(told([known(text(90))], 'block.text', { after: { seq: 80, idx: 0 } }));
   await pages.whole(['app:l:1:0' as EventId]); // asked for by the reader, after it
   expect(ranges()).toEqual([[49, 50], [89, 90], [0, 1]]);
+});
+
+it('recovers a remote launch result from its exact disk call when even a one-row page leaves it out', async () => {
+  const source = made(() => b.result('t1', 'the beginning'), 50);
+  const content = 'the beginning'.padEnd(5000, 'a');
+  const whole = JSON.stringify({ ...source, id: 'on-disk', seq: null, content });
+  const invoke = vi.fn(async (name: string) => name === 'session.content'
+    ? { ok: true, value: { page: { events: [], lastSeq: 50, complete: true } } }
+    : { ok: true, value: { is: 'part', length: whole.length, content: whole, offset: 0, bytes: whole.length, version: 'v', truncated: false } });
+  const pages = launchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), { invoke, localMachine: 'LocalMachine00000000' } as never, 'OtherMachineRef0000000/app' as never);
+  pages.opened(told([text(1)], 'block.text', {}));
+  pages.heard([made(() => b.toolUse('t1', 'Bash', { command: 'pnpm test' }), 40)]);
+  pages.goesOn(told([source], 'content', { after: { seq: 45, idx: 0 }, lightThrough: null }));
+  const now: SessionEvent[] = [];
+  pages.onContent(events => now.push(...events));
+  expect(await pages.whole([source.id])).toBe('whole');
+  expect(now).toMatchObject([{ id: source.id, seq: 50, content }]);
+  expect(invoke).toHaveBeenCalledWith('history.result', expect.objectContaining({ of: { conversation: source.sessionId }, item: { is: 'call', kind: 'tool.result', toolUseId: 't1' } }), { machine: 'OtherMachineRef0000000' });
 });
 
 it('draws a missed result too large to come by what its call was, which came live', () => {

@@ -4,6 +4,9 @@
 // and even with no loss the order after a rewrite need not be delivery order.
 import { randomUUID } from 'node:crypto';
 import type { MessageUuid } from '@shared/graph/ids';
+import { titleFromPrompt } from '@shared/sessions/prompt-title';
+import type { FileReader } from './chain-follower';
+import { firstPromptIn } from './summarize';
 import type { Follow } from './follow';
 
 export type PlaceSource = NonNullable<Follow['forPlaces']>;
@@ -13,10 +16,20 @@ export class HistoryBranch {
   readonly positions: number[] = [];
   readonly messages = new Map<MessageUuid, number>();
   readonly replaced = new Set<MessageUuid>();
+  readonly results = new Map<string, number>();
   readonly turns = new Set<number>();
   private readonly prompts = new Map<MessageUuid, MessageUuid | null>();
   private readonly cuts: number;
   private count = 0;
+  lastMessageAt: string | null = null;
+  private untitled?: string | null;
+
+  async title(reader: FileReader): Promise<string | null> {
+    const { transcriptTitle, foldedFile } = this.source.follower;
+    if (transcriptTitle || !foldedFile) return transcriptTitle;
+    if (this.untitled === undefined) this.untitled = titleFromPrompt(await firstPromptIn(reader, foldedFile.size));
+    return this.untitled;
+  }
 
   constructor(private readonly source: PlaceSource) {
     const { follower, index } = source;
@@ -75,9 +88,23 @@ export class HistoryBranch {
     return true;
   }
 
+  // A queued message is named by its carrier's engine id, not the id of
+  // the attachment. A standalone relay or notice has only its source row.
+  messageAt(p: number, fields = this.source.index.fields(p)): MessageUuid | null {
+    if (fields.kind === 'turn.started') return fields.userMessageUuid;
+    if (fields.kind !== 'subagent.message' && fields.kind !== 'notice.posted') return fields.messageUuid;
+    const { index } = this.source;
+    const row = index.sourceOf(p);
+    if (row && fields.kind === 'subagent.message' && p > 0 && index.sourceOf(p - 1) === row) {
+      const carrier = index.fields(p - 1);
+      if (carrier.kind === 'user.message') return carrier.messageUuid;
+    }
+    return row;
+  }
+
   private add(p: number, fields: ReturnType<PlaceSource['index']['fields']>): void {
     const at = this.positions.length;
-    const message = fields.kind === 'turn.started' ? fields.userMessageUuid : fields.messageUuid;
+    const message = this.messageAt(p, fields);
     if (message !== null) {
       if (this.replaced.has(message)) return;
       if (fields.kind === 'user.message') {
@@ -89,7 +116,14 @@ export class HistoryBranch {
       }
       if (!this.messages.has(message)) this.messages.set(message, at);
     }
+    // Not the last record or last event: a duration, a progress row or an
+    // inherited timestamp is not the time a message was written.
+    if (fields.kind === 'user.message' || fields.kind === 'assistant.block.complete' || fields.kind === 'tool.result' || fields.kind === 'subagent.message') {
+      const row = this.source.index.sourceOf(p);
+      if (row) this.lastMessageAt = this.source.follower.timestampOf(row) ?? this.lastMessageAt;
+    }
     if (fields.kind === 'turn.started') this.turns.add(at);
+    if (fields.kind === 'tool.result' && fields.toolUseId !== null) this.results.set(fields.toolUseId, p);
     this.positions.push(p);
   }
 }

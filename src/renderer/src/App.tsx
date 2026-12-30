@@ -11,6 +11,7 @@ import { connectChannelAction } from './channel/open-action'; // U11a M5
 import { registerShellActions } from './app/shell-actions';
 import { ipc } from './ipc/client';
 import { connectShell } from './ipc/events';
+import { connectReplyHandOver } from './projects/reply-handover';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
@@ -126,6 +127,7 @@ import { registerTranscriptActions as registerMawsTranscriptActions } from './tr
 import { registerScmTool } from './tools/scm';
 // E6 end
 import { pullTool } from './pulls/PullTool';
+import { readTool } from './transcript/far/ReadTool';
 import { pageTools } from './pages/PageTab';
 import { connectPageActions } from './pages/ways';
 // E3 start
@@ -217,6 +219,7 @@ export function App() {
   useEffect(() => useSettings.getState().connect(), []);
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectIntents(ipc), []); // RW6: the messages on their way, their lines and their ends
+  useEffect(() => connectReplyHandOver(ipc), []); // RW10 G3: a reply not sent, in the composer of the session once it is opened
   useEffect(() => connectStarts(ipc), []); // RW9 F6: the chats that are starting on other machines, brought in as they are there
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
@@ -369,6 +372,7 @@ export function App() {
   }, []);
   // E6 end
   useEffect(() => void registerPanelTool(pullTool), []); // a pull request as a tab of a session's space
+  useEffect(() => void registerPanelTool(readTool), []); // RW10: a conversation no session is in, to be read
   useEffect(() => pageTools.forEach((tool) => void registerPanelTool(tool)), []); // the sidebar's pages as tabs
   useEffect(() => connectPageActions(), []);
   // E3 start: side threads (E3 execution document, M3): the Side pane, registered once and never unregistered (C8a's

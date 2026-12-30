@@ -268,6 +268,7 @@ const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'commands.session.intent.resolveWorktree.output.intent.launchedBy.action': JSON_OBJECT,
   'commands.session.list.output.sessions[].launchedBy.action': JSON_OBJECT,
   'commands.session.rename.output.record.launchedBy.action': JSON_OBJECT,
+  'commands.session.summaries.output.sessions[].record.launchedBy.action': JSON_OBJECT,
   'commands.session.terminalRecord.output.launchedBy.action': JSON_OBJECT,
   'commands.session.update.output.launchedBy.action': JSON_OBJECT,
   'events.remote.terminal.record.launchedBy.action': JSON_OBJECT,

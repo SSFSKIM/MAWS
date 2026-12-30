@@ -51,6 +51,7 @@
 import { MESSAGE_MAX_BYTES } from '../../../apps/org-protocol/src/index.ts';
 import type { CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
+import { RESULTS_CAPABILITY } from '@shared/ipc/schema/history';
 import { peerLists } from '../machines/remote/capabilities';
 import { dispatchOverLink, inTurn } from '../machines/remote/dispatch';
 import type { RemoteLink } from '../machines/remote/link';
@@ -97,7 +98,7 @@ const unavailable = (): Result => ({ ok: true, value: { events: [], lastSeq: 0, 
 /** A transcript read from disk: its events carry no `seq`. */
 const fromDisk = (page: Events) => page.events.length > 0 && page.events.every((event: SessionEvent) => typeof event.seq !== 'number');
 const plus = (a: Omitted | undefined, b: Omitted | undefined): Omitted | undefined =>
-  a === undefined ? b : b === undefined ? a : { events: a.events + b.events, bytes: a.bytes + b.bytes, seq: b.seq ?? a.seq };
+  a === undefined ? b : b === undefined ? a : { events: a.events + b.events, bytes: a.bytes + b.bytes, seq: b.seq ?? a.seq, ...((a.items || b.items) && { items: [...(b.items ?? []), ...(a.items ?? [])] }) };
 
 /** What one read carried, for its timing line: the path that answered, the pages that crossed and their bytes. */
 type Count = { path: HistoryPath; pages: number; bytes: number };
@@ -137,7 +138,12 @@ async function readWithinBudget(link: RemoteLink, input: Record<string, unknown>
       deps.log(`${said}: the channel's peer no longer takes the byte budget; read again without it`);
       return DOWNGRADED;
     }
-    const result = await pageOver(link, deps, count, { ...fields, maxBytes }, { capability: 'rl2.events-budget', input: fields });
+    const results = link.peerCapabilities()?.includes(RESULTS_CAPABILITY);
+    let result = await pageOver(link, deps, count, { ...fields, maxBytes, ...(results && { results: true }) }, { capability: 'rl2.events-budget', input: fields });
+    // A staggered update can leave the engine host behind its endpoint. Keep the old bounded page then.
+    if (results && !result.ok && (result.error.code === 'invalid_input' || refusalOf(result) === 'malformed')) {
+      result = await pageOver(link, deps, count, { ...fields, maxBytes }, { capability: 'rl2.events-budget', input: fields });
+    }
     if (result.fellBack === true) {
       deps.log(`${said}: a page went to a peer that doesn't take the byte budget; read again without it`);
       return DOWNGRADED;
@@ -158,7 +164,7 @@ async function readWithinBudget(link: RemoteLink, input: Record<string, unknown>
   // alone past the budget leaves its page empty with `earlier` past it: the page before is read, so the answer has rows.
   if (page.lastSeq === 0) {
     let omitted = page.omitted;
-    while (page.omitted !== undefined && page.events.length === 0 && page.earlier !== undefined) {
+    while (page.omitted !== undefined && page.events.length === 0 && page.earlier !== undefined && (omitted?.items?.length ?? 0) < 32) {
       deps.log(`${said}: an item of ${page.omitted.bytes} bytes alone past the channel's budget; left out, reading the page before it`);
       const before = await ask({ appSessionId: app, afterSeq: null, limit: null, before: page.earlier });
       if (before === DOWNGRADED) return null;

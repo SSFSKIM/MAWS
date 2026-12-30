@@ -77,6 +77,7 @@ import { installChannelFixture } from './org/channel-fixture'; // P5 O8 M7a Task
 import { installRegistryFixture } from './org/registry-fixture'; // the project registry's M11: a harness build's only
 import { createRemoteLaneA, routeLaneA } from './lane-a/remote'; // P5 O9 M9
 import { shownSessions } from './lane-b/remote-interest'; // RW4
+import { createReplying } from './lane-b/replying'; // RW10 G3
 import { createRemoteLaneB, routeLaneB, standInForMachines } from './lane-b/remote'; // P5 O7 M2; the project registry's M11: standInForMachines, its e2e fixture's
 import { ArtifactMachines } from './artifacts/machines'; // P5 O7 M5a
 import { dialDirect } from './machines/remote/carriers'; // P5 O7 M2: the dev session's directMap in front of it
@@ -574,10 +575,13 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     return win ? electronWindowShown(win) : null;
   };
   let chatsStarting: () => readonly string[] = () => []; // RW9 F6: startIntents' below
+  const replying = createReplying(() => remoteLaneB.refresh()); // RW10 G3
+  registerMainHandler('remote.replying', ({ to }, { client }) => replying.set(client, to));
   const remoteLaneB = createRemoteLaneB({
     local,
     layout,
     starting: () => chatsStarting(),
+    replying: () => replying.now(), // RW10 G3
     laneOf: (machine, session) => laneOfRow(machine, session),
     othersOf: (machine, session) => othersRow(machine, session), // board #525
     standing: (machine, session) => standingOf(machine, session), // the Peers spec, §9
@@ -1437,6 +1441,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
 
   // ---- C5: notifications, dock badge and the quit guard ----
   startAttention(view, {
+    local,
     actions: notificationActions({ local, dispatch: hosts.dispatch, view, intents }),
     settings: () => settings.state().settings,
     port: clientPort,
@@ -1444,6 +1449,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     remote: remoteLaneB.attention,
     mods: { hosts, view }, // the mod client repair's U4: a mod's own notifications
     onShowAsked: (listener) => hosts.onEvent('attention.showAsked', ({ appSessionId }) => listener(appSessionId as AppSessionId)), // the Messages page
+    remoteTurns: remoteLaneB.summaries, // RW10 G3
+    isMine: (machine, app) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === app && row.mine),
     remoteTitle: (machine, app) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === app)?.title ?? null,
     // the question sheet's C6.2 (Z8): another machine's sheet questions told once, across the app's restarts
     remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),

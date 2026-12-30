@@ -1,13 +1,16 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clientOf } from '../ipc/clients';
-import { emit } from '../ipc/events';
+import { emit, emitFrom } from '../ipc/events';
 import { registerMainHandler } from '../ipc/router';
 import { appWindows } from '../windows';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { digest, item, record } from '../../../test/support/builders';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../test/support/machine';
+import { UNSAID } from '@shared/sessions/summary';
+import type { MachineRef } from '@shared/machine/ref';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { emittedAttentionSource } from '../../services/sessions/index';
@@ -58,9 +61,9 @@ describe('attention startup', () => {
     const id = 'viewed' as AppSessionId;
     const spine = fakeSpineView({ records: [record(id)] });
     const observe = (items: AttentionItem[]) => spine.setAttention(id, items);
-    const stop = startAttention(spine, { settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('already open'); } }) });
+    const stop = startAttention(spine, { local: TEST_MACHINE, settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('already open'); } }) });
     const handler = vi.mocked(registerMainHandler).mock.calls.find(([name]) => name === 'attention.viewing')![1] as (input: { appSessionId: AppSessionId }, context: unknown) => void;
-    const view = () => handler({ appSessionId: id }, { client: clientOf(sender as never) });
+    const view = () => handler({ appSessionId: id }, { client: clientOf(sender as never), target: TEST_MACHINE });
     try {
       view();
       sender.emit('did-start-loading'); // also fires for an iframe
@@ -82,12 +85,36 @@ describe('attention startup', () => {
     } finally { stop(); }
   });
 
+  // RW10 G3: a page's client names another machine's session by its bare id, with that machine as the target
+  it('knows a page at another machine’s session by its address: the turn that ends there is told while the page is elsewhere, and not to who looks at it', () => {
+    const sender = Object.assign(new EventEmitter(), { id: 8, isDestroyed: () => false });
+    vi.mocked(appWindows).mockReturnValue([Object.assign(new EventEmitter(), { webContents: sender, isFocused: () => true }) as never]);
+    const id = 'same-id' as AppSessionId; // on both
+    let changed: (change: unknown) => void = () => {};
+    const turn = (phase: string, endedAt: string | null) => ({ turn: { phase, startedAt: '2026-12-30T10:00:00Z', endedAt }, holder: 'self', updatedAt: '2026-12-30T10:00:00Z' });
+    const ends = (at: string) => changed({ machine: OTHER_MACHINE, opening: false, moved: [{ app: id, was: { ...UNSAID, ...turn('working', null) }, is: { ...UNSAID, ...turn('idle', at) } }] });
+    const stop = startAttention(fakeSpineView({ records: [record(id)] }), {
+      local: TEST_MACHINE, settings: () => SETTINGS_DEFAULTS_V21, isMine: () => true, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('already open'); } }),
+      remoteTurns: { sayAgain: () => {}, onChange: (listener) => ((changed = listener as never), () => {}) },
+    });
+    const viewing = vi.mocked(registerMainHandler).mock.calls.find(([name]) => name === 'attention.viewing')![1] as (input: { appSessionId: AppSessionId | null }, context: unknown) => void;
+    const look = (target: MachineRef) => viewing({ appSessionId: id }, { client: clientOf(sender as never), target });
+    try {
+      look(OTHER_MACHINE);
+      ends('2026-12-30T10:01:00Z');
+      expect(emitFrom).not.toHaveBeenCalled();
+      look(TEST_MACHINE);
+      ends('2026-12-30T10:02:00Z');
+      expect(emitFrom).toHaveBeenCalledWith(OTHER_MACHINE, 'attention.notified', expect.objectContaining({ appSessionId: id, delivery: 'in-app' }));
+    } finally { stop(); }
+  });
+
   it('delivers a failed notification reply only after the newly created page asks for pending navigation', async () => {
     const id = 'cold-window' as AppSessionId;
     const spine = fakeSpineView({ records: [record(id)] });
     const win = { isMinimized: () => false, show: vi.fn(), focus: vi.fn() };
     const openWindow = vi.fn(() => win as never);
-    const stop = startAttention(spine, { settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow }),
+    const stop = startAttention(spine, { local: TEST_MACHINE, settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow }),
       actions: { reply: vi.fn().mockRejectedValue(new Error('Host unavailable')), offer: vi.fn(), allow: vi.fn(), deny: vi.fn() } });
     try {
       spine.putDigest(digest(id, { phase: 'working' }));
@@ -123,7 +150,7 @@ describe('attention startup', () => {
       emit: bus.emit,
       store: { list, replaceForSession: async () => {}, retireForSession: async () => {} },
     });
-    const stop = startAttention(inProcessView(model, bus), { settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('not clicked'); } }) });
+    const stop = startAttention(inProcessView(model, bus), { local: TEST_MACHINE, settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('not clicked'); } }) });
     try {
       await vi.advanceTimersByTimeAsync(0);
       expect(list).toHaveBeenCalledTimes(2);
@@ -147,7 +174,7 @@ describe('attention startup', () => {
   it('tells a page that announces itself every machine’s attention again', () => {
     vi.mocked(registerMainHandler).mockClear();
     const remote = { machines: () => [], machine: () => null, onChange: () => () => {}, sayAgain: vi.fn() };
-    const stop = startAttention(fakeSpineView(), { settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('not clicked'); } }), remote });
+    const stop = startAttention(fakeSpineView(), { local: TEST_MACHINE, settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('not clicked'); } }), remote });
     try {
       const pending = vi.mocked(registerMainHandler).mock.calls.find(([name]) => name === 'attention.pendingNavigate')![1] as () => { navigate: unknown };
       expect(remote.sayAgain).not.toHaveBeenCalled();

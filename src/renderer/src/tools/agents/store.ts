@@ -292,10 +292,12 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
         );
     };
 
-    const applyDisk = (id: AppSessionId, patch: Partial<TaskGraphEntry['disk']>) => {
+    // A sidecar has no session id. Keep the conversation of the listing, not the one in the tab when a row is opened.
+    const conversationOf = (id: AppSessionId) => sessions.getState().engine.get(id)?.engineSessionId ?? sessions.getState().records.get(id)?.engineSessionId ?? null;
+    const applyDisk = (id: AppSessionId, patch: Partial<TaskGraphEntry['disk']>, conversation = conversationOf(id)) => {
       const e = read(id);
       let graph = readsOf(id);
-      if (patch.agents) graph = mergeSidecars(graph, patch.agents);
+      if (patch.agents) graph = mergeSidecars(graph, patch.agents, conversation);
       if (patch.runs) graph = mergeRuns(graph, patch.runs);
       write(id, { disk: { ...e.disk, ...patch }, graph });
     };
@@ -320,10 +322,11 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
 
     const readDisk = (id: AppSessionId) => {
       const still = current(id);
+      const conversation = conversationOf(id);
       agentWorkClient()
         .subagents(id)
         .then(
-          (agents) => still(() => applyDisk(id, { agents, error: null })),
+          (agents) => still(() => applyDisk(id, { agents, error: null }, conversation)),
           (error: unknown) => still(() => applyDisk(id, { error: messageOf(error) })),
         );
       readRuns(id);
@@ -355,7 +358,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
         }
         patch.launchId = status.launchId;
       }
-      graph = applySnapshot(graph, status.backgroundTasks); // after the relaunch's exit mark, so the new launch's tasks stay running
+      graph = applySnapshot(graph, status.backgroundTasks, status.engineSessionId); // after the relaunch's exit mark, so the new launch's tasks stay running
       if (status.process === 'exited') graph = markExited(graph, status.exit?.at ?? nowIso());
       write(id, { ...patch, graph });
       settleEnded(id);

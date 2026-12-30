@@ -14,7 +14,7 @@
 // the machine it goes to (the IPC message's last argument; none is the local machine), validated as a `MachineRef`, and a
 // handler learns it as `ctx.target`. A command graded `client` (O1 M4) is the local app's own: for another machine's ids it
 // is refused `host_unavailable` before any handler runs, since an app effect has no app to run in there, except
-// `attention.viewing`, answered with no effect (its only effect is the local notifier's).
+// `attention.viewing`: which conversation a page is at is the notifier's here to know, wherever that session is.
 //
 // P5 O6 M3 ("Machine links"): any other command for another machine, its input validated here, goes to the connection
 // manager (`RouterOptions.remote`, src/main/machines/manager.ts), which answers it through that machine's link, or
@@ -253,9 +253,8 @@ function routerOver<R extends WireRegistry>(registry: R): Omit<Router<R>, 'insta
       }
       if (refusal !== undefined) return { ok: false, error: refusal };
     }
-    if (target !== local && !OPENED_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_TOOL_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_REMOTE_VIEW.has(name) && !SAVED_HERE_FOR_ANY_MACHINE.has(name) && !PEERS_HERE_FOR_ANY_MACHINE.has(name)) {
+    if (target !== local && !OPENED_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_TOOL_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_REMOTE_VIEW.has(name) && !SAVED_HERE_FOR_ANY_MACHINE.has(name) && !PEERS_HERE_FOR_ANY_MACHINE.has(name) && name !== 'attention.viewing') {
       if (gradeOf(name) === 'client' && !ANSWERED_BY_ITS_LINK.has(name)) {
-        if (name === 'attention.viewing') return { ok: true, value: undefined as CommandOutput<CommandName> };
         return { ok: false, error: ipcError('host_unavailable', `${name}: not available for a session on another machine yet`) };
       }
       if (!remote) return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${target} is not connected`) };

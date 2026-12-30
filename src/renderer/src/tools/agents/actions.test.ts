@@ -1,8 +1,6 @@
-// UX wave U3, first landing (docs/doperpowers/plans/2026-11-12-ux-wave-U3a-arrivals.md, decision 22, Interfaces I): the
-// app's "Open output" on a task's notice is the Log on the file, for the row's session, where that session is one MAWS
-// runs; a terminal session's notice gets no act, as the background work list gives its jobs no Output.
+// The notice opens the same Log as the background work list, by path here and reference elsewhere.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId, TaskId, ToolUseId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { record } from '../../../../../test/support/builders';
 import { at, OTHER_MACHINE } from '../../../../../test/support/machine';
@@ -34,7 +32,7 @@ afterEach(() => {
 });
 
 describe('outputAction', () => {
-  it('opens the Log on the row’s path for the row’s session, on this Mac and on another machine', () => {
+  it('keeps the session on notices without a job id so Log can refuse a nonlocal path', () => {
     outputAction(RUN)!(OUTPUT);
     outputAction(ELSEWHERE)!(OUTPUT);
     expect(openLog.mock.calls).toEqual([
@@ -43,10 +41,19 @@ describe('outputAction', () => {
     ]);
   });
 
-  it('gives no act for a terminal session, a background job’s, another machine’s terminal session, or a row with no session', () => {
+  it('binds Open output to the notice’s own conversation and call for both kinds of remote session', () => {
     const remoteTerminal = addressOf(OTHER_MACHINE, 'pane' as AppSessionId);
     useSessions.setState({ listed: new Map([[remoteTerminal, { lane: 'A' } as never]]) });
-    expect([outputAction(TERMINAL), outputAction(SEAT), outputAction(remoteTerminal), outputAction(null)]).toEqual([null, null, null, null]);
+    const task = { ...OUTPUT, conversation: 'original' as SessionId, taskId: 'bt1' as TaskId, toolUseId: 'tool' as ToolUseId };
+    for (const session of [ELSEWHERE, remoteTerminal]) {
+      expect(outputAction(session)).not.toBeNull();
+      outputAction(session)!(task);
+      expect(openLog).toHaveBeenLastCalledWith(session, OUTPUT.path, OUTPUT.title, { of: { conversation: 'original' }, item: { is: 'job', taskId: 'bt1', toolUseId: 'tool' } });
+    }
+  });
+
+  it('leaves local terminal sessions and rows with no session alone', () => {
+    expect([outputAction(TERMINAL), outputAction(SEAT), outputAction(null)]).toEqual([null, null, null]);
     expect(openLog).not.toHaveBeenCalled();
   });
 });

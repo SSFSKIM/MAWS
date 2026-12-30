@@ -168,6 +168,16 @@ export class SideJournal {
     return uuid;
   }
 
+  // RW10 G3: a turn that ends in an error, `why` its result: the recorded end (`pass2/bash-context-echoed` seq 30), failed.
+  failedTurn(why: string): string {
+    const prompt = this.prompt();
+    const result = swapped(frameOf(ECHOED, 30), { [RECORDED.echoed.session]: this.sessionId, [RECORDED.echoed.prompt]: prompt });
+    this.push('in', { ...result, result: why, is_error: true, subtype: 'error_during_execution', terminal_reason: 'model_error', uuid: this.uuid(), user_message_uuid: prompt, user_message_uuids: [prompt] });
+    this.status();
+    this.completed(prompt);
+    return prompt;
+  }
+
   // The UX wave, U9 (A11): a turn that streams `deltas` and then runs until MAWS stops it. The replay holds at the plain
   // stop's interrupt as the engine host writes it (`queue-and-interrupt.jsonl` seq 190 with `reason: 'user-cancel'` and
   // nothing of the engine's queue cancelled), answered as seq 192 is with nothing queued; then the engine ends the turn as
@@ -333,15 +343,18 @@ export function seedTranscript(configHome: string, directory: string, sessionId:
 /**
  * RW6: goes on with the transcript of a replayed session as the engine would. The replay writes its first prompt alone, so
  * what its engine host states of the conversation (its last row in the transcript) would never be said. From here each
- * message the host's journal holds is added, a moment after it. Answers what ends it.
+ * message the host's journal holds is added, a moment after it. Answers what ends it. RW10 G3: `entrypoint` `sdk-ts` is
+ * the one the engine writes for MAWS; by the replay's own, `sdk-cli`, the lists take the session for a program's.
  */
-export function goOnWithTranscript(at: { userData: string; configHome: string; directory: string; app: string; sessionId: string }): () => void {
+export function goOnWithTranscript(at: { userData: string; configHome: string; directory: string; app: string; sessionId: string; entrypoint?: 'sdk-ts' }): () => void {
+  const entrypoint = at.entrypoint ?? 'sdk-cli';
   const path = join(at.configHome, 'projects', slugOf(at.directory), `${at.sessionId}.jsonl`);
   const journals = join(at.userData, 'engine-host', 'journal', at.app);
   const add = () => {
     if (!existsSync(path) || !existsSync(journals)) return; // the replay writes the first prompt
-    const text = readFileSync(path, 'utf8');
+    let text = readFileSync(path, 'utf8');
     if (!text.endsWith('\n')) return; // the replay is writing it
+    if (entrypoint === 'sdk-ts' && text.includes('"entrypoint":"sdk-cli"')) writeFileSync(path, (text = text.replaceAll('"entrypoint":"sdk-cli"', '"entrypoint":"sdk-ts" ')));
     const written = text.trim().split('\n').map((line) => String((JSON.parse(line) as Frame).uuid));
     const held = new Set(written);
     let parent = written.at(-1) ?? null;
@@ -353,7 +366,9 @@ export function goOnWithTranscript(at: { userData: string; configHome: string; d
         const { type, uuid, message } = frame ?? {};
         if ((type !== 'user' && type !== 'assistant') || typeof uuid !== 'string' || held.has(uuid) || (frame.parent_tool_use_id ?? null) !== null) continue;
         held.add(uuid);
-        appendFileSync(path, `${JSON.stringify({ parentUuid: parent, isSidechain: false, type, message, uuid, timestamp, userType: 'external', entrypoint: 'sdk-cli', cwd: at.directory, sessionId: at.sessionId, version: '2.1.291' })}\n`);
+        // a file has the reply whole, with why it ended, which the stream says after it
+        const last = entrypoint === 'sdk-ts' && type === 'assistant' && Array.isArray((message as Frame).content) && ((message as Frame).content as Frame[]).every((block) => block.type === 'text');
+        appendFileSync(path, `${JSON.stringify({ parentUuid: parent, isSidechain: false, type, message: last ? { ...(message as Frame), stop_reason: 'end_turn' } : message, uuid, timestamp, userType: 'external', entrypoint, cwd: at.directory, sessionId: at.sessionId, version: '2.1.291' })}\n`);
         parent = uuid;
       }
     }
@@ -407,6 +422,12 @@ export function transcript(base: { sessionId: string; cwd: string; start: number
 
 // A `width` × `height` PNG of one colour (8-bit RGB), so a drawn attachment is visible in the evidence shots.
 export function solidPng(width: number, height: number, rgb: [number, number, number]): Buffer {
+  const line = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => rgb).flat())]);
+  return rgbPng(width, height, Buffer.concat(Array.from({ length: height }, () => line)));
+}
+
+// RGB scanlines, each prefixed by its filter byte.
+export function rgbPng(width: number, height: number, pixels: Buffer): Buffer {
   const chunk = (type: string, data: Buffer) => {
     const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
     const length = Buffer.alloc(4);
@@ -420,7 +441,5 @@ export function solidPng(width: number, height: number, rgb: [number, number, nu
   header.writeUInt32BE(height, 4);
   header[8] = 8; // bit depth
   header[9] = 2; // RGB
-  const line = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => rgb).flat())]);
-  const pixels = Buffer.concat(Array.from({ length: height }, () => line));
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
 }
