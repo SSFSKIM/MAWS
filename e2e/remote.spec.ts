@@ -3747,7 +3747,7 @@ test('RW10 G7: what became of the messages B’s sessions sent, at their rows in
       await quoting(expect(chatText(page, reply).first()).toBeVisible({ timeout: 60_000 }), () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`);
     };
     const saysAt = async (page: Page, words: string | null) => {
-      const sent = main(page).locator('.transcript-peer[data-direction="out"]').filter({ visible: true });
+      const sent = main(page).locator('.transcript-peer[data-peer="outbound"]').filter({ visible: true });
       await expect(async () => {
         if ((await sent.count()) === 0) await main(page).getByRole('button', { name: FINISHED_TURN_LINE }).filter({ visible: true }).first().click(); // the turn's work, folded
         await expect(sent).toHaveCount(1, { timeout: 2_000 });
