@@ -136,9 +136,12 @@ describe('a first enrollment', () => {
     const endpoint = createEndpoint({
       fetch: async (input, init) => {
         const { pathname } = new URL(String(input));
+        const id = pathname.split('/').at(-1)!;
+        const path = join(services.machine.stateDir, 'attempt.json');
+        const held = fs.existsSync(path) && fs.readFileSync(path, 'utf8').includes(id);
         const response = await fetch(input, init);
         if (init?.method !== 'DELETE') return response;
-        calls.push(`${pathname.split('/').at(-1)} ${fs.existsSync(join(services.machine.stateDir, 'attempt.json')) ? 'held' : 'gone'} ${response.status}`);
+        calls.push(`${id} ${held ? 'held' : 'gone'} ${response.status}`);
         if (lost) throw new Error('the answer was lost');
         return response;
       },
@@ -213,13 +216,13 @@ describe('a new key for a machine in force', () => {
     expect(await end(calm.enrollment)).toEqual({ state: 'ended' });
     await until(() => file(m, 'attempt.json') === null, 'the end heard');
     expect(file(m, 'enrollment.json')).toEqual(before);
-    expect(link.drops).toBe(0);
+    expect(link.drops, m.services.lines.slice(-30).join('\n')).toBe(0);
 
     const issued = await code('studio', true);
     expect((await m.endpoint.cli('enroll', ['--replace', '--json'], issued.code)).code).toBe(4);
     const posted = await member.awaitPosted(issued.enrollment, 0);
     await new Promise((r) => setTimeout(r, 500));
-    expect(link.drops).toBe(0);
+    expect(link.drops, m.services.lines.slice(-30).join('\n')).toBe(0);
     expect(m.endpoint.status()).toMatchObject({ enrollment: 'org-listed', hub: { connected: true } });
     await member.list(issued.enrollment, issued.k);
     await until(() => file(m, 'attempt.json') === null, 'the change');
