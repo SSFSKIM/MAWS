@@ -132,6 +132,67 @@ describe('history.find', () => {
     stop();
   });
 
+  it.each(['earlier', 'later'] as const)('includes a match cut by a loaded edge, and only once (%s)', async direction => {
+    const from: HistoryFrom = direction === 'earlier' ? end : { around: { message: 'u' as MessageUuid } };
+    const filler = 'x'.repeat(40000);
+    const probe = setup(user('u', null, filler));
+    const [piece] = (await probe.window(from, 8192)).pieces!;
+    probe.stop();
+    const cut = direction === 'earlier' ? piece!.from : piece!.to;
+    const text = filler.slice(0, cut - 10) + 'needle needle needle' + filler.slice(cut + 10);
+    const { all, window, stop } = setup(user('u', null, text));
+    const page = await window(from, 8192);
+    const edge = direction === 'earlier' ? page.before! : page.after;
+    expect(await all('needle', { branch: page.branch, edge }, direction)).toEqual([
+      ['u', undefined, cut - 3], ['u', undefined, direction === 'earlier' ? cut - 10 : cut + 4],
+    ]);
+    stop();
+  });
+
+  it('aligns a partial prefix/suffix overlap with a forward reading, even across many cuts', async () => {
+    const text = 'ab'.repeat(8201);
+    const { search, stop } = setup(user('u', null, text));
+    for (const word of ['aba', 'ababa', 'abababa']) {
+      const expected = matchesIn(text, word);
+      const last = await search(word);
+      expect(last.match?.start).toBe(expected.at(-1)!.start);
+      expect((await search(word, next(last))).match?.start).toBe(expected.at(-2)!.start);
+    }
+    stop();
+  });
+
+  it('retains each reverse alignment when two readers alternate their words', async () => {
+    const text = 'x'.repeat(1600000) + 'aaa bbb';
+    const { search, stop } = setup(user('u', null, text));
+    const from: From[] = [end, end];
+    const hits = new Set<string>();
+    for (let i = 0; i < 8 && hits.size < 2; i++) {
+      const word = i % 2 ? 'aaa' : 'bbb';
+      const page = await search(word, from[i % 2]);
+      if (page.match) hits.add(word);
+      from[i % 2] = next(page);
+    }
+    expect(hits.size).toBe(2);
+    stop();
+  });
+
+  it('alternating readers of different oversized rows both finish with no page cache', async () => {
+    const text = 'x'.repeat(9 * 1024 * 1024);
+    const { window, ask, source, stop } = setup(user('a', null, text + 'needle'), user('b', 'a', text + 'needle'));
+    source.options.cache = new PageCache(0);
+    const { branch } = await window(end, 8192);
+    const from: From[] = [end, { branch, place: { message: 'b' as MessageUuid } }];
+    const hits = new Set<string>();
+    for (let i = 0; i < 12 && hits.size < 2; i++) {
+      const page = await ask('needle', from[i % 2]);
+      if (page.is !== 'searched') continue;
+      if (page.match) hits.add(page.match.message);
+      from[i % 2] = next(page);
+    }
+    expect(hits).toEqual(new Set(['a', 'b']));
+    stop();
+  });
+
   it('starts beyond the actual API block, not its ordinal within the row', async () => {
     const { window, all, stop } = setup(user('u', null), { ...reply('a','u','needle','needle','needle'), apiBlockIndex: 6 });
     const { branch } = await window(end);
