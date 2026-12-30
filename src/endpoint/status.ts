@@ -40,7 +40,8 @@ export function endpointStatus(state: EndpointState | null, headHash: string | n
   const opLedgers: NonNullable<EndpointStatus['opLedgers']> = {};
   if (ledgers.endpoint !== null) opLedgers.endpoint = { closed: ledgers.endpoint, clears: 'restart' };
   if (ledgers.engineHost !== null) opLedgers.engineHost = { closed: ledgers.engineHost, clears: 'restart' };
-  const enrollment = state?.enrolled ? state.enrollment : null;
+  // One the org dropped counts as not enrolled (RW11 H3): nothing is in the way of adding the machine again.
+  const enrollment = state?.enrolled && state.removed === null ? state.enrollment : null;
   // A redemption whose set is not yet whole is the hub's already (O14 M1): a departure must see it to retire it.
   // So is an attempt nobody has approved yet, where nothing is in force beside it (RW11 H3).
   const waiting = state?.attempt ?? null;

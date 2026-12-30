@@ -63,7 +63,7 @@ describe.each([true, false])('a state that lists a machine no more (made as an a
     expect(await row(name)).toBeDefined();
     const token = hub.standin.tokens().length;
     const at = await removed(m);
-    await waitFor(async () => (await row(name)) === undefined, 'the row gone');
+    await waitFor(async () => (await row(name)) === undefined || undefined);
     expect(await refusal(await machineFetch(hub.url, m.credentials, '/machine/enrollment'))).toBe('403 not-enrolled');
     // what is left to it: the chain up to its removal, and nothing after
     await accept((s) => void (s.issued = new Date().toISOString()));
@@ -83,7 +83,7 @@ describe.each([true, false])('a state that lists a machine no more (made as an a
 it('ends after 30 days unheard', async () => {
   const m = await enrolled('away');
   await removed(m);
-  await waitFor(async () => (await row('away')) === undefined, 'the row gone');
+  await waitFor(async () => (await row('away')) === undefined || undefined);
   await hub.backdate({ departure: { ref: m.ref, at: new Date(Date.now() - 29.9 * 86_400_000).toISOString() } });
   await hub.registrySweep();
   expect((await read(m)).status).toBe(200);
@@ -116,7 +116,7 @@ it('a machine whose key was replaced has not left; one of its ref added again ha
   expect((await machineFetch(hub.url, next.credentials, '/machine/enrollment')).status).toBe(200);
   expect(await refusal(await read(m))).toBe('403 not-enrolled');
   await removed(next);
-  await waitFor(async () => (await row('again')) === undefined, 'the row gone');
+  await waitFor(async () => (await row('again')) === undefined || undefined);
   expect((await read(next)).status).toBe(200);
   const third = await enrolled('again', { ref: m.ref });
   expect(await refusal(await read(next))).toBe('403 not-enrolled');

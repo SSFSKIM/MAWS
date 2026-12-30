@@ -16,7 +16,7 @@
 // an owner of the machine (an admin, for an org-owned one) every member's; the machine's owners as one (the local door)
 // every member's while the head names any owner. It is judged as the answer goes, as `record.policy` is: the owners are
 // read under the head held then, and the answer is made in the step it goes from that head, while it still stands.
-import { isGrant, isSigned, machineOwners, ownerMembers, verifyGrant, type Certificates, type Grant, type OrgState, type Right, type Signed } from 'org-protocol';
+import { isGrant, isSigned, machineOwners, ownerMembers, verifyGrant, type Certificates, type Grant, type OrgState, type Right, type Signed, type SignedOrgState } from 'org-protocol';
 import type { EndpointOrg } from './org-sync';
 import type { EndpointState, LedgerFile } from './state/store';
 
@@ -71,6 +71,29 @@ export function dropRevokedGrants(state: EndpointState, head: OrgState): string[
   const grants = Object.fromEntries(Object.entries(ledger.grants).filter(([, g]) => !revoked.has(g.sig.kid)));
   state.setLedger({ ...ledger, grants });
   return ended.map(([member]) => member);
+}
+
+/**
+ * RW11 H3: ends every grant where the org dropped the machine: `adopted`, the states about to be adopted onto `previous`,
+ * hold one that lists its ref no more after one that did, wherever in between that stands, though a later one may list it
+ * again. Written before those states are, so none is ever on disk with the grants it ended. Which versions were seen is
+ * kept: a grant from before is never taken again. Never for a certified machine, which no state lists, nor on any other
+ * ground. Whether it was so.
+ */
+export function endGrantsOfRemoved(state: EndpointState, previous: SignedOrgState | null, adopted: readonly SignedOrgState[]): boolean {
+  const held = state.enrolled ? state.enrollment : null;
+  if (held === null || held.cert !== undefined) return false;
+  let listed = previous?.state.machines.some((m) => m.ref === held.ref) ?? false;
+  let at: number | null = null;
+  for (const { state: s } of adopted) {
+    const now = s.machines.some((m) => m.ref === held.ref);
+    if (listed && !now) at = s.version;
+    listed = now;
+  }
+  if (at === null) return false;
+  state.setRemoved({ version: 1, enrollment: held.enrollment, at, told: false });
+  if (state.ledger !== null && Object.keys(state.ledger.grants).length > 0) state.setLedger({ ...state.ledger, grants: {} });
+  return true;
 }
 
 /** How many times `endpoint.grants` reads the machine's owners again when the head or certificates moved under the read. */
