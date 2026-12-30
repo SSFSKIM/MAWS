@@ -377,6 +377,11 @@ const TranscriptContext = createContext<TranscriptContextValue>({
 export const TranscriptProvider = TranscriptContext.Provider;
 export const useTranscriptContext = () => useContext(TranscriptContext);
 export const useActions = () => useContext(TranscriptContext).actions;
+/** RW10 P5: an action as the mount gives it; null where it gives none, and what would call it is then words, or not there, and nothing to press. */
+export function useGiven<K extends keyof TranscriptActions>(name: K): NonNullable<TranscriptActions[K]> | null {
+  const action = useActions()[name];
+  return action === undefined || action === NO_ACTIONS[name] ? null : (action as NonNullable<TranscriptActions[K]>);
+}
 export const rowElementId = (idPrefix: string, rowId: string) => `${idPrefix}-${rowId}`;
 // E1: the app session a row belongs to: the store key is the session's id, or `<appSessionId>:<agentId>` for a child's
 // transcript (ipcSource), whose rows act on the parent session; null outside a mounted transcript.
