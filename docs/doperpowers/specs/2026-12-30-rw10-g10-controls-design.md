@@ -134,13 +134,27 @@ X's own setup (G11). Terminal sessions (G8, G9). Mobile and web. Another machine
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
 | the pickers of row 21 | `5d14a04ad5` | #1447 | landed |
-| P1 | `d206ec4b3f` | — | in review |
-| P2 | — | — | building |
-| P3 | — | — | building |
-| P4 | — | — | building |
-| P5 | — | — | building |
-| P6 | — | — | building |
+| P1 | `d206ec4b3f` | #1456 | landed |
+| P2 | P1 at `916ae6b289` | #1455 (`!`, `#`), #1457 (further folders) | landed |
+| P3 | `fdb470f520`, `ed51dcedbd` | #1452 (question sheets), #1454 (tasks) | landed |
+| P4 | `ca34a29725` | #1462 | landed |
+| P5 | `ed51dcedbd`, P1 at `916ae6b289` | #1453 (words), #1450 (prompt history), #1451 (fold lines, sign-in) | landed |
+| P6 | P1 at `916ae6b289` | #1458 (fork), #1460 (delete a conversation), #1461 (remove a worktree) | landed |
+| the handshake, found by P6 | `f0351af9c4` | #1464 | landed |
+
+The scenes are `rw.controls.ts`, `rw.composer.ts`, `rw.reads.ts`, `rw.worktrees.ts` and `rw.side.ts` in `e2e/` (`playwright test -c e2e/rw.config.ts -g G10`), and the task case and the question sheet's in `e2e/remote.spec.ts` (`MAWS_REMOTE_E2E=1`, `-g 'C6\.2|RW10 G10'`). Each plays from one app to another machine's `mawsd`, direct and over the relay; the task case plays on one route only.
 
 ## Outcomes & Retrospective
 
-Pending.
+What came out otherwise than planned:
+
+- **The handshake had room for 64 capability names**, and one more cut the whole connection, for apps already out too. Later names travel in a field of their own (`src/endpoint/capabilities.ts`, whose test fails if the first list grows).
+- **Remove worktree refuses more than its dialog lists.** Git removes a clean worktree in the middle of a rebase or a bisect without `--force`, and the remaining steps with it; commits on no branch would be left to its garbage collection. X refuses both, at the preview and at the press. The branch and the sessions' records stay: what a removal here offers for those isn't offered from afar.
+- **A few milliseconds lie between X's last check and Git's removal**, in which a file could still change. Moving the folder aside first would close them, but it moves the folder under whatever has it open. Left.
+- **Delete conversation** names no "Put Back": what went to X's Trash is moved back by hand, and the dialog says so.
+- **Recordings and a sheet's earlier questions** stay on X, and the card says so (row 22).
+- **`side.sendToMain`** stays unavailable for another machine: no window calls it.
+
+Not checked: the scenes ran on Linux, with test profiles, a scripted engine and a stand-in sminos, and not on a Mac. No real provider's sign-in was made. A side thread that X can't start, and pictures past a comment's size limit, are covered by unit tests only.
+
+Left as tickets: the desk web app's fold lines (#709), and an agent's pane from another machine (#435).

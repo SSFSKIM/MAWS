@@ -9,7 +9,7 @@ import { currentBuildIdOf } from '../src/engine-host/supervisor-files';
 import type { ProjectRecord } from '../src/shared/ipc/schema/session';
 import { check, withCleanup } from '../test/support/rw/paired';
 import { listed, replicated } from '../test/support/rw/peer-membership';
-import { endpointOf, type Producer } from '../test/support/rw/x2';
+import { endpointOf, rl10Pin, type Producer } from '../test/support/rw/x2';
 import { startLocalOrg } from './support/local-org';
 import { startProfileDaemon, type ProfileDaemon } from './support/profile-daemon';
 import { isolated, scratchHome } from './support/rw/source';
@@ -96,7 +96,7 @@ test('X2: loopback peer spawn and replicated membership', async () => {
             endpoint.detail.hub.connected && existsSync(rl10Path);
         });
         return { machine, member, userData, sminosHome, claudeConfigDir, rl10Path,
-          endpoint: endpointOf(daemon.pid, build, daemon.welcome) };
+          endpoint: await rl10Pin(endpointOf(daemon.pid, build, daemon.welcome), rl10Path, daemon.request) };
       }
 
       step('target-x2');

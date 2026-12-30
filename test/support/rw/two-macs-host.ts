@@ -24,7 +24,7 @@ import { begin, clear, own } from './leftovers';
 import { check, fixtureRequest, ownedDepth, pairedEndpoint, producerPython, withCleanup } from './paired';
 import { pressureHost } from './route-transfer';
 import { pairCells, runFile } from './two-macs';
-import { control, verifyPin } from './x2';
+import { control, rl10Pin, verifyPin } from './x2';
 
 export const hostFile = z.strictObject({
   run: runFile, tree: z.string(), pin: z.string(), sminos: z.string(), sminosPin: z.string(),
@@ -138,7 +138,7 @@ async function start(config: HostFile, payload: unknown, add: Add, python: strin
         }
         case 'start': {
           check(!cwd && Object.entries(bound).every(([name, value]) => JSON.stringify(input[name]) === JSON.stringify(value)));
-          const result = await x.ask('start', input);
+          const result = await x.ask('start', { ...input, endpoint: await rl10Pin(endpoint, bound.rl10Path, request) });
           cwd = z.string().regex(/^\/(?:private\/)?tmp\/rw2-[a-z0-9_]{8}\/work$/).parse(result.cwd);
           own(dirname(cwd));
           check(realpathSync(cwd) === cwd);

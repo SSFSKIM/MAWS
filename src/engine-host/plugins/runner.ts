@@ -24,9 +24,10 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { PluginsOperationEvent, PluginsOutcome } from '@shared/ipc/schema/plugins';
-import { holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
+import { ADD_JSON_STDIN_VERSION, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
-import { CONFIGURATION_UNREAD, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, withheldLine, type CliRun } from './cli-result';
+import { compareVersions } from '../engine-compat';
+import { CONFIGURATION_UNREAD, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, tooOldForEntry, withheldLine, type CliRun } from './cli-result';
 import { RELOADING_ACTIONS, reloadAfter, SETTLE_MS, type ReloadTarget } from './reload-after';
 
 export { SETTLE_MS };
@@ -72,7 +73,7 @@ export interface PluginsRunnerDeps {
 type Failed = Extract<PluginsOutcome, { ok: false }>;
 type Failure = Failed['error']['code'];
 // `fromError`: the message is a system error's own (a spawn that threw or failed), which can quote an argument
-type Ended = { run: CliRun } | { failed: Failure; message: string; fromError?: true };
+type Ended = { run: CliRun } | { refused: Failed } | { failed: Failure; message: string; fromError?: true };
 type Stream = 'stdout' | 'stderr';
 // UX wave U11g (R3): a mutation's check before its run, answering the refusal that ends the operation, or null
 export type PreRunCheck = () => Promise<Failed | null>;
@@ -94,6 +95,7 @@ interface Operation {
   latest: PluginsOperationEvent | null; // E10: its last event, which a connecting client is sent again (null while queued)
   values: readonly string[] | null; // UX wave U11g: a custom add's value slots, under the rule about values; null for every other operation
   check: PreRunCheck | null; // UX wave U11g
+  stdin: string | null; // a custom add's entry, which its CLI reads there and nowhere else
 }
 
 const FAILED_WORDS = { timeout: `the CLI was still running after ${CLI_TIMEOUT_MS / 60_000} minutes and was stopped`, cancelled: 'cancelled before the CLI finished', stopped: 'stopped with the engine host' } as const;
@@ -209,7 +211,7 @@ export class PluginsRunner {
     this.hold(() => (this.reads += 1));
     try {
       const ended = await this.exec(args, cwd, null, null);
-      if ('failed' in ended) throw new Error(ended.message);
+      if (!('run' in ended)) throw new Error('failed' in ended ? ended.message : ended.refused.error.message);
       return ended.run;
     } finally {
       this.reads -= 1;
@@ -225,7 +227,7 @@ export class PluginsRunner {
     const i = input as { plugin?: string; source?: string; name?: string };
     const mcp = isMcpAction(action) ? (input as McpActionInputs[McpAction]) : null;
     const values = mcp !== null && isMcpEntryAdd(mcp) ? mcpValueSlotsOf(mcp) : null;
-    const op: Operation = { opId: randomUUID(), action, input, argv, cwd, target: i.plugin ?? i.source ?? i.name ?? '', binary, state: 'queued', abort: null, group: null, latest: null, values, check: check ?? null };
+    const op: Operation = { opId: randomUUID(), action, input, argv, cwd, target: i.plugin ?? i.source ?? i.name ?? '', binary, state: 'queued', abort: null, group: null, latest: null, values, check: check ?? null, stdin: mcp === null ? null : mcpStdinOf(mcp) };
     this.hold(() => this.operations.set(op.opId, op));
     this.queue = this.queue
       .then(() => new Promise<void>((resolve) => this.timers.setTimeout(resolve, 0))) // after the receipt's answer is posted
@@ -325,7 +327,7 @@ export class PluginsRunner {
     };
     const read = (run: CliRun): PluginsOutcome => (isMcpAction(op.action) ? mcpOutcome(op.action, op.input as McpActionInputs[McpAction], run) : mutationOutcome(run)); // P4-AGG M4
     const refused = op.check === null ? null : await this.checkBefore(op, op.check); // UX wave U11g: a refusal starts nothing
-    const outcome: PluginsOutcome = refused ?? (await this.exec(op.argv, op.cwd, hear, op).then((ended) => ('failed' in ended ? this.failedOutcome(op, ended) : read(ended.run))));
+    const outcome: PluginsOutcome = refused ?? (await this.exec(op.argv, op.cwd, hear, op).then((ended) => ('refused' in ended ? ended.refused : 'failed' in ended ? this.failedOutcome(op, ended) : read(ended.run))));
     op.state = 'ended';
     this.deps.changed(); // the CLI has ended: the lists may have moved, even after a failure (a refreshed catalogue)
     // an MCP change reloads nothing: it takes effect at the next session (fact 2)
@@ -386,6 +388,8 @@ export class PluginsRunner {
     if (!check.ok) return { failed: 'spawn_failed', message: check.error ?? `no engine binary at ${check.path}` };
     // the owner confirmed a command naming one binary; Settings › Engine may have chosen another since
     if (op && op.binary !== check.path) return { failed: 'spawn_failed', message: `the engine binary changed since the sheet named it (${op.binary} → ${check.path}); open the sheet again` };
+    const stdin = op?.stdin ?? null;
+    if (stdin !== null && check.version !== null && (compareVersions(check.version, ADD_JSON_STDIN_VERSION) ?? 0) < 0) return { refused: tooOldForEntry(check.version) };
     const isDirectory = await stat(cwd).then((s) => s.isDirectory(), () => false);
     const afterStat = aborted();
     if (afterStat) return afterStat;
@@ -396,11 +400,13 @@ export class PluginsRunner {
     return new Promise<Ended>((resolve) => {
       let child: ChildProcess;
       try {
-        child = this.spawn(check.path, [...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+        child = this.spawn(check.path, [...args], { cwd, env, stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], detached: true });
       } catch (error) {
         resolve({ failed: 'spawn_failed', message: error instanceof Error ? error.message : String(error), fromError: true });
         return;
       }
+      child.stdin?.on('error', () => {}); // a CLI that ended without reading it says why by its end
+      child.stdin?.end(stdin);
       const group = new OwnedGroup(child, this.timers);
       this.hold(() => this.groups.add(group));
       if (op) op.group = group;

@@ -190,6 +190,7 @@ it('does not say it either while a machine hasn’t reported: it names the machi
   expect(text(), 'before the page has read what came with its word').not.toContain('No question waits');
   await settle();
   expect(lines()).toHaveLength(1);
+  expect(asked().querySelector('header h2 + span')?.textContent).toBe('mini');
 });
 
 it('names an older machine that can’t tell what its terminals ask', async () => {
