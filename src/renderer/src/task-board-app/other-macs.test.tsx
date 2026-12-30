@@ -16,6 +16,12 @@ import type { StoreChange, StoreConnection, StoreHeld, StoreUntold, WindowMachin
 import type { BoardRead, BoardTask } from '@shared/task-board/model';
 import { readStoreTask, taskRecord } from '@shared/task-store/records';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { addressOf } from '@shared/machine/address';
+import type { AttentionId } from '@shared/graph/ids';
+import { item } from '../../../../test/support/builders';
+import { useAttention } from '../stores/attention';
+import { WaitingCard } from '../request-card/WaitingCard';
+import { registerTranscriptActions } from '../transcript/view/registry';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { FleetRow } from '../fleet-page/FleetRow';
 import { connectInboxWaiting } from '../inbox/waiting';
@@ -248,6 +254,38 @@ describe('8: with nothing of another Mac’s, the page and the row are as before
 });
 
 describe('6: how a press reads, and what it counts (section 4)', () => {
+  it('Done in the chat presses only the other machine’s open task, once, on the revision shown', async () => {
+    offs.push(registerTranscriptActions({ openTaskBoard: () => {} }));
+    await opened(both());
+    const app = addressOf(MINI as MachineRef, 'app-a' as AppSessionId);
+    const waiting = { ...item(app, 'async_input', ago(MIN)), summary: APPROVE.title, sessionId: APPROVE.target.session as import('@shared/graph/ids').SessionId, id: addressOf(MINI as MachineRef, 'board:t7' as AttentionId) };
+    act(() => useAttention.getState().applySnapshot([waiting], MINI as MachineRef));
+    const shown = render(<WaitingCard appSessionId={app} />);
+    fireEvent.click(shown.getByRole('button', { name: 'Done' }));
+    expect(fake.invoked('org.store.press')).toMatchObject([{ machine: MINI, record: 't7', lines: [{ act: 'done', task: 't7', revision: 2 }] }]);
+    expect(fake.invoked('taskBoard.act')).toEqual([]);
+    await answer('org.store.press', { sent: 'recorded', press: PRESS });
+    await changed({ machines: [mini({ presses: [pressAt({ state: 'waiting' })] })] });
+    expect(shown.queryByRole('button', { name: 'Done' })).toBeNull();
+  });
+
+  it('only a copy from a machine that takes presses with files offers Attach; a picture joins the press by hash', async () => {
+    const newer = readOf(APPROVE, 12);
+    const older = { ...newer, body: { v: 1, task: APPROVE, wakesMaws: false } };
+    await opened(heldOf([mini({ set: 12 })], { [MINI]: [older] }), { at: { task: 't7', machine: MINI } });
+    expect(has('Attach')).toBe(false);
+    await changed({ records: [{ machine: MINI, kind: 'task', put: [newer], drop: [] }] });
+    expect(has('Attach')).toBe(true);
+    const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    fireEvent.change(card()!.querySelector('input[type="file"]')!, { target: { files: [new File([image], 'proof.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(fake.invoked('org.store.upload')).toMatchObject([{ machine: MINI, content: image }]));
+    fireEvent.click(press('Done'));
+    expect(fake.invoked('org.store.press')).toEqual([]);
+    const id = '4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6';
+    await answer('org.store.upload', { ok: true, sha256: id });
+    await waitFor(() => expect(fake.invoked('org.store.press')).toMatchObject([{ machine: MINI, bytes: [id], lines: [{ task: 't7', revision: 2, act: 'done', files: [{ id, name: 'proof.png' }] }] }]));
+  });
+
   it('Done is pressed through main, named by the task and its revision, and its card is put away; opened again, its note has left the field and it waits with Take back, out of the counts', async () => {
     await opened(both(), { at: { task: 't7', machine: MINI } });
     act(() => void fireEvent.change(field(), { target: { value: 'Reads well.' } }));

@@ -73,8 +73,8 @@
 // change of day moves the source's stamp); `[]` where none. A board that does not read whole
 // gives no read at all, so the count is whole wherever one is made.
 //
-// What the run comes to is T9's table (`doorAnswer`). A line that names files is `old-door`
-// (`files`) until M7, and there is no `stage`, `known` or `verdict`. Nothing here logs content: the kind's name, a
+// What the run comes to is T9's table (`doorAnswer`). A press with files needs set 12, the first with
+// `task kept`: a verdict already recorded is final even when the hub no longer holds its files. Nothing here logs content: the kind's name, a
 // task's id, a press's key, an exit code, a count.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -531,11 +531,11 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       if (!(await isOn())) return { ok: false, refusal: 'switched-off' };
       const line = readPressLine(press);
       if (line === null) return { ok: false, refusal: 'malformed' };
-      if (line.files.length > 0) return { ok: false, refusal: 'old-door', detail: 'files' }; // no `stage` and no `known` until M7 (T8)
       const set = await source.doorSet().catch(() => null);
       doorSeen = set; // a door read afresh, or not readable now, is not the one an earlier admission read
       // null: no sminos, or not readable now, which the service cannot tell apart; a machine with no sminos has no board
       if (set === null) return { ok: false, wait: 'door-unknown' };
+      if (line.files.length > 0 && set < SET_PRESSED) return { ok: false, refusal: 'old-door', detail: 'files' };
       if (set < line.needs) return { ok: false, refusal: 'old-door', detail: `set-${line.needs}` };
       // prepared, not decided: the held read made again where the present is not what it was made under; whether it holds
       // the task is the door's step's, after the member's standing was judged
@@ -548,10 +548,43 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       return { ok: true, target: { of: 'machine' }, stands: () => held !== null && doorSeen === set && present(under) && standing() };
     },
 
+    async known(press) {
+      if (!press.bytes.length) return null;
+      const line = readPressLine(press);
+      if (!line) return { is: 'refusal', refusal: 'malformed' };
+      const read = held;
+      const stands = () => !!read && present(read.under) && read.standing() && !deps.readOnly();
+      // The hub's time is not part of a line's identity. A lookup neither reads the files nor applies the line.
+      const ran = await source.kept(JSON.stringify(press.lines[0]), stands);
+      const answer = doorAnswer(ran, line.key);
+      if (answer.is !== 'receipt') return answer;
+      if (answer.receipt.act !== line.act) return { is: 'wait', why: 'door-unread' };
+      return answer.receipt.verdict === 'not-kept' ? null : answer;
+    },
+
+    async stage(press, files, holds) {
+      const read = held;
+      const task = press.record;
+      if (!read || !task || !read.ids.has(task)) return { ok: false, refusal: 'malformed', detail: 'no-record' };
+      const stands = () => holds() && present(read.under) && read.standing() && !deps.readOnly() && (read.lapses.get(task) ?? Infinity) > deps.now();
+      for (const id of press.bytes) {
+        const path = files.get(id);
+        if (!path) return { ok: false, refusal: 'file-missing' };
+        const staged = await source.stage(path, stands);
+        if (!staged.ok) {
+          if (staged.why === 'kind' || staged.why === 'too-large') return { ok: false, refusal: 'malformed', detail: 'file' };
+          return { ok: false, wait: 'stage' };
+        }
+        if (staged.id !== id) return { ok: false, refusal: 'file-missing' };
+      }
+      return { ok: true };
+    },
+
     async door(press: Press, ctx: DoorContext): Promise<DoorAnswer> {
       // the door's step, with no await until the line is handed over: the held read is of the present, and holds the task
       const line = readPressLine(press);
       if (line === null) return { is: 'refusal', refusal: 'malformed' }; // admitted presses only reach here
+      if (line.files.some(file => !ctx.files.has(file.id))) return { is: 'refusal', refusal: 'file-missing' };
       const read = held;
       const set = doorSeen;
       // the member was judged in this step; a head, its certificates, the org or the read-only setting moved since the held

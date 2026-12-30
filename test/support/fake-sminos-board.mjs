@@ -84,7 +84,7 @@
 // The door takes a line's `press` and a deferral's `deferral`. A line's `press` is no part of what it is matched by, as it
 // is no part of the door's digest: one the staged step does not have, or has with another time, is written on each record
 // that step made (never later than the record's own `at`), and one that is not `{ at }` with a time is refused whole (exit
-// 2). `kept` is not played. Played at 11 (or below), it is a sminos of before the gate: a stored `press` handed on as the
+// 2). `kept` consults the store without replaying a step. Played at 11 (or below), it is a sminos of before the gate: a stored `press` handed on as the
 // store holds it and none added, and a call that holds a line with `press` or `deferral` exits 2 with nothing applied.
 //
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
@@ -135,7 +135,7 @@ import { TextDecoder } from 'node:util';
 
 const env = process.env;
 const argv = process.argv.slice(2);
-const stdin = argv[0] === 'task' && argv[1] === 'act' ? readFileSync(0, 'utf8') : '';
+const stdin = argv[0] === 'task' && (argv[1] === 'act' || argv[1] === 'kept') ? readFileSync(0, 'utf8') : '';
 // The set's version this call plays: 12, or 11 down to 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
 const playing = process.env.FAKE_SMINOS_BOARD_SET && existsSync(process.env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(process.env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 12;
 if (env.FAKE_SMINOS_BOARD_HEARD) appendFileSync(env.FAKE_SMINOS_BOARD_HEARD, `${JSON.stringify({ argv, stdin })}\n`);
@@ -342,6 +342,15 @@ if (SEVEN && verb === 'stage') stage(rest);
 if (SEVEN && verb === 'file') file(rest);
 // A sminos of before the set's version 7 knows neither, as argparse says of a verb it does not know
 if (verb === 'stage' || verb === 'file') die(2, `sminos: task ${verb}: argument <verb>: invalid choice: '${verb}' (choose from 'assign', 'revise', 'comment', 'withdraw', 'reopen', 'show', 'list', 'waiting', 'done', 'decline', 'act', 'remind', 'shown', 'status')`);
+if (TWELVE && verb === 'kept') {
+  const { press: _press, ...line } = JSON.parse(stdin);
+  const { v, key, act } = line;
+  const prior = readStore()?.applied?.[key];
+  const verdict = !prior ? { v, key, act, verdict: 'not-kept' }
+    : prior.digest === digestOf(line) ? prior.verdict : { v, key, act, verdict: 'refused', reason: 'key-reused' };
+  process.stdout.write(verdictText(verdict) + '\n');
+  process.exit(0);
+}
 if (verb !== 'act') die(2, `stand-in board: no verb ${verb ?? ''}`);
 
 if (env.CLAUDE_CODE_SESSION_ID !== undefined) die(3, 'sminos: task act is the human’s door: a session may not act for them');
