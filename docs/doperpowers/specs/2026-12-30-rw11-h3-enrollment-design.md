@@ -187,8 +187,15 @@ A fresh identity for a copied profile; a shown label beside a bound name; replac
 ## Progress
 
 - [x] M1, on branch `rw11-h3`
-- [ ] M2
+- [x] M2, on branch `rw11-h3-removal`
 
 ## Outcomes & Retrospective
 
-Pending: written at the end.
+Both parts stand as designed. An enrollment that breaks off can be entered again under its name without a hand on the hub, a machine keeps its old identity until the org lists the new one, and a removal ends the machine's rights on the machine, at the hub and on every Mac.
+
+What building it taught:
+
+- **The end of an enrollment is not a state only one side reads.** Each of the host, the Mac and the hub can be the one that was away, so each asks the hub or the chain and none counts on being told. The reviews' findings were nearly all of one kind: two of these steps read at once, or in the other order.
+- **A store that keeps something of a machine keeps its own mark too**, in the same write. One mark for all would have lost what a store hadn't written yet when the app was killed.
+- **What a person wrote is in more places than a draft**: the box, a save on its way, a message that didn't go, one nobody can speak for, and words typed before a stored draft was read. The design named two of these; the rest came out of the building and its reviews.
+- **What isn't covered:** a machine whose MAWS is older than this keeps other people's rights through a removal, and says nothing of it itself. The review of the removal tells the person to update it first.
