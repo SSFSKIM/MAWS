@@ -125,10 +125,11 @@ export async function device(root: string, hub: LocalOrg) {
 
 // On just the invoking CLI's private RL10 connection lose a completed answer, not the request.
 // Observe recovery over a fresh connection: only a query of the same machine, operation and creation time counts.
-export async function withoutAnswer<T>(source: Machine, target: Machine, invoke: (path: string) => Promise<T>) {
+export async function withoutAnswer<T>(source: Machine, target: Machine, invoke: (path: string) => Promise<T>, loseQuery = false) {
   const descriptor = JSON.parse(read(source.env.SMINOS_RL10));
-  const socket = join(source.state, 'cut.sock');
-  const path = join(source.state, 'cut.json');
+  const cut = loseQuery ? 'twice' : 'cut';
+  const socket = join(source.state, cut + '.sock');
+  const path = join(source.state, cut + '.json');
   const requests: ChannelMessage[] = [];
   const sockets = new Set<Socket>();
   const replies: ChannelMessage[] = [];
@@ -147,7 +148,7 @@ export async function withoutAnswer<T>(source: Machine, target: Machine, invoke:
       const frame = JSON.parse(line);
       if (frame.t === 'peer-result') {
         replies.push(frame);
-        if (replies.length === 1 && frame.state === 'done') return client.destroy();
+        if (loseQuery || (replies.length === 1 && frame.state === 'done')) return client.destroy();
       }
       client.write(line + '\n');
     });
@@ -157,11 +158,12 @@ export async function withoutAnswer<T>(source: Machine, target: Machine, invoke:
     writeFileSync(path, JSON.stringify({ ...descriptor, socket }), { mode: 0o600 });
     const result = await invoke(path);
     assert.deepEqual(requests.map(m => m.t), ['peer-rpc', 'peer-query']);
-    assert.deepEqual(replies.map(m => m.state), ['done', 'done']);
+    if (loseQuery) assert.equal(replies.length, 2);
+    else assert.deepEqual(replies.map(m => m.state), ['done', 'done']);
     const { opId, opCreated } = requests[0];
     assert(opId && opCreated && requests.every(m => m.opId === opId && m.opCreated === opCreated && m.targetRef === target.ref));
     assert(replies.every(m => m.opId === opId && m.targetRef === target.ref));
-    assert.deepEqual(replies[1].outcome, replies[0].outcome);
+    if (!loseQuery) assert.deepEqual(replies[1].outcome, replies[0].outcome);
     return result;
   } finally {
     for (const s of sockets) s.destroy();
