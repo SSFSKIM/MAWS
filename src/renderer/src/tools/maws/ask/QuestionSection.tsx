@@ -2,6 +2,8 @@
 // control its modality names, and under it, right-aligned, *Decide for me* and *Skip*, two toggles exclusive with each
 // other and with the answer (`draft.ts`). While one is on the control stays as it was, dimmed, so turning the toggle
 // off gives the answer back. `AnsweredSection` is the read-only form: the same label and lead, then the answer given.
+// RW10 G10: a question of a session on another machine is about that machine. What this Mac would list or pick for a file,
+// a project or a design system names nothing there, so none of it is offered (`elsewhere`); the note takes the words.
 // P2-C3: *Add note*, quiet at the left of that row, opens a note beside the answer; neither toggle touches it.
 import { useState, type ReactNode } from 'react';
 import type { ProjectRecord } from '@shared/ipc/schema';
@@ -67,6 +69,8 @@ function Note({ question, note, disabled, focus, edit }: { question: AskQuestion
   );
 }
 
+const NotHere = ({ children }: { children: string }) => <p className="m-0 text-ui-sm text-fg-muted">{children}</p>;
+
 export interface QuestionSectionProps {
   question: AskQuestion;
   draft: Draft;
@@ -74,13 +78,15 @@ export interface QuestionSectionProps {
   edit(change: (draft: Draft) => Draft): void;
   directory: string | null; // where the file and folder picker opens
   projects: readonly ProjectRecord[];
+  elsewhere: string | null; // the session's machine, when it isn't this one
   choose?: (label: string) => void; // a double-click on a single-choice option (U1a §E)
 }
 
-export function QuestionSection({ question, draft, disabled, edit, directory, projects, choose }: QuestionSectionProps) {
+export function QuestionSection({ question, draft, disabled, edit, directory, projects, elsewhere, choose }: QuestionSectionProps) {
   const set = draft.decide || draft.skip;
   const [focusNote, setFocusNote] = useState(false); // the field opened by the button, not one restored with the draft
   const props = { question, draft, disabled, edit };
+  const notHere = elsewhere === null ? null : SHEET.notHere(elsewhere);
   let control: ReactNode;
   switch (question.modality) {
     case 'choice':
@@ -91,13 +97,13 @@ export function QuestionSection({ question, draft, disabled, edit, directory, pr
       break;
     case 'file':
     case 'folder':
-      control = <Paths {...props} directory={directory} />;
+      control = notHere ? <NotHere>{notHere.paths}</NotHere> : <Paths {...props} directory={directory} />;
       break;
     case 'repository':
-      control = <Repository {...props} projects={projects} />;
+      control = notHere ? <NotHere>{notHere.projects}</NotHere> : <Repository {...props} projects={projects} />;
       break;
     case 'design_system': // P3-D
-      control = <DesignSystem {...props} />;
+      control = <DesignSystem {...props} notHere={notHere?.systems ?? null} />;
       break;
   }
   return (
