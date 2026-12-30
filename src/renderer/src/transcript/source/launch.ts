@@ -63,6 +63,7 @@ export class LaunchPages implements OlderPages {
   private tools = new Map<ToolUseId, string>(); // its calls, by what they called: as opened, and those that came live since
   private parts: number[] = []; // the first row of each telling of what came later: what lies between two of them came live, whole
   private part: PartLaunch | null = null; // the launch as it was told last, where it isn't all here
+  private bare = new Set<EventId>(); // of the light ones, those that came without a field the store reads
   private seam: { launchId: string; build: string } | null = null; // where the transcript before this launch ends is still to be asked
   private missed = new Set<EventId>(); // of what the last ones told, what is read without being asked for
   private steps = 0; // and how many more reads that may take
@@ -95,6 +96,8 @@ export class LaunchPages implements OlderPages {
     this.brought = [];
     this.unread = new Map();
     this.heads = new Map();
+    this.bare = new Set();
+    this.pager.incomplete = false;
     this.launch = [];
     this.tools = new Map();
     this.parts = [];
@@ -150,7 +153,8 @@ export class LaunchPages implements OlderPages {
     this.seam = part.olderMessage === null ? { launchId: part.launchId, build: part.build } : null;
     this.launch = part.events;
     this.parts = part.parts.map(({ at }) => at.seq);
-    [this.unread, this.heads] = [new Map(), new Map()];
+    [this.unread, this.heads, this.bare] = [new Map(), new Map(), new Set()];
+    this.pager.incomplete = false;
     for (const event of part.events) if (event.kind === 'tool.use') this.tools.set(event.toolUseId, event.toolName);
     const light = part.parts.map(({ lightThrough }) => lightThrough);
     const own = part.events.map((event) => (beforePlace(event, part.from) ? event : this.placed(event, () => light[this.partOf(event)] ?? null)));
@@ -261,6 +265,10 @@ export class LaunchPages implements OlderPages {
     if (!isLight(event) || isUndrawn(event)) return event;
     const whole = this.kept?.events.get(event.id);
     if (whole !== undefined) return whole;
+    if (isBare(event)) {
+      this.bare.add(event.id);
+      this.pager.incomplete = true;
+    }
     // the light events after `lightThrough` are light for their size, not their age
     if (event.seq! > (lightThrough() ?? -1) && this.canStandAsHead(event)) return this.stand(event);
     this.unread.set(event.id, event);
@@ -439,7 +447,12 @@ export class LaunchPages implements OlderPages {
       }
       if (generation !== this.generation) return 'stopped' as const;
       const brought = this.brought.splice(0);
-      if (brought.length > 0) for (const listener of [...this.listeners]) listener(brought);
+      const bare = this.bare.size;
+      for (const event of brought) if (!isHead(event)) this.bare.delete(event.id);
+      if (this.bare.size < bare) {
+        this.pager.incomplete = this.bare.size > 0;
+        this.pager.refold();
+      } else if (brought.length > 0) for (const listener of [...this.listeners]) listener(brought);
       if (rows !== null) {
         this.loading -= 1;
         this.failed = failed;
@@ -545,6 +558,12 @@ export class LaunchPages implements OlderPages {
     };
     this.state.setState(next, true);
   }
+}
+
+// Whether the light form left a whole field of the event out (`smallestOf`), and not only words: the store has made its
+// rows without what that says, so its whole form can't just stand where this one does.
+function isBare(event: LightEvent): boolean {
+  return event.light.some(([key]) => !key.includes('.') && key in event && typeof (event as unknown as Record<string, unknown>)[key] !== 'string');
 }
 
 // About how many bytes the content of a light event is: what is held of it says how its characters weigh.

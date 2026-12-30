@@ -77,7 +77,7 @@ import { BRIDGE_SCRIPT } from '../../src/services/artifacts/scheme/bridge-script
 import { fakeDocuments, fakeServices, scratchArtifacts, type FakeServices } from '../endpoint/fake-services';
 import { End } from './port-pair';
 import { LaunchWindow, playLaunch } from '../support/launch-window'; // RW5
-import { ENGINE_OPENING_CAPABILITY } from '@shared/host/socket-protocol'; // RW5
+import { ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_OPENING_CAPABILITY } from '@shared/host/socket-protocol'; // RW5
 import { FakeLink } from './fake-link'; // UX wave U6f: the device's link whose acts a real endpoint runs
 // P5 O7 M5c: the machine's connectors as the spine's root composes them
 import { oauthIdentityOf } from '@shared/connectors/oauth-types';
@@ -508,12 +508,13 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
   });
 
   // RW5: a made-up session of the machine opened by a window here, whatever comes between (test/support/launch-window.ts)
-  it('tells a window the launch once and in order, whenever it asks, through channels cut, an engine host lost or an older one for a while, and a new launch; the machine is asked for no launch of it by the window', async () => {
+  // RW10 G13: and one longer than a first answer, held from a place on, whose older part the window pages back
+  it.each([['', 6, {}], [' of a long launch', 5, { acts: 900, huge: 9000 }]] as const)('tells a window the launch once and in order, whenever it asks, through channels cut, an engine host lost, an older one or another build for a while, and a new launch; the machine is asked for no launch of it by the window%s', async (_, seeds, size) => {
     const told: LaunchWindow['heard'][] = [];
-    for (let seed = 1; seed <= 6; seed += 1) {
+    for (let seed = 1; seed <= seeds; seed += 1) {
       const l = await lab({ link: { BACKOFF_MS: [0, 20] } });
       const { engineHostLists } = l.f.services;
-      l.f.services.engineHostLists = (capability) => (capability === ENGINE_OPENING_CAPABILITY ? l.host.light : engineHostLists(capability));
+      l.f.services.engineHostLists = (capability) => (capability === ENGINE_OPENING_CAPABILITY ? l.host.light : capability === ENGINE_FIRST_ANSWER_CAPABILITY ? l.host.light && l.host.firsts : engineHostLists(capability));
       const s = l.host.add('app-1');
       // more than one message holds, so a channel cut can cut it too
       s.catalog = { ...s.catalog, terminalSlashCommands: Array.from({ length: 1200 }, (_, i) => `${i}`.padEnd(1024, 'x')) };
@@ -538,11 +539,17 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
           l.host.upstream(false);
           l.host.upstream(true);
         },
+        () => {
+          l.host.firsts = !l.host.firsts;
+          l.host.build = `build-${seed}-${l.host.calls.length}`;
+          l.host.upstream(false);
+          l.host.upstream(true);
+        },
       ], () => {
-        l.host.light = true;
+        l.host.light = l.host.firsts = true;
         l.host.upstream(false);
         l.host.upstream(true);
-      });
+      }, size);
       if (!older) expect(l.host.calls.filter(({ name }) => name === 'session.events'), `seed ${seed}`).toEqual([]);
       cleanups.splice(0).reverse().forEach((cleanup) => cleanup());
       await stopAll(started);

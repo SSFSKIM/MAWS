@@ -308,9 +308,10 @@ describe('a front client’s session streams', () => {
   }
 
   // RW5: a made-up session opened by a window of this Mac, whatever comes between (test/support/launch-window.ts)
-  it('tells a window the launch once and in order, whenever it asks, through links lost, an older engine host for a while, and a new launch', async () => {
+  // RW10 G13: and one longer than a first answer, held from a place on, whose older part the window pages back
+  it.each([['', 12, {}], [' of a long launch', 8, { acts: 900, huge: 9000 }]] as const)('tells a window the launch once and in order, whenever it asks, through links lost, an older engine host for a while, another build of it, and a new launch%s', async (_, seeds, size) => {
     const told: LaunchWindow['heard'][] = [];
-    for (let seed = 1; seed <= 12; seed += 1) {
+    for (let seed = 1; seed <= seeds; seed += 1) {
       const host = new FakeEngineHost();
       let reads = 0;
       const read: StreamRead = async (name, input) => {
@@ -318,12 +319,12 @@ describe('a front client’s session streams', () => {
         if ((reads += 1) % 2 === 0) await new Promise((resolve) => setTimeout(resolve, reads % 5)); // as over a socket: more comes before it is in
         return answer;
       };
-      const streams = new FrontStreams({ read, liveSessions: async () => [...host.sessions.keys()], opens: () => host.light, rows: async () => [], log: () => {} });
+      const streams = new FrontStreams({ read, liveSessions: async () => [...host.sessions.keys()], opens: () => host.light, firsts: () => host.light && host.firsts, rows: async () => [], log: () => {} });
       cleanups.push(() => streams.stop(), host.hosts.onRaw('engine-host', ({ name, payload }) => streams.liveEvent(name, payload)));
       const heard = new Set<(name: EventName, payload: never) => void>();
       const follower = streams.follower((name, payload) => [...heard].forEach((listener) => listener(name as EventName, payload as never)));
       const window = new LaunchWindow('s1', async (name, input) => {
-        if (name === 'session.open') return { ok: true, value: { opened: await follower.open('s1') } };
+        if (name === 'session.open') return { ok: true, value: { opened: await follower.open('s1', (input as { first?: boolean }).first === true) } };
         const answer = host.answer(name, input) as unknown as CommandResult<CommandName>;
         await Promise.resolve();
         return answer;
@@ -344,13 +345,19 @@ describe('a front client’s session streams', () => {
           host.drop();
           back();
         },
+        () => {
+          host.firsts = !host.firsts;
+          host.build = `build-${seed}-${reads}`;
+          host.drop();
+          back();
+        },
       ], () => {
-        host.light = true;
+        host.light = host.firsts = true;
         back();
-      });
+      }, size);
     }
-    // the run met both ways a window here is told; what it missed on a lost link comes event by event
-    for (const way of ['light', 'histories'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
+    // the run met every way a window here is told; what it missed on a lost link comes event by event
+    for (const way of ['light', 'histories', ...('acts' in size ? ['parts' as const] : [])] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
   }, 60_000);
 
   it('restarts a failed catch-up at a status of the stream’s own launch, and only after a failure', async () => {

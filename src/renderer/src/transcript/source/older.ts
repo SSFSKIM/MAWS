@@ -88,6 +88,8 @@ export class HistoryPager implements OlderPages {
   private inFlight: Promise<void> | null = null; // the older page on its way
   private seekRun = 0; // a seek started, stopped or superseded since makes a walk in flight stale
   private seeking = false; // a walk is on its way: the reader's own pages wait for it
+  /** RW10 G13: an event of it is still to come with fields the store hasn't seen (launch.ts), which only a rebuild takes in. */
+  incomplete = false;
   private behind = false; // RW10 G13: the launch in front of this history is not all here, or what is before it isn't known (launch.ts)
 
   constructor(
@@ -124,7 +126,7 @@ export class HistoryPager implements OlderPages {
   }
 
   private get keeps(): boolean {
-    return this.earlier !== null || this.behind;
+    return this.earlier !== null || this.behind || this.incomplete;
   }
 
   /** RW10 G13: what the store has now, in order, while more is before it. */
@@ -137,6 +139,12 @@ export class HistoryPager implements OlderPages {
     this.generation += 1;
     [this.earlier, this.behind, this.held] = [earlier, behind, events];
     this.rebuild(events, olderMessage);
+  }
+
+  /** RW10 G13: the store makes its rows anew of what it has. With no history here to make them of, the host is asked. */
+  refold(): void {
+    if (this.held.length === 0) return this.refresh();
+    this.rebuild(this.held, this.state.getState().olderMessage === true);
   }
 
   /** RW10 G13: where the transcript before the launch ends, or that there is none. */
