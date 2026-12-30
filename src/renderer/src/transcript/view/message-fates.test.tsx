@@ -13,7 +13,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import { useMachines } from '../../stores/machines';
 import { hostStatus } from '../../test-support/host-status';
 import { useTranscriptStore } from '../../stores/transcript';
-import { refKey } from '../model/fates';
+import { fateLookupOf, refKey } from '../model/fates';
 import { useMessageFates } from './message-fates';
 
 const page = vi.hoisted(() => ({ client: null as unknown as MawsBridge }));
@@ -76,9 +76,43 @@ describe('what became of a conversation’s messages', () => {
     await act(() => fake.event('session.fatesChanged', { appSessionId: A }));
     expect(fake.invoked('session.fates')).toHaveLength(2);
     await answered(listing(message('there')));
+    expect(held()).toBe('left'); // more changed since it was asked: what it says may be taken back already
     await answered(listing(message('handed')));
     expect(held()).toBe('handed');
     expect(fake.invoked('session.fates')).toHaveLength(3);
+  });
+
+  it('is taken back from one who stopped being the session’s owner while they look, whatever a read from before still says', async () => {
+    renderHook(() => useMessageFates(A, A));
+    await answered(listing(message('entered')));
+    await act(() => fake.event('session.fatesChanged', { appSessionId: A }));
+    await act(() => fake.event('session.fatesChanged', { appSessionId: A })); // the word that the right ended
+    await answered(listing(message('answered')));
+    expect(held()).toBe('entered');
+    await act(() => fake.fail('session.fates', 'session.fates: refused grade by machine mini', 'internal'));
+    expect(held()).toBeNull();
+  });
+
+  it('leaves the conversation with its last view, so that a view that comes back and is refused shows nothing of before', async () => {
+    const first = renderHook(() => useMessageFates(A, A));
+    const again = renderHook(() => useMessageFates(A, A));
+    await answered(listing(message('answered')));
+    first.unmount();
+    expect(held()).toBe('answered');
+    again.unmount();
+    expect(held()).toBeNull();
+    renderHook(() => useMessageFates(A, A));
+    while (fake.pending('session.fates.follow') > 0) await act(() => fake.reply('session.fates.follow', undefined)); // the letting go, then the asking anew
+    await act(() => fake.fail('session.fates', 'session.fates: refused grade by machine mini', 'internal'));
+    expect(held()).toBeNull();
+  });
+
+  it('gives a view that joins what is known, nothing included', async () => {
+    renderHook(() => useMessageFates(A, A));
+    await answered(listing());
+    act(() => useTranscriptStore.getState().setFates(`${A}:agent`, fateLookupOf([message('answered')])));
+    renderHook(() => useMessageFates(`${A}:agent`, A));
+    expect(held(`${A}:agent`)).toBeNull();
   });
 
   it('is asked once for a session drawn twice, given to each, and let go with the last', async () => {

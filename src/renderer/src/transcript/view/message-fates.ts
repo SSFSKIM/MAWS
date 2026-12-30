@@ -45,6 +45,7 @@ function follow(appSessionId: AppSessionId): Followed {
     for (let done = 0; done !== asked && !stopped; ) {
       done = asked;
       const result = await ipc.invoke('session.fates', { appSessionId }).catch(() => null);
+      if (done !== asked) continue; // more has changed since this was asked, the right to know it perhaps: it is not shown
       if (stopped || result === null || (!result.ok && away(result.error))) continue;
       const next = result.ok ? fateLookupOf(result.value.messages, it.lookup) : undefined;
       if (next === it.lookup) continue;
@@ -64,13 +65,15 @@ export function useMessageFates(storeKey: string | null, appSessionId: AppSessio
     if (storeKey === null) return;
     let held = followed.get(appSessionId);
     if (held === undefined) followed.set(appSessionId, (held = follow(appSessionId)));
-    else if (held.lookup !== undefined) useTranscriptStore.getState().setFates(storeKey, held.lookup);
-    const { keys, stop } = held;
+    const it = held;
+    const { keys, stop } = it;
+    useTranscriptStore.getState().setFates(storeKey, it.lookup); // nothing known included: the store keeps what it was given
     keys.set(storeKey, (keys.get(storeKey) ?? 0) + 1);
     return () => {
       const left = keys.get(storeKey)! - 1;
       if (left > 0) return void keys.set(storeKey, left);
       keys.delete(storeKey);
+      if (it.lookup !== undefined) useTranscriptStore.getState().setFates(storeKey, undefined); // told of no change from here on, it isn't left to say what was
       if (keys.size > 0) return;
       followed.delete(appSessionId);
       stop();
