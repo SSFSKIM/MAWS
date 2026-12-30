@@ -126,6 +126,13 @@ describe('readEventsInPages within a byte budget', () => {
     expect(answer.value.earlier).toBeUndefined();
   });
 
+  it('a gap notice cannot make a missing send into a complete range for a relay', async () => {
+    const omitted = [event(1, 0, 'z'.repeat(6000))];
+    const ask = { appSessionId: APP, afterSeq: 0, limit: null };
+    expect(await within(budgeted({ rows: [omitted, [event(2)]] }).link, ask)).toMatchObject({ ok: true, value: { complete: false } });
+    expect(await within(budgeted({ rows: [omitted] }).link, ask)).toMatchObject({ ok: true, value: { historyUnavailable: true } });
+  });
+
   // ticket 777: the launch's first page carries the cursor into the transcript before it; the assembled answer keeps it
   it('keeps a live launch’s cursor into the transcript before it, whether its answer took one page or several', async () => {
     const one = budgeted({ rows: [[event(1)], [event(2)]], earlier: 'history-seam:before' });

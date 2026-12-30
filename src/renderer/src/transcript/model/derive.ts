@@ -24,6 +24,7 @@ import { hookNotice, type HookRecord } from './hooks';
 import { agentMessageCopy, baseName, boundaryCopy, BRANCH_HISTORY_DETAIL, PLUGIN, processExitCopy, RAN_THEN, reconnectCopy, retryCopy, subagentSentence } from './copy';
 import { HANDOVER_REINIT_COPY /* P5 O16 M3b */ } from './copy'; // C12
 import { glyphFor } from './glyphs';
+import { beforePlace } from '@shared/graph/event-id';
 import { aloneInRun, collectCells, disclosureKeyOf, groupItems, partialRun, runOfOneId, type WorkItem } from './groups';
 import { captionParts, finishedLines, stepsOfTurn, turnOrder, type SentOutcome } from './caption'; // UX wave U2
 import { markRepaired } from './repair';
@@ -146,12 +147,12 @@ function edgeOf(state: TranscriptState): Edge | null {
  */
 const facts = new WeakMap<TranscriptState['memo'], TranscriptState['memo']>();
 export function factRows(state: TranscriptState): Row[] {
-  return state.cut === null || state.cut.unread.size === 0 ? rowsOf(state) : rowsOf(factsOf(state));
+  return !state.from && (state.cut === null || state.cut.unread.size === 0) ? rowsOf(state) : rowsOf(factsOf(state));
 }
-function factsOf(state: TranscriptState): TranscriptState {
+export function factsOf(state: TranscriptState): TranscriptState {
   let memo = facts.get(state.memo);
   if (memo === undefined) facts.set(state.memo, (memo = new Map()));
-  return { ...state, cut: null, memo };
+  return { ...state, from: undefined, cut: null, memo };
 }
 // A row that a turn before the edge has too, and shows there (`flatten`): of a block cut off and finished late, or an
 // agent started again. It is not drawn in its later place, which it would leave once the earlier one comes.
@@ -172,12 +173,17 @@ function shownAbove(state: TranscriptState, edge: Edge, row: Row): boolean {
 /** RW5: the turns whose rows are drawn, all or their end: those from the one that holds the last unread event on. */
 export function drawnTurns(state: TranscriptState): readonly TurnId[] {
   const edge = edgeOf(state);
-  return edge === null ? state.order : state.order.slice(Math.max(edge.loose === null ? edge.turn : edge.turn + 1, 0));
+  const order = edge === null ? state.order : state.order.slice(Math.max(edge.loose === null ? edge.turn : edge.turn + 1, 0));
+  const { from } = state;
+  return from === undefined ? order : order.filter((id) => state.turns.get(id)!.events.some((event) => !beforePlace(event, from)));
 }
 
-/** A light opening holds facts from before the rows begin. Find and the rows share this cut. */
+// RW10 G13: the last of the turn's events that is held as a witness only: from before what is loaded begins
+const lastWitness = (state: TranscriptState | null, turn: TurnState): number =>
+  state?.from ? turn.events.findLastIndex((event) => beforePlace(event, state.from!)) : -1;
+/** A light opening holds facts from before the rows begin, a first answer its witnesses. Find and the rows share this cut. */
 const lastUndrawn = (state: TranscriptState | null, turn: TurnState): number =>
-  state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1;
+  Math.max(lastWitness(state, turn), state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1);
 
 export function drawnEvents(state: TranscriptState, id: TurnId): readonly SessionEvent[] {
   const turn = state.turns.get(id)!;
@@ -206,6 +212,7 @@ function flatten(state: TranscriptState, before: Map<RowId, Row>, times: Map<Row
   let previousAt: string | null = null;
   const looseAfter = new Map<TurnId | null, SessionEvent[]>();
   for (const event of state.loose) {
+    if (state.from && beforePlace(event, state.from)) continue;
     const placement = state.placement.get(event.id);
     if (placement === undefined) continue; // unplaced: nothing to render
     looseAfter.set(placement, [...(looseAfter.get(placement) ?? []), event]);
@@ -726,13 +733,16 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   };
 
   // RW5: the last event of the turn whose content has not come; of what the walk made up to it nothing is drawn
+  const witnessAt = lastWitness(state, turn);
   const cutAt = lastUndrawn(state, turn);
+  let witnessItems = 0;
   let unread: { items: number; opening: boolean } | null = null;
   const passed = () => (unread = { items: items.length, opening: user !== null });
 
   let position = 0; // the event's place in `turn.events`, for `agentsEndedAt`
   for (const [at, event] of turn.events.entries()) {
     position = at;
+    if (witnessAt >= 0 && at === witnessAt + 1) witnessItems = items.length;
     if (cutAt >= 0 && at === cutAt + 1) passed();
     if (headOpen && headRole(event, turn.id) === 'work') headOpen = false;
     switch (event.kind) {
@@ -1106,6 +1116,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
 
   if (cutAt >= 0 && cutAt === turn.events.length - 1) passed();
   const { items: unreadItems, opening: unreadOpening } = (unread as { items: number; opening: boolean } | null) ?? { items: 0, opening: false };
+  const witnessRows = new Set<string>();
   const unreadRows = new Set<string>(); // by row and by cell
 
   // Resolve the placeholders now that every event of the turn has been seen: tool and hook cells, question and plan
@@ -1187,6 +1198,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       default:
         resolved.push(item);
     }
+    if (n < witnessItems) for (const entry of resolved.slice(from)) witnessRows.add(entry.kind === 'cell' ? entry.cell.id : entry.row.id);
     if (n < unreadItems) for (const entry of resolved.slice(from)) for (const id of entry.kind === 'cell' ? [entry.cell.id] : [entry.row.id, `cell:${entry.row.id}`]) unreadRows.add(id);
     if (arrivalClass !== undefined && atHead.has(item)) for (const entry of resolved.slice(from)) heads.set(entry, arrivalClass);
   }
@@ -1237,7 +1249,11 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   const forHuman = (row: Extract<Row, { kind: 'assistant_text' }>) => ui?.assistantInk.has(row.id) || (ui?.ownerLane === true && marksOfText(row.markdown, row.live).marked);
   // P4-R7: a message tool's message needs no such flag: it is addressed to the human whatever the lane, as a span the
   // presenter draws with the lane off is (inked, so kept), and `isPersistentRow` keeps every one
-  const allRows = groupItems(ordered, turn, ui).map((row): Row => (row.kind === 'assistant_text' && forHuman(row) ? { ...row, forHuman: true } : row));
+  // A witness is not a neighbour. In particular it cannot make a lone
+  // call into a group, give a run its id or absorb a read into an older one.
+  const split = witnessRows.size ? ordered.findIndex((item) => !witnessRows.has(item.kind === 'cell' ? item.cell.id : item.row.id)) : -1;
+  const grouped = split > 0 ? [...groupItems(ordered.slice(0, split), turn, ui), ...groupItems(ordered.slice(split), turn, ui)] : groupItems(ordered, turn, ui);
+  const allRows = grouped.map((row): Row => (row.kind === 'assistant_text' && forHuman(row) ? { ...row, forHuman: true } : row));
   // UX wave U1b (the architect's ruling of 2026-11-15 on M1's D-7): an answer's line that is the turn's only work is no
   // work: it stays in view and the turn has no line (U2a's O-15), where with other work it folds with it (decision 9)
   const folding = allRows.filter((row) => !isPersistentRow(row));
@@ -1276,7 +1292,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   // the engine's terminal draws its spinner and its duration: while the turn runs it is the turn's last row, and when the
   // turn ends its closing line stays there.
   let line: RowOf<'divider'> | null = null;
-  if (workRows.length > 0 || (turn.accepted && (turn.state === 'open' || dividerState === 'stopped'))) {
+  if (workRows.length > 0 || (turn.accepted && (witnessAt >= 0 || turn.state === 'open' || dividerState === 'stopped'))) {
     const denied = denials.filter((d) => d.disposition === 'denied');
     const firstDenied = denials.find((d) => d.disposition !== 'stopped')?.cellId ?? null;
     // UX wave U2 (O-15; decision 9): what the turn did, once, here: the caption of every step of the turn for a turn
@@ -1308,21 +1324,23 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     });
     line = {
       id: rowId.divider(turn.id), turnId: turn.id, at: user?.at ?? turn.startedAt, kind: 'divider', state: dividerState, ...(dividerState === 'stopped' && cause !== null && { cause }), origin: turn.origin, startedAt: turn.startedAt, endedAt: turn.endedAt,
-      toolCalls: summary.toolCalls, denied: denied.length, autoDenied: summary.autoDenied, firstDeniedCell: firstDenied, expanded, summary, files: changedFiles(cells, turn),
+      toolCalls: summary.toolCalls, denied: denied.length, autoDenied: summary.autoDenied, firstDeniedCell: firstDenied, expanded, summary: witnessAt >= 0 ? summaryOf(turn, [], [], model, []) : summary, files: changedFiles(cells, turn),
       ...(opener !== undefined && { opener }), // UX wave U3
       parts: parts.map((part) => part.text), counts: finishedLines(cells), outcome: turnOutcome(cells, otherFailures),
     };
   }
   // RW5: a file change or a command too large to have come whole says neither its lines nor what it made
   const children = state?.cut == null ? [] : childEdits(turn);
-  const partial = state?.cut != null && (cutIn(turn, state.cut) || cells.some((cell) => cell.large !== undefined && (cell.detail.kind === 'edit' || cell.detail.kind === 'shell')) || children.some(({ use, result }) => state.cut!.heads.has(use.id) || state.cut!.heads.has(result.id)));
+  const partial = witnessAt >= 0 || state?.cut != null && (cutIn(turn, state.cut) || cells.some((cell) => cell.large !== undefined && (cell.detail.kind === 'edit' || cell.detail.kind === 'shell')) || children.some(({ use, result }) => state.cut!.heads.has(use.id) || state.cut!.heads.has(result.id)));
   if (line !== null && partial) line = withoutTotals(line, children.length > 0 || cells.some((cell) => cell.detail.kind === 'edit' && cell.status === 'done'));
   const messages = [...rows, ...allRows].filter((row) => row.kind === 'agent_message' && !unreadRows.has(row.id));
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
   markLoneOutputs(rows, user !== null && turnCommandLine(turn) !== null ? user : null);
-  if (cutAt >= 0) return { rows: afterUnread(rows, unreadRows, unreadOpening ? new Set([user, ...userBeside].map((row) => row?.id)) : new Set()), messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents, sent: sentRefs }; // RW5
-  return { rows, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents, sent: sentRefs };
+  const visible = witnessAt >= 0 && witnessAt === turn.events.length - 1 ? []
+    : cutAt >= 0 ? afterUnread(rows, unreadRows, unreadOpening ? new Set([user, ...userBeside].map((row) => row?.id)) : new Set())
+    : rows;
+  return { rows: visible, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: agentIdsOf(subagents), readAgents, sent: sentRefs };
 }
 
 const agentIdsOf = (subagents: readonly SubagentGroup[]): string[] => subagents.flatMap((group) => group.refs.flatMap((ref) => (ref.agentId === null || (ref.agentId as string) === ref.taskId ? [ref.taskId] : [ref.taskId, ref.agentId])));

@@ -330,6 +330,9 @@ export const MODEL = {
 export const REWIND = {
   messages: 'Your messages',
   none: 'Nothing to rewind to', // the word cut (P648)
+  earlier: 'Loading earlier messages', // RW10 G13: of a long session, whose beginning is read while this is open
+  earlierFailed: 'Earlier messages didn’t load',
+  retry: 'Retry',
   what: 'What to rewind',
   option: { conversation: 'Conversation', files: 'Files', both: 'Both' } as const,
   noCheckpoints: 'File checkpointing is off for this session, so its files cannot be rewound', // the word cut (P650): the greyed Files' and Both's reason alone

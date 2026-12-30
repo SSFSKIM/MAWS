@@ -28,9 +28,9 @@ import type { RewindInterface } from '../view/context';
 import { HISTORY_OMITTED, HISTORY_TOO_LARGE, historyGapEvent, unseenTurnEndEvent } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED; M8: unseenTurnEndEvent
 import { remoteMachineName } from '../../lane-a/remote-session'; // P5 O7 M2: a machine's name for the bar's words
 import { remoteLaneBStateOf, remoteViewOf } from '../../lane-b/remote-session'; // P5 O15 M2b: the stream's latest answer at a loss
-import { listenToLaunch, openLaunch } from '../../lane-b/open-launch'; // RW5
+import { listenToLaunch, openLaunch, type PartLaunch } from '../../lane-b/open-launch'; // RW5
 import { launchPages } from './launch'; // RW5
-import { HistoryPager, withHistoryGap, withOmittedBar, withoutOlderThanWindow } from './older';
+import { HistoryPager, withAppEvents, withHistoryGap, withOmittedBar, withoutOlderThanWindow } from './older';
 import type { TranscriptSource } from './types';
 
 // How much of a spilled result is read into the detail (residue *Spilled results*): past it, the head and Open full log.
@@ -341,17 +341,8 @@ function readAgainAtReady(key: string, after: number): void {
 // once as a `session.eventBatch` and journalled nowhere, so no `session.events` snapshot carries them; main's read model
 // keeps them (debt wave 5), and a session's snapshot reads them from there (`session.appEvents`, after the journal's, so
 // one posted in between is in the held batches or in main's answer, and the store deduplicates by id) and places each
-// at its time. So a transcript hydrated again (Retry, a reset, a tab closed and opened, a page reload) shows them.
-function withAppEvents(app: SessionEvent[], events: SessionEvent[]): SessionEvent[] {
-  const missing = app.filter((event) => !events.some((e) => e.id === event.id));
-  if (missing.length === 0) return events;
-  const out = [...events];
-  for (const event of missing) {
-    const at = out.findIndex((e) => Date.parse(e.at) > Date.parse(event.at));
-    out.splice(at < 0 ? out.length : at, 0, event);
-  }
-  return out;
-}
+// at its time (`withAppEvents`, older.ts). So a transcript hydrated again (Retry, a reset, a tab closed and opened, a page
+// reload) shows them.
 
 // E10: an engine host that dies (a supervisor's kill -9, a utility host's crash) takes its engine processes along and
 // sends no `process.exited` for them, and a successor that never ran the session never will, so a turn the live stream
@@ -492,7 +483,9 @@ function remoteAdoptionsEnded(client: MawsBridge, machine: MachineRef, stale: ()
 // RW5: the launch of a session that runs is opened light, told in its place among the session's events, its content after
 // (lane-b/open-launch.ts, launch.ts). What was held of the live form until then it tells too, and goes with it; every
 // other batch held stands. While the key is drawn, main can tell what came since in the same way (a link that was away),
-// or that it can't (`session.opened`, null), and the key is read again.
+// or that it can't (`session.opened`, null), and the key is read again. RW10 G13: a long launch opens from a place on, and
+// each time more of it is told (its older pages, or the launch anew after something was taken back) the key is rebuilt from
+// all that is here, as an older page of a transcript rebuilds it.
 const isTurnEvent = (event: SessionEvent) => event.kind === 'turn.started' || event.kind === 'turn.ended'; // P5 O7 M8
 
 function sessionSource(client: MawsBridge, appSessionId: AppSessionId): TranscriptSource {
@@ -610,7 +603,15 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
       for (const listener of [...resets]) listener();
     }),
   );
-  const launch = launchPages(pager, client, appSessionId); // RW5
+  const launch = launchPages(pager, client, appSessionId, (rows) => { // RW5; RW10 G13: those a launch told from its start had no room for
+    const known = new Set([...appAside, ...pager.history].map(({ id }) => id));
+    appAside = [...appAside, ...rows.filter(({ id }) => !known.has(id))].sort((a, b) => atOf(a) - atOf(b));
+    const first = pager.history.find((event) => event.seq !== null);
+    const placed = first === undefined ? [] : appAside.filter((event) => atOf(event) >= atOf(first));
+    if (placed.length === 0) return;
+    appAside = appAside.filter((event) => !placed.includes(event));
+    pager.remade(withAppEvents(placed, [...pager.history]), pager.cursor, pager.state.getState().olderMessage === true, true); // its beginning is said next
+  });
   // The session's history as `session.events` answers it: of one nobody runs, its transcript; of one on an older host, all
   // of its launch.
   const readHistory = async (subscription: Subscription | null): Promise<{ answer: Pick<CommandOutput<'session.events'>, 'events' | 'earlier' | 'olderMessage' | 'cronHistory' | 'provisional'>; app: SessionEvent[] }> => {
@@ -629,6 +630,13 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     if (early !== null && !early.result.ok && unreachable(early.result)) readAgainAtReturn(appSessionId, machine, askedAt);
     const app = valueOf(early !== null && (!early.result.ok || heard - early.at < UNREACHABLE_REASK_MS[0]) ? early.result : await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
     return { answer, app };
+  };
+  // RW10 G13: the launch told again, with more of it, or anew
+  const retell = (part: PartLaunch) => {
+    const { events, aside, earlier, olderMessage } = launch.again(part);
+    appAside = aside.length > 0 ? aside : appAside;
+    pager.remade(events, earlier, olderMessage, launch.behind);
+    launch.hasLanded();
   };
   // W7: a subscription that has the live form while its record is foreign-live starts over from disk, once.
   const resetIfOverturned = (subscription: Subscription) => {
@@ -715,6 +723,12 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         });
       };
       const off = listenToLaunch(client, { appSessionId }, {
+        takesBack: true,
+        part({ launch: part }) { // RW10 G13
+          if (subscription.opening) return; // its own, or as much as that will tell
+          if (subscription.held !== null) subscription.moved = true;
+          else if (launch.isNews(part)) retell(part);
+        },
         events(told) {
           if (told.how === 'whole') return; // the snapshot asks for its own
           // P5 O7 M8, by arrival: only a turn of the parent's own, as the key shows it (a child's slice is not)
@@ -867,13 +881,20 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         const holder = records.get(appSessionId)?.holder.kind ?? 'self';
         const beside = holder === 'self' || (holder === 'none' && engine.has(appSessionId)) ? null : history();
         beside?.catch(() => {}); // read below, or not at all
-        const opened: Awaited<ReturnType<typeof history>>[] = [];
+        const opened: (Awaited<ReturnType<typeof history>> & { placed?: true })[] = [];
         if (subscription !== null) [subscription.opening, subscription.overtaken] = [true, false];
-        await openLaunch(client, appSessionId, ({ opening, rows }) => {
+        await openLaunch(client, appSessionId, (told) => {
           if (latest !== subscription || subscription?.ended.signal.aborted) return;
-          const told = launch.opened(opening);
-          if (told === null) return;
-          opened.push({ answer: { events: told, ...(opening.earlier !== undefined && { earlier: opening.earlier }), ...(opening.olderMessage === true && { olderMessage: true }) }, app: rows });
+          if (told.part !== undefined) { // RW10 G13
+            const part = launch.openedPart(told.part);
+            if (part === null) return;
+            opened.push({ answer: { events: part.events, ...(part.earlier !== null && { earlier: part.earlier }), ...(part.olderMessage && { olderMessage: true }) }, app: part.aside, placed: true });
+          } else {
+            const { opening, rows } = told;
+            const events = launch.opened(told);
+            if (events === null) return;
+            opened.push({ answer: { events, ...(opening.earlier !== undefined && { earlier: opening.earlier }), ...(opening.olderMessage === true && { olderMessage: true }) }, app: rows });
+          }
           if (subscription?.held) subscription.held = subscription.held.flatMap((batch) => (batch.some(liveForm) ? [batch.filter((event) => !liveForm(event))] : [batch]));
         });
         if (subscription !== null) subscription.opening = false;
@@ -884,11 +905,11 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
           if (beside === null || subscription?.overtaken === true) return history();
           return beside.catch((error: unknown) => (remoteViewOf(appSessionId)?.kept === true ? history() : Promise.reject(error)));
         };
-        const { answer, app } = opened.at(0) ?? (await read());
+        const { answer, app, placed: here = false } = opened.at(0) ?? { ...(await read()), placed: undefined };
         if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const earlier = answer.earlier ?? null;
         const first = answer.events[0];
-        const placed = earlier === null || first === undefined ? app : app.filter((event) => atOf(event) >= atOf(first));
+        const placed = here ? [] : (earlier === null && !launch.behind) || first === undefined ? app : app.filter((event) => atOf(event) >= atOf(first));
         events = withAppEvents(placed, answer.events);
         // P5 O7 M2: a gap told while this was read takes its place in it before the pager keeps it as the history its
         // older pages rebuild from
@@ -899,7 +920,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         // would be its older window, and the next older page's rebuild would drop what the current one has shown.
         if (latest === subscription && !subscription?.ended.signal.aborted) {
           appAside = app.filter((event) => !placed.includes(event));
-          pager.started(events, earlier, answer.cronHistory, answer.olderMessage);
+          pager.started(events, earlier, answer.cronHistory, answer.olderMessage, launch.behind);
           provisional = answer.provisional === true; // tail-first
           provisionalAt = pager.state.getState().revision;
         }
@@ -927,6 +948,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
     onRebuild: (listener) => pager.onRebuild(listener),
     older: launch, // RW5: the pager's behind the launch's own
     onContent: (listener) => launch.onContent(listener),
+    from: () => launch.from, // RW10 G13
   };
 }
 
@@ -1156,6 +1178,7 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
           if (how === 'missed' && events.some((event) => isLight(event) && (own(event) || starts(event) || finishes(event)))) signalMissed();
           else receive(subscriber, events);
         },
+        part: () => {}, // the snapshot reads the child's slice, whatever is here of its parent's launch
         readAgain: signalMissed,
       });
       const offFollow = client.on('fs.followState', (state) => {

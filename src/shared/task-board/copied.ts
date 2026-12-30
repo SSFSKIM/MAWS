@@ -11,7 +11,7 @@
 // reads' is the largest of those.
 import { isStoreStub, type StoreRead } from 'org-protocol';
 import type { TaskBody } from '@shared/task-store/body';
-import { BoardTaskSchema, readTakesFiles, readTakesLinks, setNamesDeferral, setTakesDefer, setTakesDismiss, type BoardRead, type BoardTask } from './model';
+import { SET_PRESSED, BoardTaskSchema, readTakesFiles, readTakesLinks, setNamesDeferral, setTakesDefer, setTakesDismiss, type BoardRead, type BoardTask } from './model';
 import type { BoardStub } from './presses';
 
 /** A part's reads, what the board offers of each task, and what the part says of itself. */
@@ -20,6 +20,7 @@ export type CopiedBoard = {
   closed: BoardRead; // the rest
   stubs: BoardStub[]; // `blocking` where the record's envelope carries a notice (S13)
   unread: number; // records that are neither a task this build reads nor a stub: left out, and counted
+  takesFiles?: boolean;
   wakesMaws: boolean; // the records' `wakesMaws`, one for the machine as of its sync; false where none says
   card(task: string): { task: BoardTask; seq: number; set?: number; files: boolean; links: boolean } | { stub: BoardStub } | 'none';
 };
@@ -48,6 +49,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
   const tasks: BoardTask[] = [];
   const stubs: BoardStub[] = [];
   let unread = 0;
+  let takesFiles = status.set !== null && status.set >= SET_PRESSED;
   let wakesMaws: boolean | null = null;
   for (const { envelope, body } of records) {
     if (isStoreStub(body)) {
@@ -60,6 +62,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
       continue;
     }
     tasks.push(carried(read.data, envelope.bytes));
+    takesFiles &&= (body as TaskBody).takesFiles === true;
     wakesMaws ??= (body as TaskBody).wakesMaws;
   }
   const set = status.set ?? undefined;
@@ -78,6 +81,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
     closed: readOf(tasks.filter((task) => task.state !== 'open')),
     stubs,
     unread,
+    ...(takesFiles && tasks.length > 0 && { takesFiles: true }),
     wakesMaws: wakesMaws ?? false,
     card(id) {
       const stub = stubs.find((entry) => entry.id === id);

@@ -6,6 +6,7 @@
 // next one). Pure.
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionEvent } from '@shared/graph/events';
+import type { LaunchTally } from '@shared/ipc/schema/session';
 import { MODE_REFUSAL_WORDS } from '../../statusline/mode-menu';
 import type { TranscriptState } from '../../transcript/model/reduce';
 import { isGatewayModel } from '@shared/sessions/models';
@@ -50,7 +51,9 @@ function shortOf(kind: LaneKind, sentence: string): string {
 // The session's tool calls the server lane evaluated, from C6's transcript: each tool use counted once, by its latest
 // verdict (a `tool.safeguard` event, or the verdict folded onto its result); null when no transcript is held or it
 // holds no turn yet (nothing to count is not "0 evaluated").
-export function reviewsOf(state: TranscriptState | undefined): Reviews | null {
+// RW10 G13: of a launch that isn't all here the host's count (`tally`) alone is one.
+export function reviewsOf(state: TranscriptState | undefined, tally: LaunchTally | null = null): Reviews | null {
+  if (state?.from !== undefined) return tally?.reviews ?? null;
   if (!state || state.order.length === 0) return null;
   const verdicts = new Map<string, 'skipped' | 'not_flagged' | 'flagged'>();
   const note = (event: SessionEvent) => {

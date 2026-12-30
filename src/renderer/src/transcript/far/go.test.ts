@@ -127,6 +127,13 @@ describe('a place that is not loaded', () => {
     expect(farOf(APP).open!.window).not.toBe(first);
     expect(drawn()).toEqual(['u4', 'u5']);
   });
+  it('opens there too where the present holds the message only for what it says of what is drawn (RW10 G13)', async () => {
+    useTranscriptStore.getState().drop(APP);
+    const at = talk(1, 9).find((event) => event.kind === 'user.message' && event.messageUuid === 'u8')!.seq!;
+    await present({ from: () => ({ seq: at - 1, idx: 0 }) }, 2);
+    expect(await go('m2-u0')).toBe('window');
+    expect(await go('m9-u0')).toBe('present');
+  });
   it('lands in the present once that has it, which was still being read', async () => {
     useTranscriptStore.getState().drop(APP);
     let release!: () => void;

@@ -47,6 +47,7 @@
 // B's spawned sessions and its M6 session run on journals of their own, the next fixtures on B's replay list.
 // No wall-clock bound beyond Playwright's own timeouts: the measured numbers are remote-latency.spec.ts's.
 // Run by `pnpm e2e:remote` (MAWS_REMOTE_E2E=1).
+import { heardCalls, installedStandIn, seedStore, stageStep, TASK_BOARD_FIXTURES } from '../test/support/task-board-records';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -107,7 +108,8 @@ const IMAGE_REPLY = 'B saw the picture.';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='; // 1×1
 // M4: a text file dropped into the composer, which goes up to B; the message A sends with it, and B's answer
 const DROPPED = { name: 'dropped-notes.txt', content: 'Dropped on A, uploaded to B.\n' };
-const UPLOAD_TEXT = 'Read the file I dropped.';
+const PICKED = { name: 'picked-notes.txt', content: 'Selected on A, uploaded to B.\n' };
+const UPLOAD_TEXT = 'Read the two files.';
 const UPLOAD_REPLY = 'B read the dropped file.';
 // M4: B's checkout, a git repository whose `.smns` names sminos's project (so its org project is `smns:<PROJECT>`)
 const A_PROJECT = 'remote-project'; // the org project's name, and the directory name of A's own checkout of it
@@ -450,21 +452,31 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect(chatText(page, IMAGE_REPLY).first()).toBeVisible({ timeout: 60_000 });
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
 
-    await test.step('M4: a dropped text file goes up to B’s desk-uploads, and the message names its path there', async () => {
+    await test.step('A dropped and a picked file arrive as bytes on B, and the message names their paths there', async () => {
       await composerOf(page).click();
       await dropTextFile(page, DROPPED);
+      const path = join(root, PICKED.name);
+      writeFileSync(path, PICKED.content);
+      await a!.app.evaluate((_electron, file) => void (process.env.MAWS_E2E_PICK_PATHS = file), path);
+      await main(page).getByRole('button', { name: 'Add files, photos or commands' }).click();
+      await page.getByRole('menuitem', { name: 'Files…' }).click();
+      await expect(main(page).getByRole('list', { name: 'attachments' }).getByText(PICKED.name)).toBeVisible();
+      await a!.app.evaluate(() => void delete process.env.MAWS_E2E_PICK_PATHS);
+      await composerOf(page).click();
       await page.keyboard.type(UPLOAD_TEXT);
       await page.keyboard.press('Enter');
-      let mention: string | null = null;
       await expect
-        .poll(async () => (mention = (await writtenOnB()).map((content) => uploadMention(content, app)).find((m) => m !== null) ?? null), {
+        .poll(async () => (await writtenOnB()).map((content) => uploadMention(content, app)).find((m) => m !== null) ?? null, {
           timeout: 60_000,
           message: `B's transcript records a message naming the upload's path on B\n${mainSaid(page)}`,
         })
         .not.toBeNull();
       expect(JSON.stringify(await writtenOnB()), 'the text went with it').toContain(UPLOAD_TEXT);
-      expect(uploadedFiles(checkout, app), 'one file under B’s desk-uploads for the session').toHaveLength(1);
-      expect(readFileSync(join(checkout, mention!), 'utf8'), 'the named path holds the dropped bytes').toBe(DROPPED.content);
+      const files = uploadedFiles(checkout, app).map((name) => join('.claude', 'desk-uploads', app, name));
+      const sent = JSON.stringify(await writtenOnB());
+      expect(sent).not.toContain(path);
+      expect(files.map((file) => readFileSync(join(checkout, file), 'utf8')).sort()).toEqual([DROPPED.content, PICKED.content]);
+      for (const file of files) expect(sent).toContain('@' + file);
       await expect(chatText(page, UPLOAD_REPLY).first()).toBeVisible({ timeout: 60_000 });
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     });
@@ -4740,6 +4752,79 @@ test('U6f: a file outside the session’s folders on B opens in A, is edited, an
       await quoting(expect.poll(() => readFileSync(picked, 'utf8'), { timeout: 60_000, message: 'the picked file written on B' }).toBe(`${original}Saved on B from A.`), said);
       expect(held.a!.consoleErrors()).toEqual([]);
     });
+  } finally {
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('RW10 G10: a task on B takes a picture from the Tasks page and offers Done in the chat', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-task-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-task-'));
+  const held: Held = { scene: null, a: null };
+  try {
+    const cwd = join(root, 'b-tasks');
+    mkdirSync(cwd);
+    const cli = installedStandIn(join(root, 'door'), 12);
+    const log = join(root, 'heard.jsonl');
+    writeFileSync(cli, readFileSync(cli, 'utf8').replace('exec ', `FAKE_SMINOS_BOARD_HEARD='${log}' exec `));
+    const step = 'comment-by-the-human-with-a-file';
+    const id = '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7';
+    const file = readFileSync(join(TASK_BOARD_FIXTURES, step, 'before', 'tasks', 'files', id + '.png'));
+    const session = { ...sheetSession('terminal', 'Release checks'), engine: '5eed0000-0000-4000-8000-0000000000a1' };
+    const rows = sheetTerminalRows(session, cwd);
+    const scene = (held.scene = await startRemoteScene({
+      scratch: join(root, 'scene'), aUserData,
+      b: {
+        env: { MAWS_SMINOS_CLI: cli, MAWS_TASK_BOARD: '1', MAWS_STORE_TASKS: '1', MAWS_TASK_BOARD_WAKE: '0' },
+        prepare: ({ claudeConfigDir, sminosHome }) => {
+          seedTranscript(claudeConfigDir, cwd, session.engine, rows);
+          seedStore(sminosHome, step);
+          // Start without the pin's placeholder attachments: only the picture chosen on A should be here.
+          const state = join(sminosHome, 'tasks', 'state.json');
+          const board = JSON.parse(readFileSync(state, 'utf8'));
+          board.tasks.t1.files = [];
+          writeFileSync(state, JSON.stringify(board));
+          rmSync(join(sminosHome, 'tasks', 'files', id + '.png'));
+          stageStep(sminosHome, step);
+        },
+      },
+    }));
+    const { b } = scene;
+    scene.sminos.laneA(PROJECT, { engine: session.engine, title: session.title, cwd, owners: [scene.member], launch: 'L-press', main: rows, agents: {}, subagents: [] });
+    const a = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+    keepMainLines(a);
+    const { page } = a;
+    const said = async () => `${mainSaid(page)}\n${await page.locator('body').innerText()}\n${b.log().slice(-2700)}\n${JSON.stringify(heardCalls(log).slice(-6))}`;
+    const address = addressOf(b.ref, session.engine);
+    const needs = await waitingRowOnA(page, address);
+    await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), said);
+    await needs.click();
+    const waiting = (await showSessionCards(page)).getByRole('region', { name: 'Waiting for you', exact: true });
+    await quoting(expect(waiting.getByRole('button', { name: 'Done' })).toBeVisible({ timeout: 60_000 }), said);
+    const shots = async (what: string) => {
+      for (const theme of ['dark', 'light'] as const) {
+        await invoke(page, 'settings.set', { theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: join(REPO_ROOT, 'test-results', 'rw10-g10', `${what}-${theme}.png`) });
+      }
+    };
+    await shots('done');
+    await waiting.getByRole('button', { name: 'Open', exact: true }).click();
+    const card = page.locator('[data-task-card="t1"]');
+    await quoting(expect(card.getByRole('button', { name: 'Attach' })).toBeVisible({ timeout: 30_000 }), said);
+    await card.getByRole('textbox').fill('this is what I see');
+    await card.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: file });
+    await expect(card.getByText('shot.png', { exact: true })).toBeVisible();
+    await shots('task-file');
+    await card.getByRole('button', { name: 'Comment', exact: true }).click();
+    const calls = () => heardCalls(log).filter(({ argv }) => ['kept', 'stage', 'act'].includes(argv[1] ?? ''));
+    await quoting(expect.poll(() => calls().map(call => call.argv[1]), { timeout: 60_000 }).toEqual(['kept', 'stage', 'act']), said);
+    expect(JSON.parse(calls()[2]!.stdin)).toMatchObject({ task: 't1', act: 'comment', files: [{ name: 'shot.png', id }] });
+    expect(readFileSync(join(b.sminosHome, 'tasks', 'files', id + '.png')).equals(file)).toBe(true);
+    await quoting(expect.poll(() => readFileSync(join(b.sminosHome, 'tasks', 'state.json'), 'utf8'), { timeout: 30_000 }).toContain('this is what I see'), said);
   } finally {
     await held.a?.cleanup();
     await held.scene?.stop();

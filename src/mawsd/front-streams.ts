@@ -19,8 +19,10 @@
 //
 // RW5: `session.open`, a window's ask for the launch of a session it opens, is told as `session.opened` in the session's
 // stream: the events it tells were posted before it, and every later one is posted after it. A session the client does
-// not follow (its launch ended) is followed for it.
+// not follow (its launch ended) is followed for it. RW10 G13: asked `first`, it is bounded where the engine host answers
+// so, with the app's rows of its time and the launch's tally, which follows as `session.tally` from then on.
 import type { SessionEvent } from '@shared/graph/events';
+import { beginsAt, firstRows } from '@shared/host/first-rows';
 import { SessionStreams, STREAM_PARTS, type StatePart, type StreamHandle, type StreamMode, type StreamPart, type StreamPosition, type StreamRead, type StreamSink } from '@shared/host/stream-catchup';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import type { OpeningAnswer } from '@shared/ipc/schema/session';
@@ -28,7 +30,7 @@ import type { OpeningAnswer } from '@shared/ipc/schema/session';
 /** `session.eventBatch`'s bound on its events. */
 export const BATCH_EVENTS = 500;
 /** The engine host's events a stream carries, through the stream's order; every other event takes the front's routes. */
-export const STREAM_EVENTS: ReadonlySet<string> = new Set(['session.eventBatch', 'session.status', 'session.queue', 'session.brokerItems', 'session.catalogChanged']);
+export const STREAM_EVENTS: ReadonlySet<string> = new Set(['session.eventBatch', 'session.status', 'session.queue', 'session.tally', 'session.brokerItems', 'session.catalogChanged']);
 
 type Follow = CommandInput<'session.follow'>;
 type Followed = CommandOutput<'session.follow'>;
@@ -38,6 +40,7 @@ export interface FrontStreamsOptions {
   read: StreamRead; // the engine host's reads; a refusal while it is parked
   liveSessions(): Promise<string[]>; // the sessions the engine host runs now; none while it is parked
   opens(): boolean; // RW5: whether the engine host answers `session.opening` now
+  firsts?(): boolean; // RW10 G13: and bounds it, asked `first`
   rows(appSessionId: string): Promise<SessionEvent[]>; // RW5: the app's own (`session.appEvents`), of the spine
   log(line: string): void;
 }
@@ -47,7 +50,7 @@ export interface Follower {
   follow(input: Follow): Promise<Followed>;
   carries(appSessionId: string): boolean;
   /** RW5: the session's launch told in its stream; false where there is none to tell. */
-  open(appSessionId: string): Promise<boolean>;
+  open(appSessionId: string, first?: boolean): Promise<boolean>;
   end(): void;
 }
 
@@ -59,7 +62,7 @@ export class FrontStreams {
   constructor(options: FrontStreamsOptions) {
     this.#options = options;
     // Availability is the link's own: a stream whose read fails waits for the next streaming (relinked).
-    this.#streams = new SessionStreams({ read: options.read, log: (line) => options.log(`machine.sock: ${line}`), available: true, opens: options.opens });
+    this.#streams = new SessionStreams({ read: options.read, log: (line) => options.log(`machine.sock: ${line}`), available: true, opens: options.opens, firsts: options.firsts });
   }
 
   /** A client's streams, posted to it with `post` (an event line, whether or not it said ready: it asked for them). */
@@ -109,7 +112,7 @@ class ClientFollower implements Follower {
     for (const [app, cursor] of named) {
       const kept = this.#streams.get(app);
       if (kept !== undefined) kept.auto = false;
-      else this.#open(app, cursor === null ? null : { epoch: cursor.launchId, seq: cursor.seq, idx: cursor.idx }, false, 'now');
+      else this.#open(app, cursor === null ? null : { epoch: cursor.launchId, seq: cursor.seq, idx: cursor.idx }, false, 'now', cursor?.build);
     }
     if (input.live) await this.#openLive('now');
     return { streams: await Promise.all([...this.#streams.values()].map((stream) => (before.has(stream) ? stream.now() : stream.opened))) };
@@ -119,7 +122,7 @@ class ClientFollower implements Follower {
     return this.#streams.has(appSessionId);
   }
 
-  async open(app: string): Promise<boolean> {
+  async open(app: string, first = false): Promise<boolean> {
     if (this.#ended || !this.options.opens()) return false;
     const rows = await this.options.rows(app);
     if (this.#ended) return false;
@@ -128,7 +131,7 @@ class ClientFollower implements Follower {
     const stream = this.#streams.get(app)!;
     stream.rows = rows;
     await stream.opened;
-    const told = stream.handle !== null && !stream.ended && (await this.core.ask(stream.handle));
+    const told = stream.handle !== null && !stream.ended && (await this.core.ask(stream.handle, first));
     if (!told && before === undefined && this.#streams.get(app) === stream && stream.auto) this.#close(app); // it runs none: its stream opens at its first status
     return told;
   }
@@ -163,10 +166,10 @@ class ClientFollower implements Follower {
     for (const app of live) if (!this.#streams.has(app)) this.#open(app, null, true, from);
   }
 
-  #open(app: string, cursor: StreamPosition | null, auto: boolean, from: 'start' | 'now'): void {
+  #open(app: string, cursor: StreamPosition | null, auto: boolean, from: 'start' | 'now', build?: string | null): void {
     const stream = new ClientStream(app, auto, this.post, this.options.log);
     this.#streams.set(app, stream);
-    stream.handle = this.core.openStream({ app, cursor, view: 'full', from }, stream);
+    stream.handle = this.core.openStream({ app, cursor, view: 'full', from, ...(build !== undefined && { first: true, build }) }, stream);
   }
 
   #close(app: string): void {
@@ -214,13 +217,22 @@ class ClientStream implements StreamSink {
     if (this.ended) return;
     this.#flush();
     for (const part of STREAM_PARTS) if (values[part] !== undefined) this.post(...eventOf(this.app, part, values[part], at.epoch));
+    if (values.tally != null) this.post('session.tally', { appSessionId: this.app, tally: values.tally });
   }
 
   tell(opening: OpeningAnswer): void {
     if (this.ended) return;
     this.#flush();
     // a whole launch's `text` goes on as the engine host said it, unread: the window that draws it checks it (`spelled`)
-    this.post('session.opened', { appSessionId: this.app, opening, rows: this.rows });
+    // A packed continuation carries only engine events: the spine's live rows did not stop with the engine link.
+    const rows = opening.after ? [] : opening.build !== undefined ? firstRows(this.rows, beginsAt(opening)) : this.rows;
+    this.post('session.opened', { appSessionId: this.app, opening, rows });
+  }
+
+  reset(): void {
+    if (this.ended) return;
+    this.#flush();
+    this.post('session.opened', { appSessionId: this.app, opening: null, rows: [] });
   }
 
   ev(_at: StreamPosition, event: SessionEvent): void {

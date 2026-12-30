@@ -386,6 +386,10 @@ export const SessionEventSchema = z.discriminatedUnion('kind', [
 
 export type SessionEvent = z.infer<typeof SessionEventSchema>;
 
+/** The messages taken back by a revision, whether explicit or in the replacement block. */
+export const takenBackBy = (event: SessionEvent) => event.kind === 'boundary.retraction' ? event.retractedMessageUuids
+  : event.kind === 'assistant.block.complete' ? event.supersedes : [];
+
 // P2-C start (2026-10-09; the P2-C document, Interfaces `session.promptHistory`): the two kinds of the prompt record read
 // back from the journals, as the very members of SessionEventSchema
 type EventMember<K extends EventKind> = Extract<(typeof SessionEventSchema.options)[number], { shape: { kind: z.ZodLiteral<K> } }>;
