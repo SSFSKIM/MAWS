@@ -75,12 +75,24 @@ it.each(seeds)('from journal to a window (seed %i)', async (seed) => {
   };
   const quiet = async () => {
     for (let i = 0; i < 1600; i++) {
+      // The journal is real disk I/O. Advancing only a fake clock races the pool's
+      // filesystem and says nothing about a stuck page, so let those reads finish.
+      await chain.io();
       await pass(chain.pending.length ? 5 : 1_000);
       if (!chain.pending.length && !running.size && !older.state.getState().loadingOlder && entry()?.phase === 'live' && tasks()?.phase === 'live') return;
     }
     fail('a reader did not settle');
   };
   let before = emptyGraph();
+  let ended: (() => void) | undefined;
+  // While another opening is on the wire, main can still tell its previous
+  // contiguous copy. An intervening relaunch can even retire it unheard.
+  let delivered: SessionEvent[] = [];
+  let deliveredBuild = '';
+  const previous = new Map<string, string>();
+  const off = ipc.on('session.opened', ({ appSessionId, opening }) => {
+    if (appSessionId === id && opening?.build && !opening.after) previous.set(opening.launchId, opening.build);
+  });
   const rows = () => {
     const sides = chain.sides.map((event) => event.kind === 'side.thread.opened' || event.kind === 'side.thread.summarised' ? { ...event, childAppSessionId: addressOf(machineOf(id), event.childAppSessionId) } : event);
     return [...chain.transcript, ...sides, ...chain.events].sort((a, b) => a.at.localeCompare(b.at));
@@ -90,25 +102,41 @@ it.each(seeds)('from journal to a window (seed %i)', async (seed) => {
     if (fault) fail(fault.message);
     if (relay()?.kind === 'failed') fail('a successful send was reported as not sent');
     const part = partOf(ipc, id);
-    const known = new Set(chain.events.map(({ id }) => id));
+    const known = new Map(chain.events.map((event) => [event.id, event]));
+    const faithful = (event: SessionEvent) => {
+      const truth = known.get(event.id);
+      // The other build deliberately assigns a different long text and task at
+      // the same places. Id equality alone would miss an old hydrated value.
+      if (!truth) return;
+      if (event.kind !== truth.kind ||
+          (event.kind === 'notice.posted' && truth.kind === event.kind && !truth.text.startsWith(event.text)) ||
+          (event.kind === 'subagent.started' && truth.kind === event.kind && truth.taskId !== event.taskId)) fail('wrong build at ' + event.id);
+    };
     if (part && part.launchId === chain.launch && part.build === chain.build) {
       const holds = (e: SessionEvent) => e.seq! > part.from.seq || (e.seq === part.from.seq && Number(e.id.split(':').at(-1)) >= part.from.idx);
       const actual = part.events.filter(holds).map((e) => e.id);
       const expected = chain.events.filter(holds).map((e) => e.id);
       if (!isDeepStrictEqual(actual, expected)) fail('holder: ' + apart(actual, expected));
+      part.events.forEach(faithful);
     }
     if (entry().phase !== 'live' || chain.pending.length || running.size) {
       if (final) fail('a read is still pending');
       return;
     }
+    state.loose.forEach(faithful);
+    for (const turn of state.turns.values()) turn.events.forEach(faithful);
     const held = [...state.seen].filter((eventId) => known.has(eventId));
     const expected = chain.events.filter((e) => !state.from || state.from.launchId !== chain.launch || e.seq! > state.from.seq || (e.seq === state.from.seq && Number(e.id.split(':').at(-1)) >= state.from.idx)).map((e) => e.id);
     const contiguous = new Set(expected);
     const actual = held.filter((key) => contiguous.has(key));
     if (!isDeepStrictEqual(actual, expected)) fail('transcript: ' + apart(actual, expected));
     if (!older.state.getState().more && !state.seen.has(chain.transcript[0]!.id)) fail('said the transcript began without its first message');
+    ended?.();
+    ended = undefined;
     const graphNow = applyTaskEvents(before, chain.events);
     if (tasks().phase === 'live' && !isDeepStrictEqual([...tasks().graph.tasks.keys()], [...graphNow.tasks.keys()])) fail('lost or retained agents: wanted ' + [...graphNow.tasks.keys()].join(','));
+    delivered = chain.events;
+    deliveredBuild = chain.build;
     if (!final) return;
     if (state.from || state.cut?.unread.size || state.cut?.heads.size || older.state.getState().more) fail('unfinished history');
     if (!isDeepStrictEqual(tasks().graph, graphNow)) fail('agent graph: ' + apart([...tasks().graph.tasks.values()], [...graphNow.tasks.values()]));
@@ -121,7 +149,13 @@ it.each(seeds)('from journal to a window (seed %i)', async (seed) => {
   let long = seed % 4 < 2;
   let sends = 0;
   const open = () => run('panel', openLaunch(ipc, id, () => {}));
-  const page = () => run('page', readEarlier(ipc, id), true);
+  const page = () => {
+    const asked = partOf(ipc, id);
+    run('page', readEarlier(ipc, id).then((result) => {
+      const now = partOf(ipc, id);
+      if (asked && asked.opening === now?.opening && result === 'none' && !now.beginning) fault = new Error('page claimed the start before reaching it');
+    }), true);
+  };
   const action = async (step: Action, detail?: string) => {
     switch (step) {
       case 'live': chain.write('batch'); break;
@@ -141,7 +175,9 @@ it.each(seeds)('from journal to a window (seed %i)', async (seed) => {
         run('second', openLaunch(second, id, (opened) => {
           const from = opened.part?.from;
           const shown = eventsOf(opened).filter((event) => !from || event.seq! > from.seq || (event.seq === from.seq && Number(event.id.split(':').at(-1)) >= from.idx)).map((event) => event.id);
-          const wanted = chain.events.filter((event) => !from || event.seq! > from.seq || (event.seq === from.seq && Number(event.id.split(':').at(-1)) >= from.idx)).map((event) => event.id);
+          const build = opened.part === undefined ? opened.opening.build : opened.part.build;
+          const truth = build === deliveredBuild && chain.pending.includes('session.opening') ? delivered : chain.events;
+          const wanted = truth.filter((event) => !from || event.seq! > from.seq || (event.seq === from.seq && Number(event.id.split(':').at(-1)) >= from.idx)).map((event) => event.id);
           if (!isDeepStrictEqual(shown, wanted)) fault = new Error('second window: ' + apart(shown, wanted));
         }));
         break;
@@ -163,9 +199,15 @@ it.each(seeds)('from journal to a window (seed %i)', async (seed) => {
       case 'older-peer': await chain.restart('older'); break;
       case 'next': {
         const prior = chain.events;
+        const priorLaunch = chain.launch;
+        const priorBuild = chain.build;
         long = !long;
         await chain.restart('next', long);
-        before = applyTaskEvents(before, prior);
+        const exited = prior.filter((event) => event.kind === 'process.exited');
+        ended = () => {
+          const known = delivered === prior || previous.get(priorLaunch) === priorBuild;
+          before = applyTaskEvents(before, known ? prior : [...delivered, ...exited]);
+        };
         break;
       }
       case 'rewind':
@@ -235,6 +277,7 @@ it.each(seeds)('from journal to a window (seed %i)', async (seed) => {
   } finally {
     unwatch?.();
     status();
+    off();
     store().detach(id);
     store().drop(id);
     await chain.close();

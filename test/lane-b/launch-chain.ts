@@ -65,7 +65,7 @@ export const makeChain: MakeChain = (remote, seed) => {
   const faults = new Map<string, Fault>();
   let slow = 0;
   let failSeam = false;
-  let openings = 0;
+  const io = new Set<Promise<unknown>>();
   let firsts = true;
   let listening = false;
   let build = 1;
@@ -93,7 +93,6 @@ export const makeChain: MakeChain = (remote, seed) => {
   };
   const sides = Array.from({ length: 12 }, (_, i) => side(i)).flat();
   const emit = (name: string, payload: unknown) => {
-    if (name === 'session.opened') openings += 1;
     for (const listener of [...(listeners.get(name) ?? [])]) listener(payload as never, machine);
   };
 
@@ -218,7 +217,10 @@ export const makeChain: MakeChain = (remote, seed) => {
     if (name === 'fs.workflows') return yes({ runs: [] });
     const handle = handlers.get(name);
     if (!handle) throw new Error('unexpected command ' + name);
-    return yes(await handle(input));
+    const reading = handle(input);
+    io.add(reading);
+    try { return yes(await reading); }
+    finally { io.delete(reading); }
   });
   const options = { read: host, log: empty, opens: () => true, firsts: () => firsts };
 
@@ -304,7 +306,7 @@ export const makeChain: MakeChain = (remote, seed) => {
   };
   const chain: LaunchChain = {
     id, bridge: { invoke, on, pathForFile: () => '', localMachine: TEST_MACHINE } as PreloadBridge,
-    get launch() { return launchId(); }, get build() { return buildId(); }, get opened() { return openings; },
+    get launch() { return launchId(); }, get build() { return buildId(); }, async io() { await Promise.allSettled([...io]); },
     get events() { return events; }, transcript, sides, reads, get pending() { return [...pending.values()]; },
     async start(long) {
       await store.saveLaunchSpec(app, spec);

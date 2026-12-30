@@ -23,7 +23,7 @@ export interface LaunchChain {
   seam(tries: number, fail: boolean): void;
   release(): void;
   readonly pending: string[];
-  readonly opened: number;
+  io(): Promise<void>;
   readonly reads: string[];
   close(): Promise<void>;
 }

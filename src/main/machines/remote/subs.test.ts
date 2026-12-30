@@ -374,6 +374,21 @@ describe('a session asked for a first answer (RW10 G13)', () => {
     expect(sub(h)).toMatchObject({ cursor: { epoch: 'L1', seq: 5, idx: 0 } }); // and goes on as before there
   });
 
+  it('never presents a cursor from a journal fallback as one from an older opening, or the reverse', () => {
+    const h = harness();
+    h.channel.peer = FIRST;
+    const s = h.table.subscribe({ session: { lane: 'B', id: 'app-1' }, light: true, first: true }, h.sink, null);
+    opened(h, s.id, null);
+    h.table.receive(ev(s.id, 6, 0));
+    h.channel.peer = ['rl2.light-opening'];
+    h.table.onCurrent();
+    expect(sub(h).cursor).toBeNull();
+    opened(h, s.id, { launchId: 'L1' });
+    h.channel.peer = FIRST;
+    h.table.onCurrent();
+    expect(sub(h).cursor).toBeNull();
+  });
+
   it('goes on from a place kept with its build, and from one of no build as before', () => {
     const cursor = { epoch: 'L1', seq: 6, idx: 0 };
     for (const [peer, build, asks] of [[FIRST, 'b1', cursor], [['rl2.light-opening'], 'b1', null], [['rl2.light-opening'], null, cursor]] as const) {
