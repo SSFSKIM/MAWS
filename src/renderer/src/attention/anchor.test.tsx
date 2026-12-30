@@ -2,11 +2,11 @@
 // its mark: the session in the focused pane, the report view, the jump to the text its anchor names once the tab's
 // transcript has its history (a notification's click, ⌘⇧J, the Needs-you row, a status's Open session). The
 // Needs-you row reads the item's summary; its card in a status offers Mark read for a must-read and answers nothing.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, AttentionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, SessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { bareOf } from '@shared/machine/address';
 import { markIdOf } from '@shared/owner/marks';
@@ -24,7 +24,11 @@ import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { activeTab, allTabs } from '../stores/layout-model';
 import { tabId } from '@shared/ipc/schema/layout';
+import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
+import { setHistoryHost } from '../transcript/far/ask';
+import { farOf, leaveFar, setFar } from '../transcript/far/store';
+import { TestHost } from '../transcript/far/test-host';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { BASH_RESULT, builder, uuid } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -40,10 +44,11 @@ const file = scenarioFile('nine-sessions');
 const nine = pageScenario(file);
 const APP = nine.sessions.find((r) => r.title.text === 'Charter + research')!.appId as AppSessionId;
 const active = () => activeTab(useLayout.getState().main);
-const anchor = { messageUuid: uuid('m2-u0'), blockIndex: 0, span: 0 };
+const mark = { messageUuid: uuid('m2-u0'), blockIndex: 0, span: 0 };
+const anchor = { ...mark, conversation: null };
 const NONE = { requestId: null, toolUseId: null, taskId: null, agentId: null };
 const owner = (kind: 'async_input' | 'essential_unread', summary: string, at = '2026-09-28T08:00:00.000Z'): AttentionItem =>
-  item(APP, kind, at, { id: `${APP}:${kind}:x` as AttentionId, request: NONE, summary, anchor });
+  item(APP, kind, at, { id: `${APP}:${kind}:x` as AttentionId, request: NONE, summary, anchor: mark });
 
 // A marked turn whose question sits in an unmarked turn's working record, so the jump has something to open.
 function history(): SessionEvent[] {
@@ -139,6 +144,54 @@ describe('opening an owner-channel item at its mark', () => {
 });
 
 const laterSourceNow = (events: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(events) });
+
+// RW10 P1: which conversation is asked, of a machine that serves places
+describe('the conversation an item says', () => {
+  const NOW = 'conversation-now' as SessionId;
+  const BEFORE = 'conversation-before' as SessionId;
+  let host: TestHost;
+  let off: () => void;
+  beforeEach(async () => {
+    host = new TestHost();
+    off = setHistoryHost(host);
+    useSessions.setState((state) => ({ records: new Map(state.records).set(APP, { ...state.records.get(APP)!, engineSessionId: NOW }), engine: new Map() }));
+    const b = builder();
+    b.turn('u9');
+    b.text('m9', 0, 'After the clear.');
+    b.end(['u9']);
+    await useTranscriptStore.getState().attach(APP, laterSourceNow(b.events.map((event) => ({ ...event, sessionId: NOW }))));
+  });
+  afterEach(() => {
+    act(() => leaveFar(APP));
+    setFar(APP, { said: null });
+    off();
+  });
+  const press = (sessionId: SessionId | null) => {
+    act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [{ ...owner('async_input', 'Question'), sessionId }] }, TEST_MACHINE));
+    fake.event('attention.navigate', { appSessionId: bareOf(APP), attentionId: bareOf(owner('async_input', '').id), source: 'notification' });
+  };
+
+  it('is asked for the message, and offers it where the session has started over since', async () => {
+    host.keep(BEFORE, history());
+    press(BEFORE);
+    await waitFor(() => expect(farOf(APP).said?.why).toBe('moved-on'));
+    expect(host.asked[0]!.ask).toMatchObject({ of: { conversation: BEFORE }, from: { around: { message: 'm2-u0' } } });
+    act(() => farOf(APP).said!.open!());
+    expect(farOf(APP).open?.window.held.conversation).toBe(BEFORE);
+  });
+
+  it('says no more of a mark from before a clear than that it isn’t in the present one, whichever the item says', async () => {
+    host.keep(NOW, []); // the item was raised anew after the clear, and says the conversation it was raised in
+    press(NOW);
+    await waitFor(() => expect(farOf(APP).said?.why).toBe('not-here'));
+  });
+
+  it('is the session’s own where the item says none', async () => {
+    host.keep(NOW, history(), APP);
+    press(null);
+    await waitFor(() => expect(host.asked[0]?.ask.of).toEqual({ appSessionId: APP }));
+  });
+});
 
 describe('the surfaces', () => {
   const needsRow = () => document.querySelector<HTMLElement>(`[data-testid="sidebar-tree"] [data-menu="session:${APP}"]`)!;
