@@ -11,7 +11,7 @@
 // row's text is the person's words and the recall takes it as drawn. Pure.
 import type { HistoryEntry } from '@shared/composer/history-entry';
 import { asTyped } from '@shared/engine/grant';
-import type { MemoryTarget, Prefill } from '../../stores/composer';
+import type { MemoryTarget, Prefill, UnconfirmedMode } from '../../stores/composer';
 import type { Row, TurnActivity } from '../../transcript';
 import { docOf, paragraph, textNode, type ComposerDoc } from './doc';
 import { storedRowPrefill } from '../composed-prefill'; // ticket 733a, the branch's review
@@ -69,9 +69,13 @@ function allAnswer(row: UserRow): boolean {
 }
 
 // The recallable entries, oldest first (navigation starts from the end): earlier history, then this session's prompts.
-export function recallEntries(rows: readonly Row[], activity: readonly TurnActivity[], listed: readonly HistoryEntry[]): Recall[] {
+export function recallEntries(rows: readonly Row[], activity: readonly TurnActivity[], listed: readonly HistoryEntry[], uncertain: readonly UnconfirmedMode[] = []): Recall[] {
   const human = new Set(activity.filter((turn) => turn.origin === 'human').map((turn) => turn.turnId));
   const session: Recall[] = [];
+  const modes = [...uncertain].sort((a, b) => a.at - b.at);
+  const through = (when: number) => {
+    while (modes[0] && modes[0].at < when) session.push({ source: 'mode', ...modes.shift()! });
+  };
   const keys = new Set<string>();
   let last: string | null = null;
   for (const row of rows) {
@@ -82,8 +86,10 @@ export function recallEntries(rows: readonly Row[], activity: readonly TurnActiv
     if (key === last) continue;
     last = key;
     keys.add(key);
+    if (modes.length) through(Date.parse(row.at));
     session.push({ source: 'session', prefill, text: search });
   }
+  through(Infinity);
   const earlier = [...listed].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).filter((e) => !keys.has(entryKey(e)));
   return [...earlier.map((entry): Recall => ({ source: 'history', entry })), ...session];
 }

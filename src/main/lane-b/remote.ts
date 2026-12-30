@@ -122,6 +122,7 @@ import type { RequestAnswer } from '@shared/engine/answers';
 import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
+import { ENGINE_COMPOSER_ACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WENT_ON, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { BUILTIN_MODELS } from '@shared/sessions/models';
@@ -405,10 +406,15 @@ const SESSION_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['session.l
  * the archived read, each on the channel it was checked on and naming its session for the endpoint's checkout rule.
  */
 const GIT_READ_CALLS: ReadonlySet<CommandName> = new Set<CommandName>(['git.branchCommits', 'git.commitDiff', 'git.changesSince']);
+// The newer field on a waking press goes only to an endpoint offering the act itself.
+function pressedCapability(pressed: unknown): string {
+  return record(pressed)?.host === ENGINE_COMPOSER_ACTS_CAPABILITY ? COMPOSER_ACTS_CAPABILITY : PRESSED_WAKES_CAPABILITY;
+}
+
 /** The capability an act carries as `requires`: the project registry's, else the one REMOTE_NEEDS names. */
 // board 951: and the keystroke's speculative acquisition, the capability of an endpoint that reads `speculative`
 const requiredBy = (name: CommandName, fields: Fields): string | undefined =>
-  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? PRESSED_WAKES_CAPABILITY : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
+  needsProjectActs(name, fields) ? PROJECT_ACTS_CAPABILITY : name === 'session.acquire' && fields.pressed !== undefined ? pressedCapability(fields.pressed) : name === 'session.acquire' && isSpeculativeAcquire(fields) ? SPECULATIVE_ACQUIRE_CAPABILITY : REMOTE_NEEDS[name];
 // `needsProjectActs` (../machines/project-acts-peer.ts) names what needs the capability; this Mac's daemon is checked by it too
 /** Acts the endpoint always asks a step-up of, signed before the first copy goes (no round trip to be asked). */
 const STEPPED_UP: ReadonlySet<CommandName> = new Set<CommandName>(['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.fork']);
@@ -1047,8 +1053,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   async function resumed(link: RemoteLink, app: string, lane: Lane, deadline: number, wakes: Wakes): Promise<Context | CommandResult<CommandName>> {
     const not = (why: string, issues?: unknown) => failure('host_unavailable', notPressedWords(wakes.name, why), issues);
     if (lane.acquiring === null) {
-      const { pressed, sendBy = deadline } = wakes;
-      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send', ...(pressed && { pressed }) }, deadline, { sendBy }); // RW6: nothing is started later for a message that then doesn't go
+      const { sendBy = deadline } = wakes;
+      const host = REMOTE_NEEDS[wakes.name] === COMPOSER_ACTS_CAPABILITY ? ENGINE_COMPOSER_ACTS_CAPABILITY : undefined;
+      const pressed = wakes.pressed && host ? { ...wakes.pressed, host } : wakes.pressed;
+      const acquiring = machineAct(link, 'session.acquire', { appSessionId: app, reason: 'send', ...(pressed && { pressed }) }, deadline, { sendBy, ...(host && { atOnce: true }) }); // RW6: nothing is started later for a message that then doesn't go
       lane.acquiring = acquiring;
       void acquiring.then(() => {
         if (lane.acquiring === acquiring) lane.acquiring = null;

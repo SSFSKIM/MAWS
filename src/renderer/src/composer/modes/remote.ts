@@ -10,6 +10,7 @@ import type { Serialized } from '../editor/serialize';
 
 export async function submitRemoteMode(client: MawsBridge, appSessionId: AppSessionId, s: Serialized, target: MemoryTarget, cwd: string): Promise<boolean> {
   const current = sameChatReader();
+  const at = Date.now();
   const id = 'composer-act:' + crypto.randomUUID();
   const command = s.mode === 'bash';
   const result = command
@@ -33,7 +34,7 @@ export async function submitRemoteMode(client: MawsBridge, appSessionId: AppSess
       announce(answer.error.message, 'warning');
       return false;
     }
-    const entry = { text: s.display, ...(command ? {} : { target }) };
+    const entry = { text: s.display, at, ...(command ? {} : { target }) };
     useComposerStore.setState(({ uncertain }) => ({ uncertain: new Map(uncertain).set(appSessionId, [...(uncertain.get(appSessionId) ?? []).slice(-9), entry]) }));
     announce(`${answer.error.message}: ${s.display} · ↑ to recall`, 'warning');
     return true;

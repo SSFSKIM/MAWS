@@ -39,7 +39,7 @@ export type Undelivered = { step: 'undelivered'; why: WakingWhy; said?: string }
 export const isUndelivered = (value: unknown): value is z.infer<typeof UndeliveredSchema> => typeof value === 'object' && value !== null && (value as { step?: unknown }).step === 'undelivered';
 
 /** What a setting or a command was pressed on: the conversation, and where it stood where the machine had said so. */
-export const PressedOnSchema = z.strictObject({ conversation: z.string().min(1), point: ConversationPointSchema.optional() });
+export const PressedOnSchema = z.strictObject({ conversation: z.string().min(1), point: ConversationPointSchema.optional(), host: z.string().min(1).max(64).optional() });
 export type PressedOn = z.infer<typeof PressedOnSchema>;
 
 /** The person's sentence for `why`, after "Not sent: " and its like: X11's (./fate.ts). `machine`, the session's. */

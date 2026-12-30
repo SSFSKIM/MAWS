@@ -99,7 +99,7 @@ export function outcomeAsResult(name: CommandName, machine: string, outcome: Act
       if (refusal === NOT_KEPT_REFUSAL) return failure('internal', said, { refusal: NOT_KEPT_REFUSAL });
       // RW1: a bound Stop the engine host refused before its write; the adapter words it (its words are the host's)
       if (refusal === STALE_STOP) return failure('internal', said, { refusal: STALE_STOP });
-      if (name === 'session.acquire' && isWakingWhy(refusal)) return failure('internal', said, { refusal }); // RW10 G2: worded by what was pressed (./remote.ts)
+      if (name === 'session.acquire' && (isWakingWhy(refusal) || refusal === 'host-older')) return failure('internal', said, { refusal }); // RW10 G2: worded by what was pressed (./remote.ts)
       if (ACT_WORDS[name] !== undefined && isRefusalReason(refusal)) {
         const mode = typeof issues.mode === 'string' ? { mode: issues.mode } : undefined;
         return failure(isIpcCode(code) ? code : 'internal', refusalWords(name, machine, refusal, mode), { refusal });

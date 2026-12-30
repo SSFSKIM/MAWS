@@ -2275,7 +2275,9 @@ describe('an act pressed on what has ended', () => {
     expect(l.link.acts).toEqual([]);
     const pressing = l.cmd(name, { appSessionId: APP, ...args }, MINI, rest);
     await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send', pressed: { conversation: `eng-${APP}` } }, executor: 'machine', sendBy: Date.now() + 5_000, requires: WAKES }]);
+    const composer = name === 'session.bash' || name === 'session.memoryAppend';
+    const pressed = { conversation: `eng-${APP}`, ...(composer && { host: 'engine.composerActs' }) };
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send', pressed }, executor: 'machine', sendBy: Date.now() + 5_000, requires: composer ? 'rl2.composer-acts' : WAKES, ...(composer && { atOnce: true }) }]);
     becomes(l, 'L2');
     await pressing;
     expect(l.link.acts[1].request).toMatchObject({ action: name, context: { launchId: 'L2', engineSessionId: `eng-${APP}` } });
