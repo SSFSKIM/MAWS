@@ -27,7 +27,7 @@ export const ANSWERED_IN_MAIN: Readonly<Partial<Record<CommandName, string>>> = 
   'pty.ack': 'the lane B adapter acknowledges on the terminal’s stream',
   'pty.checkpoint': 'the lane B adapter keeps a remote terminal’s checkpoint on this Mac',
   'pty.hostState': 'the lane B adapter answers the link’s own state for the machine’s pty host',
-  // lane A: every `laneA.*` is lane A's adapter's (`stopTask` and `media` it refuses `unsupported`, with their reasons)
+  // lane A: every `laneA.*` is lane A's adapter's (`stopTask` it refuses `unsupported`)
   'laneA.list': 'lane A’s adapter answers the states of the sessions this app watches there',
   'laneA.state': LANE_A,
   'laneA.watch': LANE_A,
@@ -44,7 +44,7 @@ export const ANSWERED_IN_MAIN: Readonly<Partial<Record<CommandName, string>>> = 
   'laneA.stopAgent': LANE_A,
   'laneA.tell': LANE_A,
   'laneA.stopTask': 'lane A’s adapter refuses it `unsupported`: `stop` isn’t offered remotely (P5 Decision Log 51)',
-  'laneA.media': 'lane A’s adapter refuses it `unsupported`: uploads across machines are lane B’s',
+  'laneA.media': 'the endpoint stages the parts for one fenced sminos media operation',
   'laneA.fate': 'main asks this Mac’s own daemon alone: a message to another machine’s terminal is asked of its sminos',
   'laneA.accepted': 'lane A’s adapter refuses it: the session machine’s endpoint tells its own spine, inside its daemon (the UX wave’s U1a, UC-1)',
 };

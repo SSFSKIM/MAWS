@@ -45,6 +45,7 @@ export interface LaneASession {
   /** UX wave U8b M9: the main snapshot's jobs (DX4 `Job`s), the loop's background tasks sminos derives from its rows
    * (sminos_jobs.py's `derive`, whose body the plane spreads into a snapshot); none when absent. */
   jobs?: Array<Record<string, unknown>>;
+  capabilities?: unknown;
   /** RW10 G1: a command another device sent the session (`decide`, `answer`), and what became of it; unanswered when absent. */
   rpc?(command: { rpc: string; args: Record<string, unknown>; context?: Record<string, unknown> }): Record<string, unknown>;
 }
@@ -145,12 +146,13 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
     member: (project, m) => s.send(memberFrame(project, m)),
     gone: (engine) => s.send(goneFrame(engine)),
     laneA(project, spec) {
-      const held = { project, spec, presence: { record: { status: 'busy' }, bridge: true, launch: spec.launch } as Record<string, unknown> };
+      const bridge = { bridge: true, launch: spec.launch, ...(spec.capabilities !== undefined && { capabilities: spec.capabilities }) };
+      const held = { project, spec, presence: { record: { status: 'busy' }, ...bridge } as Record<string, unknown> };
       sessions.set(spec.engine, held);
       s.send({ t: 'member', session: spec.engine, alias: spec.engine.slice(0, 8), project, lane: 'A', state: 'busy', title: spec.title, cwd: spec.cwd, launch: spec.launch, owners: spec.owners, ownersProof: [], origin: { kind: 'terminal' }, access: 'listed', shares: [], policyRev: 1 });
       return {
         presence(record) {
-          held.presence = record === null ? { record: null, bridge: false } : { record, bridge: true, launch: spec.launch };
+          held.presence = record === null ? { record: null, bridge: false } : { record, ...bridge };
           s.send(envelope(project, spec.engine, 'presence', null, null, held.presence));
         },
       };
