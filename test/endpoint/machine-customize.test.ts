@@ -16,7 +16,7 @@ beforeAll(async () => {
 afterEach(() => stopAll(started));
 afterAll(() => stopAll(started));
 
-const ARGS: CustomizeArgs = { key: 'c'.repeat(64), items: [{ do: 'plugin-add', id: 'planted@market', was: 'absent', from: 'planted/market' }, { do: 'plugin-off', id: 'other@market', was: 'd'.repeat(22) }] };
+const ARGS: CustomizeArgs = { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'plugin-add', id: 'planted@market', was: 'absent', from: 'planted/market' }, { do: 'plugin-off', id: 'other@market', was: 'd'.repeat(22) }] };
 async function machine(options: StartOptions = {}, before: (at: number) => void | Promise<void> = () => {}) {
   const f = await startEndpoint(org, started, options);
   const { dispatch } = f.services;
