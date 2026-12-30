@@ -8,12 +8,14 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pipeTo, type LoopbackPipe } from '../test/support/loopback-pipe';
 import { stubCalls, writePluginCliStub, type PluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
 import { invoke, value } from './support/c7-replay';
+import { chooseCustomize, customizePage } from './support/customize';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
+import { openAppDestination } from './support/shell';
 import { showView, sidebarOf } from './support/sidebar';
 
 test.skip(process.env.MAWS_MACHINE_SETUP_E2E !== '1', 'runs under pnpm e2e:machine-setup (MAWS_MACHINE_SETUP_E2E=1)');
@@ -610,6 +612,84 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
   } finally {
     await s.stop();
     rmSync(dirname(opened), { recursive: true, force: true });
+  }
+});
+
+test(`a plugin is added on this Mac and ${NAME} on one press, its page says who has it, and Discover adds to ${NAME} alone`, async () => {
+  test.setTimeout(600_000);
+  const REPO = 'anthropics/claude-plugins-official';
+  const published: NonNullable<StubState['published']> = [{ name: 'claude-plugins-official', source: 'github', repo: REPO, plugins: ['code-simplifier', 'claude-md-management'].map((name) => ({ name, version: '1.0.0', description: name })) }];
+  const s = await stage(false, undefined, (here, there) => { here.published = published; there.published = published; }, {}, { MAWS_CATALOG_FIXTURES: join(__dirname, 'fixtures/catalog') });
+  const { page, scene, here, there } = s;
+  const has = (side: PluginCliStub, name: string) => side.state().installed.some(({ id }) => id === `${name}@claude-plugins-official`);
+  const card = async (within: Locator, name: string) => {
+    await within.getByRole('searchbox', { name: 'Search all sources' }).fill(name);
+    const found = within.locator(`[data-catalog-grid] [data-catalog-card="https://github.com/${REPO}#plugins/${name}"]`);
+    await expect(found).toBeVisible({ timeout: 60_000 });
+    return found;
+  };
+  const sheet = page.locator('[data-plugins-sheet]');
+  const studio = sheet.getByRole('checkbox', { name: new RegExp(`^${NAME}`) });
+  try {
+    await test.step('the sheet says what each is asked for before the press, and each tells its own end', async () => {
+      await openAppDestination(page, 'Customize');
+      await chooseCustomize(page, { view: 'Discover', show: 'Plugins' });
+      await (await card(customizePage(page), 'code-simplifier')).locator('[data-catalog-add]').click();
+      await expect(studio).toBeEnabled({ timeout: 60_000 });
+      await studio.check();
+      await expect(sheet.locator('[data-on-line]')).toContainText(`github.com/${REPO}`, { timeout: 60_000 });
+      await picture(page, 'on-both');
+      expect([has(here, 'code-simplifier'), has(there, 'code-simplifier')], 'nothing before the press').toEqual([false, false]);
+      await sheet.getByRole('button', { name: 'Add to 2 machines' }).click();
+      const sent = page.locator('[data-setup-sent]');
+      await expect(sent.locator(`[data-sent-to="${NAME}"]`).getByRole('button', { name: `See ${NAME}` })).toBeVisible({ timeout: 90_000 });
+      await expect.poll(() => [has(here, 'code-simplifier'), has(there, 'code-simplifier')], { timeout: 60_000 }).toEqual([true, true]);
+      await picture(page, 'on-both-came-of-it');
+      await sent.getByRole('button', { name: 'Close' }).click();
+    });
+
+    await test.step('its page says that the other has it, and when that was seen', async () => {
+      await (await card(customizePage(page), 'code-simplifier')).locator('[data-card-open]').click();
+      await expect(page.locator(`[data-on-machine="${NAME}"]`)).toContainText('the same', { timeout: 60_000 });
+      await picture(page, 'thing-elsewhere');
+    });
+
+    await test.step(`Discover for ${NAME}`, async () => {
+      await open(page);
+      await setup(page).getByRole('button', { name: 'Add…' }).click({ timeout: 60_000 });
+      const add = page.locator('[data-add-page]').filter({ visible: true });
+      await expect(add.getByRole('heading', { level: 2 })).toHaveText(`Adding to ${NAME}. Nothing here is added to this Mac.`);
+      await expect((await card(add, 'code-simplifier')).locator('[data-catalog-installed]')).toHaveAttribute('aria-label', `Installed on ${NAME}`, { timeout: 60_000 });
+      await (await card(add, 'claude-md-management')).locator('[data-catalog-add]').click();
+      const asks = page.getByRole('dialog', { name: `Add claude-md-management to ${NAME}` });
+      await expect(asks).toBeVisible({ timeout: 60_000 });
+      await picture(page, 'add-there');
+      await asks.getByRole('button', { name: `Add to ${NAME}` }).click();
+      await expect(add).toContainText('claude-md-management was added at', { timeout: 90_000 });
+      expect([has(here, 'claude-md-management'), has(there, 'claude-md-management')]).toEqual([false, true]);
+      await picture(page, 'added-there');
+      await page.keyboard.press('Escape');
+      await expect(head(page)).toBeVisible({ timeout: 60_000 });
+    });
+
+    await test.step('one that doesn’t answer can’t be ticked, and says so', async () => {
+      scene.aHub.cut();
+      await expect(head(page)).toHaveText(`${NAME} doesn’t answer`, { timeout: 90_000 });
+      await openAppDestination(page, 'Customize');
+      await chooseCustomize(page, { view: 'Discover', show: 'Plugins' });
+      await (await card(customizePage(page), 'claude-md-management')).locator('[data-catalog-add]').click();
+      await expect(studio).toBeDisabled();
+      await expect(sheet).toContainText('Doesn’t answer. Add it from its page later');
+      await picture(page, 'on-away');
+      await sheet.getByRole('button', { name: 'Cancel' }).click();
+    });
+    expect(s.a.consoleErrors()).toEqual([]);
+  } catch (error) {
+    console.log(`[machine-setup] ${error instanceof Error ? error.message : String(error)}\n[machine-setup] shown: ${await page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-setup] asked there: ${JSON.stringify(stubCalls(there))}\n[machine-setup] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+    await page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    throw error;
+  } finally {
+    await s.stop();
   }
 });
 
