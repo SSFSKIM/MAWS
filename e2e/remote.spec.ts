@@ -54,6 +54,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { SessionEvent } from '../src/shared/graph/events';
+import type { SessionRecord } from '../src/shared/graph/session'; // RW10 G3
 import { addressOf } from '../src/shared/machine/address';
 import { machineProjectId } from '../src/shared/machine/project-ids'; // the UX wave, U9: a plain folder's project, as sminos derives it
 import type { MachineRef } from '../src/shared/machine/ref';
@@ -4829,7 +4830,12 @@ for (const direct of [false, true]) {
       };
       const row = (key: keyof typeof at) => sessionRow(page, at[key]);
       const marks = async (key: keyof typeof at) => row(key).getByRole('img').first().getAttribute('aria-label', { timeout: 5_000 }).catch(() => null);
-      const isMarked = (key: keyof typeof at, says: string | RegExp, message?: string) => quoting(expect.poll(() => marks(key), { timeout: 150_000, message }).toMatch(typeof says === 'string' ? new RegExp(`^${says}$`) : says), s.said);
+      /** What B holds of it, for a mark that is another. */
+      const onB = async (key: keyof typeof at) => {
+        const { person, unread, lastSeen, updatedAt, holder } = (await b.request<Partial<SessionRecord> | null>('session.get', { appSessionId: app[key] })) ?? {};
+        return `B holds of it: ${JSON.stringify({ person, unread, lastSeen, updatedAt, holder })}`;
+      };
+      const isMarked = (key: keyof typeof at, says: string | RegExp, message?: string) => quoting(expect.poll(() => marks(key), { timeout: 150_000, message }).toMatch(typeof says === 'string' ? new RegExp(`^${says}$`) : says), async () => `${await onB(key)}\n${await s.said()}`);
       const noticesOf = async (key: keyof typeof at) => (await s.told()).filter(({ session }) => session.includes(app[key])).length;
       await expandMachine(page, b.ref);
       await isMarked('fails', 'Stopped on an error');
@@ -4950,6 +4956,7 @@ for (const direct of [false, true]) {
         await quoting(expect.poll(() => noticesOf('works'), { timeout: 60_000 }).toBe(2), s.said);
         s.bridge.emit({ type: 'turn', phase: 'complete', turnId: 'told-2', agentId: null });
         await isMarked('terminal', 'Wrote to you');
+        await isMarked('works', 'Wrote to you');
       });
 
       await test.step('B’s MAWS started again: the rows say the same, and nothing is told a second time', async () => {
