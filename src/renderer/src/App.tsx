@@ -217,6 +217,7 @@ linkBoardTasks(windowBoardTasks); // a task's number in the assistant's words op
 export function App() {
   useEffect(() => useSettings.getState().connect(), []);
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
+  useEffect(() => connectReaderGrades(), []); // establish whose New chats to show before taking starts and messages
   useEffect(() => connectIntents(ipc), []); // RW6: the messages on their way, their lines and their ends
   useEffect(() => connectReplyHandOver(ipc), []); // RW10 G3: a reply not sent, in the composer of the session once it is opened
   useEffect(() => connectStarts(ipc), []); // RW9 F6: the chats that are starting on other machines, brought in as they are there
@@ -234,7 +235,6 @@ export function App() {
   useEffect(() => connectLocalOwner(), []); // P5 O8 M5b: this Mac's one owner, for Add owner on its own sessions
   useEffect(() => connectOrgEnroll(), []); // 2026-12-01: whether this Mac may enroll a machine, for the machine menu's Add machine…
   useEffect(() => connectSshAdd(), []); // board 934: ssh.add.status and ssh.links, followed
-  useEffect(() => connectReaderGrades(), []); // board 525: what another member's session refused is asked afresh when its listing or the member moves
   useEffect(() => persistLayout(ipc), []); // C5: changed layout keys back to main
   useEffect(() => connectVisits(), []); // UX wave U6b-5a (M3): the record of places Back and Forward walk, from the hydrated layout
   useEffect(() => connectTerminalAttach(), []); // UX wave U6b-5a (M2): Attach selection to chat, while a terminal holds the keyboard

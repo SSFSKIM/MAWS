@@ -62,7 +62,7 @@ export function resources(over: Partial<SetupResources> = {}): SetupResources {
 
 export function resetSetupStore(): void {
   resetIntentWrites(); // U13a: the intent writes a chat's emptiness waits for
-  useSetup.setState({ loaded: true, intents: new Map(), phases: new Map(), cards: new Map(), invoking: new Set(), deletions: new Map(), dismissed: new Set(), removed: new Set(), resumes: new Map(), followed: new Set(), continuing: new Map() /* P2-A */ });
+  useSetup.setState({ loaded: true, intents: new Map(), withheld: new Map(), phases: new Map(), cards: new Map(), invoking: new Set(), deletions: new Map(), dismissed: new Set(), removed: new Set(), resumes: new Map(), followed: new Set(), continuing: new Map() /* P2-A */ });
 }
 
 export function putIntent(value: SetupIntent): void {

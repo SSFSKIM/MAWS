@@ -61,6 +61,8 @@ export interface DraftPort {
   // Whether an accepted submission clears the stored draft (C4's drafts: yes). C10's intent while unstarted: no, the
   // accepted first message is C10's to hold and the intent refuses a patch while its start runs (M4).
   clearsOnSend?(): boolean;
+  // A New chat can still hold the only copy of a first message’s files after the link was cut.
+  whole?(doc: ComposerDoc): boolean;
 }
 
 // P3-G: `separated` text (Mark-up's label) gets a space before it when it would otherwise join the text before the caret
@@ -381,7 +383,7 @@ export class EditorController {
     this.writer = createDraftWriter((draft) => {
       this.noteStored(draft);
       void this.saveDraft(draft);
-    });
+    }, { whole: (doc) => this.drafts.whole?.(doc) ?? false });
   }
 
   private change(doc: ComposerDoc): void {
@@ -1222,7 +1224,8 @@ export class EditorController {
     // the insertion's pending write is this save's only once it is taken: a save that fails leaves it to the writer, so
     // what the box holds is still saved at its pause or its unmount (the branch panel's fix wave)
     const revision = this.revision;
-    const taken = await this.saveDraft(draftOf(editor.getJSON(), new Date().toISOString()));
+    const doc = editor.getJSON();
+    const taken = await this.saveDraft(draftOf(doc, new Date().toISOString(), { whole: this.drafts.whole?.(doc) ?? false }));
     if (taken && this.revision === revision) this.writer.cancel();
     return taken ? 'taken' : 'unsaved';
   }

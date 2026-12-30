@@ -470,6 +470,7 @@
   "folder.open",
   "folder.place",
   "folder.read",
+  "folder.trust",
   "folder.unwatch",
   "folder.watch",
   "folder.write",

@@ -15,7 +15,7 @@ import { q, startScene, type Ground, type Held, type SceneOptions } from './supp
 import { addressOf } from '../src/shared/machine/address';
 import type { MachineRef } from '../src/shared/machine/ref';
 import { startProfileDaemon, type ProfileDaemon } from './support/profile-daemon';
-import { chooseMachine, composerOf, invoke, linesWith, machineOf, newChatInNoProject, placeItem, projectChip, quietPort, quoting } from './support/remote-page';
+import { chooseMachine, composerOf, invoke, linesWith, machineOf, main, newChatInNoProject, placeItem, projectChip, quietPort, quoting } from './support/remote-page';
 import { B_NAME } from './support/remote-scene';
 import { showProjectList } from './support/sidebar';
 
@@ -33,6 +33,7 @@ async function play(carrier: 'relay' | 'direct', name: string, opts: Partial<Sce
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-fm-'));
   const held: Held = { scene: null, a: null };
   const made = (bHome: string, ground: Ground) => {
+    if (name === '~') return [{ folder: bHome, reply: REPLY }];
     ground.sh(`mkdir -p ${q(join(bHome, name))}; cd ${q(join(bHome, name))}; printf 'first line\n' > notes.txt; printf 'one\n' > other.txt
       git init -q -b main; git add .; git commit -qm First
       git update-ref refs/remotes/origin/main HEAD; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main`);
@@ -47,6 +48,157 @@ async function play(carrier: 'relay' | 'direct', name: string, opts: Partial<Sce
     for (const dir of [aUserData, root]) rmSync(dir, { recursive: true, force: true });
   }
 }
+// RW9 F10: a registered project's exact location can be outside home. The card sees it through the binding.
+test('F10: Review trust in a registered checkout outside home', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-ft-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-ft-'));
+  const held: Held = { scene: null, a: null };
+  const folder = join(root, 'outside-home');
+  try {
+    const s = await startScene('relay', (_, ground) => {
+      ground.sh(`mkdir -p ${q(folder)}; cd ${q(folder)}; printf 'first line\\n' > notes.txt; git init -q -b main; git add .; git commit -qm First`);
+      writeFileSync(join(folder, '.mcp.json'), JSON.stringify({ mcpServers: { testing: { command: 'echo' } } }));
+      return [{ folder, reply: REPLY, trust: true }];
+    }, held, { root, aUserData, untrusted: folder, shots: 'rw9-f10' });
+    const { page, b, said } = s;
+    await b.request('session.projects.add', { directory: folder });
+    await newChatInNoProject(page);
+    await chooseMachine(page, B_NAME);
+    await projectChip(page, null).click();
+    await quoting(placeItem(page, 'outside-home').first().click({ timeout: 30_000 }), said);
+    await quoting(expect(main(page).locator('[data-place-line="here"]')).toBeVisible({ timeout: 30_000 }), said);
+    await s.write('Check this project.');
+    await page.keyboard.press('Enter');
+    await quoting(s.starting().getByRole('button', { name: 'Review trust…' }).click({ timeout: 30_000 }), said);
+    const card = page.getByRole('dialog', { name: `Trust this folder on ${B_NAME}?` });
+    await quoting(expect(card).toContainText(folder, { timeout: 30_000 }), said);
+    await expect(card).toContainText('testing');
+    await s.shot('outside-home');
+    expect(await s.running()).toHaveLength(0);
+    await card.getByRole('button', { name: 'Trust and start' }).click();
+    const app = await s.session(0);
+    await s.moved(app);
+    await quoting(expect.poll(() => s.written(app), { timeout: 60_000 }).toHaveLength(1), said);
+    expect(await s.directory(app)).toBe(folder);
+  } finally {
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    for (const dir of [aUserData, root]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function dropPDF(page: Scene['page'], bytes = 6 * 1024 * 1024) {
+  await composerOf(page).evaluate((box, size) => {
+    const data = new DataTransfer();
+    const pdf = new Uint8Array(size).fill(32);
+    pdf.set(new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n'));
+    pdf.set(new TextEncoder().encode('\n%%EOF\n'), size - 7);
+    data.items.add(new File([pdf], 'report.pdf', { type: 'application/pdf' }));
+    const rect = box.getBoundingClientRect();
+    box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: rect.left + 5, clientY: rect.top + 5, bubbles: true, cancelable: true }));
+  }, bytes);
+  await expect(main(page).getByRole('list', { name: 'attachments' }).getByText('report.pdf')).toBeVisible();
+}
+
+// RW9 F10: the two cuts at which a second Enter and a shorter draft used to lose the identity of a start.
+for (const carrier of ['relay', 'direct'] as const) {
+  test(`F10: Enter in the remote home while the start is still out, ${carrier}`, async () => {
+    await play(carrier, '~', { env: { MAWS_E2E_REPLAY_ROW_MS: '2000' }, shots: 'rw9-f10' }, async (s, held) => {
+      const { b, said } = s;
+      let page = s.page;
+      await newChatInNoProject(page);
+      await chooseMachine(page, B_NAME);
+      await projectChip(page, null).click();
+      await placeItem(page, 'No project').click();
+      await s.write('Start once.');
+      if (carrier === 'relay') await dropPDF(page);
+      await page.keyboard.press('Enter');
+      await quoting(expect.poll(async () => (await b.request<{ intents: unknown[] }>('session.intent.list')).intents.length, { timeout: 30_000, intervals: [50] }).toBe(1), said);
+      s.ways.forEach((way) => way.cut());
+      await quoting(expect(s.starting()).toContainText('It isn’t known yet', { timeout: 30_000 }), said);
+      const app = await s.session(0);
+      await composerOf(page).click();
+      await page.keyboard.press('Enter');
+      await s.shot('waiting');
+      if (carrier === 'relay') {
+        await page.waitForTimeout(900); // beyond the blocked Enter's draft debounce
+        await held.a!.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
+        await held.a!.cleanup();
+        held.a = null;
+      }
+      s.ways.forEach((way) => way.restore());
+      if (carrier === 'relay') page = await s.launch();
+      await s.moved(app);
+      await quoting(expect(main(page).getByRole('status', { name: 'Your message' })).toContainText('wasn’t sent', { timeout: 30_000 }), said);
+      await expect(composerOf(page)).toContainText('Start once.');
+      if (carrier === 'relay') await expect(main(page).getByRole('list', { name: 'attachments' }).getByText('report.pdf')).toBeVisible();
+      await s.shot('not-sent');
+      expect(await s.written(app)).toHaveLength(0);
+      expect(await s.running()).toHaveLength(1);
+      expect((await b.request<{ intents: unknown[] }>('session.intent.list')).intents).toHaveLength(0);
+      await composerOf(page).click();
+      await page.keyboard.press('Enter');
+      await quoting(expect.poll(() => s.written(app), { timeout: 60_000 }).toHaveLength(1), said);
+      expect(await s.running()).toHaveLength(1);
+    });
+  });
+
+  test(`F10: a cut after the upload, then a quit with only part of the draft on the machine, ${carrier}`, async () => {
+    const route = new NativeRoute(`linux/${carrier}/impaired`);
+    await play(carrier, 'first-file', { route, shots: 'rw9-f10' }, async (s, held, profile) => {
+      const { page, b, said } = s;
+      const bytes = 6 * 1024 * 1024;
+      await s.openFolder('first-file');
+      await s.write('Read the whole file.');
+      await dropPDF(page, bytes);
+      await page.keyboard.press('Enter');
+      const app = await s.session(0);
+      await s.moved(app);
+      await expect.poll(() => invoke(page, 'session.drafts.get', { appSessionId: app }, b.ref).then((draft) => JSON.stringify(draft)), { timeout: 30_000 }).toContain('Read the whole file.');
+      const remote = await invoke<{ updatedAt: string; doc: { attrs: { attachments: unknown[] } } }>(page, 'session.drafts.get', { appSessionId: app }, b.ref);
+      expect(remote.doc.attrs.attachments).toEqual([]);
+      // The durable record precedes the message on the wire. Cut within the route's propagation delay, before a reply.
+      const file = join(profile, 'intents', 'intents.json');
+      const sending = () => (JSON.parse(readFileSync(file, 'utf8')) as { intents: { draft: string; stands: string; attempt?: { name: string } }[] }).intents.some((m) => m.stands === 'out' && m.draft === remote.updatedAt && m.attempt?.name === 'session.send');
+      await quoting(expect.poll(sending, { timeout: 60_000, intervals: [5] }).toBe(true), said);
+      route.cut();
+      await s.linkIs('not up');
+      expect(await s.written(app)).toHaveLength(0);
+      await held.a!.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
+      await held.a!.cleanup();
+      held.a = null;
+      route.restore();
+      await s.launch();
+      await s.moved(app);
+      const copies = () => s.page.evaluate(async () => {
+        type Saved = { doc?: { attrs?: { attachments?: { data: string }[] } } };
+        const local = await window.maws.invoke('session.intent.list', undefined);
+        const lines = await window.maws.invoke('intent.list', undefined);
+        if (!local.ok || !lines.ok) return [];
+        const size = (saved: unknown) => (saved as Saved | null)?.doc?.attrs?.attachments?.[0]?.data.length ?? 0;
+        return [Math.max(0, ...local.value.intents.map((i) => size(i.draft))), Math.max(0, ...lines.value.intents.map((i) => size(i.doc)))];
+      });
+      await quoting(expect.poll(copies, { timeout: 30_000, message: 'the local intent and the recovered message both have all the bytes' }).toEqual([bytes * 4 / 3, bytes * 4 / 3]), said);
+      const send = main(s.page).getByRole('button', { name: 'Send again', exact: true });
+      await expect(send).toBeVisible({ timeout: 30_000 });
+      await s.shot('recovered');
+      expect(await s.written(app)).toHaveLength(0);
+      await send.click();
+      await quoting(expect.poll(async () => (await s.written(app)).length, { timeout: 60_000 }).toBe(1), said);
+      const { journalPath } = await b.request<{ journalPath: string }>('session.status', { appSessionId: app });
+      const sent = readFileSync(journalPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { type: string; message?: { content: unknown } } }).filter((r) => r.direction === 'out' && r.frame.type === 'user');
+      expect(sent).toHaveLength(1);
+      const blocks = sent[0]!.frame.message!.content as { type: string; source?: { data: string }; text?: string }[];
+      expect(blocks.find((block) => block.type === 'text')?.text).toContain('Read the whole file.');
+      const sentPdf = Buffer.from(blocks.find((block) => block.type === 'document')?.source?.data ?? '', 'base64');
+      expect(sentPdf.length).toBe(bytes);
+      expect(sentPdf.subarray(-7).toString()).toBe('\n%%EOF\n');
+      await expect.poll(() => copies(), { timeout: 30_000 }).toEqual([0, 0]);
+      expect(await s.running()).toHaveLength(1);
+    });
+  });
+}
+
 /** B handed to `owner` in the org's state. */
 const handedTo = (s: Scene, owner: string) => s.scene.org.amend(`B is ${owner}’s`, (state: OrgState) => {
   if (!state.members.some((m) => m.id === owner)) state.members.push({ id: owner, email: 'them@example.invalid', role: 'member', devices: [] });
