@@ -83,16 +83,31 @@ test('F10: Review trust in a registered checkout outside home', async () => {
   }
 });
 
+async function dropPDF(page: Scene['page'], bytes = 6 * 1024 * 1024) {
+  await composerOf(page).evaluate((box, size) => {
+    const data = new DataTransfer();
+    const pdf = new Uint8Array(size).fill(32);
+    pdf.set(new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n'));
+    pdf.set(new TextEncoder().encode('\n%%EOF\n'), size - 7);
+    data.items.add(new File([pdf], 'report.pdf', { type: 'application/pdf' }));
+    const rect = box.getBoundingClientRect();
+    box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: rect.left + 5, clientY: rect.top + 5, bubbles: true, cancelable: true }));
+  }, bytes);
+  await expect(main(page).getByRole('list', { name: 'attachments' }).getByText('report.pdf')).toBeVisible();
+}
+
 // RW9 F10: the two cuts at which a second Enter and a shorter draft used to lose the identity of a start.
 for (const carrier of ['relay', 'direct'] as const) {
   test(`F10: Enter in the remote home while the start is still out, ${carrier}`, async () => {
-    await play(carrier, '~', { env: { MAWS_E2E_REPLAY_ROW_MS: '2000' }, shots: 'rw9-f10' }, async (s) => {
-      const { b, page, said } = s;
+    await play(carrier, '~', { env: { MAWS_E2E_REPLAY_ROW_MS: '2000' }, shots: 'rw9-f10' }, async (s, held) => {
+      const { b, said } = s;
+      let page = s.page;
       await newChatInNoProject(page);
       await chooseMachine(page, B_NAME);
       await projectChip(page, null).click();
       await placeItem(page, 'No project').click();
       await s.write('Start once.');
+      if (carrier === 'relay') await dropPDF(page);
       await page.keyboard.press('Enter');
       await quoting(expect.poll(async () => (await b.request<{ intents: unknown[] }>('session.intent.list')).intents.length, { timeout: 30_000, intervals: [50] }).toBe(1), said);
       s.ways.forEach((way) => way.cut());
@@ -101,10 +116,18 @@ for (const carrier of ['relay', 'direct'] as const) {
       await composerOf(page).click();
       await page.keyboard.press('Enter');
       await s.shot('waiting');
+      if (carrier === 'relay') {
+        await page.waitForTimeout(900); // beyond the blocked Enter's draft debounce
+        await held.a!.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
+        await held.a!.cleanup();
+        held.a = null;
+      }
       s.ways.forEach((way) => way.restore());
+      if (carrier === 'relay') page = await s.launch();
       await s.moved(app);
       await quoting(expect(main(page).getByRole('status', { name: 'Your message' })).toContainText('wasn’t sent', { timeout: 30_000 }), said);
       await expect(composerOf(page)).toContainText('Start once.');
+      if (carrier === 'relay') await expect(main(page).getByRole('list', { name: 'attachments' }).getByText('report.pdf')).toBeVisible();
       await s.shot('not-sent');
       expect(await s.written(app)).toHaveLength(0);
       expect(await s.running()).toHaveLength(1);
@@ -123,16 +146,7 @@ for (const carrier of ['relay', 'direct'] as const) {
       const bytes = 6 * 1024 * 1024;
       await s.openFolder('first-file');
       await s.write('Read the whole file.');
-      await composerOf(page).evaluate((box, size) => {
-        const data = new DataTransfer();
-        const pdf = new Uint8Array(size).fill(32);
-        pdf.set(new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n'));
-        pdf.set(new TextEncoder().encode('\n%%EOF\n'), size - 7);
-        data.items.add(new File([pdf], 'report.pdf', { type: 'application/pdf' }));
-        const rect = box.getBoundingClientRect();
-        box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: rect.left + 5, clientY: rect.top + 5, bubbles: true, cancelable: true }));
-      }, bytes);
-      await expect(main(page).getByRole('list', { name: 'attachments' }).getByText('report.pdf')).toBeVisible();
+      await dropPDF(page, bytes);
       await page.keyboard.press('Enter');
       const app = await s.session(0);
       await s.moved(app);

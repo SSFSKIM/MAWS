@@ -42,6 +42,7 @@ import { openChosenFolder } from '../sessions/chosen-folder'; // RW9
 import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
 import type { ChatStart } from '@shared/ipc/schema/intent'; // RW9 F6
 import { FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { setChatReader } from '../sessions/chat-member';
 import { connectStarts, resetStarts } from '../sessions/start-chat';
 import { applyStart } from '../stores/starts';
 import { unconfirmed } from '../sessions/spawn-target';
@@ -1208,11 +1209,12 @@ describe('a New chat tab started on another machine', () => {
     const line = () => within(composerOf(0)).queryByRole('status', { name: 'Starting' });
     const starts = (over: Partial<ChatStart>): ChatStart => ({ tab: A, machine: OTHER_MACHINE, name: 'mini', message: 'm1', pressedAt: 1, stands: 'going', asking: false, cut: false, session: null, why: null, ...over });
     let off: () => void;
+    let setup: ReturnType<typeof stubIntent>;
     beforeEach(() => {
       useMachines.setState((s) => ({ machines: new Map([...s.machines].map(([ref, machine]) => [ref, { ...machine, capabilities: [FOLDER_STARTS_CAPABILITY] }])) }));
       resetStarts();
       off = connectStarts(fake.client);
-      stubIntent({}, {}, chosen);
+      setup = stubIntent({}, {}, chosen);
       act(() => useRemoteSpawn.getState().choose(A, target));
       mount([{ index: 0, id: A }]);
     });
@@ -1321,6 +1323,30 @@ describe('a New chat tab started on another machine', () => {
       await act(() => fake.reply('intent.startChat', { joined: false }));
     });
 
+    it('keeps a large first file on disk after Enter is blocked during a cut, including an edit and closing the box', async () => {
+      const bytes = 6 * 1024 * 1024;
+      await type('read it');
+      queueComposerAttachment(A, { files: [new File([new Uint8Array(bytes)], 'paper.pdf', { type: 'application/pdf' })], text: '' });
+      await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('paper.pdf'));
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(fake.pending('folder.entry')).toBe(1));
+      await act(() => fake.reply('folder.entry', { status: 'stands', word: 'w.w' }));
+      await waitFor(() => expect(fake.pending('intent.startChat')).toBe(1));
+      await act(() => fake.reply('intent.startChat', { joined: false }));
+      const saved = () => (setup.patch.mock.calls.at(-1)?.[0].draft?.doc as JSONContent)?.attrs?.attachments?.[0]?.data?.length;
+      expect(saved()).toBe(bytes * 4 / 3);
+      says({ asking: true, cut: true });
+      vi.useFakeTimers();
+      await key(editorOf(), { key: 'Enter' });
+      await act(() => vi.advanceTimersByTimeAsync(800));
+      expect.soft(saved()).toBe(bytes * 4 / 3);
+      await type(' please');
+      cleanup(); // quit before the next debounce
+      expect(saved()).toBe(bytes * 4 / 3);
+      expect(JSON.stringify((setup.patch.mock.calls.at(-1)?.[0].draft?.doc as JSONContent)?.content)).toContain('please');
+      expect(invoked('intent.startChat')).toHaveLength(1);
+    });
+
     it('gives the box back while the machine is away for long, and its Send still starts no second', async () => {
       await type('build it');
       says({ asking: true, cut: true });
@@ -1376,6 +1402,26 @@ describe('a New chat tab started on another machine', () => {
     act(() => useRemoteSpawn.setState({ chosen: new Map() }));
     await user.click(plusOf());
     expect(await screen.findByRole('menuitem', { name: 'Tools' })).toBeTruthy();
+  });
+
+  it('does not reopen a previous writer’s trust card from the refusal notice', async () => {
+    stubIntent({}, {}, chosen);
+    useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY });
+    mount([{ index: 0, id: A }]);
+    await type('build it');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
+    await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'untrusted' }));
+    const notice = useNotices.getState().notices[0];
+    const review = notice.kind === 'toast' ? notice.actions.find((a) => a.label === 'Review trust…') : undefined;
+    try {
+      act(() => setChatReader('other'));
+      act(() => review!.run());
+      expect(useDialogs.getState().open).toBeNull();
+    } finally {
+      act(() => setChatReader(undefined));
+      useDialogs.setState({ open: null });
+    }
   });
 
   it('spawns on the chosen machine with the composer’s mode, says so while it runs, and keeps the text on a refusal', async () => {

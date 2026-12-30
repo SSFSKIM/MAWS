@@ -55,7 +55,7 @@ export interface DraftWriter {
   cancel(): void; // forgets a pending change (a send cleared the draft)
 }
 
-export function createDraftWriter(save: (draft: Draft | null) => void, options: { delayMs?: number; now?: () => string } = {}): DraftWriter {
+export function createDraftWriter(save: (draft: Draft | null) => void, options: { delayMs?: number; now?: () => string; whole?: (doc: ComposerDoc) => boolean } = {}): DraftWriter {
   const delay = options.delayMs ?? DRAFT_DELAY_MS;
   const now = options.now ?? (() => new Date().toISOString());
   let pending: ComposerDoc | null = null;
@@ -69,7 +69,7 @@ export function createDraftWriter(save: (draft: Draft | null) => void, options: 
     if (pending === null) return;
     const doc = pending;
     pending = null;
-    save(draftOf(doc, now()));
+    save(draftOf(doc, now(), { whole: options.whole?.(doc) ?? false }));
   };
   return {
     change(doc) {

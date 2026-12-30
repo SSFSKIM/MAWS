@@ -29,6 +29,7 @@ import { listingKey, useFiles } from '../tools/code/files/store';
 import { treeOf, useTreeState } from '../tools/code/files/tree-state';
 import { resetRemoteSpawn, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { resetSpawnedHere } from './spawned-here';
+import { useSetup } from './store';
 import { connectStarts, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
@@ -417,6 +418,32 @@ describe('after a quit', () => {
       expect(await read).toBeNull();
       expect(main.order.includes('discard')).toBe(files.length > 0);
     }
+  });
+
+  it('waits for an unanswered setup snapshot before offering a recovered message for Send again', async () => {
+    useSetup.setState({ loaded: false, intents: new Map() });
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    hasRecord();
+    main.say(left);
+    const read = loadRemoteDraft(fake.client, CHAT, () => null);
+    await reply('session.drafts.get', draftOf(doc('read it'), 'v9'));
+    expect.soft(intentOf(left.message)?.text).toBeNull();
+    useSetup.getState().applyIntents([intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') })]);
+    await pass(SHOWN_FIRST_MS + 10);
+    expect(await read).toBeNull();
+    expect(intentOf(left.message)?.doc).toMatchObject({ from: 'box', doc: { attrs: { attachments: [pdf] } } });
+  });
+
+  it('uses the chat’s copy once the setup snapshot confirms there is no original', async () => {
+    useSetup.setState({ loaded: false, intents: new Map() });
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    hasRecord();
+    main.say(left);
+    const read = loadRemoteDraft(fake.client, CHAT, () => null);
+    await reply('session.drafts.get', draftOf(doc('read it'), 'v9'));
+    useSetup.getState().applyIntents([]);
+    expect(await read).toBeNull();
+    expect(intentOf(left.message)?.text).toBe('read it');
   });
 
   it('does not offer Send again with a short copy while the New chat is still recovering', async () => {

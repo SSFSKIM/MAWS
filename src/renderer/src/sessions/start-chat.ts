@@ -66,6 +66,7 @@ const AGAIN_MS = 2_000;
 const REFUSED_READS = 3;
 /** The files the New chat's intent keeps with a message on its way, at most: one request to this Mac's services has room for no more. */
 const WHOLE_MAX_BYTES = 32 * 1024 * 1024;
+export const fitsFirstMessage = (doc: ComposerDoc): boolean => attachmentsOf(doc).reduce((sum, { bytes }) => sum + bytes, 0) <= WHOLE_MAX_BYTES;
 export const UNSAVED_WORDS = 'Not started: your message couldn’t be saved on this Mac first';
 
 /** Whether the machine starts a chat in the folder that is open there, and answers for the chat before its first message. */
@@ -121,7 +122,7 @@ export async function startChat({ from, target, doc, intent: drawn, mode, keep }
   const version = new Date().toISOString();
   pressed.set(from, { message, doc, version });
   applyStart(start);
-  const whole = attachmentsOf(doc).reduce((sum, { bytes }) => sum + bytes, 0) <= WHOLE_MAX_BYTES;
+  const whole = fitsFirstMessage(doc);
   const kept = keep(draftOf(doc, version, { whole })).catch(() => ({ ok: false }));
   if (writingIntent(from)) await intentWritesSettled(from);
   if (!current()) return;

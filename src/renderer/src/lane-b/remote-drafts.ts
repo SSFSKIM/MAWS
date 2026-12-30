@@ -53,6 +53,7 @@ import { fitDraft, nameWithheld, takeWithheld, type Withheld } from '@shared/ses
 import { useSessions } from '../stores/sessions';
 import { useStarts } from '../stores/starts';
 import { useSetup } from '../sessions/store';
+import { sameChatReader } from '../sessions/chat-member';
 import { useMachines } from '../stores/machines';
 import { toast } from '../stores/notices';
 import { machineName } from '../stores/org-projects';
@@ -293,7 +294,9 @@ export async function checkKept(client: MawsBridge, appSessionId: AppSessionId):
 
 /** The draft as a box may load it: none where it is a message's words. `kept`: it is what its store answered, not this window's own. */
 export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, kept = true): Promise<Draft | null> {
+  const current = sameChatReader();
   await intentsListed(client);
+  if (!current()) return null;
   if (draft && withheldDraft(appSessionId, draft.updatedAt)) return null;
   if (kept) noteKept(client, appSessionId, draft?.updatedAt ?? null);
   const record = draft === null ? null : recordOfDraft(appSessionId, draft.updatedAt);
@@ -304,6 +307,18 @@ export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId
   else if (record.text === null && doc !== null) {
     // Recovery of the first message has the original. Don't offer Send again with a link-sized copy while it runs.
     const start = [...useStarts.getState().starts.values()].find((s) => s.message === record.id);
+    if (start !== undefined && !useSetup.getState().loaded) {
+      // Wait for evidence that the original is missing before falling back to the machine's draft.
+      await new Promise<void>((resolve) => {
+        const off = useSetup.subscribe(({ loaded }) => {
+          if (!loaded && current()) return;
+          off();
+          resolve();
+        });
+      });
+      const now = recordOfDraft(appSessionId, draft.updatedAt);
+      if (!current() || now?.id !== record.id || now.text !== null || over(now)) return null;
+    }
     if (start === undefined || !useSetup.getState().intents.get(start.tab as AppSessionId)?.draft)
       void tellWords(client, record.id, { of: draft.updatedAt, stored: true, ...boxWords(record.less ? withoutFiles(doc) : doc) });
   }

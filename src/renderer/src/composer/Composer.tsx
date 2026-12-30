@@ -75,7 +75,8 @@ import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'
 import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
-import { startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
+import { sameChatReader } from '../sessions/chat-member';
+import { fitsFirstMessage, startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
 import { START_WORDS, StartLine, UnsentLine } from '../sessions/StartLine';
 import { holdsWords, startOf, useChatStart } from '../stores/starts';
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
@@ -155,6 +156,7 @@ function useDraftPort(appSessionId: AppSessionId, hook: SetupIntentHook | null, 
       // While C10 holds an accepted first message its intent's draft may still be the sent text: nothing to restore.
       load: async () => (current.current ? (current.current.intent.message !== null ? null : current.current.intent.draft) : drafts.load()),
       took: (loaded) => drafts.took?.(current.current ? null : loaded), // RW6: started from the intent, the session's own store holds none yet
+      whole: (doc: ComposerDoc) => current.current !== null && startOf(appSessionId) !== undefined && fitsFirstMessage(doc),
       clearsOnSend: () => current.current === null, // C10 holds an accepted first message; its intent's draft is left alone
       save: async (draft: Draft | null, replaces?: string | null) => {
         const intent = current.current;
@@ -483,6 +485,12 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       if ((at === null ? where === null : at.checkout === null) || isStarting(useComposerStore.getState(), appSessionId) || setup.intent.message !== null || s.mode !== 'send' || s.empty) return false;
       setStarting(appSessionId, true);
       if (at !== null) {
+        const current = sameChatReader();
+        const tryAgain = (anew = false) => {
+          if (!current()) return;
+          startAnew.current = anew;
+          retry();
+        };
         try {
           const doc = handle.current?.doc() ?? emptyDoc();
           // a mention of this Mac's file names nothing there (a drop's own became its upload): said, the draft kept
@@ -500,10 +508,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           // RW9 F1: a new start in a folder opened there goes only while it is still that folder, asked last. One that is no
           // project of that machine is added as one first, the person told, and this Send comes again
           if (at.folder !== undefined && (fresh || !startIsOut(appSessionId, at))) {
-            const again = () => ((startAnew.current = fresh), retry());
+            const again = () => tryAgain(fresh);
             const known = await isProjectThere(at, client);
+            if (!current()) return false;
             const check = await checkToStart(appSessionId, at, client);
-            if (check === 'changed') return false;
+            if (!current() || check === 'changed') return false;
             if (!check.ok) {
               warn(check.words, check.retry ? again : undefined);
               return false;
@@ -518,6 +527,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
             }
           }
           const spawned = await spawnOnMachine({ from: appSessionId, target: at, s, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', fresh }, client);
+          if (!current()) return false;
           if (spawned.started && spawned.note !== undefined) toast({ level: 'info', text: spawned.note, actions: [], dismissible: true });
           if (spawned.started) return true;
           // a start the machine took but hasn't confirmed: the try checks on it (the same op), it never starts another;
@@ -527,16 +537,18 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               level: 'warning',
               text: spawned.words,
               actions: [
-                { label: SPAWN_WORDS.checkAgain, run: () => (useNotices.getState().dismiss(id), retry()) },
-                { label: SPAWN_WORDS.startNew(at.name), run: () => (useNotices.getState().dismiss(id), (startAnew.current = true), retry()) },
+                { label: SPAWN_WORDS.checkAgain, run: () => (useNotices.getState().dismiss(id), tryAgain()) },
+                { label: SPAWN_WORDS.startNew(at.name), run: () => (useNotices.getState().dismiss(id), tryAgain(true)) },
               ],
               dismissible: true,
             });
           } else if (spawned.trust) {
             // P5 O7 M9: the machine refused an untrusted checkout: its trust card, then this Send again, which reads the
             // tab's target as the card left it (the accepted trust)
-            warn(spawned.words, () => openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target: at, then: retry } }), undefined, SPAWN_WORDS.reviewTrust);
-          } else warn(spawned.words, spawned.again === null ? undefined : retry, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
+            warn(spawned.words, () => {
+              if (current()) openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target: at, then: tryAgain } });
+            }, undefined, SPAWN_WORDS.reviewTrust);
+          } else warn(spawned.words, spawned.again === null ? undefined : tryAgain, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
           return false;
         } finally {
           setStarting(appSessionId, holdsWords(startOf(appSessionId)));
