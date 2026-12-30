@@ -39,6 +39,8 @@ export interface LocalOrg {
   replace(name: string, run: (code: string) => Promise<Ran>): Promise<{ ran: Ran; list(): Promise<void>; end(): Promise<string> }>;
   /** RW11 H3: the machine `ref` out of the org, its key retired, as the admin's app signs it. */
   drop(ref: string): Promise<void>;
+  /** An owner-signed grant for the listed machine, ready for `mawsd endpoint grant -`. */
+  grant(ref: string, to: string, rights: ('spawn' | 'shell' | 'machine-admin')[], version: number): Promise<string>;
   /** The admin's member id and the email the hub's stand-in for Access signs it in by. */
   admin: { member: string; email: string };
   /** Lists `device` among the admin member's devices, a `native-mac` with software keys endorsed by the admin's device,
@@ -73,6 +75,8 @@ type Member = {
 type LocalHubModule = {
   LOCAL_ADMIN: string;
   stateHash(state: OrgStateLike): Promise<string>;
+  SIGNING_DOMAINS: { grant: string };
+  signRecord(domain: string, body: unknown, key: CryptoKey, pub: string): Promise<unknown>;
   keyId(pub: string): Promise<string>;
   endorseDevice(org: string, member: string, device: Record<string, unknown>, key: CryptoKey, pub: string): Promise<unknown>; startLocalHub(options?: { heartbeatMs?: number; port?: number }): Promise<{ url: string; admin(): Promise<Member>; stop(): Promise<void> }> };
 
@@ -81,7 +85,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
   const outfile = join(scratch, 'local-hub.cjs');
   await build({
     // local-hub.ts, and org-protocol's device endorsement for listDevice (the admin's device signs the new one in)
-    stdin: { contents: `export * from ${JSON.stringify(LOCAL_HUB)};\nexport { endorseDevice, keyId, stateHash } from 'org-protocol';`, resolveDir: REPO_ROOT, sourcefile: 'local-org-entry.ts', loader: 'ts' },
+    stdin: { contents: `export * from ${JSON.stringify(LOCAL_HUB)};\nexport { endorseDevice, keyId, stateHash, signRecord, SIGNING_DOMAINS } from 'org-protocol';`, resolveDir: REPO_ROOT, sourcefile: 'local-org-entry.ts', loader: 'ts' },
     outfile,
     bundle: true,
     format: 'cjs',
@@ -91,7 +95,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
     define: { 'import.meta.dirname': JSON.stringify(join(REPO_ROOT, 'test/endpoint')) },
     alias: { '@shared': join(REPO_ROOT, 'src/shared') },
   });
-  const { startLocalHub, LOCAL_ADMIN, endorseDevice, keyId, stateHash } = createRequire(__filename)(outfile) as LocalHubModule;
+  const { startLocalHub, LOCAL_ADMIN, endorseDevice, keyId, stateHash, signRecord, SIGNING_DOMAINS } = createRequire(__filename)(outfile) as LocalHubModule;
   const hub = await startLocalHub(options);
   try {
     const member = await hub.admin(); // the org's genesis, signed by the admin's device
@@ -151,6 +155,14 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           state.machines = state.machines.filter((m) => m.ref !== ref);
           state.retired.push({ keyId: kid, pub: gone.pub, notAfter: state.issued, holder: { machine: ref } });
         });
+      },
+      async grant(ref, to, rights, version) {
+        const { state } = await member.head();
+        const machine = state.machines.find((m) => m.ref === ref);
+        if (machine === undefined) throw new Error(`the org lists no machine ${ref}`);
+        const grant = { org: state.org, machine: ref, machineKey: await keyId(machine.pub), member: to, rights, version, issued: new Date().toISOString() };
+        const { privateKey, pub } = member.device.stepUp;
+        return JSON.stringify(await signRecord(SIGNING_DOMAINS.grant, grant, privateKey, pub));
       },
       admin: { member: member.id, email: LOCAL_ADMIN },
       async signIn(this: LocalOrg, profile, keys) {
