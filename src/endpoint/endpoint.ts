@@ -177,7 +177,7 @@ export type EndpointOptions = {
   /** MAWS's own projects as checkouts (P5 O3-D M4, `mawsd` injects them), known beside RL10's; `authorization.checkouts` replaces both. */
   projects?: CheckoutSource;
   /** The suites' seams for subscriptions: the resume window, lane A's ring and the unsent stream's bound. */
-  subscriptions?: { resumeMs?: number; ringBytes?: number; backlogBytes?: number; recheckRetryMs?: readonly number[]; transmitDeadlineMs?: number };
+  subscriptions?: { resumeMs?: number; ringBytes?: number; backlogBytes?: number; recheckRetryMs?: readonly number[]; transmitDeadlineMs?: number; summariesPaceMs?: { now: number; steps: number } };
   /** P5 O7 M5c review 1: the suites' seam for a remote acquisition's bound (acquire.ts' ACQUIRE_WITHIN_MS). */
   acquireWithinMs?: number;
   /** P5 O18 M2: the suites' seam for the log plane's uplink (uplink.ts' cap, reserve and ask wait). */
@@ -1165,6 +1165,8 @@ export class Endpoint implements EndpointModule {
       // the question sheet's C6.1: the `sheet` feed and the `attention` feed's sheet items, by the one resolver
       sheetListed,
       bindings: sheetBindings,
+      sessions: () => this.rl10.members.sessions(), // RW10 G3
+      summariesPaceMs: seams.summariesPaceMs,
       records: recordSource,
       recheckRetryMs: seams.recheckRetryMs,
       fatesListed: (channel) => this.fatesListed(channel),

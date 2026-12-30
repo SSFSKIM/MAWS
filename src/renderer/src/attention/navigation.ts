@@ -29,6 +29,7 @@ import { currentSet, floatingPane } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { sideInView, toolInView } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
+import { lastLineOf } from '../sessions/told'; // RW10 G3
 import { unreportedNow, unreportedWords } from '../sidebar/unreported';
 import { sideChildrenShown } from '../side/store';
 import { useCommentCard } from '../side/card/store'; // P2-E1
@@ -162,8 +163,9 @@ function fallbackToast(toasted: ToastedItems, { appSessionId, attentionId, deliv
   }
   if (attentionId === null) {
     const record = useSessions.getState().records.get(appSessionId);
-    const digest = useSessions.getState().digests.get(appSessionId);
-    useNotices.getState().toast({ level: 'info', text: `${record ? displayTitle(record) : 'A session'} finished${digest?.lastAssistantLine ? ` · ${digest.lastAssistantLine}` : ''}`,
+    const line = lastLineOf(useSessions.getState(), appSessionId);
+    const elsewhere = record ? undefined : useSessions.getState().listed.get(appSessionId); // RW10 G3
+    useNotices.getState().toast({ level: 'info', text: `${record ? displayTitle(record) : elsewhere ? listedTitle(elsewhere) : 'A session'} finished${line ? ` · ${line}` : ''}`,
       actions: [{ label: 'Open', run: () => goToSession(appSessionId) }], dismissible: true });
     return;
   }

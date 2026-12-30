@@ -7,9 +7,9 @@ import { previewLine } from '@shared/owner/preview';
 import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
-import { heldLine, waitingItem } from '../attention/derive';
+import { heldLine, heldLineOf, waitingItem } from '../attention/derive';
 import { MESSAGE_BACK } from '../attention/glyph';
-import { agentsOf } from '../sessions/activity';
+import { agentsIn, digestOf, lastLineOf, toldOf } from '../sessions/told'; // RW10 G3
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useMessageBack } from '../stores/intents';
@@ -37,13 +37,13 @@ export function useLine({ id, placed, running }: Listing): string | null {
     return item !== undefined && isActionable(item) ? requestWords(item) : null;
   });
   const said = useWhileShown(sessionsStore, (s) => {
-    const digest = s.digests.get(id);
+    const digest = digestOf(s, id);
     const record = s.records.get(id);
-    if (placed.why === 'blocked') return heldWords(record?.held?.what);
-    const last = digest?.lastAssistantLine ?? null;
+    if (placed.why === 'blocked') return heldWords(record?.held?.what ?? toldOf(s, id)?.parts.held?.what);
+    const last = lastLineOf(s, id);
     if (!running) return last;
     // of a session a terminal runs, with no bridge, only where it runs is known
-    return digest?.activity ?? last ?? (record === undefined ? null : heldLine(record)) ?? WORKING;
+    return digest?.activity ?? last ?? (record === undefined ? heldLineOf(toldOf(s, id)?.parts.holder) : heldLine(record)) ?? WORKING;
   });
   const back = useMessageBack(id);
   const waits = placed.place === 'attention' && (placed.why === 'blocked' || placed.why === 'error');
@@ -61,4 +61,5 @@ export const useWhen = ({ placed, activeAt }: Listing): string =>
     return at === 0 ? '' : dateFormats().age(Math.max(0, now - at));
   });
 
-export const useAgents = (id: AppSessionId): number => useWhileShown(sessionsStore, (s) => agentsOf(s.digests.get(id)));
+/** How many agents of its own run; null where nobody said. */
+export const useAgents = (id: AppSessionId): number | null => useWhileShown(sessionsStore, (s) => agentsIn(s, id));

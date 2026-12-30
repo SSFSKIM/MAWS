@@ -279,6 +279,17 @@ describe('digest fold', () => {
     expect(run([ev('turn.ended', { isEchoReceipt: true }), ev('user.message', { origin: 'bash_echo' })], during)).toEqual(during);
   });
 
+  // RW10 G3: as the engine host says them: each is said of the agent it is of, which made it another's traffic, so none
+  // was ever counted
+  it('counts the agents of its own that run, as the engine host tells of them, and none once its process is gone', () => {
+    const [one, two] = ['a1', 'a2'].map((agent) => ({ taskId: agent as never, agentId: agent as never }));
+    const both = run([ev('turn.started', {}), ev('subagent.started', one), ev('subagent.started', two), ev('turn.started', { ...CHILD, agentId: 'a1' }), ev('turn.ended', {})]);
+    expect([both.phase, both.childAgents]).toEqual(['idle', { active: 2, done: 0 }]);
+    const left = run([ev('subagent.finished', one)], both);
+    expect(left.childAgents).toEqual({ active: 1, done: 1 });
+    expect(run([ev('process.exited', {})], left).childAgents).toEqual({ active: 0, done: 1 });
+  });
+
   it('takes the summary line from a MessageDisplay hook’s display form with its ANSI colour codes stripped (W1)', () => {
     const shown = run([ev('turn.started', {}), ev('assistant.block.complete', { block: { type: 'text', text: '\n\u001b[1;36mto human\u001b[0m\n\nDoing fine.\n' } })]);
     expect(shown.lastAssistantLine).toBe('to human');
