@@ -17,7 +17,8 @@ import { IpcCommandError } from '../../ipc/query';
 import { untilKnown } from '../../lane-b/late-outcome'; // RW6
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { listenToLaunch, openLaunch, type LaunchReader } from '../../lane-b/open-launch'; // RW5
+import { eventsOf, listenToLaunch, openLaunch, readEarlier, type LaunchPlace, type LaunchReader } from '../../lane-b/open-launch'; // RW5
+import { readSince } from '../../lane-b/launch-reads'; // RW10 G13
 import { stopSessionTask } from '../../session/controls/controls-for'; // P5 O9 M4
 
 export interface AgentWorkClient {
@@ -28,8 +29,13 @@ export interface AgentWorkClient {
   tasks(machine: MachineRef, listId: string, appSessionId: AppSessionId | null): Promise<PersistedTask[]>;
   readSpill(machine: MachineRef, input: FsReadSpillInput): Promise<FsReadSpillOutput>; // P5 O6 M4: the machine whose disk holds it
   // The launch's events after a row, up to and with row `lastSeq`. RW5: or the launch as it was opened (lane-b/open-launch.ts),
-  // its long texts cut and `lastSeq` null, for a row's later events can follow it.
-  events(appSessionId: AppSessionId, afterSeq: number | null): Promise<{ events: SessionEvent[]; lastSeq: number | null }>;
+  // its long texts cut, with the launch they are of (`launchId`) and `lastSeq` null, for a row's later events can follow it.
+  // RW10 G13: `covers` false: not all that was asked for is in it.
+  events(appSessionId: AppSessionId, afterSeq: number | null): Promise<{ events: SessionEvent[]; lastSeq: number | null; launchId?: string; covers?: false }>;
+  // RW10 G13: has the launch told to its readers back to a place, opened anew where what is held can't be gone on from.
+  // False where that can't be had now, or what came back doesn't reach there; its events from the place's row on, where its
+  // host has no opening to tell
+  backTo(appSessionId: AppSessionId, place: LaunchPlace): Promise<boolean | { events: SessionEvent[] }>;
   agentEvents(appSessionId: AppSessionId, agentId: AgentId): Promise<SessionEvent[]>; // fs.agentEvents: a child's transcript so far, following it (later events on session.eventBatch); debt wave 4, the relay's receipt
   unfollowAgent(appSessionId: AppSessionId, agentId: AgentId): Promise<void>; // fs.unfollow for that child only: releases the follow agentEvents started
   steer(appSessionId: AppSessionId, content: string, priority: 'next'): Promise<{ messageUuid: MessageUuid }>; // the relay never sends 'now'
@@ -64,10 +70,26 @@ function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
     async events(appSessionId, afterSeq) {
       // main holds another machine's; what came since a row of one of this Mac's is less than the launch
       if (afterSeq === null || machineOf(appSessionId) !== bridge.localMachine) {
-        let opened: SessionEvent[] = [];
-        if (await openLaunch(bridge, appSessionId, ({ opening }) => (opened = opening.events))) return { events: opened, lastSeq: null };
+        let opened: { events: SessionEvent[]; launchId: string } | null = null;
+        if (await openLaunch(bridge, appSessionId, (launch) => (opened = { events: eventsOf(launch), launchId: launch.part === undefined ? launch.of.launchId : launch.part.launchId })) && opened !== null) return { ...(opened as { events: SessionEvent[]; launchId: string }), lastSeq: null };
       }
-      return valueOf(await bridge.invoke('session.events', { appSessionId, afterSeq, limit: null }));
+      const read = await readSince(bridge, appSessionId, afterSeq);
+      if (read.is !== 'read') throw new Error(read.is === 'failed' ? read.why : 'the session’s launch is gone');
+      const { events, lastSeq, covers } = read.answer;
+      return { events, lastSeq, ...(!covers && { covers: false as const }) };
+    },
+    async backTo(appSessionId, { seq, idx }) {
+      const read = () => readEarlier(bridge, appSessionId, ({ from }) => from.seq < seq || (from.seq === seq && from.idx <= idx));
+      try {
+        if ((await read()) !== 'gone') return true;
+        if (await openLaunch(bridge, appSessionId, () => {})) return (await read()) !== 'gone';
+      } catch {
+        return false;
+      }
+      const from = Number.isSafeInteger(seq) && seq > 0 ? seq : null;
+      const since = await readSince(bridge, appSessionId, from === null ? null : from - 1);
+      // the place's own row says that it is that launch from there on
+      return since.is === 'read' && since.answer.covers && (from === null || since.answer.events.some((event) => event.seq === from)) && { events: since.answer.events };
     },
     agentEvents: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.agentEvents', { appSessionId, agentId })).events,
     unfollowAgent: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.unfollow', { appSessionId, agentId })),

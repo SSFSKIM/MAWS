@@ -52,7 +52,7 @@ import { commentLine, declineLine, deferLine, dismissLine, doneLine, reopenLine,
 import { deferralShown, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardDismissVerdict, type BoardFile, type BoardFileMissing, type BoardReopenVerdict, type BoardTask, type BoardUndeferStale, type BoardVerdict } from '@shared/task-board/model';
 
 /** Why a chosen file was not staged (K38): of no kind the board takes, past its bound, the store full, or anything else. */
-export type DraftRefusal = 'kind' | 'too-large' | 'full' | 'failed';
+export type DraftRefusal = 'duplicate' | 'kind' | 'too-large' | 'full' | 'failed';
 
 /** A file the person chose for a task's next act (B7's Y32), by a reference of the draft's own: two may hold one file's bytes. */
 export type DraftFile =
@@ -332,7 +332,11 @@ export function staged(memory: BoardMemory, task: string, ref: string, result: A
   const attaching = kept.files.find((file) => file.ref === ref);
   if (attaching === undefined || attaching.state !== 'attaching') return memory;
   const { name, kind } = attaching;
-  const next: DraftFile = result.ok ? { ref, name, kind, state: 'staged', file: { id: result.file.id, name, kind: result.file.kind, bytes: result.file.bytes } } : { ref, name, kind, state: 'refused', why: result.why };
+  // A store press names each digest once, even when the same bytes were chosen under two names.
+  let next: DraftFile;
+  if (!result.ok) next = { ref, name, kind, state: 'refused', why: result.why };
+  else if (refOfKey(task).machine !== null && kept.files.some(file => file.state === 'staged' && file.file.id === result.file.id)) next = { ref, name, kind, state: 'refused', why: 'duplicate' };
+  else next = { ref, name, kind, state: 'staged', file: { id: result.file.id, name, kind: result.file.kind, bytes: result.file.bytes } };
   return withTask(memory, task, { files: kept.files.map((file) => (file === attaching ? next : file)) });
 }
 

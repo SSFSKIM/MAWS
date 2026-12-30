@@ -19,7 +19,7 @@ import { A, B, resetPanelStores } from '../../test-support/panel';
 import { preloadOf } from '../../test-support/preload-of';
 import { rowId } from '../../transcript/model/keys';
 import { builder, tool } from '../../transcript/model/test-events';
-import { machineOf } from '@shared/machine/address';
+import { bareOf, machineOf } from '@shared/machine/address';
 import { CARDS_COPY } from '../copy';
 import { useCardChoices } from './parts';
 import { Summary } from './Summary';
@@ -28,7 +28,7 @@ import { nearLimits } from './Trouble';
 const NO_ROWS = { rows: [], counts: Object.fromEntries(ARTIFACT_KINDS.map((kind) => [kind, 0])) };
 let fake: FakeClient;
 let given: Partial<Record<CommandName, unknown>>;
-const NAMES = ['git.watch', 'git.unwatch', 'layout.get', 'layout.set', 'library.list', 'pulls.states', 'pulls.list', 'session.open', 'session.events', 'peers.watch', 'peers.list'] as const;
+const NAMES = ['git.watch', 'git.unwatch', 'layout.get', 'layout.set', 'library.list', 'pulls.states', 'pulls.list', 'session.open', 'session.events', 'session.earlier', 'session.tally', 'peers.watch', 'peers.list'] as const;
 const start = (events: SessionEvent[], over: Partial<Record<CommandName, unknown>> = {}, later: readonly CommandName[] = []) => { // `later`: answered when a case says
   given = {
     'layout.get': { value: null }, 'library.list': NO_ROWS, 'peers.list': { ok: true, revision: 1, readAt: '2026-12-20T10:00:00.000Z', spawner: null, spawned: [] },
@@ -111,6 +111,30 @@ describe('Made', () => {
     start([]);
     await mount();
     expect(card('Made')).toBeNull();
+  });
+
+  // RW10 G13: a launch held from a place on
+  it('says that what was made earlier isn’t loaded though nothing here was made, and one press reads until something was, with the pointer on the card', async () => {
+    const own = made().map((event, i) => ({ ...event, seq: i + 100, id: `${bareOf(A)}:l:${i + 100}:0` }) as SessionEvent);
+    const next = builder();
+    next.turn('u2');
+    const last = { ...next.events.at(-1)!, seq: 500, id: `${bareOf(A)}:l:500:0` } as SessionEvent;
+    let pages = 0;
+    start([], {
+      'session.open': () => {
+        fake.event('session.opened', { appSessionId: bareOf(A), opening: { launchId: 'l', build: 'b', kind: 'first', from: { seq: 500, idx: 0 }, events: [last], light: [], lastSeq: 500, lastIdx: 0, lightThrough: null, short: {} }, rows: [] });
+        return { opened: true };
+      },
+      'session.tally': { tally: null },
+      'session.earlier': (input: unknown) => (input as { before: { seq: number } }).before.seq === 0 ? { page: { from: { seq: 0, idx: -1 }, beginning: true, events: [], light: [], lightThrough: null, short: {}, olderMessageKnown: true } } : ({ page: { from: { seq: 100 - pages, idx: 0 }, beginning: (pages += 1) > 4, events: pages === 1 ? own : [], light: [], lightThrough: null, short: {}, olderMessageKnown: true } }),
+    });
+    await mount();
+    await waitFor(() => expect(card('Made')).not.toBeNull());
+    expect(names()).toEqual([]);
+    await userEvent.click(within(card('Made')!).getByRole('button', { name: 'Load' }));
+    await waitFor(() => expect(names().length).toBeGreaterThan(0));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(pages, 'no page after the one that brought some').toBe(1);
   });
 });
 

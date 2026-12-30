@@ -43,6 +43,8 @@ export type TaskSource = {
    * `{ ran: false, why: 'moved' }`, as it is where the service runs under another sminos home than the stamp's.
    */
   hand(text: string, stands: () => boolean): Promise<TaskHanded>;
+  kept(text: string, stands: () => boolean): Promise<TaskHanded>;
+  stage(path: string, stands: () => boolean): Promise<{ ok: true; id: string } | { ok: false; why: string }>;
   file(id: string, offset: number, length: number): Promise<BoardFileRead>;
   /** B9 (J11): a page of the linked copy `id`, its kind read from its bytes; the service's `linked()`, behind `file`'s guard. */
   linked(id: string, offset: number, length: number): Promise<BoardLinkedRead>;

@@ -16,6 +16,7 @@ import type { PanelToolContext } from '../../../panel/tool';
 import { useSessionControls } from '../../../session/controls/controls-for'; // P5 O9
 import { selectPendingOf, useAttention } from '../../../stores/attention';
 import { useLaneAAgents } from '../../../stores/lane-a';
+import { agentsNotHere, EarlierNote, useLaunchTally } from '../../../lane-b/EarlierNote'; // RW10 G13
 import { useTranscriptStore } from '../../../transcript';
 import { HeadingParts, headingText } from '../background/Group';
 import { SUBAGENTS_COPY, type PanelHeading } from '../copy';
@@ -70,6 +71,7 @@ export function AgentList({ appSessionId, handle, expanded, shown, expandedFolds
       disk: agentRows(graph, 'disk').map((row): TreeRow => ({ kind: 'agent', ...row, foldedUnder: null })),
     };
   }, [graph, open, expandedFolds, hidden, roster]);
+  const missing = agentsNotHere(appSessionId, useLaunchTally(appSessionId));
   const doneIds = firstLevelAgents(graph).done.filter((id) => !hidden.has(id));
   const headings: Record<ListSection, PanelHeading> = {
     running: SUBAGENTS_COPY.running(runningAgents(graph) - hiddenRunning(graph, hidden)),
@@ -126,7 +128,8 @@ export function AgentList({ appSessionId, handle, expanded, shown, expandedFolds
           )}
         </section>
       ))}
-      {!any && sidecarsError === null && <p className="flex flex-1 items-center justify-center p-4 text-ui text-fg-muted">{SUBAGENTS_COPY.empty}</p>}
+      <EarlierNote appSessionId={appSessionId} count={graph.tasks.size} missing={missing} className="shrink-0 px-3.5 py-1" />
+      {!any && !(missing !== null && missing > 0) && sidecarsError === null && <p className="flex flex-1 items-center justify-center p-4 text-ui text-fg-muted">{SUBAGENTS_COPY.empty}</p>}
     </div>
   );
 }

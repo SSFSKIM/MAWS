@@ -40,6 +40,7 @@ import { rowStateOf } from '../../tools/peers/row-state';
 import { showPeers, usePeers } from '../../tools/peers/store';
 import { goToCall } from '../../transcript/far/go';
 import type { TurnId } from '../../transcript/model/rows';
+import { EarlierNote, useLeftOut } from '../../lane-b/EarlierNote'; // RW10 G13
 import { Mark } from '../../ui/Mark';
 import { UnavailableButton } from '../../ui/tip';
 import { CARDS_COPY } from '../copy';
@@ -166,6 +167,7 @@ export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId })
   const done = useCardChoice(appSessionId, 'background-done', false);
   const rest = useCardChoice(appSessionId, 'background-all', false);
   const now = useTicker(fold.open, SLOW_TICK_MS);
+  const leftOut = useLeftOut(appSessionId, 'jobs', list.scheduled); // RW10 G13
   if (drawn.length === 0 && finished.length === 0) return null;
   const over = drawn.length > ROWS + 1 && !rest.open ? drawn.length - ROWS : 0;
   const ended = finished.filter((item) => !drawn.includes(item.id));
@@ -208,6 +210,7 @@ export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId })
         </MoreButton>
       )}
       {done.open && ended.map((item) => row(item, false))}
+      <EarlierNote appSessionId={appSessionId} count={list.scheduled} missing={leftOut} className="pr-2 pl-[29px]" />
     </CardFrame>
   );
 }
