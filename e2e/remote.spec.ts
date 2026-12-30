@@ -1686,7 +1686,7 @@ for (const direct of [false, true]) {
         await expect(line()).toContainText(CB_AWAY);
         await expect(page.getByText(CB_TEXT), 'this Mac’s file of that path').toHaveCount(0);
         await expect(treeRow(join(folder, CB_FILE)), 'this Mac’s tree of that path').toHaveCount(0);
-        await expect(line().getByRole('button'), 'waiting is what helps').toHaveCount(0);
+        await expect(line().getByRole('button'), 'waiting is what helps, and its page says for what').toHaveText([`See ${CB_NAME}`]);
       });
 
       await test.step('and by itself as it was once the machine answers', async () => {
