@@ -289,7 +289,7 @@ describe('connectors.addJson', () => {
     expect((await host.done(first.opId)).outcome).toMatchObject({ ok: true, result: { command: 'mcp add-json', message: 'Added stdio MCP server files-probe to user config', name: 'files-probe', scope: 'user' } });
     expect((await host.done(second.opId)).outcome).toMatchObject({ ok: false, error: { failureCode: 'name_configured', message: 'files-probe is already configured here (user scope). Nothing was added.' } });
     expect(calls()).toHaveLength(1);
-    expect(calls()[0].startsWith('mcp add-json files-probe {"type":"stdio","command":"files-probe","args":["--root","/srv"],"env":{"FILES_PROBE_KEY":')).toBe(true);
+    expect(calls()[0]).toBe('mcp add-json files-probe - --scope user');
     for (const event of host.operations()) expect(JSON.stringify(event)).not.toContain('value-one');
     expect(host.emitted.filter((e) => e.name === 'plugins.changed')).toHaveLength(2);
   });

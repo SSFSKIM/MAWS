@@ -1,5 +1,6 @@
 // Test control only; see docs/doperpowers/specs/2026-12-20-remote-workstation-interfaces.md.
 import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -160,7 +161,21 @@ const terminal = z.object({engine:label,project:label,cwd:label,alias:label});
 export type Terminal = z.infer<typeof terminal>;
 const fault = z.enum(['witness','generation','ambiguous']).nullable();
 const finalSchema = z.strictObject({entered:count,normalized:count,fault});
-export type Endpoint = {pid:number; build:string};
+export type Endpoint = {pid:number; build:string; descriptor?:string};
+
+// The machine socket still identifies the daemon by its file digest. RL10 used to repeat that digest;
+// now its descriptor and welcome name the version+commit of the same process, read independently on machine.sock.
+export async function rl10Pin(endpoint: Endpoint, path: string, request: (name: string) => Promise<unknown>): Promise<Endpoint> {
+  const info = JSON.parse(readFileSync(path, 'utf8'));
+  requireEvidence(info.pid === endpoint.pid, 'wrong RL10 process');
+  if (info.build === endpoint.build) return endpoint;
+  const { pid, build } = z.object({ pid: z.number(), build: z.object({
+    version: z.string().min(1), commit: z.string().min(1), buildId: z.string(),
+  }) }).parse(await request('daemon.status'));
+  const descriptor = build.version + '+' + build.commit;
+  requireEvidence(pid === endpoint.pid && build.buildId === endpoint.build && info.build === descriptor, 'wrong RL10 build');
+  return { ...endpoint, descriptor };
+}
 export function endpointOf(pid:number, build:string|null, welcome:Endpoint):Endpoint {
   requireEvidence(pid>0 && build && /^[a-f0-9]{16}$/.test(build) && welcome.pid===pid && welcome.build===build,
     'unexpected endpoint launch');

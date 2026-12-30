@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 beside=$(mktemp -d "${TMPDIR:-/tmp}/rw-proof.XXXXXX")
 beside=$(cd "$beside" && pwd -P)
 trap 'git worktree remove --force "$beside/old" 2>/dev/null || true; rm -rf "$beside"' EXIT
-export GIT_TERMINAL_PROMPT=0 RW_SMINOS_ROOT=$beside/sminos RW_SMINOS_PIN=${RW_SMINOS_PIN:-7115207c32859960ecf30d045803d0d1aee181fc}
+export GIT_TERMINAL_PROMPT=0 RW_SMINOS_ROOT=$beside/sminos RW_SMINOS_PIN=${RW_SMINOS_PIN:-2ae079c5912046f2f28463ffc3a7040c6869649b}
 RW_MAWS_PIN=$(git rev-parse HEAD)
 export RW_MAWS_PIN
 git init -q "$RW_SMINOS_ROOT"
