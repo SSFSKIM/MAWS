@@ -36,7 +36,7 @@ The endpoint knows sminos's live list, and a session that has left it isn't one 
 
 With that read the whole rule applies to both: a record that names somebody else always wins, also over the machine's owner; where it names nobody but the machine, or there is none, the machine must be the reader's alone (`theirsAlone`, which comes to `whose-session.ts` with it). That is no right of its own: it only says whose something is that names nobody. "Can't tell" is no.
 
-`list` shows that a session is there. Everything in this document asks for `view` or more.
+`list` shows that a session is there, and its folder. Everything else in this document asks for `view` or more.
 
 ### Examples
 
@@ -85,6 +85,7 @@ To ask *about* a terminal session (its files, its Git, its tasks) there is `sess
 - **Not knowing whose something is: say null.** An owner's mark, and a name the person gave a session, keep no engine session: they are of one only where the record never had another (`SessionStore.onlySession`; a `/clear` leaves nothing else that says so). A title that a move may have carried over names none. Never put the record's current engine session there.
 - **Searching.** Ask who may view first, and look only through that (`within`, pairs of a record and an engine session, which the endpoint alone may name). What was found and then cut still takes a place under a limit, and an "incomplete" says that it was there.
 - **Something that hangs on a record alone** (an artifact's link, a file): `holdsSession(ranks, placement, grade)`.
+- **A folder** says no more than that a session is there: who may list a session is told the folder its record is in, and only who owns the machine or may start work there is told the others (`session.projects.list`).
 - **What a record itself says of its conversation** (title, summary, last prompt, pull requests) is of `record.describes` where the record has that, else of `record.engineSessionId`; a title only where that conversation's own summary gave it. A summary of it goes to who holds the right on both.
 - **It may stop being theirs later.** What waits in a queue is judged again at each change of a record and of the org's head (`accessChanged`, `session.changed`), and taken back.
 - A new command that takes an app session and should serve terminal sessions: a row in `TERMINAL_RECORD_COMMANDS`, nothing else.
