@@ -161,6 +161,8 @@ In the app one module speaks for the chat, [`terminal/before-chat.ts`](../../src
 - `endAll(chat)`: ends them. The discard calls it. A machine that can't be told ends them when it is back ([`owed-ends.ts`](../../src/renderer/src/terminal/owed-ends.ts)); so it is with a tab closed while its machine is away, which is first asked about. The end is of the shell that ran then: a tab opened again waits for it.
 - `handOver(chat, session)`: gives them to the session. The start calls it.
 
+**On this Mac** none of these commands is used. A chat has its session's id from the start, so its terminals are that id's (`pty.spawn`), start in the folder its intent names ([`unstarted-folder.ts`](../../src/renderer/src/panel/unstarted-folder.ts)), and are the session's by themselves once it starts here. They follow a session's rules for the rest: they end with their tabs, and outlive the app. A chat in no project has none until its first message makes its folder. Where the chat is set to another machine and starts there, a terminal opened here before runs on here as that session's.
+
 A tab keeps the machine and the word it was started under, not the chat's present choice. A pinned tab is no chat's own: it outlives the chat, with what runs in it, and `runningIn` and `endAll` leave it out; it keeps its chat's session once there is one, whatever it is shown beside.
 
 ## Pages
