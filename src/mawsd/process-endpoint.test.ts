@@ -284,10 +284,9 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
     const relayed = await openRemote(ref, () => relay.dial());
     const straight = await openRemote(ref, () => direct(first));
     // The h2 names mawsd's build: the bundle's own id, which the endpoint was built with.
-    const buildId = /build ([0-9a-f]{16}) starting/.exec(log(profile))?.[1];
-    expect(buildId).toBeDefined();
-    expect(relayed.channel.peer.build).toBe(buildId);
-    expect(straight.channel.peer.build).toBe(buildId);
+    // its version and commit, by which another Mac tells whether it runs the same MAWS
+    const [, version, commit] = /mawsd (\S+) \(([^)]+)\) pid/.exec(log(profile))!;
+    expect([relayed.channel.peer.build, straight.channel.peer.build]).toEqual([`${version}+${commit}`, `${version}+${commit}`]);
     expect(await endpointStatus(env)).toMatchObject({ channels: { relayed: 1, direct: 1 }, rl10: { connected: true } });
 
     // Each device subscribes to its session; sminos's snapshot, then two live messages each.

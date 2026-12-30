@@ -114,7 +114,8 @@ export function worksOf(entry: MachineState, condition: Condition, now: number):
   ];
 }
 
-const versionOf = (build: string | undefined): string | undefined => build?.split('+')[0];
+/** The version a build's text (`<version>+<commit>`) names; an older MAWS names only an id of its files. */
+const versionOf = (build: string | undefined): string | undefined => /^(\d+\.\d+\.\d+[^+]*)\+/.exec(build ?? '')?.[1];
 
 /** The versions there, MAWS's beside this Mac's (`here`, a build's text), and the rest in one line of `parts`. */
 export function versionsOf(entry: MachineState, { asOf, older, parts: told }: Condition, here: string | undefined, now: number): { maws: string; rest: readonly Line[] } {
@@ -126,9 +127,9 @@ export function versionsOf(entry: MachineState, { asOf, older, parts: told }: Co
   const beside =
     asOf !== null || mine === undefined || version === undefined ? ''
     : entry.build === here ? ', the same as on this Mac'
-    : version === mine ? '. This Mac has another build of it'
+    : version === mine ? (versionOf(entry.build) === undefined ? ', as on this Mac' : '. This Mac has another build of it')
     : `. This Mac has ${mine}`;
-  const maws = version === undefined ? 'MAWS: not known' : `MAWS ${version}${asOf === null && entry.build !== here && built !== undefined ? `, built ${formatDate(Date.parse(built))}` : ''}${beside}${when}`;
+  const maws = version === undefined ? (older ? 'An older MAWS than this Mac’s' : 'MAWS: not known') : `MAWS ${version}${asOf === null && entry.build !== here && built !== undefined ? `, built ${formatDate(Date.parse(built))}` : ''}${beside}${when}`;
   if (parts === undefined) return { maws, rest: older ? [{ words: 'The rest needs a newer MAWS there', tone: 'quiet' }] : [{ words: 'Claude Code and sminos: not known', tone: 'quiet' }] };
   const live = asOf === null;
   return { maws, rest: [part('Claude Code', told.claude, live, now, CLAUDE), part('sminos', told.sminos, live, now, SMINOS)] };

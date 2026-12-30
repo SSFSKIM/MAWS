@@ -141,6 +141,7 @@ describe('the versions', () => {
   it('says of one too old to tell that the rest needs a newer MAWS', () => {
     const old = machine({ capabilities: ['rl2.folders'], build: '1.21.3+bbbb' }, null);
     expect(page(old).versions).toMatchObject({ maws: 'MAWS 1.21.3. This Mac has 1.24.0', rest: [{ words: 'The rest needs a newer MAWS there' }] });
+    expect(page({ ...old, build: 'b8ce22df04d892bc' }).versions.maws, 'one that names only an id of its files').toBe('An older MAWS than this Mac’s');
   });
 });
 

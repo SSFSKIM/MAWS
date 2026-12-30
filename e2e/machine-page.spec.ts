@@ -51,6 +51,7 @@ async function stage(direct: boolean, buildRoot?: string): Promise<Stage> {
   const folder = join(home, 'code', 'atlas');
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'README.md'), 'Atlas\n');
+  writeFileSync(join(folder, '.smns'), JSON.stringify({ project: 'atlas', name: 'atlas' }));
   const bin = join(home, '.local', 'bin', 'claude');
   mkdirSync(join(home, '.local', 'bin'), { recursive: true });
   const claude: Stage['claude'] = (is) => {
@@ -79,6 +80,7 @@ async function stage(direct: boolean, buildRoot?: string): Promise<Stage> {
     scene.sminos.laneA('atlas', { engine: '11111111-2222-4333-8444-555555555555', title: 'Import the tide tables', cwd: folder, owners: [scene.member], launch: 'l1', main: [{ uuid: 'aaaaaaaa-0000-4000-8000-000000000001', type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: 'Import the tide tables' } } as never], agents: {}, subagents: [] });
     const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A' } });
     undo.push(() => a.cleanup());
+    a.page.setDefaultTimeout(30_000); // a press that finds nothing says so, not the test's own end
     await expect.poll(async () => (await entry(a.page, scene))?.state ?? null, { timeout: 60_000, message: `the link to ${NAME} is up\n${scene.b.log().slice(-3000)}` }).toBe('up');
     await showView(a.page, 'Projects');
     return { scene, a, page: a.page, home, folder, count, claude, stop };
@@ -130,12 +132,12 @@ for (const direct of [false, true]) {
           const button = document.querySelector<HTMLElement>('[data-machine-row]')!;
           const from = performance.now();
           button.click();
-          while (document.querySelector('[data-machine-page] h2') === null) await new Promise(requestAnimationFrame);
+          while (document.querySelector('[data-machine-page] h2') === null) await new Promise((next) => setTimeout(next, 1));
           return performance.now() - from;
         });
         await expect(head(page)).toHaveText(`You can work on ${NAME}`, { timeout: 30_000 });
         await expect(part(page, 'versions')).toContainText('Claude Code 2.1.358, signed in');
-        await expect(part(page, 'folders')).toContainText('atlas');
+        await expect(part(page, 'folders')).toContainText('atlas', { timeout: 60_000 }); // B states its folders to the org by itself
         await expect(part(page, 'works')).toContainText('Chats, sessions in a terminal, terminals, files and pages.');
         await expect(part(page, 'running')).toContainText('Import the tide tables');
         expect(engineHosts(scene), `a look started nothing there\n${scene.b.log().slice(-3000)}`).toBe(hosts);

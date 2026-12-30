@@ -164,7 +164,7 @@ describe('what it says of a machine', () => {
     expect([part('folders'), part('running')]).toEqual([null, null]);
     act(() => useMachines.getState().setLoaded(OTHER_MACHINE));
     expect(part('running')!.textContent).toContain('Nothing of yours runs there now.');
-    expect(part('folders')!.textContent).toContain('None of your projects has a folder there yet.');
+    expect(part('folders')!.textContent).toContain('No projects there are known here yet.');
   });
 
   it.each([

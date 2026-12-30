@@ -230,7 +230,7 @@ export interface DaemonOptions {
   // (default stderr) takes the refusal.
   openLog?(dir: string): (line: string) => void;
   refuse?(line: string): void;
-  // loadEndpointModule(<this build's id>) unless a test brings one (or none); the question sheet's C6.3: or a test's made
+  // loadEndpointModule(<version>+<commit>), as another Mac compares it with its own app's, unless a test brings one (or none); the question sheet's C6.3: or a test's made
   // from the extras the daemon gives its own (the sheet's seams over its real spine)
   endpoint?: EndpointModule | null | ((extras: EndpointExtras) => EndpointModule);
   // test seams
@@ -472,7 +472,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // The hosted Messages page (inbox-seam.ts): the inbox kind, off only at `MAWS_INBOX_STORE=0`
   const inbox = inboxSeam({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason), root: () => spine.root() }, discover: () => void wakeForDiscovery('session.list', false, Date.now()) }, env, (line) => log(`[inbox store] ${line}`));
   const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet, ...tasks, ...question, ...message, ...inbox.extras };
-  const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
+  const endpoint = options.endpoint === undefined ? loadEndpointModule(`${options.build.version}+${options.build.commit}`, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);
 
