@@ -22,13 +22,15 @@ import type { AppSessionId, EventId, MessageUuid, RequestId, SessionId } from '@
 import type { QueueState } from '@shared/engine/session-state-store';
 import type { Catalog } from './session-status'; // C7
 import type { EngineSessionStatus } from '@shared/engine/status';
-import type { EventsSnapshot } from '@shared/ipc/schema/session';
+import { beforePlace } from '@shared/graph/event-id';
+import { EARLIER_CONTENT_BYTES, FIRST_ANSWER_BYTES, isLight, isUndrawn, marksApart } from '@shared/graph/light-event';
+import type { EventsSnapshot, LaunchTally, EarlierPage } from '@shared/ipc/schema/session';
 import type { HostEmit } from '@shared/host/runtime';
 import { parseJournalRow } from '@shared/wire/journal';
 import { EXITED_RING } from './budget'; // C12
 import { messageHeld } from './fs/history-answer';
 import { JournalReader } from './journal';
-import { LightLaunch, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch'; // RW5
+import { LightLaunch, type FirstOpening, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch'; // RW5
 import { Normalizer, type NormalizerState } from './normalizer';
 import type { SurfacePush } from './surface';
 
@@ -128,6 +130,7 @@ export class SessionStream {
   private readonly ring: SessionEvent[] = [];
   private uuids: MessageUuid[] = []; // RW5: its messages
   private light: LightLaunch | null = new LightLaunch(); // RW5; null once disposed, or once it could not take an event
+  private lastTally: string | null = null; // no traffic for a reader that hasn't asked
   private lightFromStart: boolean; // RW5: false for an adopted launch until its fold has told what came before
   private cursor: JournalCursor | null = null;
   private contentCursor: JournalCursor | null = null; // RW5
@@ -194,12 +197,14 @@ export class SessionStream {
       (this.timer as { unref?: () => void }).unref?.();
     }
     this.lighten(batch); // RW5
+    if (this.pending.length === 0) this.tellTally();
   }
 
   flush(): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     while (this.pending.length > 0) this.emitBatch(this.pending.splice(0, BATCH_MAX));
+    this.tellTally();
   }
 
   status(status: EngineSessionStatus): void {
@@ -291,6 +296,52 @@ export class SessionStream {
     this.flush();
     return this.light.opening(after);
   }
+  first(after: LaunchPlace | null = null): FirstOpening | null {
+    if (!this.lightFromStart || !this.light) return null;
+    this.flush();
+    return this.light.first(after);
+  }
+
+  /** Reading a tally subscribes this stream to its changes. A launch an old
+   * reader alone opens never sends a new event it doesn't understand. */
+  tally(): LaunchTally | null {
+    if (!this.lightFromStart || !this.light) return null;
+    this.flush();
+    const tally = this.light.tally(this.launchId);
+    this.lastTally = JSON.stringify(tally);
+    return tally;
+  }
+
+  private tellTally(): void {
+    if (this.lastTally === null || !this.light) return;
+    const tally = this.light.tally(this.launchId);
+    const text = JSON.stringify(tally);
+    if (text === this.lastTally) return;
+    this.lastTally = text;
+    this.opts.emit('session.tally', { appSessionId: this.opts.appSessionId, tally });
+  }
+
+  /** Pick a suffix by whole-event sizes before asking the journal, so the newest
+   * content wins even though the journal reads forwards. A missing read costs
+   * only those texts: their light events still take the page to its next place. */
+  async earlier(before: LaunchPlace, maxBytes: number): Promise<EarlierPage | null> {
+    if (!this.lightFromStart || !this.light) return null;
+    const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES) - 512;
+    const page = this.light.earlier(before, Math.max(3500, Math.floor(budget / 2)));
+    if (!page) return null;
+    const { events, ...answer } = page;
+    const room = Math.min(EARLIER_CONTENT_BYTES, budget - Buffer.byteLength(JSON.stringify(marksApart(events))));
+    const wanted = this.light.pageContent(before, page.from, room);
+    if (wanted) {
+      const { ids, after, through } = wanted;
+      const read = await this.read(after, null, room + LIVE_ENVELOPE_BYTES, { through, holds: (e) => ids.has(e.id) });
+      const whole = new Map(read.events.map((e) => [e.id, e]));
+      for (const [i, event] of events.entries()) if (whole.has(event.id)) events[i] = whole.get(event.id)!;
+      answer.lightThrough = events.findLast((e) => !beforePlace(e, answer.from) && isLight(e) && !isUndrawn(e))?.seq ?? null;
+    }
+    return { ...answer, ...marksApart(events) };
+  }
+
   /** All of it, as one text, which nobody reads on its way. */
   openingText(): OpeningText | null {
     if (!this.lightFromStart || this.light === null) return null;

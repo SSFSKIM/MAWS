@@ -167,11 +167,12 @@ export type OpeningAnswer = z.infer<typeof OpeningSchema>;
 /**
  * [from, before), plus witnesses strictly before from. Content travels in place of light
  * events. At beginning there are no more launch events; earlier and olderMessage are then
- * the transcript's. Asking before {seq:0,idx:-1} reads just that seam. rows are the app's
+ * the transcript's. olderMessageKnown=false at the seam means it is still being read: retry
+ * that seam alone, using the RW4 reading cursor meanwhile. Asking before {seq:0,idx:-1} reads just that seam. rows are the app's
  * own events for the same times, added by the services front or main.
  */
 export const EarlierPageSchema = OpeningSchema.pick({ events: true, light: true, lightThrough: true, earlier: true, olderMessage: true }).extend({
-  from: LaunchPlaceSchema, beginning: z.boolean(), short: ShortSchema, rows: z.array(SessionEventSchema).optional(),
+  from: LaunchPlaceSchema, beginning: z.boolean(), short: ShortSchema, olderMessageKnown: z.boolean().optional(), rows: z.array(SessionEventSchema).optional(),
 });
 export type EarlierPage = z.infer<typeof EarlierPageSchema>;
 export const CONTENT_MAX_BYTES = 16 * 1024 * 1024; // the most one content read may ask for: an event past it is not carried whole

@@ -760,3 +760,24 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     expect(gap).toStrictEqual(await today(newest.through - 1));
   });
 });
+
+it('first pages put back the newest content and a subscriber gets one replacement tally after its batch', async () => {
+  const { emit, emitted } = recorder();
+  const stream = new SessionStream({ appSessionId: 'app' as AppSessionId, launchId: 'L', sessionId: null, journalPath: join(dir, 'unused.jsonl'), emit });
+  expect(stream.tally()).toMatchObject({ prompts: 0 });
+  const bound = 96 * 1024;
+  const events = [ev('user.message', { content: 'run', messageUuid: 'u' }), ev('turn.started', { userMessageUuid: 'u' }), ev('tool.use')];
+  for (let i = 0; i < 200; ++i) events.push(ev('notice.posted', { text: 'line'.repeat(1000) }));
+  const next = ev('tool.result');
+  stream.events([...events, next]);
+  expect(stream.first()?.kind).toBe('whole');
+  expect(emitted.map(({ name }) => name)).toEqual(['session.eventBatch', 'session.tally']);
+  expect(emitted[1]!.payload).toMatchObject({ tally: { launchId: 'L', prompts: 1 } });
+  const page = await stream.earlier({ seq: next.seq!, idx: 0 }, bound);
+  expect(page!.events.at(-1)).toEqual(events.at(-1));
+  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(bound);
+  stream.events([ev('notice.posted')]);
+  stream.flush();
+  expect(emitted.filter(({ name }) => name === 'session.tally')).toHaveLength(1);
+  stream.dispose();
+});
