@@ -39,7 +39,10 @@ const THEN: Partial<Record<FaultName, (machine: string, fault: Fault) => string>
   'sminos-missing': () => 'Without it, sessions started in a terminal can’t be answered or stopped from here.',
   'sminos-stopped': () => 'Sessions started in a terminal can’t be answered or stopped from here until it does. They don’t end because of it.',
   'sminos-apart': () => 'Sessions started in a terminal can’t be answered or stopped from here until it is. They don’t end because of it.',
-  'org-old': (machine) => `It takes it up by itself once ${machine} reaches the hub again.`,
+  'org-old': () => 'It takes requests again once it has a newer state from the org.',
+  'org-renew': (_, { presses }) => presses.includes('org-renew')
+    ? 'To renew the state for all the org’s machines, choose Re-sign now in Org settings.'
+    : 'An admin must renew the org’s state before its machines can take requests again.',
   removed: () => 'One of its owners, or an admin of the org, can let it in again.',
 };
 const sentence = (words: string): string => (/[.!?…]$/.test(words) ? words : `${words}.`);

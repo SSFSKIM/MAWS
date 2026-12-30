@@ -14,10 +14,13 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useHubAccess } from '../stores/hub-access';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
+import { useOrgEnroll } from '../stores/org-enroll';
+import { DAY, ROOT, signing } from '../settings-tab/org/test-support';
 import { useSessions } from '../stores/sessions';
 import { useTerminals } from '../stores/terminals';
 import { ShownProvider } from '../app/shown';
 import { resetShellStores } from '../test-support/shell-stores';
+import { closedFor } from './condition';
 import { LOOK_AGAIN_MS } from './look-again';
 import { forgetLooks, MachinePage } from './MachinePage';
 import { openMachine } from './open';
@@ -55,6 +58,7 @@ afterEach(() => {
   useMachines.setState({ roster: 'unread', whole: false, machines: new Map(), loaded: new Set(), left: new Map() });
   useTerminals.setState({ terminals: [] });
   useHubAccess.setState({ access: null });
+  useOrgEnroll.setState({ status: null });
   delete (window as { maws?: PreloadBridge }).maws;
 });
 const page = () => render(<MachinePage machine={OTHER_MACHINE} />);
@@ -136,6 +140,34 @@ describe('what it asks', () => {
 });
 
 describe('what it says of a machine', () => {
+  it('distinguishes an org that needs signing from a machine still waiting for the new state', () => {
+    roster(studio({ said: { heard: { at: iso(), live: true, may: { chat: false, terminal: false, folder: true, manage: false, closed: 'org-old' }, facts: FACTS } } }));
+    const old = { head: { version: 12, issued: iso(31 * DAY) } };
+    const explain = () => document.querySelector('[data-machine-said]')!.textContent;
+    useOrgEnroll.setState({ status: signing({ ...ROOT, due: true, ageDays: 31 }, old) });
+    page();
+    expect(head()).toBe('The org’s state is over a month old, so studio takes nothing from here');
+    expect(closedFor(OTHER_MACHINE, 'chat')?.words).toBe(head());
+    expect(explain()).toMatch(/Re-sign now.*Org settings/);
+    fireEvent.click(screen.getByRole('button', { name: 'Open Org settings' }));
+    expect(useLayout.getState().settings).toEqual({ section: 'org', target: 'resign' });
+    expect(fake.invoked('org.resign')).toEqual([]);
+    useLayout.getState().closeSettings();
+
+    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31 }, old) }));
+    expect(explain()).toMatch(/admin.*renew/i);
+    expect(acts()).toEqual(['Open folder…']);
+
+    act(() => useOrgEnroll.setState({ status: signing(ROOT, { head: { version: 13, issued: iso() } }) }));
+    expect(head()).toContain('state on studio');
+    expect(closedFor(OTHER_MACHINE, 'chat')?.words).toBe(head());
+    expect(explain()).toMatch(/takes requests again.*newer state/);
+    expect(explain()).not.toMatch(/hub|admin/i);
+    expect(acts()).toEqual(['Open folder…']);
+    act(() => roster(studio()));
+    expect(head()).toBe('You can work on studio');
+  });
+
   it('that doesn’t answer: since when, what was known as of then, and Try now', async () => {
     roster(studio(DOWN));
     useHubAccess.setState({ access: 'connected' });

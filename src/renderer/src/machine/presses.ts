@@ -24,8 +24,8 @@ export interface PressAct {
   run(machine: MachineRef, name: string): Promise<string | null>;
 }
 
-const openOrg = (): null => {
-  useLayout.getState().openSettings('org');
+const openOrg = (target?: 'resign'): null => {
+  useLayout.getState().openSettings('org', target);
   return null;
 };
 /** Looks at the machine, also at the terminals of older services there, or asks its link to try now where none stands; whether it answered. */
@@ -61,6 +61,7 @@ export const PRESSES: Partial<Record<Press, PressAct>> = {
     },
   },
   'org-settings': { label: 'Open Org settings', run: async () => openOrg() },
+  'org-renew': { label: 'Open Org settings', run: async () => openOrg('resign') },
   'install-claude': inTerminal('install-claude', 'Install Claude Code…'),
   'sign-in-claude': inTerminal('sign-in-claude', 'Sign in…'),
   'install-sminos': inTerminal('install-sminos', 'Set up sminos…'),

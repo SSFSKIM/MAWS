@@ -30,9 +30,9 @@ export const NOTHING_KNOWN: LinkWhy = { here: false, incompatible: false, hub: n
 /** Where the way ends, where the app isn't allowed, what doesn't work there, what sminos lacks, and what only the picture of it lacks. */
 export type FaultKind = 'route' | 'permission' | 'service' | 'bridge' | 'view';
 /** What a press may be, by name; the window says what each does, and a name with nothing behind it draws no button. */
-export type Press = 'try' | 'check' | 'hub-sign-in' | 'org-settings' | 'update-maws' | RestartPress | 'install-claude' | 'sign-in-claude' | 'install-sminos' | 'start-sminos';
+export type Press = 'try' | 'check' | 'hub-sign-in' | 'org-settings' | 'org-renew' | 'update-maws' | RestartPress | 'install-claude' | 'sign-in-claude' | 'install-sminos' | 'start-sminos';
 export type FaultName =
-  | 'silent' | 'here' | 'unreadable' | 'removed' | 'no-right' | 'read-only' | 'org-old'
+  | 'silent' | 'here' | 'unreadable' | 'removed' | 'no-right' | 'read-only' | 'org-old' | 'org-renew'
   | 'chats' | 'terminals' | 'claude-missing' | 'claude-signed-out' | 'sminos-missing' | 'sminos-stopped' | 'sminos-apart'
   | 'older' | 'unchecked';
 export interface Fault {
@@ -131,7 +131,7 @@ export const NOT_LINKED = 'not connected';
 export const HERE_OFFLINE = 'This Mac is offline';
 export { silentWords };
 export const readOnlyWords = (machine: string): string => `${machine} is set read-only`;
-export const orgOldWords = (machine: string): string => `${machine} hasn’t had the org’s state for a month`;
+export const orgOldWords = (machine: string): string => `The org’s state on ${machine} is over a month old`;
 
 export const silentMachinesWords = (names: readonly string[]): string => names.length === 1 ? silentWords(names[0]!) : `${list(names)} don’t answer`;
 
@@ -236,7 +236,7 @@ const weight = ({ blocks, asOf, kind }: Fault): number =>
  * The condition of one other machine. `entry`: as main lists it (MachineState), whose `said` holds what the machine said
  * of itself, whether that is live, and what became of the last check.
  */
-export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWhy, 'incompatible'> = NOTHING_KNOWN): Condition {
+export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWhy, 'incompatible'> = NOTHING_KNOWN, renewal: 'here' | 'admin' | null = null): Condition {
   const { name: machine, said, capabilities, rights, owner } = entry;
   const phase = phaseOf(entry, now);
   const heard = said?.heard;
@@ -258,7 +258,9 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
       const stop =
         closed === 'read-only'
           ? fault('read-only', 'permission', START, `${readOnlyWords(machine)}, so nothing can be started or changed there from here`, 'read-only', { there: { words: `To change that, run this on ${machine}:`, line: 'mawsd endpoint policy --read-only off' } })
-          : fault('org-old', 'permission', START, `${orgOldWords(machine)}, so it takes nothing from here`, 'org state too old', { presses: ['org-settings'] });
+          : renewal !== null
+            ? fault('org-renew', 'permission', START, `The org’s state is over a month old, so ${machine} takes nothing from here`, 'org state too old', { presses: renewal === 'here' ? ['org-renew'] : [] })
+            : fault('org-old', 'permission', START, `${orgOldWords(machine)}, so it takes nothing from here`, 'org state too old');
       faults.push(stop);
       for (const each of START) barred.set(each, stop);
       if (allowed.folder === false) barred.set('folder', noRight('folder', machine)); // reading one is no change, and its owners' alone all the same
