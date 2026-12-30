@@ -64,7 +64,7 @@ import { watchLaneA } from '../../lane-a/watches';
 import { branchLabel, type GitBranchAnswer } from '../../sessions/branch-label';
 import { canTakeOver } from '../../sessions/holder-custody'; // not record-ops: its imports reach the terminal stack
 import type { SessionCatalog } from '../../stores/catalog';
-import { laneAModelsOf, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
+import { laneAModelsOf, noteLaneASettlement, toldOf, useLaneA, type RaiseOf } from '../../stores/lane-a';
 import { READER } from '../../sessions/share/copy';
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader';
 import { pastWindow, RACE } from '../../lane-a/race';
@@ -295,14 +295,14 @@ export function laneAAnswerCapability(raised: LaneARaised | null, answer: Reques
   }
 }
 
-/** What became of an answer, as the card's delivery reads it. `isAnother`: the request of that id is another by now, of which nobody's win is told. */
-export function answered(appSessionId: AppSessionId, request: string, out: LaneAAnswerOutput, isAnother: () => boolean = () => false): CommandResult<'session.answer'> {
+/** What became of an answer, as the card's delivery reads it. `isAnother`: the request of that id is another by now, of which nobody's win is told; `of`: the raise it answered, where no state of the session says which that is. */
+export function answered(appSessionId: AppSessionId, request: string, out: LaneAAnswerOutput, { isAnother = () => false, of }: { isAnother?: () => boolean; of?: RaiseOf } = {}): CommandResult<'session.answer'> {
   if (out.outcome === 'delivered') return { ok: true, value: { outcome: 'delivered' } };
   if (out.outcome === 'not_pending') {
     // M6: who won, as the bridge named it, for the card (a background request past its window: the terminal's)
     const settled = out.settled;
     if (!isAnother() && (settled !== null || out.terminalOnly === true)) {
-      noteLaneASettlement(appSessionId, request, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }) });
+      noteLaneASettlement(appSessionId, request, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }), ...(of !== undefined && { of: { launch: of.launch, appearance: of.appearance } }) });
     }
     return { ok: true, value: { outcome: 'not_pending' } };
   }
@@ -457,7 +457,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       const pending = requestId === undefined ? null : (inFlight('answer', requestId) ?? inFlight('decide', requestId) ?? inFlight('dismiss', requestId)); // M9: its answer on its way
       if (pending !== null) return pending;
       const raised = stateNow().pending.find((p) => p.request === item.request.requestId) ?? null;
-      const told = item.request.requestId === null ? undefined : useLaneA.getState().told.get(appSessionId)?.get(item.request.requestId);
+      const told = item.request.requestId === null ? null : toldOf(useLaneA.getState().told.get(appSessionId)?.get(item.request.requestId), raised === null ? null : { launch: stateNow().launch, appearance: raised.appearance });
       if (told?.terminalOnly === true || (raised !== null && pastWindow(raised, Date.now()))) return closed(RACE.terminal); // M6: the terminal's alone
       return laneAAnswerCapability(raised, answer, state.controls, remote);
     },
@@ -525,10 +525,12 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       const presented = await presentedAnswerOf(raised, launch);
       const result = await client.invoke('laneA.answer', { appSessionId, request: raised.request, answer, presented });
       if (!result.ok) return { ok: false, error: result.error };
-      return answered(appSessionId, raised.request, result.value, () => {
-        const now = stateNow();
-        const current = now.pending.find((p) => p.request === raised.request);
-        return now.launch !== launch || (current !== undefined && current.appearance !== raised.appearance);
+      return answered(appSessionId, raised.request, result.value, {
+        isAnother: () => {
+          const now = stateNow();
+          const current = now.pending.find((p) => p.request === raised.request);
+          return now.launch !== launch || (current !== undefined && current.appearance !== raised.appearance);
+        },
       });
     },
     bindings,

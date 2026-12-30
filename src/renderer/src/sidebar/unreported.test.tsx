@@ -96,7 +96,8 @@ describe('an empty list', () => {
     says(OTHER_MACHINE, false);
     pass(NAMED_AFTER_MS);
     expect(line()).toBe('mini hasn’t reported');
-    says(OTHER_MACHINE);
+    says(OTHER_MACHINE); // as old as it was
+    expect(line()).toBe('Update MAWS on mini to see what its terminals ask');
     roster(machine('mini', { state: 'up', generation: 2, capabilities: ['rl2.feeds', 'rl2.whose-session', 'rl2.terminal-requests'] }));
     expect(saysNothing()).toBe(true);
   });

@@ -230,6 +230,44 @@ describe('a mirrored session of another machine', () => {
     expect(list()).toEqual([]);
   });
 
+  // Where its bridge names no time, the two date the same request differently
+  it('keeps what was written for a request whichever of the two lists it first, goes or stays, and not for another one under its id', () => {
+    const store = createAttentionStore();
+    const at = (createdAt: string) => ({ ...asked, createdAt, stateChangedAt: createdAt });
+    const [mirrored, theirs] = [at('2026-09-28T09:00:00Z'), at('2026-09-28T09:00:07Z')];
+    const mirror = (items: AttentionItem[] | null, over?: AttentionItem[]) => store.getState().applyMirrored({ appSessionId: T, items, ...(over && { over: over.map(({ id }) => id) }) }, OTHER_MACHINE);
+    const feed = (...items: AttentionItem[]) => store.getState().applyRemote({ machine: OTHER_MACHINE, items, greyed: false });
+    const list = () => store.getState().bySession.get(T)!;
+    const written = () => selectQuestion(store.getState(), list()[0]!)?.draft;
+    const write = () => store.getState().setDraft(list()[0]!, draft);
+
+    mirror([mirrored]);
+    write();
+    for (const [says, step] of [
+      ['the feed lists it too', () => feed(theirs)],
+      ['its pane is closed', () => mirror(null)],
+      ['the feed says its list again', () => feed(theirs)],
+      ['its pane is opened again, dating it anew', () => mirror([at('2026-09-28T09:01:00Z')])],
+      ['the feed is cut', () => feed()],
+      ['the feed is back', () => feed(at('2026-09-28T09:02:00Z'))],
+      ['its change alone', () => store.getState().applyChanged({ appSessionId: T, items: [at('2026-09-28T09:02:00Z')] }, OTHER_MACHINE)],
+    ] as const) {
+      step();
+      expect(list(), says).toHaveLength(1);
+      expect(written(), says).toBe(draft);
+    }
+
+    mirror([at('2026-09-28T10:00:00Z')]); // asked again under its id
+    expect(written()).toBeUndefined();
+    write();
+    feed(at('2026-09-28T11:00:00Z')); // and again, as the feed hears first
+    expect(written()).toBeUndefined();
+    write();
+    mirror([], [asked]);
+    mirror([at('2026-09-28T12:00:00Z')]); // over, and asked again before the feed says either
+    expect([list().length, written()]).toEqual([1, undefined]);
+  });
+
   // The question sheet's C6.2 M1 (Z11): main's feed now says a terminal session's sheet items under its row, the address
   // the mirror writes; each writer replaces its own part of the session's list and neither removes the other's
   describe('with the feed’s sheet items under the same address', () => {

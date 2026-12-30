@@ -25,7 +25,7 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
-import type { LaneACatalog, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { LaneAAsked, LaneACatalog, LaneAState } from '@shared/ipc/schema/lane-a';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { bareModel } from '@shared/sessions/model-label';
@@ -77,7 +77,13 @@ export interface RequestSettlement {
   outcome: string | null;
   by: string | null;
   terminalOnly?: true;
+  of?: RaiseOf; // RW10 G1: the raise it was told of, for a session no state came of, which would forget it at the next
 }
+export type RaiseOf = Pick<LaneAAsked, 'launch' | 'appearance'>;
+
+/** What was told of the request, unless it was of another raise of it than the one there is `now` (null: not known). */
+export const toldOf = (told: RequestSettlement | null | undefined, now: RaiseOf | null): RequestSettlement | null =>
+  told == null || (told.of !== undefined && now !== null && (told.of.launch !== now.launch || told.of.appearance !== now.appearance)) ? null : told;
 
 // The bridge's `usage` (DX5, `desk-hub/protocol`'s `Usage`): the context's fill, absent until a response reported it.
 export interface LaneAUsage {

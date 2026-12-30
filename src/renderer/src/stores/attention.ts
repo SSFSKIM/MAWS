@@ -304,6 +304,8 @@ function forgetClosedDeliveries(deliveries: AttentionState['deliveries'], bySess
 
 const sameReceipt = (a: Receipt | undefined, b: Receipt): boolean => a !== undefined && JSON.stringify(a) === JSON.stringify(b);
 
+interface Raised { shown: string; feed?: string; mirror?: string; over?: boolean }
+
 // P5 O6 M4: a machine's part of the store, the sessions whose lists the calls naming it wrote (never parsed from ids), and
 // its changes buffered while its snapshot is outstanding.
 interface Partition {
@@ -313,6 +315,9 @@ interface Partition {
   // since the feed now says a terminal session's sheet items under the same address; each writer replaces its own part.
   mirrored: Map<AppSessionId, { items: AttentionItem[]; over: ReadonlySet<AttentionId> }>;
   feed: Map<AppSessionId, AttentionItem[]>; // C6.2: what the feed, a snapshot or a change, last wrote for each session
+  // RW10 G1: a terminal session's requests, by when each is shown to have been raised, and when either writer has it: where
+  // its bridge names no time they differ, and what the person wrote is kept by it (`incarnationOf`). `over`: the mirror said it is
+  raised: Map<AppSessionId, ReadonlyMap<AttentionId, Raised>>;
 
   buffer: Map<AppSessionId, AttentionItem[]> | null;
   greyed: boolean; // P5 O7 M6: as main last said it in `remote.attention`
@@ -341,18 +346,42 @@ export function createAttentionStore() {
   const closed = new Map<AttentionId, { session: AppSessionId; incarnation: string }>();
   const partition = (machine: MachineRef): Partition => {
     let p = partitions.get(machine);
-    if (!p) partitions.set(machine, (p = { sessions: new Set(), mirrored: new Map(), feed: new Map(), buffer: null, greyed: false, answerable: NONE_ANSWERABLE, fed: false }));
+    if (!p) partitions.set(machine, (p = { sessions: new Set(), mirrored: new Map(), feed: new Map(), raised: new Map(), buffer: null, greyed: false, answerable: NONE_ANSWERABLE, fed: false }));
     return p;
   };
+  // RW10 G1: a request keeps the moment it was first shown with, whichever of the two writers comes, goes or goes on alone,
+  // until one of them says itself that it was raised anew
+  const momentsOf = (p: Partition, id: AppSessionId): ReadonlyMap<AttentionId, Raised> => {
+    const before = p.raised.get(id);
+    const now = new Map<AttentionId, Raised>();
+    if (before === undefined && !p.mirrored.has(id)) return now; // the feed's alone, as it dates them
+    for (const [by, items] of [['feed', p.feed.get(id)], ['mirror', p.mirrored.get(id)?.items]] as const) {
+      for (const item of items ?? []) {
+        if (!isTerminals(item)) continue;
+        const was = before?.get(item.id);
+        const at = item.createdAt;
+        const anew = (was?.[by] !== undefined && was[by] !== at) || (by === 'mirror' && was?.over === true);
+        now.set(item.id, { ...now.get(item.id), shown: anew ? at : (now.get(item.id)?.shown ?? was?.shown ?? at), [by]: at, over: p.mirrored.get(id)?.over.has(item.id) === true });
+      }
+    }
+    if (now.size > 0) p.raised.set(id, now);
+    else p.raised.delete(id);
+    return now;
+  };
   // C6.2 (Z11): a session's list, `current` kept where it holds the same items: a mirrored session's is the mirror's items
-  // followed by the feed's (RW10 G1: a request both list is one item, of the moment the feed gave it, so that a draft goes
-  // on when the session is opened; and not one the mirror says is over); any other's is the feed's as written
+  // followed by the feed's (RW10 G1: a request both list is one item, and not one the mirror says is over); any other's is
+  // the feed's as written
   const listOf = (p: Partition, id: AppSessionId, current: AttentionItem[] | undefined): AttentionItem[] | undefined => {
+    const moments = momentsOf(p, id);
+    const dated = (items: AttentionItem[]) => {
+      const off = (item: AttentionItem) => moments.has(item.id) && moments.get(item.id)!.shown !== item.createdAt;
+      return items.some(off) ? items.map((item) => (off(item) ? { ...item, createdAt: moments.get(item.id)!.shown, stateChangedAt: moments.get(item.id)!.shown } : item)) : items;
+    };
     const mine = p.mirrored.get(id);
-    const theirs = p.feed.get(id);
+    const listed = p.feed.get(id);
+    const theirs = listed && dated(listed);
     if (mine === undefined) return theirs;
-    const both = new Map(theirs?.filter(isTerminals).map((item) => [item.id, item]));
-    const stands = both.size === 0 ? mine.items : mine.items.map((item) => (both.has(item.id) && both.get(item.id)!.createdAt !== item.createdAt ? { ...item, createdAt: both.get(item.id)!.createdAt, stateChangedAt: both.get(item.id)!.createdAt } : item));
+    const stands = dated(mine.items);
     const own = new Set(mine.items.map((item) => item.id));
     const rest = theirs?.filter((item) => !isTerminals(item) || (!own.has(item.id) && !mine.over.has(item.id))) ?? [];
     const next = rest.length === 0 ? stands : [...stands, ...rest];
@@ -384,11 +413,12 @@ export function createAttentionStore() {
       p.feed = new Map();
       for (const item of items) p.feed.set(item.appSessionId, [...(p.feed.get(item.appSessionId) ?? []), item]);
       for (const id of p.mirrored.keys()) bySession.set(id, listOf(p, id, bySession.get(id))!);
-      for (const [id, list] of p.feed) {
+      for (const id of p.feed.keys()) {
         if (p.mirrored.has(id)) continue;
-        bySession.set(id, list);
+        bySession.set(id, listOf(p, id, undefined)!);
         p.sessions.add(id);
       }
+      for (const id of p.raised.keys()) if (!p.mirrored.has(id) && !p.feed.has(id)) p.raised.delete(id);
     };
     // C6.2 (Z11): one session's list as the feed wrote it, laid after a mirror's items where it has one
     const writeFeed = (p: Partition, bySession: Map<AppSessionId, AttentionItem[]>, id: AppSessionId, items: AttentionItem[]) => {
@@ -548,7 +578,7 @@ export function createAttentionStore() {
           for (const item of items) closed.set(item.id, { session: id, incarnation: incarnationOf(item) });
           bySession.delete(id);
         }
-        for (const p of partitions.values()) for (const held of [p.sessions, p.feed, p.mirrored, p.buffer]) for (const id of [...(held?.keys() ?? [])]) if (of(id)) held!.delete(id);
+        for (const p of partitions.values()) for (const held of [p.sessions, p.feed, p.mirrored, p.raised, p.buffer]) for (const id of [...(held?.keys() ?? [])]) if (of(id)) held!.delete(id);
         const stored = new Map([...get().stored].filter(([, record]) => !of(record.row)));
         set({ bySession, ...(stored.size !== get().stored.size && { stored }), pendingReplacements: buffered(), version: get().version + 1, ...forgetting(bySession) });
       },

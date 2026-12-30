@@ -13,7 +13,7 @@ import { REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
 import { machineOf } from '@shared/machine/address';
 import { pastWindow, RACE } from '../../lane-a/race';
 import { askedOfView, useAttention } from '../../stores/attention';
-import { useLaneA } from '../../stores/lane-a';
+import { toldOf, useLaneA } from '../../stores/lane-a';
 import { answered, closed, failed, LANE_A_WORDS, laneAAnswerCapability, type LaneAInputs } from './lane-a';
 import { UNBOUND_ANSWER, type Capability, type SessionControls } from './types';
 
@@ -30,7 +30,7 @@ export function unwatchedControls(port: SessionControls, { appSessionId, client,
       const view = viewOf(item);
       const asked = askedOfView(view);
       const raised = view === null || asked === null ? null : (raisedOf(view, asked) as LaneARaised);
-      const told = item.request.requestId === null ? undefined : useLaneA.getState().told.get(appSessionId)?.get(item.request.requestId);
+      const told = item.request.requestId === null ? null : toldOf(useLaneA.getState().told.get(appSessionId)?.get(item.request.requestId), asked);
       if (told?.terminalOnly === true || (raised !== null && pastWindow(raised, Date.now()))) return closed(RACE.terminal);
       return away() ?? laneAAnswerCapability(raised, answer, UNHEARD, remote);
     },
@@ -41,7 +41,7 @@ export function unwatchedControls(port: SessionControls, { appSessionId, client,
       const asked = askedOfView(view);
       if (view === null || asked === null || view.id !== presentedEventId) return failed(REQUEST_CHANGED_WORDS(machine), { refusal: 'request-changed' });
       const result: CommandResult<'laneA.answer'> = await client.invoke('laneA.answer', { appSessionId, request: requestId, answer, presented: await presentedOf(view, asked) });
-      return result.ok ? answered(appSessionId, requestId, result.value as LaneAAnswerOutput) : { ok: false, error: result.error };
+      return result.ok ? answered(appSessionId, requestId, result.value as LaneAAnswerOutput, { of: asked }) : { ok: false, error: result.error };
     },
   };
 }
