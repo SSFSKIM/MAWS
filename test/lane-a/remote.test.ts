@@ -344,6 +344,27 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     }
   });
 
+  it('a late dismissal never hides the next appearance of the same question', async () => {
+    const l = await lab();
+    const capabilities = { ...CAPABILITIES, controls: { ...CAPABILITIES.controls, 'decide.dismiss': { available: true }, 'rpc.dismiss': { available: true } } };
+    l.plane.presence.set('la-1', { ...l.plane.presenceOf('la-1'), capabilities });
+    await watched(l);
+    const request = 'toolu_again';
+    const q = { request, tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?' }] }, async: true, appearance: 'asked' };
+    l.plane.raise(q);
+    await until(() => stateNow(l)?.pending[0]?.appearance === 'asked', 'first appearance');
+    l.plane.hold('dismiss');
+    const presented = await presentedAnswerOf(q, 'L1');
+    const dismissing = l.cmd('laneA.answer', { appSessionId: 'la-1', request, answer: { kind: 'permission', decision: 'deny' }, presented });
+    await until(() => l.plane.of('dismiss').length === 1, 'the dismissal');
+    l.plane.settle(request, 'web', 'withdrawn');
+    l.plane.raise({ ...q, appearance: 'asked-again' });
+    await until(() => stateNow(l)?.pending[0]?.appearance === 'asked-again', 'next appearance');
+    l.plane.release('dismiss');
+    expect(await dismissing).toEqual({ outcome: 'delivered' });
+    expect(stateNow(l)?.accepted).toEqual([]);
+  });
+
   // An older uplink cannot relay a dismissal even if the bridge takes it locally.
   it('refuses an asynchronous question’s dismissal before any act, though the bridge declares it', async () => {
     const capabilities = { ...CAPABILITIES, controls: { ...CAPABILITIES.controls, 'decide.dismiss': { available: true } } };

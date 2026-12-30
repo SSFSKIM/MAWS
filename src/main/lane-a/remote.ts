@@ -182,7 +182,7 @@ type Session = {
   sending: boolean;
   waits: Promise<unknown>; // RW6: the last message to wait for the machine: the next waits behind it
   acts: Map<string, LaneAAct>; // controls' acts in flight, by opId (a send's is its delivery)
-  accepted: Set<string>; // UC-1: the requests the machine said it took, until a word of the machine's says otherwise
+  accepted: Map<string, { launch: string; appearance?: string }>; // UC-1: the requests the machine said it took, until a word of the machine's says otherwise
   last: string; // the last state sent
 };
 
@@ -290,7 +290,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const sessions = machineOf(link);
     let s = sessions.get(id) ?? null;
     if (s === null && create) {
-      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, waits: Promise.resolve(), acts: new Map(), accepted: new Set(), last: '' };
+      s = { machine: link.machine, link, id, watches: new Map(), status: null, hydratedAt: 0, deliveries: new Map(), sends: [], sending: false, waits: Promise.resolve(), acts: new Map(), accepted: new Map(), last: '' };
       sessions.set(id, s);
     }
     return s;
@@ -319,7 +319,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }), ...(d.code !== undefined && { code: d.code }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    const accepted = [...s.accepted].flatMap(([request, at]) => at.launch === w.fold.launch() && at.appearance === w.fold.raised(request)?.appearance ? [request] : []);
+    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted });
   }
 
   /**
@@ -351,7 +352,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     sayStated(s);
     const state = stateOf(s);
     // UC-1: an entry the state no longer names (settled, or the bridge no longer live) is gone for good
-    if (state !== null) s.accepted = new Set(state.accepted);
+    if (state !== null) for (const request of s.accepted.keys()) if (!state.accepted?.includes(request)) s.accepted.delete(request);
     const text = JSON.stringify(state);
     if (text === s.last) return;
     s.last = text;
@@ -823,7 +824,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (raised.appearance !== undefined) args.appearance = raised.appearance;
     const outcome: ActOutcome = !held() ? { state: 'refused', reason: 'offline' } : await act(live, rpc, args, { target: request, requestDigest: digest, client, appearance: presented?.appearance ?? null });
     if (outcome.state === 'done') {
-      live.s.accepted.add(request); // UC-1: the machine took it; its settlement follows on the plane
+      // UC-1: an old acceptance must not displace a successor's while its settlement follows on the plane.
+      const current = primary(live.s)?.fold;
+      if (current?.launch() === live.launch && current.raised(request)?.appearance === raised.appearance) live.s.accepted.set(request, { launch: live.launch, appearance: raised.appearance });
       changed(live.s);
       return { outcome: 'delivered' };
     }

@@ -431,7 +431,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       if (live) bridged(appId);
       else indexSource.setBridged(appId, null);
     });
-    const offLaneAAccepted = laneA.onAccepted((appId, request) => laneAItems.accepted(appId, request));
+    const offLaneAAccepted = laneA.onAccepted((appId, request, at) => laneAItems.accepted(appId, request, at));
     parts.push(['lane A attention', () => {
       offLaneAView();
       offLaneAAccepted();

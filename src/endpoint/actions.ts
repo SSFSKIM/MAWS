@@ -274,8 +274,8 @@ export class Actions {
       hold: (reason) => ctx.hold(reason),
       now: () => ctx.now(),
       // UX wave U1a (UC-1, Interfaces §B): this machine's lane A list hides an answer sminos took, before its settlement
-      accepted: async (session, request) => {
-        const told = await ctx.dispatch('machine', 'laneA.accepted', { session, request });
+      accepted: async (session, request, at) => {
+        const told = await ctx.dispatch('machine', 'laneA.accepted', { session, request, ...(at !== undefined && { at }) });
         if (!told.ok) throw new Error(`${told.error.code}: ${told.error.message}`);
       },
       log: (line) => ctx.log(line),

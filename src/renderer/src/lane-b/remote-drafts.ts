@@ -66,12 +66,14 @@ export const REMOTE_DRAFT_WORDS = {
   clearedThere: 'This draft was sent or cleared on another device. What you typed here is saved as a new draft.',
 } as const;
 
+/** The exact base of an interrupted save, and whether the window saw a verified view while waiting. */
+type Recovery = { base?: Kept; stranded: boolean; verified: boolean };
 /**
  * A session's saves not yet taken: the newest draft handed to `save`, whether a save is out, whether one waits, the
  * newest's sending again after a `timeout` (how many times since it was handed, and the one due), and who waits to hear
  * whether it was taken.
  */
-type Saves = { latest: Draft | null; out: boolean; waiting: boolean; refused(draft: Draft | null): void; resent: number; resend: ReturnType<typeof setTimeout> | null; handed: number; heard: ((taken: boolean) => void)[] };
+type Saves = { recovery?: Recovery; latest: Draft | null; out: boolean; waiting: boolean; refused(draft: Draft | null): void; resent: number; resend: ReturnType<typeof setTimeout> | null; handed: number; heard: ((taken: boolean) => void)[] };
 const saves = new Map<AppSessionId, Saves>();
 /** What the machine was last known to keep: no document (`none`) or one, and what a save on top of it names; absent while not known. */
 type Kept = { none: boolean; revision: string | null };
@@ -153,7 +155,9 @@ function say(client: MawsBridge, appSessionId: AppSessionId, names: readonly str
   toast({ level: 'warning', text: words(names, machine), actions: [], dismissible: true });
 }
 
+let reader = 0;
 export function resetRemoteDraftSaves(): void {
+  reader += 1;
   saves.clear();
   there.clear();
   bases.clear();
@@ -374,8 +378,10 @@ const saidOf = (result: CommandResult<CommandName>, words: string): boolean => !
 const isStale = (result: CommandResult<CommandName>): boolean => saidOf(result, STALE_DRAFT_WORDS) || saidOf(result, DRAFT_KEPT_WORDS);
 
 /** The machine's draft read, what it says of the machine heard and what is kept there known. */
-async function readKept(client: MawsBridge, appSessionId: AppSessionId): Promise<CommandResult<'session.drafts.get'>> {
+async function readKept(client: MawsBridge, appSessionId: AppSessionId, current?: () => boolean): Promise<CommandResult<'session.drafts.get'>> {
+  const asked = reader;
   const result = await client.invoke('session.drafts.get', { appSessionId });
+  if (asked !== reader || current?.() === false) return { ok: false, error: { code: 'host_unavailable', message: 'The draft is no longer current' } };
   const link = overLink(client, appSessionId);
   if (link) heardReaderRows(appSessionId, result);
   if (result.ok) {
@@ -436,8 +442,10 @@ function queueSave(client: MawsBridge, appSessionId: AppSessionId, draft: Draft 
     }
   }
   const held = saves.get(appSessionId);
-  const queue = held ?? { latest: draft, out: false, waiting: false, refused, resent: 0, resend: null, handed: 0, heard: [] };
+  const queue: Saves = held ?? { latest: draft, out: false, waiting: false, refused, resent: 0, resend: null, handed: 0, heard: [] };
   if (held === undefined) saves.set(appSessionId, queue);
+  queue.recovery ??= { stranded: false, verified: false };
+  queue.recovery.stranded = false; // new typing follows the ordinary rules, not an automatic retry
   queue.latest = draft;
   queue.waiting = true;
   queue.refused = refused;
@@ -476,17 +484,23 @@ function asSent(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | n
  * One draft saved on top of the version it started from: what is kept there is read first when it isn't known, and again
  * after a stale refusal. `apart`: another draft is kept there, which stays (RW6).
  */
-async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, current: () => boolean): Promise<CommandResult<CommandName> | { apart: Kept } | null> {
+async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, current: () => boolean, recovery: Recovery): Promise<CommandResult<CommandName> | { apart: Kept } | null> {
+  const expected = recovery.stranded ? recovery.base : undefined;
   let olderStore = false; // than the claim (DRAFT_CLAIM), so it knows no name for none
   for (let refusals = 0; ; ) {
     const known = there.get(appSessionId);
     if (known === undefined) {
-      const read = await readKept(client, appSessionId);
+      const read = await readKept(client, appSessionId, current);
       if (!current()) return null;
       if (!read.ok) return read;
     }
     const kept = there.get(appSessionId);
     if (kept === undefined) continue;
+    // No new keystroke: even a clear since the cut is another version, not permission to revive the text.
+    if (expected !== undefined && kept.revision !== expected.revision) {
+      there.delete(appSessionId);
+      return draft === null ? { ok: true, value: undefined } : { apart: kept };
+    }
     if (!bases.has(appSessionId)) bases.set(appSessionId, kept.none ? null : kept.revision);
     if (!startedFrom(appSessionId, kept)) {
       if (known !== undefined) {
@@ -509,6 +523,7 @@ async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: D
       clearedThere.add(appSessionId); // sent or cleared there: these words go on top of none
     }
     const { sent, withheld } = asSent(client, appSessionId, draft);
+    recovery.base = kept;
     sending(appSessionId, draft);
     const result: CommandResult<'session.drafts.set'> = await client.invoke('session.drafts.set', { appSessionId, draft: sent, ...(!(olderStore && kept.revision === DRAFT_CLAIM) && { replaces: kept.revision }) });
     if (!current()) return null;
@@ -539,6 +554,27 @@ function standApart(client: MawsBridge, appSessionId: AppSessionId, queue: Saves
   toast({ level: 'warning', text: REMOTE_DRAFT_WORDS.changedThere, actions: [], dismissible: true });
 }
 
+/** Only the draft can resume, never a send. A verified view may arrive just before the write fails offline. */
+export function resumeRemoteDraft(client: MawsBridge, appSessionId: AppSessionId): void {
+  const queue = saves.get(appSessionId);
+  if (!queue?.recovery) return;
+  if (queue.out) queue.recovery.verified = true;
+  else if (queue.recovery.stranded) {
+    queue.waiting = true;
+    startPump(client, appSessionId, queue);
+  }
+}
+
+/** Access went away: unsent words stay the writer's, but a later grant must not resume a save. */
+export function forgetDraftRecovery(of: (id: AppSessionId) => boolean): void {
+  for (const [id, queue] of saves) {
+    if (!of(id)) continue;
+    delete queue.recovery;
+    if (queue.resend !== null) clearTimeout(queue.resend);
+    tell(queue, false);
+  }
+}
+
 // The session's queue takes its place in the session's order; a save handed meanwhile joins it (`waiting`).
 function startPump(client: MawsBridge, appSessionId: AppSessionId, queue: Saves): void {
   queue.out = true;
@@ -557,8 +593,11 @@ async function pump(client: MawsBridge, appSessionId: AppSessionId, queue: Saves
     if (sentOne && handedAfter(appSessionId, ticket)) return void inOrder(appSessionId, (next) => pump(client, appSessionId, queue, next));
     queue.waiting = false;
     sentOne = true;
-    const result = await saveOnce(client, appSessionId, queue.latest, current).catch(() => threw(appSessionId));
-    if (result === null) return void (queue.out = false);
+    const recovery = queue.recovery;
+    if (!recovery) break;
+    recovery.verified = false;
+    const result = await saveOnce(client, appSessionId, queue.latest, () => current() && recovery === queue.recovery, recovery).catch(() => threw(appSessionId));
+    if (result === null) continue;
     if ('apart' in result) {
       if (queue.waiting) continue; // the newest decides: a clear leaves nothing to keep apart
       queue.out = false;
@@ -572,6 +611,10 @@ async function pump(client: MawsBridge, appSessionId: AppSessionId, queue: Saves
     }
     taken = result.ok;
     timedOut = !result.ok && result.error.code === 'timeout';
+    if (!result.ok && !queue.waiting && result.error.code === 'host_unavailable' && recovery.base !== undefined) {
+      recovery.stranded = true;
+      queue.waiting = recovery.verified;
+    } else recovery.stranded = false;
     if (!result.ok && !unkeptSaid.has(appSessionId)) {
       unkeptSaid.add(appSessionId);
       console.warn('[composer] the draft was not kept on its machine', result.error.message);

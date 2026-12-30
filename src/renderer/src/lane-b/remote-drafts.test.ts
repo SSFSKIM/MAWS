@@ -15,7 +15,7 @@ import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { readerRowsOf, resetReaderRows } from './reader-rows';
 import { draftStore } from '../test-support/attach';
-import { checkKept, clearDraftVersion, dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, tookRemoteDraft, unsavedRemoteDraft } from './remote-drafts';
+import { forgetDraftRecovery, resumeRemoteDraft, checkKept, clearDraftVersion, dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, tookRemoteDraft, unsavedRemoteDraft } from './remote-drafts';
 import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
 import { followIntents, resetIntents } from '../stores/intents';
 import { useNotices } from '../stores/notices';
@@ -72,6 +72,63 @@ describe('a machine that keeps each member’s draft', () => {
       },
     };
   }
+
+  it('saves a stranded terminal edit once its view is verified again, without another keystroke', async () => {
+    const machine = machineKeeping();
+    const port = portOf(machine.fake);
+    port.save(draft('before the cut'));
+    await flush();
+    await machine.take();
+    port.save(draft('typed offline'));
+    await flush();
+    await machine.lose();
+    await flush();
+    resumeRemoteDraft(machine.fake.client, REMOTE);
+    await flush();
+    expect(machine.fake.pending('session.drafts.set')).toBe(1);
+    await machine.take();
+    relaunch();
+    expect(textOf(await portOf(machine.fake).load())).toBe('typed offline');
+  });
+
+  it('a recovery read in flight cannot become the next signed-in member’s base', async () => {
+    const fake = fakeClient();
+    const port = portOf(fake);
+    port.save(draft('member one'));
+    await fake.reply('session.drafts.get', null);
+    await flush();
+    await fake.fail('session.drafts.set', 'offline', 'host_unavailable');
+    await flush();
+    resumeRemoteDraft(fake.client, REMOTE);
+    await flush();
+    expect(fake.pending('session.drafts.get')).toBe(1);
+    relaunch();
+    await fake.reply('session.drafts.get', draft('member one on another device'));
+    await flush();
+    portOf(fake).save(draft('member two'));
+    await flush();
+    expect(fake.pending('session.drafts.get')).toBe(1);
+    expect(fake.pending('session.drafts.set')).toBe(0);
+  });
+
+  it.each(['edit', 'clear', 'sign-in', 'access lost'])('never overwrites a different reader or version after reconnect: %s', async (change) => {
+    let kept: Draft | null = null;
+    const fake = fakeClient({ 'session.drafts.get': () => kept });
+    const port = portOf(fake);
+    const mine = draft('typed offline');
+    port.save(mine);
+    await flush();
+    await fake.fail('session.drafts.set', 'offline', 'host_unavailable');
+    await flush();
+    if (change === 'edit') kept = draft('changed elsewhere');
+    if (change === 'clear') kept = { ...draft('gone'), doc: null };
+    if (change === 'sign-in') relaunch();
+    if (change === 'access lost') forgetDraftRecovery((id) => id === REMOTE);
+    resumeRemoteDraft(fake.client, REMOTE);
+    await flush();
+    expect(fake.invoked('session.drafts.set')).toHaveLength(1);
+    if (change !== 'sign-in') expect(await port.load()).toEqual(mine);
+  });
 
   it('sends one session’s saves one after another, the newest of those waiting, and loads what was typed meanwhile', async () => {
     const machine = machineKeeping();

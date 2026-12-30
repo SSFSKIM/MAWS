@@ -12,7 +12,6 @@
 //   (fix wave, review finding 1), since the walk there could leave the folder the person confirmed.
 // - The offer is the owners' (decision 13): `ownersOnly` is the ownership row's sentence alone, which every outside request
 //   asks again before it is sent, the link's phase aside (an owner's save waits for the machine offline; decision 14).
-import type { AppSessionId } from '@shared/graph/ids';
 import { outsideOffer } from '@shared/files/outside';
 import { disabledWords, type RemoteStanding } from '@shared/ipc/remote-unavailable';
 import type { MachineRef } from '@shared/machine/ref';

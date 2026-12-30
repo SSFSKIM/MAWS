@@ -1928,10 +1928,10 @@ describe('a lane B session on another machine', () => {
     useSessions.setState({ records: new Map(), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]) });
     applyLaneAState(R, laneAState(R));
     mount([{ index: 0, id: R }]);
+    await type('@notes');
     expect(remote.invoked('git.lsFiles')).toEqual([]);
     const folder = (branch: string) => act(() => applyRemoteTerminal({ appSessionId: R, standing: 'held', record: record(R, { agentFolder: { checkout: '/srv/site', cwd: '/srv/site/src', branch, linked: true } }) }));
     folder('terminal-work');
-    await type('@notes');
     await waitFor(() => expect(remote.invoked('git.lsFiles')).toContainEqual({ directory: '/srv/site/src', query: 'notes', limit: 30 }));
     expect(composerOf(0).textContent).toContain('terminal-work');
     folder('next-checkout');

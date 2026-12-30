@@ -221,6 +221,31 @@ describe('what a remote reader may send', () => {
 });
 
 describe('drafts per member', () => {
+  it('withholds a terminal draft if the reader loses access while the index answers, and its query after the loss', async () => {
+    const { f, index } = await machine();
+    const session = 'la-curtain';
+    index.sessions.upsertFromSummary(summary({ sessionId: session as never, transcriptPath: join(dirs[0], 'curtain.jsonl') }));
+    const s = await sminos(f, [laneAMember({ session, access: 'private', shares: [{ member: org.B, grade: 'converse' }], policyRev: 1 })]);
+    const b = await openRemote(f, org.b1, org.B);
+    const put = b.device.action({ machine: f.ref, action: 'session.terminalDraft.set', args: { session, draft: draft('hold this version'), replaces: null } });
+    const from = b.inbox.length;
+    expect(await act(b, put)).toBe('ok');
+    expect(await done(b, put, from)).toMatchObject({ state: 'done' });
+    const read = f.spine.handlers.get('session.terminalDraft.get')!;
+    f.spine.handle('session.terminalDraft.get', async (input, context) => {
+      const value = read(input, context);
+      s.send({ t: 'member', ...laneAMember({ session, access: 'private', shares: [], policyRev: 2 }) });
+      await until(() => f.endpoint.rl10.members.get(session)?.policyRev === 2, 'the share taken back');
+      return value;
+    });
+    const answer = await call(b, 'session.terminalDraft.get', { session });
+    expect(code(answer)).toBe('grade');
+    expect(JSON.stringify(answer)).not.toContain('hold this version');
+    await b.channel.send({ t: 'query', executor: 'machine', opId: put.opId, opCreated: put.opCreated });
+    const query = await waitFor(b, (m) => m.t === 'queried' && m.opId === put.opId, 'the query after the share went');
+    expect(query).toMatchObject({ state: 'refused', reason: 'grade' });
+  });
+
   it('keeps a terminal draft in the same record across devices, never overwriting a different edit or a clear', async () => {
     const { f, index } = await machine();
     const session = 'la-draft';

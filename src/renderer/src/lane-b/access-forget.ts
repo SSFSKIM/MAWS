@@ -24,6 +24,7 @@ import { useTranscriptStore } from '../stores/transcript';
 import { useFiles } from '../tools/code/files/store';
 import { useViewer } from '../tools/code/viewer/viewer-store';
 import { accessGone, machineGone } from './access';
+import { forgetDraftRecovery } from './remote-drafts';
 import { forgetSavedCopies } from './saved-copy';
 
 /** The shell's own stores of what its machines say (../ipc/events.ts). */
@@ -37,6 +38,7 @@ interface Shell {
 function forget(prefix: string, machine: MachineRef, of: (appSessionId: AppSessionId) => boolean, words: string, shell: Shell, there: (machine: MachineRef | null) => boolean = () => false): void {
   const transcripts = useTranscriptStore.getState();
   for (const key of Object.keys(transcripts.entries)) if (of(key.split(':')[0] as AppSessionId)) transcripts.drop(key); // a session's own, and its agents' (`<address>:<agent>`)
+  forgetDraftRecovery(of);
   forgetSavedCopies(of); // RW5
   shell.sessions.getState().forgetSessions(machine, of);
   shell.attention.getState().forgetSessions(of);

@@ -3542,7 +3542,9 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
     const { page, checkout, said, scene, launch, openLog, home } = await terminalPanel({ root, aUserData }, held);
     const { b } = scene;
     const engine = PANEL_TERMINAL.engine;
-    const draft = 'Check the changes in the notes';
+    const first = 'Check the changes in the notes';
+    const addition = ' and the checklist';
+    const draft = first + addition;
     const shots = join(REPO_ROOT, 'test-results', 'rw10-g9');
     const kept = async (at: Page) => JSON.stringify(await invoke(at, 'session.drafts.get', { appSessionId: engine }, b.ref).catch(() => null));
     const picture = async (at: Page, name: string, theme: 'dark' | 'light') => {
@@ -3572,10 +3574,14 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
       await file.click();
       await expect(composerOf(page)).toContainText('kept.txt');
       await page.keyboard.press('Meta+a');
-      await page.keyboard.type(draft);
-      await expect.poll(() => kept(page), { timeout: 30_000 }).toContain(draft);
+      await page.keyboard.type(first);
+      await expect.poll(() => kept(page), { timeout: 30_000 }).toContain(first);
       scene.aHub.cut();
       await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 60_000 }).not.toBe('up');
+      await expect(composerOf(page)).toContainText(first);
+      await composerOf(page).focus();
+      await page.keyboard.press('Meta+End');
+      await page.keyboard.type(addition);
       await expect(composerOf(page)).toContainText(draft);
       scene.aHub.restore();
       await expect.poll(() => kept(page), { timeout: 60_000 }).toContain(draft);
@@ -3612,6 +3618,11 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
       await expect.poll(async () => (await machineOf(again, b.ref))?.carrier, { timeout: 60_000 }).toBe('direct');
       await mainTabById(again, `session:${addressOf(b.ref, engine)}`).click();
       await expect(composerOf(again)).toContainText(draft, { timeout: 60_000 });
+      const local = Date.now();
+      await b.request('session.terminalDraft.get', { session: engine });
+      const direct = Date.now();
+      expect(await kept(again)).toContain(draft);
+      console.log(`[rw10-g9] one warm terminal draft read, ms: host socket ${direct - local}, direct from window ${Date.now() - direct}`);
       await expect.poll(() => menuEnabled(held.a!.app, 'file.open')).toBe(true);
       await menu(held.a!.app, 'file.open');
       const chooser = again.getByRole('dialog', { name: `Open a file on ${B_NAME}` });

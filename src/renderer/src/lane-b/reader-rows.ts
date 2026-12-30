@@ -9,11 +9,11 @@
 // refusal is forgotten when the machine's feed opens again (`artifacts.resync`, ./remote-reading.ts), as the machines'
 // other `not-offered` refusals are (../artifacts/remote-surfaces.ts): its endpoint may be newer now.
 import { create } from 'zustand';
-import { isRemoteLaneA } from '../lane-a/remote-session';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { useSessions } from '../stores/sessions';
 
 export type ReaderRows = 'kept' | 'refused';
 
@@ -24,19 +24,19 @@ export function resetReaderRows(): void {
 }
 
 // A machine can already keep app drafts and reading marks, but not yet a terminal draft.
-const machineOfSession = (appSessionId: AppSessionId): string | null =>
-  !isAddress(appSessionId) ? null : isRemoteLaneA(appSessionId) ? `terminal:${machineOf(appSessionId)}` : machineOf(appSessionId);
+const machineOfSession = (appSessionId: AppSessionId, terminal = useSessions.getState().listed.get(appSessionId)?.lane === 'A'): string | null =>
+  !isAddress(appSessionId) ? null : terminal ? `terminal:${machineOf(appSessionId)}` : machineOf(appSessionId);
 
 /** What the session's machine was heard to do with its members' reading and drafts; null while not known. */
 export const readerRowsOf = (appSessionId: AppSessionId): ReaderRows | null => {
   const machine = machineOfSession(appSessionId);
   return machine === null ? null : (useReaderRows.getState().machines.get(machine) ?? null);
 };
-export const useReaderRowsOf = (appSessionId: AppSessionId): ReaderRows | null =>
-  useReaderRows((s) => {
-    const machine = machineOfSession(appSessionId);
-    return machine === null ? null : (s.machines.get(machine) ?? null);
-  });
+export const useReaderRowsOf = (appSessionId: AppSessionId): ReaderRows | null => {
+  const terminal = useSessions((s) => s.listed.get(appSessionId)?.lane === 'A');
+  const machine = machineOfSession(appSessionId, terminal);
+  return useReaderRows((s) => machine === null ? null : (s.machines.get(machine) ?? null));
+};
 
 function learn(machine: string, rows: ReaderRows): void {
   useReaderRows.setState((s) => (s.machines.get(machine) === rows ? s : { machines: new Map(s.machines).set(machine, rows) }));

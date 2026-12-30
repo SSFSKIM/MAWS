@@ -43,6 +43,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { HOST_GONE, ipcError } from '@shared/ipc/errors';
 import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
+import { TERMINAL_UPLOAD_GAP } from '@shared/ipc/remote-unavailable';
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import { laneARequestId } from '@shared/lane-a/attention-entry'; // RW6
@@ -117,7 +118,7 @@ export const LANE_A_WORDS = {
   remoteStopTask: 'A background shell on another machine is stopped there',
   remoteTakeOver: 'A session on another machine is taken over on that machine',
   remoteReopen: 'Reopening a session on another machine isn’t offered yet',
-  remoteMedia: 'Attachments to a session on another machine wait for uploads across machines',
+  remoteMedia: TERMINAL_UPLOAD_GAP,
   // a control's act on its way to the session's machine (`state.acts`), by its progress; RW6: its endpoint's `accepted`
   // says nothing of the terminal, and `unknown` is the machine being asked
   progress: (progress: LaneAAct['progress'], machine: string): string =>
