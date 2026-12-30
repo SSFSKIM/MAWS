@@ -7,13 +7,14 @@
 import { isWebFetch } from '@shared/engine/web-fetch'; // UX wave U3b
 import { stoppedMember } from './classify';
 import { baseName } from './copy';
-import { partiesOf } from './message';
+import { partiesOf, partyWords, reachOf } from './message';
+import { handedOver } from '@shared/sessions/fate'; // RW10 G7
 import { textOf, withoutTool, wordsOfCall } from './told';
 import type { Cell, ChangedLines, Row, SubagentRef, SubagentStatus } from './rows';
 
 export type CaptionKind =
   | 'read' | 'create' | 'edit' | 'notebook' | 'command' | 'grep' | 'glob' | 'web_search' | 'web_fetch' | 'todos'
-  | 'worktree_enter' | 'worktree_exit' | 'agent' | 'thread' | 'peer_message' | 'agent_message';
+  | 'worktree_enter' | 'worktree_exit' | 'agent' | 'thread' | 'peer_message' | 'peer_written' | 'agent_message';
 export type StepOutcome = 'succeeded' | 'failed' | 'stopped' | 'running';
 
 // One thing a caption counts: a call, an agent, a sent message. `key` is what a part of a kind counts it by (a file's
@@ -56,6 +57,7 @@ const KIND_WORDS: Record<CaptionKind, (n: number) => string> = {
   agent: counted('ran an agent', (n) => `ran ${n} agents`),
   thread: counted('started a session', (n) => `started ${n} sessions`),
   peer_message: counted('messaged another session', (n) => `messaged ${n} other sessions`),
+  peer_written: counted('wrote to another session', (n) => `wrote to ${n} other sessions`), // RW10 G7: not known to have been handed to it
   agent_message: counted('messaged a subagent', (n) => `messaged ${n} subagents`),
 };
 // The kinds that name a file, and each one's verb when the steps of a run or a turn all name one file
@@ -172,8 +174,9 @@ export function stepsOfTurn(rows: readonly Row[], restarts: ReadonlySet<string>,
       if (row.peer.started !== undefined) step('thread', row.id, sent(row));
       else for (const party of partiesOf(row)) {
         // a message to several is a step for each, by its own delivery; one of a single recipient by its call's outcome
-        const outcome = row.peer.parties === undefined ? sent(row) : party.delivery === 'failed' ? 'failed' : row.peer.result === 'failed' ? 'succeeded' : sent(row);
-        step(party.agent === undefined ? 'peer_message' : 'agent_message', party.agent?.taskId ?? party.address ?? party.name, outcome);
+        const outcome = row.peer.parties === undefined ? sent(row) : reachOf(party) === 'undelivered' ? 'failed' : row.peer.result === 'failed' ? 'succeeded' : sent(row);
+        const written = outcome === 'succeeded' && !handedOver(reachOf(party)) && partyWords(party) !== null;
+        step(party.agent !== undefined ? 'agent_message' : written ? 'peer_written' : 'peer_message', party.agent?.taskId ?? party.address ?? party.name, outcome);
       }
     }
   }

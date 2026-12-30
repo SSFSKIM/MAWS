@@ -343,10 +343,32 @@ describe('a message sent to another session, and a subagent’s report', () => {
     expect(drawn(container)).toEqual({ gutter: 'out', who: 'planner and builder', body: 'Freeze the table format.' });
     expect(screen.getByText('1 not delivered').closest<HTMLElement>('.transcript-fact')?.dataset.tone).toBe('bad');
     expect(accessibleDescription(screen.getByText('1 not delivered'))).toBe('its session has ended');
-    expect(screen.queryByRole('list', { name: 'Who got it' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Who it is for' })).toBeNull();
     fireEvent.click(opens()!);
-    const parties = within(screen.getByRole('list', { name: 'Who got it' })).getAllByRole('listitem');
+    const parties = within(screen.getByRole('list', { name: 'Who it is for' })).getAllByRole('listitem');
     expect(parties.map((party) => [party.dataset.delivery, party.textContent])).toEqual([['sent', '✓planner'], ['failed', '✕builderits session has ended']]);
+  });
+
+  // RW10 G7: a message to another machine is only written on this one, which is no failure
+  it('to a session on another machine: says quietly that it is written here, and to several says each one’s own', () => {
+    const rows = derived((b) => {
+      b.turn('u1');
+      b.toolUse('s1', 'MessageAgent', { to: '@planner', message: 'Freeze the table format.' });
+      b.result('s1', 'recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)');
+      b.toolUse('s2', 'MessageAgent', { to: ['@planner', '@builder'], message: 'Freeze the table format.' });
+      b.result('s2', 'recorded 77d0e1b2:13 in acme\nplanner: recorded (on mini)\nbuilder: sent');
+    }).filter((one): one is Message => one.kind === 'agent_message');
+    renderRow(rows[0]!, { storeKey: A });
+    const state = screen.getByText('written here, on its way to mini');
+    expect(state.closest<HTMLElement>('.transcript-fact')?.dataset.tone).toBeUndefined();
+    expect(accessibleDescription(state)).toBe('not known yet whether it arrives');
+    expect(document.querySelector('.transcript-peer-error')).toBeNull();
+    cleanup();
+    renderRow(rows[1]!, { storeKey: A });
+    expect(screen.getByText('1 only written here')).toBeTruthy();
+    fireEvent.click(opens()!);
+    const parties = within(screen.getByRole('list', { name: 'Who it is for' })).getAllByRole('listitem');
+    expect(parties.map((party) => [party.dataset.delivery, party.textContent])).toEqual([['kept', 'plannerwritten here, on its way to mini; not known yet whether it arrives'], ['sent', '✓builder']]);
   });
 });
 

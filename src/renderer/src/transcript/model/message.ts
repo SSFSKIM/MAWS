@@ -5,7 +5,8 @@ import { peerLabel } from '@shared/engine/peer-envelope';
 import { plainPieces, type PlainPiece } from '@shared/owner/plain-line';
 import { MESSAGE } from './copy';
 import type { MessageParty, Row } from './rows';
-import type { Address } from './sminos';
+import { fateWords, LEAST_FAR, someWords, type FateStep } from '@shared/sessions/fate'; // RW10 G7
+import { parseAddress, STEP_OF, type Address } from './sminos';
 import type { LinePiece } from './told';
 
 type MessageRow = Extract<Row, { kind: 'agent_message' }>;
@@ -64,22 +65,74 @@ export function whoOf(row: MessageRow): WhoPiece[] {
   return row.report === undefined ? names : [plain('Report from '), ...names];
 }
 
-/** Whether it got there, said only where it did not or cannot be told: null for a message that was sent. */
+/** How far a message is known to have come to one it names: what was heard of it since, else what its call said at once. */
+export const reachOf = (party: MessageParty): FateStep => party.fate?.step ?? STEP_OF[party.delivery];
+
+/** What is to be said of it; null where this machine handed it over, which the call's "sent" says, and where nothing was said. */
+function sayingOf(party: MessageParty): { text: string; why: string | null } | null {
+  const machine = party.machine ?? null;
+  if (party.fate !== undefined) {
+    const { text, why, twice } = fateWords(party.fate, machine);
+    return { text, why: [why, twice].filter((part) => part !== null).join('; ') || null };
+  }
+  if (party.delivery === 'sent' || (party.delivery === 'unknown' && party.why === null)) return null;
+  const { text, why } = fateWords({ step: STEP_OF[party.delivery] }, machine);
+  return { text, why: party.why ?? why };
+}
+/** The words beside its name where the message lists everyone it went to; one that failed says why alone, beside its mark. */
+export function partyWords(party: MessageParty): string | null {
+  const saying = sayingOf(party);
+  if (saying === null) return null;
+  if (reachOf(party) === 'undelivered') return saying.why ?? saying.text;
+  return saying.why === null ? saying.text : `${saying.text}; ${saying.why}`;
+}
+
+const alike = (values: readonly (string | null | undefined)[]): boolean => values.every((value) => value === values[0]);
+/** Of a message that isn't known to be in the conversation, how far it is known to have come: the least far of those it went to. Null for one that is there, and for one this machine handed over. */
 export function deliveryOf(row: MessageRow): { text: string; tone?: 'bad'; why: string | null } | null {
   if (row.flow === 'in' || row.peer === undefined) return null;
-  if (row.peer.result === 'pending') return row.peer.started === undefined ? { text: MESSAGE.sending, why: null } : null;
+  const { started, repaired } = row.peer;
+  if (row.peer.result === 'pending') return started === undefined ? { text: MESSAGE.sending, why: null } : null;
   const parties = partiesOf(row);
-  const of = (delivery: MessageParty['delivery']) => parties.filter((party) => party.delivery === delivery);
-  const said = (found: MessageParty[], words: string, tone?: 'bad') => ({ text: parties.length === 1 ? words : `${found.length} ${words}`, ...(tone !== undefined && { tone }), why: found.length === 1 ? found[0]!.why : null });
-  const failed = of('failed');
-  if (failed.length > 0) {
-    const words = row.peer.started === undefined ? MESSAGE.failed : MESSAGE.notStarted;
-    return row.peer.repaired === true ? said(failed, `${words}, ${row.peer.started === undefined ? MESSAGE.sentLater : MESSAGE.startedLater}`) : said(failed, words, 'bad');
+  const spoken = parties.filter((party) => sayingOf(party) !== null);
+  const step = LEAST_FAR.find((far) => spoken.some((party) => reachOf(party) === far));
+  if (step === undefined || step === 'entered' || step === 'answered') return null;
+  const found = spoken.filter((party) => reachOf(party) === step);
+  const lone = found.length === 1 ? found[0]! : null;
+  if (step === 'undelivered') {
+    const words = started === undefined ? someWords(step) : MESSAGE.notStarted;
+    const text = parties.length === 1 ? words : `${found.length} ${words}`;
+    const why = lone === null ? null : sayingOf(lone)!.why;
+    return repaired === true ? { text: `${text}, ${started === undefined ? MESSAGE.sentLater : MESSAGE.startedLater}`, why } : { text, tone: 'bad', why };
   }
-  const unsure = of('unknown').filter((party) => party.why !== null);
-  if (unsure.length > 0) return said(unsure, MESSAGE.unsure);
-  const held = of('held');
-  return held.length > 0 ? said(held, MESSAGE.held) : null;
+  if (started !== undefined) return { text: MESSAGE.unsure, why: lone?.why ?? null }; // a start names one session
+  if (found.length < parties.length) return { text: `${found.length} ${someWords(step)}`, why: lone === null ? null : partyWords(lone) };
+  const { why } = sayingOf(found[0]!)!;
+  return { text: fateWords({ step }, alike(found.map((party) => party.machine)) ? (found[0]!.machine ?? null) : null).text, why: alike(found.map((party) => sayingOf(party)!.why)) ? why : null };
+}
+
+// Who a sent message named, as far as two of them can be told to be one session: by its address, an agent of this
+// transcript by its task, and by name only what has neither
+interface Named { address: string | null; task: string | null; name: string }
+export function namedBy(row: MessageRow, party: MessageParty): Named {
+  const native = row.peer?.parties === undefined ? row.peer?.recipient?.address : undefined; // SendMessage's `to`: an address of the engine's, or a name
+  const address = native === undefined ? party.address : /^[a-z]+:/.test(native) || native.startsWith('@') ? native : null;
+  return { address, task: party.agent?.taskId ?? null, name: party.name.replace(/^@/, '').toLowerCase() };
+}
+function sameAddress(one: string, other: string): boolean {
+  if (!one.startsWith('@') || !other.startsWith('@')) return one === other;
+  const [a, b] = [parseAddress(one), parseAddress(other)];
+  if (a.id === null || b.id === null) return a.id === b.id && a.project?.toLowerCase() === b.project?.toLowerCase() && a.name?.toLowerCase() === b.name?.toLowerCase();
+  const [short, long] = [a.id.toLowerCase(), b.id.toLowerCase()].sort((x, y) => x.length - y.length) as [string, string];
+  return long.startsWith(short) && (short.length >= SHORT_ID || (a.name !== null && a.name === b.name)); // a pin of a few letters says which of one name
+}
+const SHORT_ID = 8;
+const NO_NAME = /^an agent\b/; // what the line calls one it has no name for
+/** Whether two messages are known to have named the same session or agent. One name under two addresses is not. */
+export function sameRecipient(one: Named, other: Named): boolean {
+  if (one.address !== null || other.address !== null) return one.address !== null && other.address !== null && sameAddress(one.address, other.address);
+  if (one.task !== null && other.task !== null) return one.task === other.task;
+  return one.name === other.name && !NO_NAME.test(one.name);
 }
 
 /** What a session is known by, so that rows naming the same one can find each other. */

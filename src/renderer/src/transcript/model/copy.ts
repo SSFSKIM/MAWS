@@ -676,9 +676,10 @@ export const LISTING = {
   more: (n: number) => `${n} more`, fewer: 'Show fewer',
   kept: (branch: string | null) => (branch === null ? 'Its work is kept.' : `Its work is kept on ${branch}.`), notKept: 'Its folder was removed.',
 } as const;
-// Whether a message got there, said only where it did not or cannot be told
+// Whether a message got there, said only where it did not or cannot be told; how far one came is `@shared/sessions/fate`'s
+// to word, and `unsure` is of a session's start
 export const MESSAGE = {
-  sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', held: 'held', sentLater: 'sent later', startedLater: 'started later', unanswered: 'the call was never answered',
+  sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', sentLater: 'sent later', startedLater: 'started later', unanswered: 'the call was never answered',
   openNamed: (name: string) => `Open ${name}`, open: 'Show the whole message', both: 'both working', all: 'all working',
   later: (minutes: number) => (minutes < 60 ? `${minutes} min later` : `${Math.floor(minutes / 60)} h later`),
 } as const;

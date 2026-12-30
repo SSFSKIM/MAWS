@@ -30,7 +30,7 @@ export interface Fate {
 }
 
 /** Known to have been given to the session at the least; what a tool on one machine says as "sent" proves this much. */
-export const arrived = (step: FateStep): boolean => step === 'handed' || step === 'entered' || step === 'answered';
+export const handedOver = (step: FateStep): boolean => step === 'handed' || step === 'entered' || step === 'answered';
 
 /** The least far first, where one line speaks for several recipients; one that did not arrive before all, and one held before one that waits. */
 export const LEAST_FAR: readonly FateStep[] = ['undelivered', 'unknown', 'kept', 'left', 'held', 'there', 'handed', 'entered', 'answered'];

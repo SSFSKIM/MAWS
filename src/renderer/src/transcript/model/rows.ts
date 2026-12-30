@@ -280,7 +280,7 @@ export interface MessageParty {
   delivery: Delivery; // as the sending call said it at once; unknown with no `why`: nothing was said of it, and nothing is drawn
   why: string | null;
   machine?: string; // the recipient's, where the call's words name it
-  fate?: Fate; // RW10 G7: how far it is known to have come since, which is then what is drawn (`stepOf`)
+  fate?: Fate; // RW10 G7: how far it is known to have come since, which is then what is drawn (`reachOf`)
 }
 
 // Whether a message's preview leaves some of its body out (more lines, or a cut first line): then the row offers the
