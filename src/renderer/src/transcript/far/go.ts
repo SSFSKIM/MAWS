@@ -26,6 +26,8 @@ import { FarWindow } from './window';
 export interface WayTo {
   /** Without its conversation: from before places named one. It is then looked for in the one the tab's session is in, and no other. */
   place: Omit<Place, 'conversation'> & { conversation?: SessionId };
+  /** Its conversation is where the message is supposed to be, not where it was written down to be: not found there, it is `not-here`. */
+  supposed?: boolean;
   machine: string;
   tab: AppSessionId;
   /** Where in the message, as the caller knows the rows. */
@@ -66,11 +68,11 @@ function listedElsewhere(conversation: SessionId, than: string): string | null {
 }
 
 /** To the place in the present, where that is this conversation for certain and draws the message. */
-function landInPresent({ tab, place, cell, turnId, view }: WayTo): boolean {
+function landInPresent({ tab, place, supposed, cell, turnId, view }: WayTo): boolean {
   const store = useTranscriptStore.getState();
   const entry = store.entries[tab];
   if (entry?.phase !== 'live' || !store.attached(tab)) return false; // rows kept from an earlier mount are no sign of what is there now
-  if (place.conversation !== undefined) {
+  if (place.conversation !== undefined && supposed !== true) {
     const turn = entry.state.index.messages.get(place.message);
     const event = turn === undefined ? undefined : entry.state.turns.get(turn)?.events.find((each) => 'messageUuid' in each && each.messageUuid === place.message);
     if ((event?.sessionId ?? null) !== place.conversation && conversationIn(tab) !== place.conversation) return false;
@@ -169,8 +171,9 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
     setFar(tab, { going: null });
     return arrival;
   };
-  const say = (why: NoPlace, machine: string, open: (() => void) | null = null): Arrival => {
+  const say = (reason: NoPlace, machine: string, open: (() => void) | null = null): Arrival => {
     if (over()) return 'stopped';
+    const why = reason === 'absent' && way.supposed === true ? 'not-here' : reason;
     if (conversationsInView(useLayout.getState()).includes(tab)) setFar(tab, { said: { why, machine, open } });
     else useNotices.getState().toast({ level: 'info', text: noPlaceWords(why, nameOfMachine(machine)), actions: open === null ? [] : [{ label: FAR.open, run: open }], dismissible: true });
     return finish('said');
