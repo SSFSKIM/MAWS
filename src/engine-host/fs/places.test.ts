@@ -303,7 +303,8 @@ describe('history.window', () => {
       parts.push(...p.events.map(pieceText));
     }
     expect(parts.join('')).toBe(text);
-    expect(file.ranges.filter(r => r.length > 8000000)).toHaveLength(2); // sealing the oversized line, then the first page
+    // Only the follower's re-read of the now-sealed oversized line: the first page takes its text from the shared cache.
+    expect(file.ranges.filter(r => r.length > 8000000)).toHaveLength(1);
     stop();
   });
 });

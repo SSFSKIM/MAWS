@@ -132,7 +132,7 @@ export interface FollowOptions {
   pinned?: () => boolean; // W7: a foreign process holds the session now (MAWS's branch stays in view)
   runs?: ChainFollowerOptions['runs']; // board 940 (§4): the conversation is run now, in this session or its successor
   emit: HostEmit;
-  placesOnly?: boolean; // no live window to prime
+  placesOnly?: { message?: MessageUuid }; // no live window to prime
   quiet?: boolean; // emits neither batches nor states: a live session's history, read for its older pages
   window?: WindowBudget; // tests' smaller pages; absent, HISTORY_WINDOW_BUDGET
   startAt?: number; // a tail-first read's first line (tail-first.ts): the follow reads from there, not the file's start
@@ -246,6 +246,7 @@ export class Follow {
     const index = resume?.index ?? (options.index ? new TranscriptIndex({ ...(options.index === true ? {} : options.index), keys }) : null);
     const prefixEnd = resume?.end;
     const host: IndexedFollow = {
+      place: options.placesOnly?.message,
       follower: () => this.follower,
       reader: options.reader,
       budget: this.budget,

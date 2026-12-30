@@ -60,11 +60,12 @@ export class Places {
     if (lease.owned) lease.follow.stop();
   }
 
-  private start(file: Transcript, stat: FileStat): Lease {
+  private start(file: Transcript, stat: FileStat, from: HistoryWindowInput['from']): Lease {
     const { live, path } = file;
     const now = live?.forPlaces?.follower.foldedFile;
-    const borrow = live && now && sameStat(now, stat);
-    const follow = borrow ? live : new QuietFollow({ ...file.options, index: true, placesOnly: true, reader: file.open(), emit: () => true });
+    const borrow = live && live.rest === 'awake' && now && sameStat(now, stat);
+    const placesOnly = 'around' in from ? { message: from.around.message } : {};
+    const follow = borrow ? live : new QuietFollow({ ...file.options, index: true, placesOnly, reader: file.open(), emit: () => true });
     const lease: Lease = { follow, owned: !borrow, used: 0 };
     this.leases.set(path, lease);
     return lease;
@@ -81,7 +82,7 @@ export class Places {
       return cleaned;
     }
     if ('branch' in ask.from && lease?.branch?.mark !== ask.from.branch) return stale;
-    lease ??= this.start(file, stat);
+    lease ??= this.start(file, stat, ask.from);
     const { follow } = lease;
     clearTimeout(lease.timer);
     lease.used++;
