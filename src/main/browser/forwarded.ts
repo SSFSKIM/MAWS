@@ -61,6 +61,7 @@ type Bound = { machine: MachineRef | null; storage: string };
 type Going = Bound & { details: Asked; sender: Sender | null };
 /** What a page sent, made again by us: to where it was sent, or not at all. */
 type Again = Bound & { url: string; form?: LoadURLOptions; sender: Sender | null };
+export type RefusedForm = Again;
 
 export interface ForwardedTabs {
   rule(details: Asked, partition: string): Answer | Promise<Answer>;
@@ -128,9 +129,8 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
   const refusals = new WeakMap<TabEntry, { url: string; failed: Failed }>();
   /** A form's request on its way to be stopped once its headers say what type its body is. */
   const forms = new WeakMap<TabEntry, { id: number; stopped(contentType: string | undefined): void }>();
-  const goings = new WeakMap<TabEntry, Going>(); // each tab's last page request
+  const cameFrom = new WeakMap<TabEntry, Sender | null>(); // who sent each tab's last page request, for where it is redirected
   const agains = new WeakMap<TabEntry, Again & { view: TabEntry['view'] }>(); // on its way, in the view it was loaded in
-  const kept = new WeakMap<TabEntry, Again>(); // a form refused, for the person's yes, until the tab goes anywhere else
   const uses = new Map<TabEntry, Map<string, Use>>();
   const senders = new WeakMap<TabEntry, Sender & { url: string }>(); // of the request about to be made again
   const sentAs = new Map<number, Sender>(); // and by its number, once it was
@@ -183,7 +183,10 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     else if (loading.delete(entry)) asking.delete(entry); // it came, failed, was stopped or was a download: only a page that came is the machine's
     if (entry.view !== null) settle(entry);
   });
-  store.onViewDestroying((entry) => void kept.delete(entry));
+  store.onViewDestroying((entry) => {
+    entry.refusedForm = null;
+    forms.delete(entry);
+  });
   store.onViewDestroying((entry) => queueMicrotask(() => settle(entry))); // a page going into another storage has its new view by then
 
   // ---- the rule -------------------------------------------------------------------------------------------------------
@@ -244,7 +247,7 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     if (details.method !== 'POST') return refuse(entry, url, forward, message);
     return formOf(entry, details, (form) => {
       refuse(entry, url, forward, message);
-      kept.set(entry, { url, machine, storage, form, sender });
+      entry.refusedForm = { url, machine, storage, form, sender };
     });
   }
 
@@ -295,14 +298,15 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     const { id, url } = details;
     const redirected = requests.get(entry) === id;
     requests.set(entry, id);
-    kept.delete(entry);
+    entry.refusedForm = null;
+    forms.delete(entry);
     const last = agains.get(entry);
     agains.delete(entry);
     const made = last !== undefined && last.view === entry.view && withoutHash(last.url) === withoutHash(url) ? last : null;
     if (made !== null && !stands(entry, url, made)) return moved(entry, details);
     const machine = elsewhere(entry.tab, url);
-    const going: Going = { details, machine, storage: storageFor(entry, url), sender: made?.sender ?? (redirected ? goings.get(entry)?.sender : null) ?? senderOf(details) };
-    goings.set(entry, going);
+    const going: Going = { details, machine, storage: storageFor(entry, url), sender: made?.sender ?? (redirected ? cameFrom.get(entry) : null) ?? senderOf(details) };
+    cameFrom.set(entry, going.sender);
     const asked = machine === null || askedFor(entry, machine, redirected);
     asking.set(entry, machine);
     loading.delete(entry);
@@ -402,7 +406,7 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
         form.stopped(Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === 'content-type')?.[1]);
         return { cancel: true };
       }
-      if (entry && storageFor(entry, url) !== entry.storage) return moved(entry, goings.get(entry)?.details ?? { url, method });
+      if (entry && storageFor(entry, url) !== entry.storage) return moved(entry, { url, method });
       const sender = sentAs.get(id);
       if (sender === undefined) return undefined;
       return (async () => {
@@ -422,8 +426,8 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
       })();
     },
     resend(entry, url) {
-      const form = kept.get(entry);
-      kept.delete(entry);
+      const form = entry.refusedForm;
+      entry.refusedForm = null;
       if (form?.url !== url) return false;
       if (stands(entry, url, form)) again(entry, form);
       else store.update(entry.tab.tabId, { failed: { message: 'the form was not sent', unsent: 'moved' } });

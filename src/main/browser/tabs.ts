@@ -38,6 +38,7 @@ import { personHolds, personUses } from './agent/control';
 import { TabDebugger } from './debugger';
 import { TabInputSeam } from './input';
 import { readHistory, readScroll, restoreHistory, scrollAfterLoad, scrollIfAtTop, type PageHistory, type ScrollOffsets } from './page-state'; // M8
+import type { RefusedForm } from './forwarded';
 import type { PersistedTab, TabsFile } from './persist';
 
 const REQUEST_ID_MS = 10_000; // a repeated requestId within this answers the first call's tab (Design §2)
@@ -79,6 +80,9 @@ export interface TabEntry {
   storage: string;
   // RW9 F5: what was typed in the tab's pages in the storages its view has left since (`fitting`), in memory only.
   typedIn: { storage: string; url: string; pageState: string }[];
+  // RW9 F5: what a form of the tab's page sends, whose port was refused: for the person's Open, until the tab goes
+  // anywhere else or its view does (forwarded.ts). Such a tab isn't unloaded: its view alone could send it.
+  refusedForm: RefusedForm | null;
   // RW9 F5: while a page goes into another storage: what the tab showed before, to go back to if nothing comes of it (a
   // Stop, a download); null once the page has committed or failed.
   crossing: { from: StoredHistory | null } | null;
@@ -297,7 +301,7 @@ export class TabStore {
     return this.load(tabId, entry.tab.url);
   }
 
-  // The cap's rule (both caps' and M8's): loaded, unplaced, not loading, not downloading, idle or human-owned past takeover
+  // The cap's rule (both caps' and M8's): loaded, unplaced, not loading, not downloading, no form waiting, idle or human-owned past takeover
   // grace, lease-free.
   private unloadable(entry: TabEntry, now: number): boolean {
     return (
@@ -305,6 +309,7 @@ export class TabStore {
       entry.tab.placedIn === null &&
       !entry.tab.loading &&
       entry.tab.download?.state !== 'progressing' &&
+      entry.refusedForm === null &&
       (entry.tab.control === 'idle' || (entry.tab.control === 'human' && !personHolds(entry, now))) &&
       this.deps.driven?.(entry.tab.tabId) !== true
     );
@@ -562,6 +567,7 @@ export class TabStore {
     if (!this.renewView(entry, this.storageOf(entry, url), from)) return false;
     if (from === null || load !== undefined) return this.navigateView(entry, url, load);
     const behind = from.entries.slice(0, from.index + (from.entries[from.index]!.url === url ? 0 : 1)).filter((entry) => entry.url !== 'about:blank');
+    entry.typedIn = entry.typedIn.filter(({ url: past }) => behind.some((one) => one.url === past)); // the new page is a visit of its own, though its address was in the history once
     return this.showHistory(entry, { ...from, entries: [...behind, { url, title: '' }], index: behind.length });
   }
 
@@ -937,7 +943,7 @@ export class TabStore {
 
   private blankEntry(tab: BrowserTab): TabEntry {
     return {
-      tab, view: null, placement: null, host: null, visible: false, committed: false, committedUrl: null, storage: tab.partition, typedIn: [], crossing: null, pending: null, debugger: null, input: new TabInputSeam(), openerTabId: null, findOpen: false,
+      tab, view: null, placement: null, host: null, visible: false, committed: false, committedUrl: null, storage: tab.partition, typedIn: [], refusedForm: null, crossing: null, pending: null, debugger: null, input: new TabInputSeam(), openerTabId: null, findOpen: false,
       hiddenAt: this.now(), typed: false, unseen: null, // M8
     };
   }

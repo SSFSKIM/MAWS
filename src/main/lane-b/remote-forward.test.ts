@@ -240,6 +240,14 @@ describe('forwarded ports (P5 O7 M3)', () => {
     await again.forwards.grant({ machine: MINI, port: PORT });
     again.link.end('removed'); // no connection was open to be told
     expect(again.forwards.refusal(MINI, PORT)).not.toBeNull();
+    // the act on its way then ends with the link, and says less than the withdrawal
+    const asked: FakeAct[] = [];
+    const late = lab({}, (act) => void asked.push(act));
+    const waiting = late.forwards.grant({ machine: MINI, port: PORT });
+    late.link.end('removed');
+    asked[0]!.settle({ state: 'unknown', reason: 'removed' } as never);
+    expect(forwardRefusal((await waiting as { error: IpcError }).error)).toBe('grade');
+    expect(forwardRefusal(late.forwards.refusal(MINI, PORT)!)).toBe('grade');
   });
 
   // the browser says it in the tab in place of the reset (src/main/browser/forwarded.ts)

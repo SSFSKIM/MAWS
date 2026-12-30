@@ -128,6 +128,8 @@ export function createRemoteForwards(deps: RemoteForwardsDeps): RemoteForwards {
       fwd.grant = { op: handle.opId, forward };
       return fwd.grant;
     })().then((made) => {
+      if (fwd.link.ended() === 'removed') return { ok: false, error: withdrawn(fwd, 'grade') } as const; // said at the link's end; an act that ended with it says less
+      if (forwards.get(keyOf(fwd.machine, fwd.port)) !== fwd) return made;
       if (!('ok' in made)) refusals.delete(keyOf(fwd.machine, fwd.port));
       else if (!made.ok) refuse(fwd, made.error);
       return made;

@@ -463,6 +463,13 @@ describe('from one storage into another', () => {
       expect(w.machines(id)).toBe(machine);
       expect([w.page(id).history.index, states(w, id)[0]]).toEqual([0, [PAGE, undefined]]);
     }
+    // gone from the history, then visited anew: a visit of its own, which holds nothing
+    const c = await typed();
+    c.w.page(c.id).history.entries.shift();
+    c.w.page(c.id).history.index = 0;
+    await c.w.ask(c.id, PAGE);
+    await c.w.settle();
+    expect([c.w.machines(c.id), states(c.w, c.id)]).toEqual([OTHER, [[WEB, undefined], [PAGE, undefined]]]);
     // a tab unloaded unseen, its page state kept in memory
     const w = world();
     const id = w.open(PAGE);
@@ -563,6 +570,16 @@ describe('from one storage into another', () => {
       const agent = await refusedForm();
       agent.w.navigator.reloadForAgent(agent.id);
       expect([agent.w.page(agent.id).loadURL.mock.calls, urls(agent.w, agent.id)]).toEqual([[], [[WEB, url], 1]]); // by its address
+    });
+
+    it('keeps its tab loaded, however long unseen, until the tab goes elsewhere', async () => {
+      const { w, id } = await refusedForm();
+      w.pass(3_600_000);
+      expect([w.store.capVictim(), w.store.unseen(1)]).toEqual([undefined, []]);
+      await w.ask(id, WEB, { from: 'https://example.com' });
+      await w.show(id, WEB);
+      w.pass(3_600_000);
+      expect(w.store.capVictim()).toBe(w.entry(id));
     });
 
     it('is not sent where the storage it was for is gone, and is said not to be sent, not to be opened, where a part of it can’t be', async () => {
