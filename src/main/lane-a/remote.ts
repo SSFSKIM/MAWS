@@ -743,7 +743,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       action: TERMINAL_WAKING_SEND, requires: TERMINAL_WAKES_CAPABILITY,
       args: { session: s.id, text, ...(attempt.resume && { resume: true }) },
       pressedAt: attempt.pressedAt, sendBy: attempt.pressedAt + GRACE_MS,
-      ...attempt.hooks(TERMINAL_WAKING_SEND),
+      ...attempt.hooks('laneA.send'), // A rolled-back app must still recognize the delivery when it asks the ledger.
     });
     attempt.made(handle);
     const off = handle.onProgress(progress);

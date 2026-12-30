@@ -198,7 +198,7 @@ async function start(options: Options = {}): Promise<Fixture> {
 }
 
 /** The fake sminos on the endpoint's RL10 socket, welcomed, reporting one lane A session `la-1` with a bridge `L1`. */
-async function sminos(f: Fixture, launch: string | undefined = 'L1', capabilities: string[] = []): Promise<FakeSminos> {
+async function sminos(f: Fixture, launch: string | undefined = 'L1', capabilities: string[] = [], restate = true): Promise<FakeSminos> {
   const path = join(f.services.machine.stateDir, 'rl10.json');
   for (let i = 0; !fs.existsSync(path); i++) {
     if (i > 300) throw new Error('rl10.json never appeared');
@@ -209,9 +209,11 @@ async function sminos(f: Fixture, launch: string | undefined = 'L1', capabilitie
   s.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities, token: info.token, sminos: { version: 'test' }, policy: { read_only: false, ceiling: 'settings' } });
   await s.next((x) => x.t === 'welcome', 'welcome');
   s.send({ t: 'session', message: { project: PROJECT, machine: 'mini', session: null, kind: 'machine', sub: null, n: null, body: { online: true, policy: { read_only: false, ceiling: 'settings' }, checkouts: [{ path: CHECKOUT, branch: 'main' }], desk: {} } } });
-  member(s, launch);
-  s.send({ t: 'restated' });
-  await until(() => f.endpoint.rl10.members.get('la-1') !== null && f.endpoint.rl10.members.known(CHECKOUT), 'the lane A member and presence');
+  if (restate) {
+    member(s, launch);
+    s.send({ t: 'restated' });
+    await until(() => f.endpoint.rl10.members.knows('la-1') && f.endpoint.rl10.members.known(CHECKOUT), 'the lane A member and presence');
+  }
   f.sminos = s;
   return s;
 }
@@ -534,7 +536,28 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     expect(await done(a, alice)).toEqual({ state: 'done', result: {} });
   });
 
-  it('a waking Send asks about the new launch, under the original operation, and loses its right to send and hear', async () => {
+  it('a waking Send cannot start on the owner left behind by a disconnected daemon', async () => {
+    const f = await start();
+    const old = await sminos(f, 'L1', ['send.waking']);
+    const a = await open(f, a1, A);
+    old.close();
+    await until(() => !f.endpoint.rl10.connected, 'disconnected');
+    const s = await sminos(f, 'L1', ['send.waking'], false);
+    const press = () => a.device.action({ machine: f.ref, action: 'sminos.send.waking', args: { session: 'la-1', text: 'hello' } });
+    expect(f.endpoint.rl10.members.get('la-1')).not.toBeNull();
+    expect(f.endpoint.rl10.members.knows('la-1')).toBe(false);
+    const first = press();
+    await a.channel.send({ t: 'act', action: first });
+    await until(() => s.received.some(x => x.t === 'query') || a.inbox.some(x => x.opId === first.opId), 'a decision');
+    expect(a.inbox.find(x => x.opId === first.opId)).toMatchObject({ t: 'ack', reason: 'unavailable' });
+    s.send({ t: 'member', session: 'la-1', alias: 'main', project: PROJECT, lane: 'A', state: 'idle', cwd: CHECKOUT, owners: [B], ownersProof: [], origin: { kind: 'terminal' }, access: 'private' });
+    s.send({ t: 'restated' });
+    await until(() => f.endpoint.rl10.members.knows('la-1'), 'current membership');
+    expect(await act(a, press())).toBe('grade');
+    expect(s.received.some(x => x.t === 'rpc')).toBe(false);
+  });
+
+  it.each([{ step: 'undelivered', why: 'cwd' }, { entered: true, uuid: 'row-3' }])('a waking Send checks the new launch and withholds the result on loss of access (%#)', async result => {
     const f = await start();
     const s = await sminos(f, 'L1', ['send.waking']);
     member(s, undefined);
@@ -560,8 +583,8 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     expect(await ask('right', 'L2')).toBe(true);
     s.send({ t: 'member', session: 'la-1', alias: 'main', project: PROJECT, lane: 'A', state: 'idle', cwd: CHECKOUT, launch: 'L2', owners: [B], ownersProof: [], origin: { kind: 'terminal' }, access: 'private' });
     expect(await ask('changed', 'L2')).toBe(false);
-    s.send({ t: 'rpc-result', project: PROJECT, opId: message.opId, nonce: message.nonce, outcome: { state: 'done', result: { step: 'undelivered', why: 'cwd' } } });
-    expect(await done(a, message)).toEqual({ state: 'refused', reason: 'grade' });
+    s.send({ t: 'rpc-result', project: PROJECT, opId: message.opId, nonce: message.nonce, outcome: { state: 'done', result } });
+    expect(await done(a, message)).toEqual({ state: 'unknown', reason: 'grade' });
   });
 
   it('an older sminos is never asked to wake', async () => {

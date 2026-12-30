@@ -737,8 +737,10 @@ export class Rl10 {
           typeof args.session !== 'string' || typeof args.text !== 'string' || !isSendText(args.text) || args.text.trimStart().startsWith('/') ||
           (args.resume !== undefined && typeof args.resume !== 'boolean') ||
           Object.keys(args).some((key) => !['session', 'text', 'resume'].includes(key))) return { ok: false, reason: 'malformed' };
+      // Until this link has restated membership, the prior owner's grant
+      // cannot authorize even a launch without the words.
       const member = this.members.get(args.session);
-      if (member?.lane !== 'A') return { ok: false, reason: 'unavailable' };
+      if (member?.lane !== 'A' || !this.members.knows(args.session)) return { ok: false, reason: 'unavailable' };
       project = member.project;
     } else {
       const session = args.session;

@@ -36,7 +36,7 @@ export type HandRefusal = RefusalReason | DrawRefusal;
 export const LANE_A_MAX = 100_000;
 
 export type LaneAContext = {
-  rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
+  rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'> & { members?: Pick<Rl10['members'], 'knows'> };
   media?: TerminalMedia;
   ranks?(member: string): Promise<SessionRanks>;
   hold(reason: string): () => void;
@@ -126,7 +126,8 @@ export class LaneA {
     if (!copy || typeof session !== 'string' || copy.waking !== session || opId !== copy.opId ||
         typeof launch !== 'string' || !launch) return () => false;
     const ranks = await this.ctx.ranks?.(copy.member);
-    return () => !copy.channel.closed && this.#copies.get(nonce) === copy && ranks?.terminal?.(session)?.launch === launch &&
+    return () => !copy.channel.closed && this.#copies.get(nonce) === copy && this.ctx.rl10.members?.knows(session) === true &&
+      ranks?.terminal?.(session)?.launch === launch &&
       ranks.holds({ target: { lane: 'A', session } }, 'converse');
   }
 
@@ -145,12 +146,15 @@ export class LaneA {
       const session = held.waking;
       if (session === undefined) tell(outcomeFor(result.outcome));
       else {
-        // A refusal's reason can describe the session's folder or mode.
-        const denied = { state: 'refused', reason: 'grade' };
-        if (!this.ctx.ranks) { tell(denied); continue; }
+        // Even a refusal can name the session's folder or mode. Withholding
+        // the outcome cannot tell the caller it is safe to send again.
+        const unknown = { state: 'unknown', reason: 'unavailable' };
+        if (!this.ctx.ranks) { tell(unknown); continue; }
         void this.ctx.ranks(held.member).then((ranks) => {
-          if (!held.channel.closed) tell(ranks.holds({ target: { lane: 'A', session } }, 'view') ? outcomeFor(result.outcome) : denied);
-        }, () => tell(denied));
+          if (held.channel.closed) return;
+          if (!this.ctx.rl10.members?.knows(session)) return tell(unknown);
+          tell(ranks.holds({ target: { lane: 'A', session } }, 'view') ? outcomeFor(result.outcome) : { state: 'unknown', reason: 'grade' });
+        }, () => { if (!held.channel.closed) tell(unknown); });
       }
     }
   }

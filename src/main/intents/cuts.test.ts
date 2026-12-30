@@ -260,18 +260,27 @@ describe('a stopped terminal on another machine', () => {
     expect(app.said.get(id)).toMatchObject({ stands: 'landed', messageUuid: 'terminal-row' });
   });
 
-  it.each([true, false])('recovers the same sminos operation after a quit (entered: %s)', async (entered) => {
+  it.each([
+    { stands: 'out', entered: true },
+    { stands: 'out', entered: false },
+    { stands: 'taken', entered: true },
+  ])('recovers the same sminos operation after a quit while $stands (entered: $entered)', async ({ stands, entered }) => {
     const { app, machine, disk, reopen, press, acts } = await terminal();
     if (!entered) machine.wakeResult = { step: 'undelivered', why: 'start-failed', said: 'out of room' };
-    app.loses = 'coming';
+    if (stands === 'taken') machine.wakeResult = { submitted: true };
+    else app.loses = 'coming';
     press();
     await pass(100);
     expect(acts()).toHaveLength(1);
-    expect(await disk.load()).toMatchObject([{ id, attempt: { executor: 'sminos', ledger: machine.ledger, opId: acts()[0]!.opId } }]);
+    const { action, opId } = acts()[0]!;
+    expect(action).toBe('sminos.send.waking');
+    // A rolled-back sender knows the terminal delivery by its command, not the new wire action.
+    expect(KeptIntentSchema.array().parse(await disk.load())).toMatchObject([{ id, stands, attempt: { name: 'laneA.send', executor: 'sminos', ledger: machine.ledger, opId } }]);
     expect(disk.text).not.toContain(text);
     app.quit();
+    if (stands === 'taken') machine.ops.set(opId, { state: 'done', outcome: { state: 'done', result: { entered: true, uuid: 'terminal-row' } } });
     const next = await reopen();
-    await pass(100);
+    await pass(stands === 'taken' ? 5100 : 100);
     expect(next.said.get(id)).toMatchObject(entered ? { stands: 'landed', messageUuid: 'terminal-row' } : { stands: 'not-sent', code: 'start-failed', why: expect.stringContaining('out of room') });
     expect(acts()).toHaveLength(1);
   });

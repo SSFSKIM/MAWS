@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import * as fs from 'node:fs';
 import { WebSocket } from 'ws';
 import { join } from 'node:path';
+import * as protocol from 'org-protocol';
 import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, openPeerChannel, signRecord, SIGNING_DOMAINS, type ByteDuplex, type Channel } from 'org-protocol';
 import { delegationFor, type ProvisioningKeyIssued, encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -718,15 +719,62 @@ describe('live peer discovery and key changes', () => {
     }
   };
 
-  it('delivers the SpawnThread wire shape, including canonical channels and thread metadata', async () => {
+  const localCaller = async () => {
     const session = crypto.randomUUID();
-    smA.send({
+    const member = {
       t: 'member', project: 'proj', session, alias: 'lead', lane: 'A', state: 'idle', cwd: '/tmp/proj', owners: ['@machine'],
       ownersProof: [], origin: { kind: 'terminal' }, principal: '@machine', inference: { kind: 'slot', configDir: '/tmp/claude' },
       access: 'listed', shares: [], policyRev: 1,
-    });
+    };
+    smA.send(member);
     smA.send({ t: 'restated' });
-    await until(() => epA.rl10.members.get(session) && !epA.rl10.members.restating, 'local caller');
+    await until(() => epA.rl10.members.get(session) && epA.rl10.members.linked(), 'local caller');
+    return member;
+  };
+
+  it.each(['peer-query', 'peer-tombstone', 'peer-rpc'])('withholds a held %s outcome when the caller loses access', async (t) => {
+    const member = await localCaller();
+    const { session } = member;
+    const door = await openPeerDoor(svcA);
+    const opId = crypto.randomUUID();
+    const targetRef = svcB.machine.ref;
+    const peer = svcA.machine.ref;
+    const outcome = { state: 'done', result: { thread: 'private' } };
+    // An older endpoint returns just the winning state. Hold the initiator's follow-up query, not the tombstone.
+    const read = protocol.readPeerMessage;
+    const older = t === 'peer-tombstone' ? vi.spyOn(protocol, 'readPeerMessage').mockImplementation(raw =>
+      read(raw.t === 'peer-tombstoned' && raw.opId === opId ? { ...raw, outcome: undefined } : raw)) : undefined;
+    try {
+      door.send({ t, opId, targetRef, opCreated: new Date().toISOString(), caller: { session },
+        ...(t === 'peer-rpc' ? { rpc: 'peer.spawn', args: { task: 'test', cwd: '/repo' } } : {}) });
+      if (t === 'peer-tombstone') {
+        await smB.next(f => f.t === 'tombstone' && f.opId === opId, 'tombstone');
+        smB.send({ t: 'tombstoned', peer, opId, ok: false, state: 'done', outcome });
+      }
+      const request = t === 'peer-rpc'
+        ? (await smB.next(f => (f.rpc as Frame)?.opId === opId, 'spawn')).rpc as Frame
+        : await smB.next(f => f.t === 'query' && f.opId === opId, 'query');
+      if (t === 'peer-tombstone') {
+        smA.send({ t: 'member', session, gone: true });
+        await until(() => !epA.rl10.members.get(session), 'caller gone');
+      } else {
+        smA.send({ ...member, policyRev: 2, owners: [scene.A, scene.B] });
+        await until(() => epA.rl10.members.get(session)?.owners.includes(scene.B), 'new owner');
+      }
+      if (t === 'peer-rpc') smB.send({ t: 'rpc-result', peer, opId, project: '', nonce: request.nonce, outcome });
+      else smB.send({ t: 'queried', peer, opId, state: 'done', outcome });
+      const reply = await door.next(f => f.opId === opId, 'withheld result');
+      expect(reply).toMatchObject({ targetRef, state: t === 'peer-rpc' ? 'unknown' : 'unavailable',
+        code: t === 'peer-tombstone' ? 'session-unknown' : 'not-owner-subset' });
+      expect(reply).not.toHaveProperty('outcome');
+    } finally {
+      older?.mockRestore();
+      door.close();
+    }
+  });
+
+  it('delivers the SpawnThread wire shape, including canonical channels and thread metadata', async () => {
+    const { session } = await localCaller();
     const args = {
       alias: 'worker', task: 'build', cwd: '/checkouts/other', origin: null, worktree: '', brief: '', model: '', effort: '',
       permission_mode: 'auto', channels: [{ id: crypto.randomUUID(), name: 'eng' }], no_channel: false, agent: '',
