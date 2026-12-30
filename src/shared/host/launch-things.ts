@@ -112,6 +112,7 @@ type Change = { at: Indexed; key: string; sort: Sort; remove: boolean };
 
 export class LaunchThings {
   private readonly places = new Map<string, Indexed | Indexed[]>();
+  private readonly blocks = new Map<string, Indexed>();
   private readonly open = new Map<Sort, Map<string, Indexed>>();
   private readonly history: Change[] = [];
   private readonly names = new Map<string, Indexed>();
@@ -122,7 +123,8 @@ export class LaunchThings {
   private readonly totals = { agents: counts(), tasks: counts(), reviews: { evaluated: 0, flagged: 0 } };
   private readonly verdicts = new Map<string, string>();
   private readonly ended = new Set<string>();
-  private readonly calls = new Map<string, Indexed>();
+  private readonly calls = new Map<string, { place: Indexed; tool: string; subject?: string; deletion?: string }>();
+  private readonly blocked = new Map<string, Set<string>>();
   private readonly grants = new Map<string, string[]>();
   private current?: Turn;
   private stopped?: Turn;
@@ -153,6 +155,7 @@ export class LaunchThings {
     for (const { at, key, sort, remove } of this.history) if (visible(at)) this.set(at, sort, key, remove);
     this.promptCount = 0;
     for (const p of this.prompts.values()) if (visible(p)) ++this.promptCount;
+    for (const [id, { place }] of this.calls) this.set(place, 'work', 'c:' + id, !visible(place));
     this.firstMessage = this.messages.find(visible);
     const asked = this.turns.findLast((turn) => turn.human && !turn.hidden)?.edges[0]?.order ?? -1;
     for (const [id, { at, status }] of this.statuses) {
@@ -163,18 +166,27 @@ export class LaunchThings {
     }
   }
 
-  // Most references name one place, or two. Don't allocate two growable
-  // arrays per event for what is usually a single reference in each direction.
+  // Most identifiers name one place only (the message of a single block).
+  // Add a backlink only when there's another event the reader needs with it.
   private link(at: Indexed, key: string): void {
-    if (at.keys === undefined) at.keys = key;
-    else if (typeof at.keys === 'string') at.keys = [at.keys, key];
-    else at.keys.push(key);
     const list = this.places.get(key);
-    if (list === undefined) this.places.set(key, at);
-    else if (Array.isArray(list)) {
+    if (list === undefined) {
+      this.places.set(key, at);
+      return;
+    }
+    const back = (p: Indexed) => {
+      if (p.keys === undefined) p.keys = key;
+      else if (typeof p.keys === 'string') p.keys = [p.keys, key];
+      else p.keys.push(key);
+    };
+    if (Array.isArray(list)) {
       if (list.length < 5) this.places.set(key, [...list, at]);
       else list.push(at);
-    } else this.places.set(key, [list, at]);
+    } else {
+      back(list);
+      this.places.set(key, [list, at]);
+    }
+    back(at);
   }
 
   private of(key: string): Indexed[] {
@@ -220,7 +232,21 @@ export class LaunchThings {
       return;
     }
     const keys = thingsOf[e.kind]?.(e as never) ?? [];
-    for (const key of keys) if (key !== null) this.link(p, key);
+    for (const key of keys) {
+      if (key === null) continue;
+      // A finished block knows its first delta directly. No later event
+      // addresses a finished block by its streaming identity.
+      if (key.startsWith('b:')) {
+        if (e.kind === 'assistant.block.delta') {
+          const earlier = this.blocks.get(key);
+          if (earlier) p.initial = earlier;
+          else this.blocks.set(key, p);
+        } else {
+          p.initial = this.blocks.get(key);
+          this.blocks.delete(key);
+        }
+      } else this.link(p, key);
+    }
     if (e.parentToolUseId !== null) (p.named ??= []).push('c:' + e.parentToolUseId);
     if (e.agentId !== null) (p.named ??= []).push('t:' + e.agentId);
     if ('parentTaskId' in e && e.parentTaskId) (p.named ??= []).push('t:' + e.parentTaskId);
@@ -310,11 +336,15 @@ export class LaunchThings {
           if (prompt && this.current) prompt.turn = this.current;
         } else if (e.state !== 'queued') this.group('waits').delete('m:' + e.commandUuid);
         break;
-      case 'user.message': this.user(e, p); break;
+      case 'user.message':
+        for (const key of keys) if (key && (key.startsWith('s:') || key.startsWith('c:'))) this.change(p, 'waits', key, true);
+        this.user(e, p);
+        break;
       case 'tool.use': {
-        this.calls.set(e.toolUseId, p);
-        this.change(p, 'work', 'c:' + e.toolUseId);
-        const { to, name } = object(e.input);
+        const { to, name, id } = object(e.input);
+        const blocked = blockedCallOf(e.toolName, e.input);
+        this.calls.set(e.toolUseId, { place: p, tool: e.toolName, subject: blocked ? blockedKey(blocked) : undefined, deletion: e.toolName === 'CronDelete' && typeof id === 'string' ? id : undefined });
+        this.set(p, 'work', 'c:' + e.toolUseId);
         if (e.toolName === 'Agent' || e.toolName === 'Task') {
           if (typeof name === 'string') this.names.set(name, p);
         }
@@ -371,11 +401,12 @@ export class LaunchThings {
 
   private began(p: Indexed, uuid: string): void {
     this.group('waits').delete('m:' + uuid);
-    for (const key of this.grants.get(uuid) ?? []) this.change(p, 'blocked', key, true);
+    for (const key of this.grants.get(uuid) ?? []) {
+      for (const id of this.blocked.get(key) ?? []) this.change(this.prompts.get(uuid) ?? p, 'blocked', id, true);
+    }
   }
 
   private user(e: Event<'user.message'>, p: Indexed): void {
-    for (const key of typeof p.keys === 'string' ? [p.keys] : p.keys ?? []) if (key.startsWith('s:') || key.startsWith('c:')) this.change(p, 'waits', key, true);
     if (e.isSynthetic || e.parentToolUseId !== null || e.bash || e.origin === 'bash_echo' || isLocalCommand(e.origin, e.content)) return;
     if (isInterruptionMarker(e.origin, e.content)) {
       if (this.current) {
@@ -403,17 +434,19 @@ export class LaunchThings {
 
   private result(e: Event<'tool.result'>, p: Indexed): void {
     this.review(e.toolUseId, e.safeguard);
-    this.change(p, 'work', 'c:' + e.toolUseId, true);
-    const use = this.calls.get(e.toolUseId);
-    if (!use?.json) return;
-    const { toolName, input } = JSON.parse(use.json) as Event<'tool.use'>;
-    if (e.denial === 'automode-blocked') {
-      const blocked = blockedCallOf(toolName, input);
-      if (blocked) this.change(use, 'blocked', blockedKey(blocked));
+    this.group('work').delete('c:' + e.toolUseId);
+    const called = this.calls.get(e.toolUseId);
+    if (!called) return;
+    this.calls.delete(e.toolUseId);
+    const { place: use, tool: toolName, subject, deletion } = called;
+    if (e.denial === 'automode-blocked' && !e.parentToolUseId && subject) {
+      const same = this.blocked.get(subject) ?? new Set<string>();
+      this.blocked.set(subject, same.add(e.toolUseId));
+      this.change(use, 'blocked', e.toolUseId);
     }
     if (e.isError || e.parentToolUseId !== null) return;
     if (toolName === 'ListAgents') this.change(use, 'teammates', 'listing');
-    if (toolName === 'CronDelete' && typeof object(input).id === 'string') this.change(use, 'jobs', String(object(input).id), true);
+    if (deletion !== undefined) this.change(use, 'jobs', deletion, true);
     if (toolName !== SHEET_TOOL && toolName !== 'CronCreate') return;
     const text = typeof e.content === 'string' ? e.content : e.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
     if (toolName === 'CronCreate') {
