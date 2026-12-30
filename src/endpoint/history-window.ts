@@ -2,7 +2,7 @@
 // successful, empty answer. No per-id asynchronous work (not even a status call) before admission.
 import { setTimeout as wait } from 'node:timers/promises';
 import { packMessage, type CallMessage } from 'org-protocol';
-import { ENDED_HISTORY, HistoryAnswerSchema, HistoryFindAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
+import { HistoryAnswerSchema, HistoryFindAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
 import { ENGINE_PLACES_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY } from '@shared/host/socket-protocol';
 import { HistoryWindowInputSchema, HistoryFindInputSchema } from '@shared/ipc/schema/history';
 import type { SessionRanks } from './authorize';
@@ -108,16 +108,24 @@ export async function sendHistory(
       original = await ended(ctx, conversation, dispatch);
       if (!owns(original, first) || moved || !current(first)) return refuse();
     }
-    const read = await dispatch('engine-host', find ? 'history.find' : 'history.window', { ...ask, of: { conversation } });
+    // A device never chooses the heading, even when it asked for one explicitly.
+    const input = { ...ask, of: { conversation } };
+    if ('ended' in input) delete input.ended;
+    if (!target && 'maxBytes' in input) input.ended = true;
+    const read = await dispatch('engine-host', find ? 'history.find' : 'history.window', input);
     if (!read.ok) return refuse();
     let answer = (find ? HistoryFindAnswerSchema : HistoryAnswerSchema).parse(read.value);
     if (answer.is === 'searched' && (answer.conversation !== conversation || (answer.match && answer.match.conversation !== conversation))) return refuse();
     if (answer.is === 'window') {
-      if (answer.conversation !== conversation || answer.session.is !== 'there' ||
+      if (answer.conversation !== conversation ||
           answer.events.some(e => e.sessionId !== conversation || e.agentId !== (ask.agent ?? null))) return refuse();
-      if (!target) answer.session = ENDED_HISTORY;
-      else if (target.lane === 'A') answer.session.appSessionId = null;
-      else if (answer.session.appSessionId !== null && answer.session.appSessionId !== target.appSessionId) return refuse();
+      if (answer.session.is === 'ended') {
+        if (target) return refuse();
+      } else {
+        if (!target) return refuse();
+        if (target.lane === 'A') answer.session.appSessionId = null;
+        else if (answer.session.appSessionId !== null && answer.session.appSessionId !== target.appSessionId) return refuse();
+      }
     }
     if (answer.is === 'unavailable' || (!target && answer.is === 'unread')) return refuse();
     if ('appSessionId' in ask.of && answer.is === 'gone' && answer.why !== 'cleaned') answer = { is: 'gone', why: 'not-here' };

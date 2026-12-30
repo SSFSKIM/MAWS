@@ -141,7 +141,7 @@ it.each([false, true])('a real device reads through a certificate alone only for
     const remote = await openRemote(f, a, A, { certificates });
     const conversation = '6c000001-0000-4000-8000-0000000000c1';
     f.host.reads.set('history.window', () => ({ is: 'window', conversation, branch: 'b', before: null, after: 'e', end: true,
-      session: { is: 'there', appSessionId: null }, events: [] }));
+      session: { is: 'ended', at: null, title: null }, events: [] }));
     await remote.channel.send({ t: 'call', name: 'history.window', id: 'test', input: { of: { conversation }, from: { end: true }, maxBytes: 8192 } });
     for (let i = 0; i < (shared ? 1 : 2); i++) {
       const ask = await s.next(m => m.t === 'ownership?', 'sminos read', 1000);

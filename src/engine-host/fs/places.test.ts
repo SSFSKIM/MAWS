@@ -18,11 +18,11 @@ const place = (message: string, words?: string, block?: number): HistoryFrom => 
 const messages = (page: HistoryStretch) => page.events.flatMap((e) => e.kind === 'user.message' || e.kind === 'assistant.block.complete' ? [e.messageUuid] : []);
 const last: HistoryFrom = { end: true };
 
-function setup(file: MemoryFileReader, live?: Follow) {
+function setup(file: MemoryFileReader, live?: Follow, ended?: true) {
   const cache = new PageCache(64 * 1024 * 1024);
   const places = new Places(120000);
   const read = async (from: HistoryFrom, maxBytes = 8192) => {
-    const answer = await places.window({ of: { conversation }, from, maxBytes }, {
+    const answer = await places.window({ of: { conversation }, from, maxBytes, ended }, {
       conversation, appSessionId, path: file.path, open: () => file, live,
       options: { sessionId: conversation, appSessionId, agent: null, holders: () => 1, cache },
     });
@@ -235,12 +235,33 @@ describe('history.window', () => {
     stop();
   });
 
+  it('takes the heading from the transcript, not the requested page, abandoned branch or later bookkeeping', async () => {
+    const first = '2026-11-10T00:00:00Z';
+    const lastMessage = '2026-11-10T00:01:00Z';
+    const file = new MemoryFileReader(lines(
+      { ...user('a', null, 'x'.repeat(40000)), timestamp: first },
+      { type: 'custom-title', customTitle: 'The title' },
+      { ...assistant('b','a','y'.repeat(60000)), timestamp: lastMessage },
+      { type: 'ai-title', aiTitle: 'Generated' },
+      { type: 'system', subtype: 'turn_duration', uuid: 'end', parentUuid: 'b', durationMs: 1234, timestamp: '2026-11-10T00:04:00Z' },
+    ));
+    const { page, stop } = setup(file, undefined, true);
+    const opening = await page(place('a'));
+    expect(opening.session).toEqual({ is: 'ended', at: lastMessage, title: 'The title' });
+    file.append(lines({ type: 'custom-title', customTitle: '' }, { type: 'last-prompt', rewound: true, leafUuid: 'a' }));
+    expect((await page(last)).session).toEqual({ is: 'ended', at: first, title: 'Generated' });
+    file.replace(lines(user('c', null)));
+    expect((await page(last)).session).toEqual({ is: 'ended', at: null, title: null });
+    stop();
+  });
+
   it('leaves room for an ended heading even in a full middle piece', async () => {
-    const { page, stop } = setup(new MemoryFileReader(lines(user('u', null, 'x'.repeat(99000)))));
+    const title = '신기'.repeat(80);
+    const { page, stop } = setup(new MemoryFileReader(lines(user('u', null, 'x'.repeat(99000)), { type: 'custom-title', customTitle: title })), undefined, true);
     let piece = await page(place('u'));
     for (let i = 0; i < 4; i++) piece = await page(after(piece));
-    const session = { is: 'ended', at: null, title: null };
-    expect(Buffer.byteLength(JSON.stringify({ ...piece, session }))).toBeLessThanOrEqual(8192);
+    expect(piece.session).toEqual({ is: 'ended', at: null, title });
+    expect(Buffer.byteLength(JSON.stringify(piece))).toBeLessThanOrEqual(8192);
     stop();
   });
 

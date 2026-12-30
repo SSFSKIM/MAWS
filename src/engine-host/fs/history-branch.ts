@@ -18,6 +18,7 @@ export class HistoryBranch {
   private readonly prompts = new Map<MessageUuid, MessageUuid | null>();
   private readonly cuts: number;
   private count = 0;
+  lastMessageAt: string | null = null;
 
   constructor(private readonly source: PlaceSource) {
     const { follower, index } = source;
@@ -89,6 +90,12 @@ export class HistoryBranch {
         this.prompts.set(message, row);
       }
       if (!this.messages.has(message)) this.messages.set(message, at);
+    }
+    // Not the last record or last event: a duration, a progress row or an
+    // inherited timestamp is not the time a message was written.
+    if (fields.kind === 'user.message' || fields.kind === 'assistant.block.complete' || fields.kind === 'tool.result') {
+      const row = this.source.index.sourceOf(p);
+      if (row) this.lastMessageAt = this.source.follower.timestampOf(row) ?? this.lastMessageAt;
     }
     if (fields.kind === 'turn.started') this.turns.add(at);
     if (fields.kind === 'tool.result' && fields.toolUseId !== null) this.results.set(fields.toolUseId, p);

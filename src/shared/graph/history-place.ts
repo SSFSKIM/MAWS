@@ -91,9 +91,6 @@ export const HistoryStretchSchema = z.strictObject({
   session: z.union([z.strictObject({ is: z.literal('there'), appSessionId: AppSessionIdSchema.nullable() }), z.strictObject({ is: z.literal('ended'), at: z.string().nullable(), title: z.string().nullable() })]),
 });
 export type HistoryStretch = z.infer<typeof HistoryStretchSchema>;
-// The ownership statement supplies neither a timestamp nor a title. Neither
-// can be taken from a listing which may already describe another session.
-export const ENDED_HISTORY = { is: 'ended', at: null, title: null } as const satisfies HistoryStretch['session'];
 
 /** Why a place comes to nothing where it was asked for (P2's table). The tab and listings decide moved-on and elsewhere. */
 export const PlaceGoneSchema = z.strictObject({

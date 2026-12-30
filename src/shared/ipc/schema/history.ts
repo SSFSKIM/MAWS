@@ -8,6 +8,7 @@ export const HistoryWindowInputSchema = z.strictObject({
   of: HistoryOfSchema,
   agent: AgentIdSchema.optional(),
   from: HistoryFromSchema,
+  ended: z.literal(true).optional(), // endpoint to reader only: the device has no say in this
   maxBytes: z.number().int().min(HISTORY_WINDOW_MIN_ASK).max(HISTORY_WINDOW_MAX_ASK),
 });
 export type HistoryWindowInput = z.infer<typeof HistoryWindowInputSchema>;

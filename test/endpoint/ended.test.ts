@@ -40,11 +40,14 @@ async function setup(options: { older?: boolean; shared?: boolean; detached?: bo
   const remote = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.light-opening'] });
   const events = [{ kind: 'user.message', id: 'i', at: '2026-12-01T00:00:00Z', seq: null, sessionId: session, agentId: null, parentToolUseId: null,
     messageUuid: 'm', content: 'private'.repeat(10000), origin: null, isReplay: false, isSynthetic: false, bash: null }];
-  f.host.reads.set('history.window', () => ({ is: 'window', conversation: session, branch: 'b', before: null, after: 'edge', end: true, session: { is: 'there', appSessionId: 'old' }, events }));
+  f.host.reads.set('history.window', input => ({
+    is: 'window', conversation: session, branch: 'b', before: null, after: 'edge', end: true,
+    session: (input as { ended?: boolean }).ended ? { is: 'ended', at: '2026-12-01T00:00:00Z', title: 'First' } : { is: 'there', appSessionId: 'old' }, events,
+  }));
   f.host.reads.set('history.find', () => ({ is: 'searched', conversation: session, branch: 'b', share: 1, next: 'n', done: true, match: null }));
-  const ask = async (find = false, agent?: string) => {
+  const ask = async (find = false, agent?: string, claimEnded?: true) => {
     const id = 'read' + ++serial;
-    const input = { of: { conversation: session }, from: { end: true }, agent, ...(find ? { words: 'private', direction: 'earlier' } : { maxBytes: 131072 }) };
+    const input = { of: { conversation: session }, from: { end: true }, agent, ...(find ? { words: 'private', direction: 'earlier' } : { maxBytes: 131072, ended: claimEnded }) };
     await remote.channel.send({ t: 'call', id, name: find ? 'history.find' : 'history.window', input });
     const result = await waitFor(remote, m => m.t === 'result' && m.id === id, 'ended');
     expect(result.ok).toBe(true);
@@ -66,7 +69,7 @@ it('reaches the beginning under a final owner or an unnamed record on their own 
     const page = ask();
     const id = await answer(fact);
     expect(await answer(fact)).not.toBe(id);
-    expect(await page).toMatchObject({ is: 'window', before: null, session: { is: 'ended', at: null, title: null }, events: [{ messageUuid: 'm' }] });
+    expect(await page).toMatchObject({ is: 'window', before: null, session: { is: 'ended', at: '2026-12-01T00:00:00Z', title: 'First' }, events: [{ messageUuid: 'm' }] });
   }
   expect(reads()).toHaveLength(3);
   expect(f.host.sessions.size).toBe(0);
@@ -140,7 +143,10 @@ it.each(['rejoin', 'owner', 'engine'])('a %s change during packing withholds the
   await answer(final);
   expect(await page).toEqual(denied);
   expect(changed).toBe(true);
-  if (change === 'rejoin') expect(await ask()).toMatchObject({ is: 'window', session: { is: 'there', appSessionId: null } });
+  if (change === 'rejoin') {
+    expect(await ask(false, undefined, true)).toMatchObject({ is: 'window', session: { is: 'there', appSessionId: null } });
+    expect(f.host.calls.filter(c => c.name === 'history.window').at(-1)?.input).not.toHaveProperty('ended');
+  }
 });
 
 it('only authoritative endings; a launch, machine or earlier membership can rule out an unnamed record', () => {

@@ -32,7 +32,7 @@ it.skipIf(!tree)('an ended history page under two fresh disk reads with 300 smin
     f.host.reads.set('history.window', input => {
       const conversation = (input as { of: { conversation: string } }).of.conversation;
       return {
-        is: 'window', conversation, branch: 'b', before: null, after: 'next', end: true, session: { is: 'there', appSessionId: null },
+        is: 'window', conversation, branch: 'b', before: null, after: 'next', end: true, session: { is: 'ended', at: '2026-12-01T00:00:00Z', title: 'First' },
         events: [{ kind: 'user.message', id: 'i', at: '2026-12-01T00:00:00Z', seq: null, sessionId: conversation, agentId: null,
           parentToolUseId: null, messageUuid: 'm', content, origin: null, isReplay: false, isSynthetic: false, bash: null }],
       };
