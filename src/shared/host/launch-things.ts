@@ -99,7 +99,7 @@ export interface Indexed {
   turn?: Turn;
   keys?: string | string[];
   initial?: Indexed;
-  named?: string[];
+  named?: (string | Indexed)[];
   taken?: Indexed;
   start?: boolean;
 }
@@ -120,7 +120,7 @@ export class LaunchThings {
   private readonly blocks = new Map<string, Indexed>();
   private readonly open = new Map<Sort, Map<string, Indexed>>();
   private readonly history: Change[] = [];
-  private readonly names = new Map<string, Indexed>();
+  private readonly plugins = new Map<string, Map<string, Indexed>>();
   private readonly turns: Turn[] = [];
   private readonly prompts = new Map<string, Indexed>();
   private readonly messages: Indexed[] = [];
@@ -283,11 +283,11 @@ export class LaunchThings {
           this.current = undefined;
         }
         break;
-      case 'plugin.log': case 'plugin.status':
-        this.set(p, 'now', e.kind + ':' + e.plugin); break;
-      case 'plugin.load_issue': {
-        const key = e.plugin + ':' + e.level + ':' + e.message;
-        if (!this.group('now').has(key)) this.set(p, 'now', key);
+      case 'plugin.log': case 'plugin.status': case 'plugin.load_issue': {
+        const plugin = this.plugins.get(e.plugin) ?? new Map<string, Indexed>();
+        const key = e.kind === 'plugin.load_issue' ? e.level + ':' + e.message : e.kind;
+        if (e.kind !== 'plugin.load_issue' || !plugin.has(key)) plugin.set(key, p);
+        this.plugins.set(e.plugin, plugin);
         break;
       }
       case 'turn.started': {
@@ -351,10 +351,15 @@ export class LaunchThings {
         this.calls.set(e.toolUseId, { place: p, tool: e.toolName, subject: blocked ? subjectOf(blocked) : undefined, deletion: e.toolName === 'CronDelete' && typeof id === 'string' ? id : undefined });
         this.set(p, 'work', 'c:' + e.toolUseId);
         if (e.toolName === 'Agent' || e.toolName === 'Task') {
-          if (typeof name === 'string') this.names.set(name, p);
+          if (typeof name === 'string') this.change(p, 'names', name);
         }
         if (e.toolName === 'SendMessage' || e.toolName === 'MessageAgent') {
-          for (const who of Array.isArray(to) ? to : [to]) if (typeof who === 'string') (p.named ??= []).push(who);
+          // A future rename cannot name this message. A rewind restores the
+          // preceding entry in the name table for the next message.
+          for (const who of Array.isArray(to) ? to : [to]) {
+            const named = typeof who === 'string' ? this.group('names').get(who) : undefined;
+            if (named) (p.named ??= []).push(named);
+          }
         }
         break;
       }
@@ -368,7 +373,7 @@ export class LaunchThings {
         this.change(p, 'waits', 'r:' + e.requestId, true); break;
       case 'task.started': case 'subagent.started':
         this.status(p, e.taskId, 'running', e.kind === 'subagent.started' || e.taskType === 'local_agent' || e.taskType === 'subagent');
-        this.names.set(e.taskId, p);
+        this.change(p, 'names', e.taskId);
         break;
       case 'tasks.snapshot':
         for (const t of e.tasks) if (!this.statuses.has(t.taskId)) this.status(p, t.taskId, 'running', t.taskType === 'local_agent' || t.taskType === 'subagent');
@@ -383,7 +388,7 @@ export class LaunchThings {
         if (status === 'killed' || status === 'pending') this.status(p, e.taskId, status === 'killed' ? 'stopped' : 'running');
         break;
       }
-      case 'peer.message': if (e.fromName) this.names.set(e.from, p); break;
+      case 'peer.message': if (e.fromName) this.change(p, 'names', e.from); break;
       case 'boundary.rewind': {
         const turn = this.of('m:' + e.targetMessageUuid).find((q) => q !== p && q.turn)?.turn;
         if (!turn || turn.hidden) break;
@@ -479,7 +484,8 @@ export class LaunchThings {
     const kept = new Set<Indexed>();
     const done = new Set<string>();
     const short: OpeningShort = {};
-    const named = new Set<string>();
+    const named = new Set<string | Indexed>();
+    const omittedNames = new Set<string | Indexed>();
     let work = bytes + part.length * 10;
     const take = (root: Indexed): boolean => {
       const queue = [root];
@@ -509,9 +515,13 @@ export class LaunchThings {
           }
         }
         for (const key of p.named ?? []) {
-          if (named.size >= limits.names && !named.has(key)) { short.names = named.size + 1; continue; }
+          if (named.size === limits.names && !named.has(key)) {
+            omittedNames.add(key);
+            short.names = named.size + omittedNames.size;
+            continue;
+          }
           named.add(key);
-          const who = this.names.get(key) ?? this.of(key)[0];
+          const who = typeof key === 'string' ? this.of(key)[0] : key;
           if (who) queue.push(who);
         }
       }
@@ -522,6 +532,14 @@ export class LaunchThings {
     };
     if (includeOpen) {
       for (const sort of Object.keys(limits) as Sort[]) {
+        if (sort === 'names') continue; // only the names an event referred to
+        if (sort === 'now') {
+          let plugins = 0;
+          for (const plugin of this.plugins.values()) {
+            if (++plugins > limits.now || work <= 0) { short.now = this.plugins.size; break; }
+            for (const p of plugin.values()) if (p.order < first && !take(p)) { short.now = this.plugins.size; break; }
+          }
+        }
         const open = this.group(sort);
         let n = 0;
         for (const p of open.values()) {
