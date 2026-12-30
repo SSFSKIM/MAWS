@@ -17,7 +17,6 @@
 // on another machine that wasn't answered may have run, so the next one looks for the shell under the tab's label first.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, EventPayload, HostState, IpcError, MawsBridge, PtyAttach, PtyBefore, PtyExit, PtyId, PtyInfo } from '@shared/ipc/schema';
-import { keysNotTaken } from '@shared/machine/keys-away';
 import type { MachineRef } from '@shared/machine/ref';
 import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import type * as z from 'zod';
@@ -61,7 +60,7 @@ export interface TerminalInfo {
   visible: boolean;
   reconnect: 'exact' | 'lossy' | null; // which reattach path ran after a reload; null for a terminal this page spawned
   error: string | null; // why the terminal could not start (spawn or renderer failure), for the tool's bar
-  keysRefused: boolean; // RW9 F5: the last keys were not taken, its machine doesn't answer (@shared/machine/keys-away.ts)
+  keysAway: 'none' | 'let-go' | null; // RW9: its machine takes no keys now, and whether it left some of the last unanswered (`pty.keys`)
 }
 
 export interface TerminalHandle {
@@ -156,7 +155,6 @@ class Entry implements TerminalHandle {
   focusPending = false;
   start: Holder['start']; // RW9 F5
   keep: { told: string; with(info: TerminalInfo): void } | null = null; // `keepWith`'s
-  unechoed = false; // keys went out, and nothing came back since
   unsure = false; // a start or a look on another machine that wasn't answered: its shell may run there
   reattaches = 0; // P5 O2 M4: the reattach under way after a reconnect; an earlier one's answer is stale
 
@@ -184,7 +182,7 @@ class Entry implements TerminalHandle {
       visible: false,
       reconnect: null,
       error: null,
-      keysRefused: false,
+      keysAway: null,
     };
   }
 
@@ -269,6 +267,10 @@ export class TerminalRegistry {
     bridge.on('pty.data', (event) => this.receive(event));
     bridge.on('pty.exit', (event, from) => this.receiveExit(event, from.machine));
     bridge.on('pty.hostState', (state, from) => this.applyHost(state, from.machine));
+    bridge.on('pty.keys', ({ ptyId, taken, letGo }) => {
+      const entry = this.byPty.get(ptyId);
+      if (entry) this.update(entry, { keysAway: taken ? null : letGo ? 'let-go' : 'none' });
+    });
     bridge.on('layout.selectAll', () => this.selectAllFocused());
     bridge.on('settings.changed', () => this.refreshTheme());
     // C11 start: C11's appearance.monoFont is a `style` override of `--font-mono` on the root, set after settings.changed
@@ -452,7 +454,7 @@ export class TerminalRegistry {
     if (entry.info.ptyId) this.byPty.delete(entry.info.ptyId);
     entry.resetStream();
     entry.renderer?.reset();
-    this.update(entry, { status: 'starting', exit: null, ptyId: null, pid: null, reconnect: null, title: null, error: null, keysRefused: false });
+    this.update(entry, { status: 'starting', exit: null, ptyId: null, pid: null, reconnect: null, title: null, error: null, keysAway: null });
     if (!entry.renderer && !(await this.startRenderer(entry))) throw new Error(entry.info.error ?? 'the terminal renderer could not start');
     await this.spawn(entry); // the spawn a mounted terminal's first fit already started, or a new one
   }
@@ -618,27 +620,13 @@ export class TerminalRegistry {
     return entry.ready;
   }
 
-  private async typed(entry: Entry, ptyId: PtyId, data: string): Promise<void> {
-    const before = entry.unechoed;
-    entry.unechoed = true;
-    const result = await this.deps.ipc.invoke('pty.write', { ptyId, data });
-    const keysRefused = !result.ok && keysNotTaken(result.error.issues);
-    if (keysRefused) entry.unechoed = before;
-    if (entry.info.keysRefused !== keysRefused) this.update(entry, { keysRefused });
-  }
-
-  /** Whether keys went to it that nothing came back for: they may not have arrived. */
-  unanswered(id: TerminalId): boolean {
-    return this.entries.get(id)?.unechoed === true;
-  }
-
   private attachRenderer(entry: Entry, renderer: TerminalRenderer): void {
     if (entry.disposed) return renderer.dispose();
     entry.renderer = renderer;
     entry.container.append(renderer.element);
     renderer.onData((data) => {
       const { ptyId, status } = entry.info;
-      if (ptyId && status === 'running') void this.typed(entry, ptyId, data);
+      if (ptyId && status === 'running') void this.deps.ipc.invoke('pty.write', { ptyId, data });
     });
     renderer.onTitle((title) => this.update(entry, { title: title || null }));
     renderer.onAccelerationChange((acceleration) => this.update(entry, { acceleration }));
@@ -954,8 +942,6 @@ export class TerminalRegistry {
   }
 
   private dispatch(entry: Entry, item: Held): void {
-    entry.unechoed = false;
-    if (entry.info.keysRefused) this.update(entry, { keysRefused: false });
     if (item.kind === 'exit') return this.exited(entry, item.exit);
     if (item.offset < entry.nextOffset) return; // the replay (or an earlier chunk) covered it
     const end = item.offset + item.data.byteLength;
@@ -1136,7 +1122,6 @@ export class TerminalRegistry {
         else if (entry.renderer) void this.reattach(entry); // one without a renderer shows nothing and keeps no claim
       }
       this.readyPids.set(machine, state.pid);
-      for (const entry of this.entries.values()) if (ofMachine(entry) && entry.info.keysRefused) this.update(entry, { keysRefused: false });
     }
     this.publish();
   }

@@ -4,4 +4,3 @@
 export const KEYS_KEPT_MS = 5_000;
 /** The `issues` of a `pty.write` refused because its machine has not answered for that long. */
 export const KEYS_NOT_TAKEN = { keys: 'not-taken' } as const;
-export const keysNotTaken = (issues: unknown): boolean => (issues as { keys?: unknown } | null | undefined)?.keys === KEYS_NOT_TAKEN.keys;

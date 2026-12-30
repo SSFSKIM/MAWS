@@ -161,6 +161,8 @@ describe('remote terminal streams (P5 O7 M3)', () => {
       expect(l.last().request.pty).toMatchObject({ inputFrom: 3, inputSent: 3 });
     });
 
+    const said = (l: ReturnType<typeof lab>) => l.emitted.filter((e) => e.name === 'pty.keys').map((e) => { const { taken, letGo } = e.payload as { taken: boolean; letGo: boolean }; return taken ? 'taken' : letGo ? 'let go' : 'not taken'; });
+
     it('is let go after 5 s, all of it, and none is taken until the machine is back', async () => {
       const l = await running();
       await typed(l, 'rm '); // sent; whether it arrived nobody knows
@@ -168,42 +170,63 @@ describe('remote terminal streams (P5 O7 M3)', () => {
       await vi.advanceTimersByTimeAsync(4_000);
       expect(await typed(l, 'x\r')).toMatchObject({ ok: true });
       await vi.advanceTimersByTimeAsync(1_000);
+      expect(said(l)).toEqual(['let go']);
       expect(l.last().request.pty).toMatchObject({ inputFrom: 3, inputSent: 3 }); // a stream that names nothing of it
       expect(await typed(l, 'ls\r')).toMatchObject(refused);
       await l.cmd('pty.resize', { ptyId: 'pty-1', cols: 90, rows: 20 });
       l.last().sink.opened(OPEN);
       expect(sent(l)).toBe('');
       expect(l.last().controls).toEqual([{ resize: { cols: 90, rows: 20 } }]);
+      expect(said(l)).toEqual(['let go', 'taken']);
       expect(await typed(l, 'w')).toMatchObject({ ok: true });
       expect(sent(l)).toBe('w');
     });
 
-    it('waits again once the machine is back, until its stream is open', async () => {
+    it('is refused though nothing was typed, and waits again once the machine is back, until its stream is open', async () => {
       const l = await running();
+      l.link.lose();
       l.last().sink.closed('carrier');
-      l.link.set('down');
       await vi.advanceTimersByTimeAsync(60_000);
+      expect(said(l)).toEqual(['not taken']);
       expect(await typed(l, 'x')).toMatchObject(refused);
-      l.link.set('up');
+      l.link.relink();
       expect(await typed(l, 'w')).toMatchObject({ ok: true });
       l.last().sink.opened(OPEN);
       expect(sent(l)).toBe('w');
+      expect(said(l)).toEqual(['not taken', 'taken']);
     });
 
-    it('is counted from the first key left unanswered where the cut is silent', async () => {
+    it('is counted from the first key left unanswered where the cut is silent, and what the open stream had queued goes with it', async () => {
       const l = await running();
       await typed(l, 'a');
       await vi.advanceTimersByTimeAsync(3_000);
       l.last().sink.credit(1);
+      const silent = l.last();
       await typed(l, 'rm x\r');
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(await typed(l, 'y')).toMatchObject(refused); // the link still counts as up
-      await vi.advanceTimersByTimeAsync(10_000);
-      l.last().sink.closed('carrier');
-      await vi.advanceTimersByTimeAsync(0);
-      l.last().sink.opened(OPEN);
+      await vi.advanceTimersByTimeAsync(5_000); // the link still counts as up
+      expect(silent.closed).not.toBeNull();
       expect(l.last().request.pty).toMatchObject({ inputFrom: 6, inputSent: 6 });
+      expect(await typed(l, 'y')).toMatchObject(refused);
+      l.last().sink.closed('carrier');
+      l.last().sink.opened(OPEN);
       expect(sent(l)).toBe('');
+      expect(said(l)).toEqual(['let go', 'taken']);
+    });
+
+    it('is let go where the timer ran late: the Mac slept through the drop', async () => {
+      for (const back of ['opened', 'relink'] as const) {
+        const l = await running();
+        if (back === 'relink') l.link.lose();
+        l.last().sink.closed('carrier');
+        await typed(l, 'rm x\r');
+        vi.setSystemTime(Date.now() + 3_600_000);
+        if (back === 'relink') l.link.relink();
+        else l.last().sink.opened(OPEN);
+        l.last().sink.opened(OPEN);
+        expect(l.link.streams.flatMap((stream) => stream.sent), back).toEqual([]);
+        expect(await typed(l, 'w')).toMatchObject({ ok: true });
+        expect(sent(l)).toBe('w');
+      }
     });
 
     it('goes on while the machine takes a long paste piece by piece', async () => {
@@ -229,6 +252,20 @@ describe('remote terminal streams (P5 O7 M3)', () => {
       await l.cmd('pty.ack', { ptyId: 'pty-1', offset: 100 });
       l.last().sink.opened(OPEN);
       expect(sent(l)).toBe('\x03q');
+      // but not for a machine that went meanwhile
+      l.last().sink.credit(2);
+      l.last().sink.data(100, new Uint8Array(100));
+      l.last().sink.closed('behind');
+      l.link.lose();
+      await typed(l, 'rm x\r');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(said(l)).toEqual(['let go']);
+      expect(await typed(l, 'y')).toMatchObject(refused);
+      l.link.relink();
+      await l.cmd('pty.ack', { ptyId: 'pty-1', offset: 200 });
+      l.last().sink.opened(OPEN);
+      expect(sent(l)).toBe('');
+      expect(said(l)).toEqual(['let go', 'taken']);
     });
   });
 

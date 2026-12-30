@@ -7,7 +7,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_TERMINALS_CAPABILITY, FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { addressOf, bareOf } from '@shared/machine/address';
-import { KEYS_NOT_TAKEN } from '@shared/machine/keys-away';
 import type { MachineRef } from '@shared/machine/ref';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { ensureShownInstances, instanceOf, panelHost, registerPanelTool, togglePinned } from '../../panel/host';
@@ -40,7 +39,7 @@ const S = addressOf(OTHER_MACHINE, 'session-new' as AppSessionId);
 function studio() {
   type Pty = { ptyId: string; label: string; chat: string; appSessionId: string | null; pid: number; cwd: string; alive: boolean; process: string; idle: boolean };
   const said = {
-    now: 'one', away: false, held: null as Promise<void> | null /* a start’s answer waits on it */, unheard: 0 /* answers of it that are lost, done as they were */, attaches: true, takesKeys: true, ptys: [] as Pty[], asked: [] as string[],
+    now: 'one', away: false, held: null as Promise<void> | null /* a start’s answer waits on it */, unheard: 0 /* answers of it that are lost, done as they were */, attaches: true, ptys: [] as Pty[], asked: [] as string[],
     answer(name: string, input: Record<string, unknown>) {
       said.asked.push(name);
       if (name === 'pty.hostState') return ok({ state: said.away ? 'starting' : 'ready', pid: null, restarts: 0, revision: said.asked.length });
@@ -61,7 +60,6 @@ function studio() {
       const whole = ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle }: Pty) => ({ ptyId, label, appSessionId, chat, pid, cwd, alive, process, idle, shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 2 });
       if (name === 'pty.listBefore') return ok({ ptys: said.ptys.filter((pty) => pty.chat === input.chat).map(whole) });
       if (name === 'pty.listFor') return ok({ ptys: said.ptys.filter((pty) => pty.appSessionId === input.appSessionId).map(whole).map(({ chat: _chat, process: _process, idle: _idle, ...info }) => (void [_chat, _process, _idle], info)) });
-      if (name === 'pty.write' && !said.takesKeys) return { ok: false as const, error: { code: 'host_unavailable', message: 'studio doesn’t answer', issues: KEYS_NOT_TAKEN } };
       if (name === 'pty.attach' && !said.attaches) return fail('the link went');
       if (name === 'pty.endBefore') {
         for (const pty of said.ptys) if (pty.chat === input.chat && pty.appSessionId === null && !(input.keep as string[]).includes(pty.label)) pty.alive = false;
@@ -89,6 +87,7 @@ function studio() {
 
 let there: ReturnType<typeof studio>;
 let off: () => void;
+let main: ReturnType<typeof installFakeMain> | undefined; // the first: the page's one registry listens to it from then on
 const roster = (state: 'up' | 'down' = 'up', capabilities: string[] = [FOLDERS_CAPABILITY, FOLDER_TERMINALS_CAPABILITY]) => act(() => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities, state: state === 'up' ? 'up' : 'connecting' } as never)]));
 const choose = (target: SpawnTarget | null) => act(() => useRemoteSpawn.getState().choose(A, target));
 
@@ -100,12 +99,13 @@ beforeEach(() => {
   useSessions.setState({ records: new Map() }); // the chat has not started
   there = studio();
   onThisMac.length = 0;
-  installFakeMain((name, input, target) => {
+  const fake = installFakeMain((name, input, target) => {
     const machine = (typeof target === 'string' ? target : (target as { machine?: MachineRef } | undefined)?.machine) ?? TEST_MACHINE;
     if (name.startsWith('pty.') && machine === TEST_MACHINE) onThisMac.push(name);
     if (name.startsWith('pty.') || name.startsWith('folder.')) return machine === OTHER_MACHINE ? there.answer(name, input ?? {}) : name === 'pty.hostState' ? ok({ state: 'ready', pid: 1, restarts: 0, revision: 1 }) : fail(`${name} asked of this Mac`);
     return ok();
   });
+  main ??= fake;
   roster();
   off = registerPanelTool(terminalTool);
 });
@@ -422,38 +422,23 @@ describe('the chat’s end and its start', () => {
 
 describe('while its machine takes no keys', () => {
   const line = () => screen.queryByRole('status', { name: TERMINAL.keysAwayLabel })?.textContent ?? null;
-  const typed = async (tab: string, data: string) => {
-    (terminals.get(infoOf(tab)!.id)!.renderer as FakeRenderer).type(data);
-    await act(async () => {});
-  };
-  const away = (since: number) => act(() => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY, FOLDER_TERMINALS_CAPABILITY], state: 'down', since: new Date(since).toISOString() } as never)]));
-  const running = async () => {
+  const roster = (state: 'up' | 'down', since = Date.now()) => act(() => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY, FOLDER_TERMINALS_CAPABILITY], state, since: new Date(since).toISOString() } as never)]));
+
+  it('says so in the words the chat has for the machine, from when main says it until it takes them again', async () => {
     choose(TARGET);
     const tab = newTab();
     await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
-    return tab;
-  };
-
-  it('says so from 5 s after the drop, in the words the chat has for the machine, until it is back', async () => {
-    await running();
-    away(Date.now() - 4_500);
+    const { ptyId } = infoOf(tab)!;
+    const keys = (taken: boolean, letGo = false) => act(() => main!.emit('pty.keys', { ptyId: ptyId!.split('/').at(-1)! as typeof ptyId & string, taken, letGo }, OTHER_MACHINE));
     expect(line()).toBeNull();
-    await waitFor(() => expect(line()).toBe('Reconnecting to studio… Keys typed now aren’t sent.'), { timeout: 2_000 });
-    away(Date.now() - 61_000);
-    await waitFor(() => expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent.'));
-    roster('up');
-    expect(line()).toBeNull();
-  });
-
-  it('says so at the first key refused where the link still counts as up, and what went out before it may not have arrived', async () => {
-    const tab = await running();
-    await typed(tab, 'ls');
-    expect(line()).toBeNull();
-    there.takesKeys = false;
-    await typed(tab, '\r');
+    keys(false, true);
     expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent. The last ones may not have arrived.');
-    there.takesKeys = true;
-    await typed(tab, 'x');
+    keys(false);
+    roster('down');
+    expect(line()).toBe('Reconnecting to studio… Keys typed now aren’t sent.');
+    roster('down', Date.now() - 61_000);
+    expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent.');
+    keys(true);
     expect(line()).toBeNull();
   });
 
