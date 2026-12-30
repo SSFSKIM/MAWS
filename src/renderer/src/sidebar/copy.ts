@@ -19,6 +19,7 @@ export const SIDEBAR = {
   hasNotReported: 'hasn’t reported', // after a machine's name, in `nothing`'s place or under the list
   since: (when: string | null) => (when === null ? '' : ` since ${when}`), // after it, of one that has been silent for long
   haveNotReported: (machines: number) => `${machines} machines haven’t reported`,
+  updateToHear: (machines: readonly string[]) => (machines.length === 1 ? `Update MAWS on ${machines[0]} to see what its terminals ask` : `Update MAWS on ${machines.length} machines to see what their terminals ask`),
   listedSoon: 'Listed when the pointer leaves.', // as long as `nothing`, whose line it takes: no row moves
   reconnecting: 'Reconnecting to this Mac’s sessions…',
   draft: (title: string) => `${title}, not sent yet`, // its row's name

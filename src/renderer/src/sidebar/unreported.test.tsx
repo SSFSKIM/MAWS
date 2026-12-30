@@ -68,6 +68,38 @@ describe('an empty list', () => {
     expect([saysNothing(), line()]).toEqual([true, null]);
   });
 
+  it('says nothing either while what waits on this Mac itself could not be read', () => {
+    view();
+    roster();
+    expect(saysNothing()).toBe(true);
+    act(() => useAttention.getState().beginSnapshot(TEST_MACHINE));
+    act(() => useAttention.getState().cancelSnapshot(TEST_MACHINE));
+    expect([saysNothing(), line()]).toEqual([false, null]);
+    act(() => useAttention.getState().applySnapshot([], TEST_MACHINE));
+    expect(saysNothing()).toBe(true);
+  });
+
+  it('says of an older machine with a terminal session of the person’s what it can’t tell, once nobody is silent', () => {
+    view();
+    const row = (over: object) => act(() => useSessions.setState({ listed: new Map([[addressOf(OTHER_MACHINE, 'e1' as AppSessionId), { mine: true, lane: 'A', state: 'busy', ...over } as unknown as ListedSession]]) }));
+    const older = machine('mini', { state: 'up', generation: 1, capabilities: ['rl2.feeds'] });
+    row({ lane: 'B' });
+    roster(older);
+    says(OTHER_MACHINE);
+    expect(saysNothing(), 'it said all there is').toBe(true);
+    row({ state: 'stopped' });
+    expect(saysNothing()).toBe(true);
+    row({});
+    expect([saysNothing(), line()]).toEqual([false, 'Update MAWS on mini to see what its terminals ask']);
+    expect(unreportedWords(unreportedNow())).toBe('Update MAWS on mini to see what its terminals ask');
+    says(OTHER_MACHINE, false);
+    pass(NAMED_AFTER_MS);
+    expect(line()).toBe('mini hasn’t reported');
+    says(OTHER_MACHINE);
+    roster(machine('mini', { state: 'up', generation: 2, capabilities: ['rl2.feeds', 'rl2.whose-session', 'rl2.terminal-requests'] }));
+    expect(saysNothing()).toBe(true);
+  });
+
   it.each<[string, () => void]>([
     ['its link is lost', () => roster(machine('mini', { state: 'down', generation: 1, since: new Date().toISOString() }))],
     ['its attention alone stalls', () => says(OTHER_MACHINE, false)],
@@ -133,6 +165,7 @@ describe('an empty list', () => {
   });
 
   it('says nothing while the roster names this Mac alone because the org’s machines are still being read', () => {
+    fillStores(scenarioFile('empty'));
     act(() => useMachines.getState().applyRoster([local], true));
     expect(unreportedNow()).toEqual([]);
     expect(renderHook(() => useUnreported(false)).result.current).toEqual({ all: false, silent: [] });

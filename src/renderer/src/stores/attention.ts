@@ -97,8 +97,9 @@ export interface AttentionState {
   // UX wave U1a (Reported 9): a session's list that the machine's feed and lists never carry (lane A's mirror of a remote
   // terminal session, `lane-a/remote-connect.ts`), written at once, never buffered, and left standing, its drafts with it,
   // by the machine's snapshots until the mirror ends (`items` null). RW10 G1: the feed carries a terminal session's requests
-  // too; while a mirror speaks, one that lists nothing included, its word on them is the newer and stands alone.
-  applyMirrored(change: { appSessionId: AppSessionId; items: AttentionItem[] | null }, machine: MachineRef): void;
+  // too. Neither's silence takes one the other lists, since either can be behind or cut alone; the mirror's word that one
+  // was settled or taken (`over`) does.
+  applyMirrored(change: { appSessionId: AppSessionId; items: AttentionItem[] | null; over?: readonly AttentionId[] }, machine: MachineRef): void;
   // P5 O7 M6: another machine's feed snapshot (`remote.attention`), its partition replaced whole and greyed or not.
   applyRemote(snapshot: EventPayload<'remote.attention'>): void;
   /** RW4: access to these sessions was taken away: what waits there goes; what the person wrote for it stays. */
@@ -310,7 +311,7 @@ interface Partition {
   // U1a: those of its sessions whose list the mirror writes (`applyMirrored`), with the mirror's items, which no snapshot
   // replaces. The question sheet's C6.2 (Z11): such a session's list is the mirror's items followed by the feed's (`feed`),
   // since the feed now says a terminal session's sheet items under the same address; each writer replaces its own part.
-  mirrored: Map<AppSessionId, AttentionItem[]>;
+  mirrored: Map<AppSessionId, { items: AttentionItem[]; over: ReadonlySet<AttentionId> }>;
   feed: Map<AppSessionId, AttentionItem[]>; // C6.2: what the feed, a snapshot or a change, last wrote for each session
 
   buffer: Map<AppSessionId, AttentionItem[]> | null;
@@ -344,15 +345,16 @@ export function createAttentionStore() {
     return p;
   };
   // C6.2 (Z11): a session's list, `current` kept where it holds the same items: a mirrored session's is the mirror's items
-  // followed by the feed's own (RW10 G1: not the requests both know, which keep the moment the feed gave them, so that a
-  // draft goes on when the session is opened); any other's is the feed's as written
+  // followed by the feed's (RW10 G1: a request both list is one item, of the moment the feed gave it, so that a draft goes
+  // on when the session is opened; and not one the mirror says is over); any other's is the feed's as written
   const listOf = (p: Partition, id: AppSessionId, current: AttentionItem[] | undefined): AttentionItem[] | undefined => {
     const mine = p.mirrored.get(id);
     const theirs = p.feed.get(id);
     if (mine === undefined) return theirs;
     const both = new Map(theirs?.filter(isTerminals).map((item) => [item.id, item]));
-    const stands = both.size === 0 ? mine : mine.map((item) => (both.has(item.id) && both.get(item.id)!.createdAt !== item.createdAt ? { ...item, createdAt: both.get(item.id)!.createdAt, stateChangedAt: both.get(item.id)!.createdAt } : item));
-    const rest = theirs?.filter((item) => !isTerminals(item)) ?? [];
+    const stands = both.size === 0 ? mine.items : mine.items.map((item) => (both.has(item.id) && both.get(item.id)!.createdAt !== item.createdAt ? { ...item, createdAt: both.get(item.id)!.createdAt, stateChangedAt: both.get(item.id)!.createdAt } : item));
+    const own = new Set(mine.items.map((item) => item.id));
+    const rest = theirs?.filter((item) => !isTerminals(item) || (!own.has(item.id) && !mine.over.has(item.id))) ?? [];
     const next = rest.length === 0 ? stands : [...stands, ...rest];
     return current !== undefined && current.length === next.length && current.every((item, i) => item === next[i]) ? current : next;
   };
@@ -503,10 +505,10 @@ export function createAttentionStore() {
         const greyed = p.greyed && !get().greyed.has(appSessionId) ? greyedAfter(p, []) : get().greyed;
         set({ bySession, greyed, version: get().version + 1, ...forgetting(bySession) });
       },
-      applyMirrored({ appSessionId, items }, machine) {
+      applyMirrored({ appSessionId, items, over }, machine) {
         const p = partition(machine);
         if (items === null) p.mirrored.delete(appSessionId);
-        else p.mirrored.set(appSessionId, items);
+        else p.mirrored.set(appSessionId, { items, over: new Set(over) });
         p.sessions.add(appSessionId);
         // C6.2 (Z11): the feed's part stands, after the mirror's items or, the mirror emptied, alone
         const list = listOf(p, appSessionId, undefined) ?? [];

@@ -6,6 +6,7 @@ import { sinceOf, unreportedWords, type Unreported } from './unreported';
 /** The machines nothing can be said for, in a line. Said, never why: one that is off, asleep or out of reach is silent alike. */
 export function UnreportedWords({ silent }: { silent: readonly Unreported[] }) {
   useNow(); // "since 11:40 PM" is "since yesterday" after midnight
+  if (silent[0]?.older === true && silent.length === 1) return <>{unreportedWords(silent)}</>;
   if (silent.length === 1) {
     const [machine] = silent as [Unreported];
     // a long name gives way, never what is said of it; since when goes under it where there is no room beside it

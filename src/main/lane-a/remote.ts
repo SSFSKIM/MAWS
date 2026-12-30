@@ -774,12 +774,16 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
   function answer(link: RemoteLink, id: string, request: string, given: RequestAnswer, client: ClientRef, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
     const s = sessionOf(link, id, false);
     const watched = s !== null && hasMain(s) && stateOf(s)?.bridge !== 'starting'; // RW10 G1: with nothing of it here yet, the card is the feed's
-    if (!watched && presented !== undefined && deps.request !== undefined) return unwatched(link, id, request, given, client, presented, deps.request);
-    if (s === null) return answerOn(s, request, given, client, presented, () => true);
     const offline = (): LaneAAnswerOutput => {
-      const { code, message } = controlOf({ state: 'refused', reason: 'offline' }, s.link.name, 'answer') as Extract<ControlResult, { state: 'refused' }>;
+      const { code, message } = controlOf({ state: 'refused', reason: 'offline' }, link.name, 'answer') as Extract<ControlResult, { state: 'refused' }>;
       return { outcome: 'refused', code, message };
     };
+    if (!watched && presented !== undefined && deps.request !== undefined) {
+      const ask = deps.request;
+      if (link.peerCapabilities() === null) return Promise.resolve(offline()); // up, but between two channels: nothing to press on
+      return onThisChannel(link, (held) => unwatched(link, id, request, given, client, presented, ask, () => (held() ? null : offline())), offline);
+    }
+    if (s === null) return answerOn(s, request, given, client, presented, () => true);
     return onThisChannel(s.link, (held) => answerOn(s, request, given, client, presented, held), offline);
   }
   async function answerOn(s: Session | null, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer | undefined, held: () => boolean): Promise<LaneAAnswerOutput> {
@@ -831,7 +835,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
    * is held of it, so it costs one exchange; whether that still stands, the session's own controls and this device's
    * rights are the machine's and its sminos's to say, as they are for any answer when it lands.
    */
-  async function unwatched(link: RemoteLink, id: string, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer, ask: NonNullable<RemoteLaneADeps['request']>): Promise<LaneAAnswerOutput> {
+  async function unwatched(link: RemoteLink, id: string, request: string, given: RequestAnswer, client: ClientRef, presented: LaneAPresentedAnswer, ask: NonNullable<RemoteLaneADeps['request']>, ended: () => LaneAAnswerOutput | null): Promise<LaneAAnswerOutput> {
     const gone = (message = 'it is no longer pending'): LaneAAnswerOutput => ({ outcome: 'not_pending', settled: null, message });
     const answer = await ask(link.machine, id, request, 'kept');
     if (answer === null) return gone();
@@ -846,6 +850,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const digest = { session: id, request, tool: asked.tool, input_sha256: asked.inputSha256 };
     const args = await argsOf(read.intent, digest, asked.appearance, presented);
     if ('outcome' in args) return args.outcome === 'stale' ? stale : args;
+    const over = ended(); // asked in the step that makes the act
+    if (over !== null) return over;
     const s = sessionOf(link, id, true)!;
     const outcome = await act({ s, launch: asked.launch }, args.rpc, args.args, { target: request, requestDigest: digest, client, appearance: presented.appearance ?? null });
     return outcomeOf(outcome, link.name, args.rpc, null);

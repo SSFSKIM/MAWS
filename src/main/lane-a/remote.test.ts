@@ -384,6 +384,23 @@ describe('an answer to a session no window watches', () => {
     lane.stop();
   });
 
+  // a press belongs to the channel it was made on: what it reads first can outlast one
+  it('makes no act once the link it was pressed on is lost, nor while there is none', async () => {
+    const { link, lane, answer, shown, request } = await lab();
+    let read!: (value: unknown) => void;
+    request.mockImplementationOnce(() => new Promise((resolve) => (read = resolve)) as never);
+    const pressed = answer(ALLOW, shown);
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    link.lose();
+    expect(await pressed).toMatchObject({ outcome: 'refused', code: 'offline' });
+    expect(await answer(ALLOW, shown), 'no link').toMatchObject({ outcome: 'refused', code: 'offline' });
+    link.relink();
+    read(await (request as unknown as () => Promise<unknown>)());
+    expect(await answer(ALLOW, shown), 'pressed again').toEqual({ outcome: 'delivered' });
+    expect(link.acts, 'the first one, read by then, made none').toHaveLength(1);
+    lane.stop();
+  });
+
   it('says what the machine makes of it: another’s answer first, this member’s right, a link that is gone', async () => {
     const { link, lane, answer, shown } = await lab();
     link.onAct = (act) => act.settle({ state: 'failed', error: { code: 'not-pending' } });

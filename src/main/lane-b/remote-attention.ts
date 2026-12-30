@@ -362,11 +362,12 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   /**
    * C6.2 (Z9): what the feed says, derived from what the wire said: in the listed shape each sheet item under its row, in
    * the order each row first appears in the wire's, and the items no row places held back; in today's shape the wire
-   * groups as they are. RW4: nothing of a session closed to this person is said, or held back, while it is.
+   * groups as they are. RW4: nothing of a session closed to this person is said, or held back, while it is; where each
+   * item names its own row, its group is only what a change replaces, and says nothing of whose it is.
    */
   function place(machine: MachineRef, feed: Feed): void {
     feed.silent = new Set([...feed.quiet.values()].flatMap((ids) => [...ids]));
-    const groups = new Map([...feed.groups].filter(([group]) => !feed.owner.barred(group)));
+    const groups = feed.terminal ? feed.groups : new Map([...feed.groups].filter(([group]) => !feed.owner.barred(group)));
     if (!feed.listed) {
       feed.sessions = groups;
       feed.unplaced = [];
@@ -378,7 +379,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     for (const [group, items] of groups) {
       for (const item of items) {
         const row = feed.terminal ? rowOfNamed(item, placed) : rowOfItem(item, group, placed);
-        if (row !== null && feed.owner.barred(row)) continue;
+        if (feed.owner.barred(row ?? item.appSessionId)) continue;
         if (row === null) unplaced.push(item);
         else sessions.set(row, [...(sessions.get(row) ?? []), row === item.appSessionId ? item : { ...item, appSessionId: row as AppSessionId }]);
       }

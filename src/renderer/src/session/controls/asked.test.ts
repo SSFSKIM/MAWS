@@ -82,12 +82,12 @@ describe('a request of a session no window has open', () => {
     expect(c.controls().answerCapability(c.item, ALLOW)).toEqual({ available: false, reason: 'mini isn’t reachable' });
   });
 
-  it('keeps its view when the session it was opened in closes, and reads then what its answer is held against', async () => {
+  it('is not answered by a view that doesn’t say which process asked, nor read again at the press', async () => {
     const c = await card(raised());
-    useAttention.setState({ requests: new Map([[c.item.id, { ...c.event }]]) }); // as the watch of the session wrote it
-    expect(await c.answer(ALLOW)).toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(c.fake.invoked('attention.request')).toHaveLength(2);
-    expect(c.fake.invoked('laneA.answer')).toMatchObject([{ presented: { launch: 'L1', appearance: 'raise-1' } }]);
+    useAttention.setState({ requests: new Map([[c.item.id, { ...c.event }]]) }); // as a watch wrote it
+    expect(await c.answer(ALLOW)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(c.fake.invoked('attention.request')).toHaveLength(1);
+    expect(c.fake.invoked('laneA.answer')).toEqual([]);
   });
 
   it('goes by the session’s own state once that is there, and not before', async () => {

@@ -208,7 +208,7 @@ describe('a mirrored session of another machine', () => {
   });
 
   // RW10 G1: the feed lists the same requests, an exchange behind the mirror
-  it('is one item for a request the feed lists too, the mirror’s word the newer while it speaks and the feed’s once it ends', () => {
+  it('is one item for a request the feed lists too; either one’s silence takes nothing the other lists, the mirror’s word that it is over does', () => {
     const store = createAttentionStore();
     const theirs = { ...asked, createdAt: '2026-09-28T08:59:58Z', stateChangedAt: '2026-09-28T08:59:58Z' };
     const list = () => store.getState().bySession.get(T);
@@ -218,7 +218,9 @@ describe('a mirrored session of another machine', () => {
     store.getState().applyMirrored({ appSessionId: T, items: [asked] }, OTHER_MACHINE); // the session is opened
     expect(list()).toEqual([theirs]);
     expect(selectQuestion(store.getState(), list()![0]!)?.draft, 'what was written before it was opened').toBe(draft);
-    store.getState().applyMirrored({ appSessionId: T, items: [] }, OTHER_MACHINE); // answered here: the feed has not said so yet
+    store.getState().applyMirrored({ appSessionId: T, items: [] }, OTHER_MACHINE); // its watch has not said it yet, or stalls
+    expect(list()).toEqual([theirs]);
+    store.getState().applyMirrored({ appSessionId: T, items: [], over: [asked.id] }, OTHER_MACHINE); // answered here: the feed has not said so yet
     expect(list()).toEqual([]);
     store.getState().applyRemote({ machine: OTHER_MACHINE, items: [theirs], greyed: false });
     expect(list()).toEqual([]);

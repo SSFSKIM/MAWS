@@ -505,6 +505,25 @@ describe('a machine that says what its terminal sessions ask', () => {
     expect(l.said('attention.changed').at(-1)).toEqual({ appSessionId: E, items: [] });
   });
 
+  // the group is what a change replaces; its app session may have been another terminal's before, closed to this person
+  it('goes by the session each item names, not by its group, for what is closed to this person', async () => {
+    const l = asks();
+    const [other, gone] = ['5eed0000-0000-4000-8000-0000000000e2', '5eed0000-0000-4000-8000-0000000000e3'];
+    const of = (session: string) => ({ ...raised(), id: `lane-a:${session}:toolu_1` as AttentionItem['id'], appSessionId: session as AttentionItem['appSessionId'], sessionId: session });
+    body(l, []);
+    for (const session of [P, gone]) {
+      ownerOf(l.mini).view({ session, first: () => true, changed: () => {} }).subscribe({ session: { lane: 'B', id: session }, view: 'full', cursor: null }, { subbed() {}, snapshot() {}, event() {}, paused() {}, resumed() {}, ended() {} });
+      const { sink } = l.mini.open().at(-1)!;
+      sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
+      sink.snapshot({ epoch: 'L1', seq: 0 }, {});
+      sink.ended('grade');
+    }
+    await Promise.resolve();
+    l.feed().sink.event({ epoch: EPOCH, seq: 1 }, { appSessionId: P, items: [of(other), of(gone)], silent: [], launches: {} });
+    expect([...l.attention.machine(MINI)!.sessions.keys()]).toEqual([other]);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
+  });
+
   it('reads what one asks of the machine by its group, once for a press, and has no such request once it is answered', async () => {
     const l = asks();
     body(l, [raised()]);
