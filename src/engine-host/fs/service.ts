@@ -1285,6 +1285,25 @@ export class FsService {
     return this.readHistory(ask);
   }
 
+  // A finished child can live only in a predecessor's folder. Use the listing's verified order and
+  // keep the physical transcript for its results, but stamp events with the admitted conversation.
+  private async historyChild(conversation: SessionId, transcript: string, agentId: AgentId) {
+    for (const source of this.folderChain(conversation)) {
+      const parent = source === conversation ? transcript : await storeTranscript(this.paths, source, this.listed.get(source)?.path);
+      if (!parent) continue;
+      const dir = join(dirname(parent), source);
+      const child = (await this.subagentReader.list(dir)).find(entry => entry.agentId === agentId);
+      if (!child) continue;
+      // A running child may have been linked into the successor. Never take a link as evidence:
+      // find the same id independently in the folder holding the actual file.
+      const path = await realpath(child.transcriptPath);
+      if (path !== join(await realpath(dirname(parent)), source, relative(dir, child.transcriptPath))) continue;
+      const agent = { agentId, parentToolUseId: (child.meta?.toolUseId ?? null) as ParentToolUseId | null };
+      return { source, parent, path, agent };
+    }
+    return null;
+  }
+
   private readHistory(ask: HistoryWindowInput): Promise<HistoryAnswer>;
   private readHistory(ask: HistoryWindowInput, read: ResultRead): Promise<ResultAnswer>;
   private async readHistory(ask: HistoryWindowInput, read?: ResultRead): Promise<HistoryAnswer | ResultAnswer> {
@@ -1295,18 +1314,16 @@ export class FsService {
       const listed = this.listed.get(conversation);
       const transcript = await storeTranscript(this.paths, conversation, listed?.path);
       if (!transcript) return listed || this.known.has(conversation) || this.cleaned.has(conversation) ? { is: 'gone', why: 'cleaned' } : { is: 'unread' };
-      let path = transcript;
-      let agent: FollowOptions['agent'] = null;
-      if (ask.agent !== undefined) {
-        // Never interpolate the requested id into a path, or fall back to the tab's current session.
-        const dir = join(dirname(transcript), conversation);
-        const child = (await this.subagentReader.list(dir)).find(entry => entry.agentId === ask.agent);
-        if (!child) return { is: 'gone', why: 'absent' };
-        const root = join(await realpath(dirname(transcript)), conversation, 'subagents');
-        path = await realpath(child.transcriptPath);
-        if (!path.startsWith(root + sep)) return { is: 'unavailable' };
-        agent = { agentId: ask.agent, parentToolUseId: (child.meta?.toolUseId ?? null) as ParentToolUseId | null };
-      }
+      const child = ask.agent === undefined ? null : await this.historyChild(conversation, transcript, ask.agent);
+      if (ask.agent !== undefined && !child) return { is: 'gone', why: 'absent' };
+      const path = child?.path ?? transcript;
+      const agent = child?.agent ?? null;
+      // A predecessor that split off or now runs in its own right is not this session's to read.
+      const joined = () => !child || child.source === conversation || (
+        this.bindings.appIdOf(conversation) === appSessionId && this.bindings.appIdOf(child.source) === null &&
+        this.folderChain(conversation).includes(child.source) && !this.holders.runs(child.source)
+      );
+      if (!joined()) return { is: 'unavailable' };
       const existing = appSessionId === null ? undefined : this.follows.get(followKey(appSessionId, ask.agent ?? null)) ?? (agent === null ? this.follows.get(historyKey(appSessionId)) : undefined);
       // Unbound: an internal key for the quiet Follow constructor only. Never registered, sent or used to place a session.
       const owner = appSessionId ?? (conversation as string as AppSessionId);
@@ -1320,8 +1337,8 @@ export class FsService {
           subagents: subagentLookup(() => this.agents.get(conversation) ?? [], this.subagentReader),
         },
       };
-      const answer = await (read ? this.places.window(ask, file, { read, paths: this.paths, transcript }) : this.places.window(ask, file));
-      if (this.conversationOf(ask.of) !== conversation || this.holders.contestedBy(conversation) !== null) return { is: 'unavailable' };
+      const answer = await (read ? this.places.window(ask, file, { read, paths: this.paths, transcript: child?.parent ?? transcript }) : this.places.window(ask, file));
+      if (!joined() || this.conversationOf(ask.of) !== conversation || this.holders.contestedBy(conversation) !== null) return { is: 'unavailable' };
       return answer;
     } catch {
       return { is: 'unavailable' };

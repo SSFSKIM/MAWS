@@ -53,52 +53,55 @@ export class Places {
 
   stop(): void {
     this.stopped = true;
-    for (const [path, lease] of this.leases) this.drop(path, lease);
+    for (const [key, lease] of this.leases) this.drop(key, lease);
   }
 
-  private drop(path: string, lease: Lease): void {
-    if (this.leases.get(path) !== lease) return;
-    this.leases.delete(path);
+  private drop(key: string, lease: Lease): void {
+    if (this.leases.get(key) !== lease) return;
+    this.leases.delete(key);
     if (lease.branch) this.bodies.drop(lease.branch.mark);
     clearTimeout(lease.timer);
     if (lease.owned) lease.follow.stop();
   }
 
   private start(file: Transcript, stat: FileStat, from: HistoryWindowInput['from']): Lease {
-    const { live, path } = file;
+    const { live } = file;
     const now = live?.forPlaces?.follower.foldedFile;
     const borrow = live && live.rest === 'awake' && now && sameStat(now, stat);
     const placesOnly = 'around' in from ? { message: from.around.message } : {};
     const follow = borrow ? live : new QuietFollow({ ...file.options, index: true, placesOnly, reader: file.open(), emit: () => true });
-    const lease: Lease = { follow, owned: !borrow, used: 0 };
-    this.leases.set(path, lease);
-    return lease;
+    return { follow, owned: !borrow, used: 0 };
   }
 
   window(ask: HistoryWindowInput, file: Transcript): Promise<HistoryAnswer>;
   window(ask: HistoryWindowInput, file: Transcript, result: { read: ResultRead; paths: StorePaths; transcript: string }): Promise<ResultAnswer>;
   async window(ask: HistoryWindowInput, file: Transcript, resultOf?: { read: ResultRead; paths: StorePaths; transcript: string }): Promise<HistoryAnswer | ResultAnswer> {
-    const { path } = file;
+    // One physical child file may serve two readings across a continuation. Each follow stamps
+    // its events with the conversation it was opened for.
+    const key = JSON.stringify([file.conversation, file.path]);
     const reader = file.open();
     const stat = await reader.stat();
     if (this.stopped) return unavailable;
-    let lease = this.leases.get(path);
+    let lease = this.leases.get(key);
     if (!stat) {
-      if (lease) this.drop(path, lease);
+      if (lease) this.drop(key, lease);
       return cleaned;
     }
     if ('branch' in ask.from && lease?.branch?.mark !== ask.from.branch) return stale;
-    lease ??= this.start(file, stat, ask.from);
+    if (!lease) {
+      lease = this.start(file, stat, ask.from);
+      this.leases.set(key, lease);
+    }
     const { follow } = lease;
     clearTimeout(lease.timer);
     lease.used++;
     const restart = () => {
-      this.drop(path, lease);
+      this.drop(key, lease);
       return 'branch' in ask.from ? stale : reading();
     };
     try {
       if (follow.state === 'error') {
-        this.drop(path, lease);
+        this.drop(key, lease);
         return unavailable;
       }
       if (follow.state === 'backfilling') return reading(Math.min(1, follow.bytesRead / Math.max(1, stat.size)));
@@ -129,13 +132,13 @@ export class Places {
       const result = resultOf ? await resultPage(source, branch, resultOf.read, resultOf.paths, resultOf.transcript, this.bodies)
         : await placeWindow(source, branch, ask, file.conversation, file.appSessionId);
       const after = await reader.stat();
-      if (this.stopped || this.leases.get(path) !== lease) return stale;
+      if (this.stopped || this.leases.get(key) !== lease) return stale;
       if (!after) return cleaned;
       if (!grows(stat, after) || !follow.forPlaces || lease.branch !== branch || !branch.extend()) return restart();
       return resultOf || Buffer.byteLength(JSON.stringify(result)) <= ask.maxBytes ? result : unavailable;
     } finally {
       lease.used--;
-      if (!lease.used && this.leases.get(path) === lease) lease.timer = setTimeout(() => this.drop(path, lease), this.releaseMs).unref();
+      if (!lease.used && this.leases.get(key) === lease) lease.timer = setTimeout(() => this.drop(key, lease), this.releaseMs).unref();
     }
   }
 }

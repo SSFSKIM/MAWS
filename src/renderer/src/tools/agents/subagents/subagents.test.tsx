@@ -461,8 +461,21 @@ describe('drill-in', () => {
     fireEvent.click(within(section('disk')!).getByRole('button', { name: 'Earlier 2' }));
     openRow(child);
     expect(ipcSourceSpy).not.toHaveBeenCalled();
-    await screen.findByText('In the earlier conversation');
+    const held = await screen.findByText('In the earlier conversation');
     expect(host.asked[0]?.ask).toEqual({ of: { conversation }, agent: child, from: { end: true } });
+
+    // A link has no capabilities while down. Don't replace the scroller or start a new reading at the end.
+    const peer = { ref: TEST_MACHINE, name: 'here', local: true, since: T, generation: 2 };
+    act(() => useMachines.getState().applyRoster([{ ...peer, state: 'down' }]));
+    expect(held.isConnected).toBe(true);
+    act(() => useMachines.getState().applyRoster([{ ...peer, state: 'up', capabilities: [RESULTS_CAPABILITY] }]));
+    expect(held.isConnected).toBe(true);
+    expect(host.asked).toHaveLength(1);
+    expect(ipcSourceSpy).not.toHaveBeenCalled();
+
+    await act(async () => useMachines.getState().applyRoster([{ ...peer, state: 'up', capabilities: [] }]));
+    expect(held.isConnected).toBe(false);
+    expect(ipcSourceSpy).toHaveBeenCalledWith(A, child);
   });
 
   // Landing 2 confirming review (board 951): the transcript store lets an evicted key's agent lookup go, so the drill-in

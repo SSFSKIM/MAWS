@@ -9,6 +9,7 @@ import { NamedGlyph } from '../../../ui/glyph';
 import { Standing, STANDING_COPY } from '../../../ui/standing';
 import { instanceOf, panelHost } from '../../../panel/host';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
+import { hunkText } from '../../code/review/review-model';
 import { agentWorkClient } from '../client';
 import { LOG_COPY } from '../copy';
 import { AGENT_TOOL_IDS } from '../tool-ids';
@@ -143,6 +144,7 @@ export function openInlineLog(appSessionId: AppSessionId, { detail, label }: Cel
   let inline: string;
   switch (detail.kind) {
     case 'shell': inline = [detail.stdout, detail.stderr].filter(Boolean).join('\n'); break;
+    case 'edit': inline = detail.hunks.map(hunkText).join('\n'); break;
     case 'read': inline = detail.preview ?? ''; break;
     case 'web':
     case 'search': inline = detail.output; break;

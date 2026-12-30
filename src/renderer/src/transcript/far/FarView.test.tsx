@@ -213,6 +213,41 @@ describe('a far window over its tab', () => {
     expect(fake.invoked('fs.readSpill')).toHaveLength(0);
   });
 
+  it('opens the held diff in pages when the tab now shows another conversation', async () => {
+    offs.push(registerPanelTool(logTool));
+    const openFile = vi.fn();
+    offs.push(registerTranscriptActions({ openFile }));
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('one', 'Edit', { file_path: '/repo/a.ts', old_string: 'old', new_string: 'different now' });
+    const lines = Array.from({ length: 70 }, (_, i) => '+' + i + 'x'.repeat(4000));
+    const hunks = [
+      { oldStart: 1, oldLines: 1, newStart: 1, newLines: 70, lines: ['-old', ...lines] },
+      { oldStart: 12, oldLines: 1, newStart: 81, newLines: 1, lines: ['-then', '+last'] },
+    ];
+    b.result('one', 'ok', { structured: { filePath: '/repo/a.ts', structuredPatch: hunks } });
+    b.end(['u1']);
+    host.keep(C, b.events);
+    const other = 'another' as SessionId;
+    useSessions.setState({ records: new Map([[APP, { ...useSessions.getState().records.get(APP)!, engineSessionId: other }]]) });
+    await shown(talk(8, 9).map(e => ({ ...e, sessionId: other })));
+    await go('u1');
+    act(() => farOf(APP).said!.open!());
+    await settle();
+    act(() => useTranscriptStore.getState().expandAll(farOf(APP).open!.window.key, { cells: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open full log' }));
+    expect(openFile).not.toHaveBeenCalled();
+    const tab = useLayout.getState().panelBySession.get(APP)?.activeTabId;
+    const log = tab ? instanceOf(tab)?.state as LogHandle : null;
+    expect(log?.snapshot()).toMatchObject({ path: null, inline: true, window: { from: 0, to: 0 } });
+    act(() => leaveFar(APP));
+    await log!.loadMore();
+    const pages = [...log!.snapshot().pages.values()];
+    expect(pages).toHaveLength(2);
+    expect(pages.map(p => p.text).join('')).toBe(['@@ -1,1 +1,70 @@', '-old', ...lines, '@@ -12,1 +81,1 @@', '-then', '+last'].join('\n'));
+    expect(fake.invoked('fs.readSpill')).toHaveLength(0);
+  });
+
   it('asks for an omitted picture by the window’s branch and event, resuming after a cut', async () => {
     const events = talk(1, 2);
     const user = events.find(e => e.kind === 'user.message')!;

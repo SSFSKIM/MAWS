@@ -85,7 +85,14 @@ export function DrillIn({ appSessionId, agentId, handle, draft, ctx }: Props) {
   const machine = isAddress(appSessionId) ? machineOf(appSessionId) : null;
   const supports = useMachines(s => machine !== null && s.machines.get(machine)?.capabilities?.includes(RESULTS_CAPABILITY));
   // Earlier holds agents known only from their sidecars: no live status, but the same need for bounded history.
-  const ended = supports && node && node.status !== 'running' ? node.conversation ?? conversationIn(appSessionId) : null;
+  const conversation = node && node.status !== 'running' ? node.conversation ?? conversationIn(appSessionId) : null;
+  // A down link loses the peer's capability list, not the reading already on screen. Don't carry that
+  // choice to another child or conversation, or past a welcome from a peer without results.
+  const identity = conversation && JSON.stringify([appSessionId, conversation, agentId]);
+  const [held, hold] = useState(supports ? identity : null);
+  const reader = (supports ?? (held === identity)) ? identity : null;
+  if (reader !== held) hold(reader);
+  const ended = reader ? conversation : null;
   const source = useMemo(() => (gap === null && !remote && !ended ? childSourceFor(appSessionId, agentId) : null), [appSessionId, agentId, gap, remote, ended]);
   useAgentLookup(source?.key ?? null, appSessionId); // a sibling named from the session's task graph (board 951: again after an eviction); `ipcSource` names its key
   const registered = useRegisteredActions();
@@ -130,7 +137,7 @@ export function DrillIn({ appSessionId, agentId, handle, draft, ctx }: Props) {
       </header>
       {machine && ended ? (
         <Suspense fallback={null}>
-          <EndedAgent key={JSON.stringify([machine, ended, agentId])} tab={appSessionId} machine={machine} conversation={ended} agent={agentId} />
+          <EndedAgent key={reader} tab={appSessionId} machine={machine} conversation={ended} agent={agentId} />
         </Suspense>
       ) : gap !== null ? (
         <p role="status" data-testid="subagent-rows-gap" className="m-0 min-h-0 flex-1 px-4 py-3 text-ui-sm text-fg-muted">
