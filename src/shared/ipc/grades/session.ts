@@ -114,6 +114,8 @@ export const grades = {
   'session.archive': 'manage',
   'session.takeOverPane': 'spawn',
   'session.takeOver': 'spawn',
+  'session.worktree.preview': 'manage',
+  'session.worktree.remove': 'manage',
   'session.delete': 'manage',
   'session.rename': 'manage',
   'session.revealPath': 'view',

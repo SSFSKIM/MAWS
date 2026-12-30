@@ -60,6 +60,24 @@ export const CleanupRefusalSchema = z.strictObject({
 });
 export type CleanupRefusal = z.infer<typeof CleanupRefusalSchema>;
 
+// RW10 G10: the confirmation for a removal over the link. The stamp covers what counts alone cannot
+// identify: the checkout and index, each dirty file, the commits and the sessions using it.
+export const RemovalPreviewSchema = z.strictObject({
+  conversation: z.string().min(1),
+  path: z.string().min(1),
+  branch: z.string().nullable(),
+  head: z.string().min(1),
+  dirty: z.number().int().nonnegative(),
+  ignored: z.number().int().nonnegative(),
+  unpushed: z.number().int().nonnegative(),
+  other: z.number().int().nonnegative(),
+  running: z.number().int().nonnegative(),
+  terminals: z.number().int().nonnegative(),
+  locked: z.boolean(),
+  stamp: z.string().length(64),
+});
+export type RemovalPreview = z.infer<typeof RemovalPreviewSchema>;
+
 export type CleanupState = 'busy' | 'dirty' | 'clean' | 'detached' | 'gone';
 
 export function worktreeDirName(name: string): string {

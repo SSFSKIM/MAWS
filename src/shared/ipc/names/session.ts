@@ -20,6 +20,7 @@ export const commands = [
   'session.forget', 'session.create', 'session.intent.get', 'session.intent.list', 'session.intent.patch',
   'session.intent.release', 'session.intent.discard', 'session.intent.resolveWorktree', 'session.start',
   'session.fork', 'session.archiveOlder', 'session.archive', 'session.takeOverPane' /* W14 */, 'session.takeOver' /* W7 */, 'session.delete', 'session.rename', 'session.revealPath',
+  'session.worktree.preview', 'session.worktree.remove',
   'session.deletions.list', 'session.deletions.keep', 'session.deletions.preview', 'session.projects.addFolder' /* New chat */,
   // R2: the engine's remote surface
   'session.ui.render', 'session.ui.press', 'session.ui.input', 'session.ui.select', 'session.ui.focus', 'session.ui.scroll',

@@ -50,6 +50,8 @@ export function registerSessionServiceHandlers(service: SessionService, { regist
   register('session.archive', ({ appSessionId, onlyIfIdle, unlessWorking }) => service.archive(id(appSessionId), { onlyIfIdle, unlessWorking }));
   register('session.takeOverPane', ({ pid }) => service.takeOverPane(pid));
   register('session.takeOver', ({ appSessionId, holder, paneId }) => service.takeOver(id(appSessionId), holder, paneId)); // W7
+  register('session.worktree.preview', ({ appSessionId }) => service.checkWorktree(id(appSessionId)));
+  register('session.worktree.remove', ({ appSessionId, shown, discard }) => service.removeWorktree(id(appSessionId), shown, discard));
   register('session.delete', ({ appSessionId, stopIfLive, shown }, { op, remote }) => {
     if ((remote || op) && !shown) throw new Error('Open the delete dialog again.');
     return service.remove(id(appSessionId), stopIfLive, shown);
