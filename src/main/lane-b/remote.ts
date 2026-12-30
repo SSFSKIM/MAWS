@@ -1050,7 +1050,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
    * RW10 G2: a person's Send to a session with no launch: one operation, which wakes it and hands the words over, or says
    * why not. Null: the machine is older than that, so it is started first and the words follow.
    */
-  async function wakingSend(link: RemoteLink, lane: Lane, name: CommandName, fields: Fields, resume: boolean, deadline: number, by: ActedBy): Promise<CommandResult<CommandName> | null> {
+  async function wakingSend(link: RemoteLink, lane: Lane, name: CommandName, fields: Fields, deadline: number, by: ActedBy): Promise<CommandResult<CommandName> | null> {
     const { attempt } = by;
     const app = lane.session.state.app;
     const conversation = attempt?.conversation ?? lane.session.state.record?.engineSessionId ?? null;
@@ -1059,7 +1059,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const pressedAt = attempt?.pressedAt ?? by.pressedAt ?? now();
     const handle = link.act({
       action: WAKING_SEND,
-      args: { appSessionId: app, conversation, content: fields.content, ...(fields.uploads !== undefined && { uploads: fields.uploads }), ...(resume && { resume: true as const }), ...(name === 'session.steer' && { steer: true as const }) },
+      args: { appSessionId: app, conversation, content: fields.content, ...(fields.uploads !== undefined && { uploads: fields.uploads }), ...(attempt?.resume && { resume: true as const }), ...(name === 'session.steer' && { steer: true as const }) },
       executor: 'engine-host',
       sendBy: startsBy(deadline, pressedAt),
       pressedAt,
@@ -1088,7 +1088,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
 
   /** Peers (§8, §9): why the act's own resume of a thread may not start, or null to start it. */
   async function resumeRefusal(link: RemoteLink, app: string, resume: Resume | undefined, deadline: number): Promise<CommandResult<CommandName> | null> {
-    if (resume === undefined || resume === 'stopped') return null; // RW10 G2: the person said to start it; the machine judges the rest
+    if (resume === undefined) return null;
     if (resume === 'never') return failure('internal', RESUME_REFUSED.notRunning, { refusal: 'not-running' });
     const standing = deps.standing === undefined ? 'unknown' : await standingBy(deps.standing(link.machine, app), deadline - timing.resumeReserveMs);
     if (standing === 'ended' || standing === 'unknown') return failure('internal', RESUME_REFUSED[standing], { standing });
@@ -1215,7 +1215,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       context = lane.session.context();
     }
     if (context === null && sends && !lane.session.launching()) {
-      const sent = await wakingSend(link, lane, name, fields, resume === 'stopped', deadline, by);
+      const sent = await wakingSend(link, lane, name, fields, deadline, by);
       if (sent !== null) return sent;
       context = lane.session.context();
     }
@@ -1313,7 +1313,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // RW10 G2: the launch it was sealed for ended on the way, and nothing ran. A send is the conversation's.
     if (sends && refusal === 'context' && (attempt === undefined || attempt.open()) && now() < startsBy(deadline, attempt?.pressedAt ?? by.pressedAt ?? now())) {
       const refused = resume === 'never' ? null : await resumeRefusal(link, app, resume, deadline);
-      const sent = refused ?? (resume === 'never' ? null : await wakingSend(link, lane, name, fields, resume === 'stopped', deadline, by));
+      const sent = refused ?? (resume === 'never' ? null : await wakingSend(link, lane, name, fields, deadline, by));
       if (sent !== null) return sent;
     }
     if (launchBound && refusal === 'context') return startedAgain(link, name);

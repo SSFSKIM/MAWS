@@ -110,7 +110,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
     async send(name, asked) {
       handed = true;
       // RW10 G2: the person said to start what was stopped there
-      const sent = client.invoke('intent.send', { ...one, name, input: input.resume && (name === 'session.send' || name === 'session.steer') ? { ...asked, resume: 'stopped' as const } : asked });
+      const sent = client.invoke('intent.send', { ...one, name, input: asked, ...(input.resume && { resume: true as const }) });
       turn.over();
       const answered = await sent;
       const result = (answered.ok ? answered.value : answered) as CommandResult<typeof name>;

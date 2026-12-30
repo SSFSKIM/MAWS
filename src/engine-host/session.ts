@@ -986,9 +986,10 @@ export class EngineSession {
   // already running keeps its end_session.
   // E10: `idle`, the supervisor's idle-row release, is a release like the budget's (MAWS's own reason, `stop` on the
   // wire, never replacing a recorded reason, replaced by an explicit one) with no budget detail.
-  stop(reason?: 'stop' | 'archive' | 'quit' | 'idle', opts?: { graceMs?: number }): Promise<StopResult>;
+  // RW10 G2: `yields`, for another process that writes the session: no person stopped it.
+  stop(reason?: 'stop' | 'archive' | 'quit' | 'idle', opts?: { graceMs?: number; yields?: boolean }): Promise<StopResult>;
   stop(reason: 'budget', opts: { graceMs?: number; release: BudgetRelease }): Promise<StopResult>;
-  stop(reason: 'stop' | 'archive' | 'quit' | 'budget' | 'idle' = 'stop', opts: { graceMs?: number; release?: BudgetRelease } = {}): Promise<StopResult> {
+  stop(reason: 'stop' | 'archive' | 'quit' | 'budget' | 'idle' = 'stop', opts: { graceMs?: number; release?: BudgetRelease; yields?: boolean } = {}): Promise<StopResult> {
     if (this.processState === 'exited') return this.exited.then(() => this.stopResult()); // its store writes settled too
     // P5 O16 M3b fix wave 1: a deliberate stop (a user's, an archive, a stop-all or quit) of a row frozen for the handover
     // takes it back from the handover and runs the ladder, so its engine ends as asked; a release (idle, budget) waits
@@ -1016,7 +1017,7 @@ export class EngineSession {
       }
     } else if (this.stopReason === null || this.stopReason === 'budget' || this.stopReason === 'idle') {
       this.stopReason = reason;
-      if (reason === 'stop') this.point?.stopped('stopped');
+      if (reason === 'stop' && opts.yields !== true) this.point?.stopped('stopped');
       this.release = null;
     }
     if (!this.transport) {

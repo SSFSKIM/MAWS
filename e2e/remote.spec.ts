@@ -3478,7 +3478,7 @@ const toastsOf = (page: Page) => page.locator('[data-toast-viewport]');
  * machine's own project takes no row key on A, so the session's row stays under B's machine row however its listing,
  * its record and B's registry entry reach A, and in whichever order they arrive (ticket 644's filing).
  */
-async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true }, held: Held) {
+async function laneBOpened(opts: { /** RW10 G2: straight to B, over a pipe a test can cut. */ direct?: boolean; root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true }, held: Held) {
   const checkout = join(opts.root, 'b-checkout');
   const journals = join(opts.root, 'journals');
   for (const dir of [checkout, journals]) mkdirSync(dir);
@@ -3487,6 +3487,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   const scene = (held.scene = await startRemoteScene({
     scratch: join(opts.root, 'scene'),
     aUserData: opts.aUserData,
+    ...(opts.direct && { directPipe: true as const }),
     b: {
       root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
       env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', ...opts.bEnv },
@@ -3514,7 +3515,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   /** One more turn of B's own, written over its machine.sock as its own app's composer would. */
   const sendOnB = (content: string) => b.request('session.send', { appSessionId: app, content });
   const engine = (await status())?.engineSessionId ?? opts.journal.sessionId;
-  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct === true), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
   await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
@@ -3638,6 +3639,198 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       await expect(main(page).locator('[data-transcript-scroller]')).toHaveCount(0);
       expect(await invoke(page, 'session.get', { appSessionId: app }, b.ref).then(() => 'answered', () => 'refused'), 'nor does main give any of it out').toBe('refused');
     });
+  } finally {
+    held.transcript?.();
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// RW10 G2 (docs/doperpowers/specs/2026-12-30-rw10-pressed-acts-report.md): a press acts on what was shown. B's session ends,
+// or another launch takes its place, between A's drawing and the press and between the press and B; what a person stopped
+// asks before it starts; and a message whose send starts the session is found again after either side died between the
+// two. B's launches are replays, a row every 300 ms, so a start takes long enough to die in.
+const PRESSED_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000e2';
+const PRESSED = ['The build is green.', 'Started again for A.', 'B’s own person goes on.', 'Woken from rest.', 'After A’s end.', 'After B’s end.', 'One more.'];
+for (const carrier of ['relay', 'direct'] as const) {
+  test(`RW10 G2, over the ${carrier} route: Send to a session that a person stopped on B asks, and Resume & send starts it once; an act on a launch that ended touches no later one; and a send that starts it is found again after A or B died in between`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-pr-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-pr-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const checkout = join(root, 'b-checkout');
+      const launchOf = (...replies: string[]) => {
+        const journal = new SideJournal(PRESSED_SESSION, checkout);
+        for (const reply of replies) journal.turn(reply);
+        return journal;
+      };
+      const opened = await laneBOpened(
+        { direct: carrier === 'direct', root, aUserData, journal: launchOf(PRESSED[0]!), launches: PRESSED.slice(1).map((reply) => launchOf(reply, reply)), first: 'Is the build green?', firstReply: PRESSED[0]!, title: 'B’s build', transcript: true, bEnv: { MAWS_E2E_REPLAY_ROW_MS: '300' } },
+        held,
+      );
+      const { scene, b, app, turnOver, sendOnB } = opened;
+      let { page } = opened;
+      const ways = [scene.aHub, ...(scene.aDirect === null ? [] : [scene.aDirect])];
+      const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`;
+      type Status = { process: string; launchId: string; engineSessionId: string; model: { requested: string | null } };
+      const status = () => b.request<Status>('session.status', { appSessionId: app }).catch(() => null);
+      const runs = async () => (await status())?.process === 'ready';
+      const ends = async (how: object = {}) => {
+        await pointSaid(b, app, page);
+        await b.request('session.stop', { appSessionId: app, reason: 'stop', ...how });
+        await expect.poll(runs, { timeout: 30_000 }).toBe(false);
+      };
+      const written = async () => JSON.stringify((await b.request<{ events: SessionEvent[] }>('session.events', { appSessionId: app, afterSeq: null, limit: null })).events.filter((event) => event.kind === 'user.message'));
+      const times = async (text: string) => (await written()).split(JSON.stringify(text).slice(1, -1)).length - 1;
+      const line = () => main(page).getByRole('region', { name: 'Messages being sent' }).locator('[data-intent]');
+      const press = async (text: string) => {
+        await composerOf(page).click();
+        await page.keyboard.type(text);
+        await page.keyboard.press('Enter');
+        return Date.now();
+      };
+      const isUp = async () => quoting(expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 120_000 }).toBe('up'), said);
+      const shots = join(REPO_ROOT, 'test-results', 'rw10-g2');
+      mkdirSync(shots, { recursive: true });
+      const picture = async (name: string) => {
+        if (carrier === 'direct') return; // once is enough
+        for (const theme of ['dark', 'light'] as const) {
+          await invoke(page, 'settings.set', { theme });
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await page.waitForTimeout(300);
+          await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+        }
+      };
+      const took: Record<string, number> = {};
+
+      await test.step('a person stopped it on B: Send starts nothing and asks; Resume & send starts it, the words there once', async () => {
+        await ends();
+        const text = 'Start again, please.';
+        await press(text);
+        await quoting(expect(line().getByRole('status')).toHaveText(`Not sent: the session was stopped on ${B_NAME}`, { timeout: 15_000 }), said);
+        await expect(line().getByRole('button')).toHaveText(['Resume & send', 'Edit']);
+        await expect(composerOf(page), 'the words in one place').toHaveText('');
+        await picture('stopped');
+        await page.waitForTimeout(2_000);
+        expect(await runs(), 'nothing started').toBe(false);
+        const from = Date.now();
+        await line().getByRole('button', { name: 'Resume & send' }).click();
+        await quoting(expect(chatText(page, PRESSED[1]!).first()).toBeVisible({ timeout: 60_000 }), said);
+        took.resumeAndSend = Date.now() - from;
+        await expect(line()).toHaveCount(0, { timeout: 10_000 });
+        await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
+        expect(await times(text)).toBe(1);
+      });
+
+      await test.step('what was pressed on a launch that ended on the way reaches no later one', async () => {
+        const before = (await status())!;
+        const shown = { launch: before.launchId, conversation: before.engineSessionId };
+        for (const way of ways) way.cut();
+        await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 60_000 }).not.toBe('up');
+        const acts: Array<[string, Record<string, unknown>]> = [
+          ['session.stopTask', { taskId: 'task-of-before' }],
+          ['maws.ask.answer', { askId: 'toolu_of_before', answers: [] }],
+          ['session.setModel', { model: 'haiku' }],
+          ['session.queue.setPaused', { paused: true }],
+        ];
+        const pressed = page.evaluate(
+          ([all, target]) => Promise.all(all.map(async ([name, input]) => [name, await window.maws.invoke(name as never, input as never, target as never)] as const)),
+          [acts.map(([name, input]) => [name, { appSessionId: app, ...input }] as const), { machine: b.ref, shown }] as const,
+        );
+        await ends();
+        await b.request('session.acquire', { appSessionId: app, reason: 'send' });
+        await expect.poll(runs, { timeout: 60_000 }).toBe(true);
+        const after = (await status())!;
+        expect(after.launchId).not.toBe(before.launchId);
+        for (const way of ways) way.restore();
+        for (const [name, answer] of await pressed) expect(answer, `${name}\n${said()}`).toMatchObject({ ok: false, error: { message: expect.stringContaining(`the session on ${B_NAME} has started again since`), issues: { refusal: 'context' } } });
+        await isUp();
+        expect(await status(), 'and nothing of the later launch moved').toMatchObject({ launchId: after.launchId, model: after.model, queue: { length: 0, paused: false } } as object);
+        await sendOnB('And I go on here.');
+        await quoting(expect(chatText(page, PRESSED[2]!).first()).toBeVisible({ timeout: 60_000 }), said);
+        await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
+      });
+
+      await test.step('nobody stopped it, and it rests: Send starts it, in one go', async () => {
+        await ends({ ifIdle: true });
+        const from = await press('Wake up.');
+        await quoting(expect(chatText(page, PRESSED[3]!).first()).toBeVisible({ timeout: 60_000 }), said);
+        took.wakingSend = Date.now() - from;
+        await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
+        expect(await times('Wake up.')).toBe(1);
+      });
+
+      /** The words are in the conversation once, or in their line, which says so: never in both and never in neither. */
+      const found = async (text: string) => {
+        await quoting(expect.poll(async () => ((await times(text)) === 1 ? 'arrived' : (await line().filter({ hasText: text }).getAttribute('data-stands', { timeout: 500 }).catch(() => null))), { timeout: 120_000 }).toMatch(/^(arrived|not-sent|unknown)$/), said);
+        if ((await times(text)) === 1) await quoting(expect(line().filter({ hasText: text })).toHaveCount(0, { timeout: 60_000 }), said);
+        await page.waitForTimeout(3_000);
+        const count = await times(text);
+        expect(count, 'once, or not at all').toBeLessThanOrEqual(1);
+        const stands = await line().filter({ hasText: text }).getAttribute('data-stands', { timeout: 500 }).catch(() => null);
+        expect([count, stands]).toEqual(count === 1 ? [1, null] : [0, expect.stringMatching(/not-sent|unknown/)]);
+        console.log(`[rw10-g2] ${carrier}: ${text} ${count === 1 ? 'arrived' : `is in its line (${stands}: ${await line().filter({ hasText: text }).getByRole('status').innerText()})`}`);
+      };
+
+      await test.step('A dies while B starts the session for its message: the next run knows what became of it', async () => {
+        await ends({ ifIdle: true });
+        await press('Before A dies.');
+        await expect.poll(async () => (await status())?.process ?? null, { timeout: 30_000, intervals: [50], message: 'B starts it' }).not.toBe('exited');
+        held.a!.app.process().kill('SIGKILL');
+        await held.a!.cleanup().catch(() => {});
+        const next = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct'), MAWS_MACHINE_NAME: 'A' } }));
+        keepMainLines(next);
+        page = next.page;
+        await isUp();
+        await found('Before A dies.');
+        await expect.poll(async () => (await runs()) && (await turnOver()), { timeout: 60_000 }).toBe(true);
+      });
+
+      await test.step('B’s MAWS dies while it starts the session: A asks it again, and says what became of the words', async () => {
+        await ends({ ifIdle: true });
+        await press('Before B dies.');
+        await expect.poll(async () => (await status())?.process ?? null, { timeout: 30_000, intervals: [50], message: 'B starts it' }).not.toBe('exited');
+        await b.restart();
+        await isUp();
+        await found('Before B dies.');
+      });
+      console.log(`[rw10-g2] ${carrier}, ms: ${JSON.stringify(took)}`);
+    } finally {
+      held.transcript?.();
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('RW10 G2: to a B that checks what was pressed, an app from before says to update, starts nothing that a person stopped, and keeps the person’s words', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-pb-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-pb-'));
+  const held: Held = { scene: null, a: null };
+  try {
+    const journal = new SideJournal(PRESSED_SESSION, join(root, 'b-checkout'));
+    journal.turn(PRESSED[0]!);
+    // B lists nothing of it, so A asks as an older app does; B's services are today's
+    const { b, page, app } = await laneBOpened(
+      { root, aUserData, journal, first: 'Is the build green?', firstReply: PRESSED[0]!, title: 'B’s build', transcript: true, bEnv: { MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.pressed-wakes' } },
+      held,
+    );
+    await pointSaid(b, app, page);
+    await b.request('session.stop', { appSessionId: app, reason: 'stop' });
+    await composerOf(page).click();
+    await page.keyboard.type('Start again, please.');
+    await page.keyboard.press('Enter');
+    const line = main(page).getByRole('region', { name: 'Messages being sent' }).locator('[data-intent]');
+    await quoting(expect(line.getByRole('status')).toHaveText(/^Not sent: Update MAWS on this Mac to start this session from here/, { timeout: 30_000 }), () => mainSaid(page));
+    await expect(line).toContainText('Start again, please.');
+    await page.waitForTimeout(2_000);
+    expect((await b.request<{ process: string }>('session.status', { appSessionId: app }).catch(() => null))?.process ?? 'exited').toBe('exited');
+    await line.getByRole('button', { name: 'Edit' }).click();
+    await expect(composerOf(page), 'and Edit gives them back').toContainText('Start again, please.');
   } finally {
     held.transcript?.();
     await held.a?.cleanup();

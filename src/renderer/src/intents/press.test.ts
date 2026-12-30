@@ -154,7 +154,8 @@ it('to a session a person stopped has a line, whoever pressed it, and Resume & s
   await fake.client.invoke('intent.again', { id: record()!.id, press: 1, pressedAt: Date.now(), conversation: null, rows: null });
   void pressAgain(fake.client, intentOf(record()!.id)!, null, sends, { back: () => {} }, true);
   await pass(1);
-  expect(fake.invoked('session.send')).toEqual([{ appSessionId: TO, content: 'hi' }, { appSessionId: TO, content: 'hi', resume: 'stopped' }]);
+  expect(fake.invoked('intent.send')).toMatchObject([{ press: 1 }, { press: 2, resume: true }]);
+  expect(fake.invoked('intent.send')[0]).not.toHaveProperty('resume');
 });
 
 describe('a message still on its way at 300 ms', () => {

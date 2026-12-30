@@ -110,7 +110,8 @@ export const commands = {
   // from here it can't be cancelled. False: it was taken back, and nothing may go.
   'intent.start': { input: z.strictObject(given), output: z.strictObject({ started: z.boolean() }), owner: 'main' },
   // The message, as the command it is; answers that command's own result at its end, however late. The record says the rest.
-  'intent.send': { input: z.strictObject({ ...given, name: z.enum(INTENT_SENDS), input: z.unknown() }), output: CommandResultEnvelopeSchema, owner: 'main' },
+  // RW10 G2: `resume`, the person said to start the session a person had stopped on its machine (Resume & send).
+  'intent.send': { input: z.strictObject({ ...given, name: z.enum(INTENT_SENDS), input: z.unknown(), resume: z.literal(true).optional() }), output: CommandResultEnvelopeSchema, owner: 'main' },
   // False: it had already gone out; or, with `why`, this Mac couldn't write that down, and the message goes on waiting. One
   // that `waits` is not taken back but stays, `not-sent`, with its words.
   'intent.cancel': { input: z.strictObject(given), output: z.strictObject({ won: z.boolean(), why: z.string().optional() }), owner: 'main' },

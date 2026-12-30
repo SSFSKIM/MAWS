@@ -161,8 +161,7 @@ const SendOutputSchema = z.strictObject({ messageUuid: MessageUuidSchema.nullabl
 // on a send, so it reads nothing of it, and it never crosses to another machine). Waiting for a launch already on its way
 // is no resume. 'never': the Peers panel's send to a thread, refused `not-running` instead; 'standing': a thread Peers
 // showed, resumed only once a read of sminos made then says it stopped or runs, refused with its standing otherwise.
-// RW10 G2: 'stopped': the person said to start again what was stopped there (Resume & send), else asked first.
-const ResumeSchema = z.enum(['never', 'standing', 'stopped']);
+const ResumeSchema = z.enum(['never', 'standing']);
 export type Resume = z.infer<typeof ResumeSchema>;
 /** The words of a resume `ResumeSchema` refused, which the window shows as they are. */
 export const RESUME_REFUSED = { notRunning: 'The session is not running', ended: 'Ended', unknown: 'Could not check it with sminos' } as const;

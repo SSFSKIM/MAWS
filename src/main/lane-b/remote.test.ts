@@ -2187,7 +2187,9 @@ describe('an act pressed on what has ended', () => {
       ends(l);
       l.link.onAct = (act) => act.settle((act.request.args as { resume?: true }).resume ? sent : { state: 'done', result: { step: 'undelivered', why: 'stopped' } });
       expect(await l.cmd('session.send', { appSessionId: APP, content: 'go on' })).toMatchObject({ ok: false, error: { message: `Not sent: the session was stopped on ${l.link.name}`, issues: { refusal: 'stopped' } } });
-      expect(await l.cmd('session.send', { appSessionId: APP, content: 'go on', resume: 'stopped' })).toEqual({ ok: true, value: sent.result });
+      const attempt = { pressedAt: Date.now(), conversation: `eng-${APP}`, resume: true as const, open: () => true, hooks: () => ({ leaving: async () => {}, noted: () => {}, open: () => true }), made: () => {}, out: async () => true };
+      expect(await l.route(MINI, 'session.send', { appSessionId: APP, content: 'go on' } as never, { client: endableClientRef('page-1'), target: MINI, attempt })).toEqual({ ok: true, value: sent.result });
+      expect(waking(l)[1]!.args).toMatchObject({ resume: true });
       expect(waking(l)).toHaveLength(2);
     });
 

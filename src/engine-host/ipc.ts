@@ -769,7 +769,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if ((ifIdle === true && !canYield(session.status())) || (unlessWorking === true && !table.onlyWaits(session))) return { exited: false, code: null, signal: null, skipped: true as const };
     if (reason === 'archive') table.retired(appSessionId as AppSessionId); // MAWS #974: a mark in flight is ended once it lands
     readings.delete(appSessionId as AppSessionId); // board 951, Landing 3's xhigh review: a stop loses its still-reading cursors
-    const result = await session.stop(reason);
+    const result = await session.stop(reason, { yields: ifIdle === true });
     if (reason === 'archive') {
       const id = appSessionId as AppSessionId;
       // the journal directory only; the state file with the queue and the grant snapshot survives an archive so an

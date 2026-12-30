@@ -71,6 +71,15 @@ it.each([
   expect(kept().left).toBe(expected);
 });
 
+// RW10 G2: a Send from another Mac asks before it starts what a person stopped, so nothing else may read as that
+it('a stop that gives way to another writer is no person’s', async () => {
+  const { session, transport } = await launch();
+  const stopped = session.stop('stop', { yields: true });
+  transport.exit(0);
+  await stopped;
+  expect(kept().left).toBe('rest');
+});
+
 it('Stop, even followed by an empty Resume, invalidates the mark but keeps the name until another row', async () => {
   const { session, transport } = await launch();
   const name = session.status().conversation!.name;
