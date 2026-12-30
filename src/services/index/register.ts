@@ -16,9 +16,10 @@ const setupLocate = (directory: string | null) => locate(directory, () => null);
 
 // `setup` (P5 O7 M9): where a remote setup's registration is checked again (src/services/machine/setup.ts).
 export function registerIndexHandlers(index: Index, { register }: Pick<ServicesBus, 'register'>, setup: SetupGuard = thisGuard()): void {
-  register('session.search', async ({ query, sessions, within, places, locate }) => {
+  register('session.search', async ({ query, sessions, within, places, locate, ended }) => {
     const store = index.sessionSearch;
-    const rows = store.search(query, undefined, sessions as AppSessionId[] | undefined, within, places);
+    const found = store.search(query, undefined, sessions as AppSessionId[] | undefined, within, places);
+    const rows = ended && places && query.trim() ? found.map(hit => store.describe(hit, query)) : found;
     const chosen = locate === undefined ? undefined : rows.find((row) => row.locate === locate);
     const hits = locate === undefined ? rows : chosen ? await store.locate(chosen, query) : [];
     return { hits, indexing: store.indexing(within, sessions), incomplete: store.incomplete(within, sessions) };

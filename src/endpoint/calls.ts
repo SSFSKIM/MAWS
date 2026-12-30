@@ -114,6 +114,7 @@ import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
+import { SearchOwners, type EndedScope } from './search-owners';
 import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
 import { Epoch, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, verdictKey, viewableNow, type EntrySession } from './channel-view';
@@ -167,7 +168,10 @@ export type CallsContext = {
   /** P5 O7 M6: the member's ranks on the machine's sessions (`Authorizer.ranks`), for the `each-session` cut. */
   ranks(member: string, history?: boolean): Promise<SessionRanks>;
   ownership?(session: string, afterPacking: boolean): Promise<import('./rl10/ownership').OwnershipRead | null>;
-  watchEngine?(session: string, changed: () => void): () => void;
+  engineParked?(): boolean;
+  searchOwners?(): 'many' | 'single' | null;
+  ownerships?(sessions: readonly string[]): Promise<import('./rl10/ownership').OwnershipGroup | null>;
+  watchEngine?(session: string | ReadonlySet<string>, changed: () => void): () => void;
   /** P5 O7 M5a2 fix wave 1: what an artifact answer says of sessions (session-safe.ts). */
   sessionSafe: SessionSafe;
   /** P5 O7 M5c: the leases each channel holds (leases.ts), and the `artifact` rule's placements (`delivery.receipts`' cut). */
@@ -399,6 +403,7 @@ const FOLDERS_AGAIN_MS = 1000;
 
 export class Calls {
   /** Each `each-session` call in flight: every placement its sessions' records gave since its reads began. */
+  readonly #owners = new SearchOwners();
   readonly #finds = new Set<string>();
   readonly #heard = new Set<Map<string, Placement[]>>();
   /** RW10: each call for the folders in flight, every record told of a session since its reads began; null, removed. */
@@ -438,7 +443,8 @@ export class Calls {
    * The question sheet's C7: a session's record changed (an access record's, which need move no head and raise no
    * `session.changed`): every verdict on a sheet row a `channel.history` call took before it is spoiled.
    */
-  accessChanged(): void {
+  accessChanged(session?: string): void {
+    if (session) this.#owners.moved(session);
     for (const epoch of this.#epochs) epoch.move();
   }
 
@@ -983,7 +989,8 @@ export class Calls {
     // (`session.list`), `session.get`'s, and each record heard from here on. None may widen the caller's rights.
     const heard = new Map<string, Placement[]>();
     this.#heard.add(heard);
-    const done = (result: Result): Result => (this.#heard.delete(heard), result);
+    let ended: EndedScope | undefined;
+    const done = (result: Result): Result => (ended?.close(), this.#heard.delete(heard), result);
     let ranks: SessionRanks;
     const asked = m.input === null ? undefined : m.input;
     let input: unknown = asked;
@@ -992,12 +999,14 @@ export class Calls {
     const terminals = isObject(asked) && asked.terminal === true;
     const places = isObject(asked) && asked.places === true;
     if (isObject(asked) && ((places && !terminals) || (asked.locate !== undefined && !places))) return done({ ok: false, code: 'malformed' });
+    const includeEnded = m.name === 'session.search' && isObject(asked) && asked.ended === true && typeof asked.query === 'string' && !!asked.query.trim();
+    if (includeEnded && !places) return done({ ok: false, code: 'malformed' });
     const launches = new Map<string, string | null | undefined>();
     let scopeStands = () => true;
     if (isObject(asked) && asked.within !== undefined) return done({ ok: false, code: 'malformed' }); // said here alone
     let listed = new Map<string, Placement>();
     try {
-      ranks = await this.ctx.ranks(member);
+      ranks = await this.ctx.ranks(member, includeEnded);
       if (filter.ask !== undefined) input = filter.ask(input);
       if (filter.narrow !== undefined && isObject(input)) {
         const read = await this.#listed(dispatch);
@@ -1008,10 +1017,15 @@ export class Calls {
           // matches takes no place among the hits and shows in no answer
           const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
           for (const { session } of pairs) if (session !== null) launches.set(session, ranks.terminal?.(session)?.launch);
-          scopeStands = () => pairs.every(({ app, session }) => {
+          const live = [...pairs];
+          scopeStands = () => live.every(({ app, session }) => {
             const seen = [listed.get(app) ?? null, ...(heard.get(app) ?? [])];
             return (session === null || launches.get(session) === ranks.terminal?.(session)?.launch) && whose(ranks, seen, { session }, grade) !== null;
           });
+          if (includeEnded) {
+            ended = await this.#owners.narrow(this.ctx, read, ranks, member, dispatch);
+            for (const [app, { session }] of ended.choices) pairs.push({ app, session });
+          }
           input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
@@ -1025,7 +1039,7 @@ export class Calls {
     }
     const response = await dispatch('machine', m.name, input).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
     if (!response.ok) return done(unavailable(response.error.code));
-    const output = response.value ?? null;
+    const output = ended && isObject(response.value) ? { ...response.value, ended: ended.coverage } : response.value ?? null;
     // the question sheet's C6.1 (N23): a sheet item is placed on its own engine session, so `attention.list`'s app
     // sessions are read only for its other items, and a sheet the caller cannot view costs no read and fails none; nor
     // does a blocking task's mark the caller is not sent (MAWS #994: board-mark.ts)
@@ -1034,6 +1048,7 @@ export class Calls {
     let placed: Map<string, Placement>;
     try {
       placed = new Map(await Promise.all(sessions.map(async (id): Promise<[string, Placement]> => [id, await placeRecorded(id, dispatch)])));
+      await ended?.confirm(sessions, dispatch);
     } catch (error) {
       this.ctx.log(`endpoint: a \`${m.name}\` answer could not be cut: ${(error as Error).message}`);
       return done({ ok: false, code: 'unavailable' });
@@ -1043,11 +1058,13 @@ export class Calls {
     const sheetStep = m.name === 'attention.list' ? await prepareOver(ranks, member, { dispatch, bindings: this.ctx.sheetBindings, records: this.ctx.records }, (line) => this.ctx.log(line)) : null;
     const admits = this.ctx.sheetListed?.(channel) === true ? VIEWED : VIEWED_RUN;
     return () => {
+      ended?.close();
       this.#heard.delete(heard);
+      if (ended && !this.ctx.stillAdmitted?.(channel)) return { ok: false, code: 'unavailable' };
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       // Index status describes the whole narrowed scope, not just the hits. A revoked share must not reveal a
       // pending job even on an empty page. Ask anew once if the set shrank, never return the stale flags.
-      if (m.name === 'session.search' && isObject(output) && (output.indexing || output.incomplete) && !scopeStands()) {
+      if (m.name === 'session.search' && isObject(output) && (output.indexing || output.incomplete) && (!scopeStands() || ended?.stands(ranks) === false)) {
         if (!again) return { ok: false, code: 'unavailable' };
         return this.#eachSession(dispatch, channel, m, false).then((result): Step => typeof result === 'function' ? result : () => result);
       }
@@ -1059,6 +1076,17 @@ export class Calls {
         for (const hit of found) {
           const id = sessionOf(hit);
           if (id === null || !isObject(hit)) continue;
+          if (ended?.choices.has(id)) {
+            const from = hit.sessionId;
+            if (!isText(from, 512) || !ended.allowed(id, from, ranks) || named.has(from) ||
+                seen(id).some(p => p?.target.session !== from) || (isObject(hit.place) && hit.place.conversation !== from)) continue;
+            named.set(from, {
+              appSessionId: from, ended: true, snippet: hit.snippet, ...(isText(hit.title, 512) && { title: hit.title }),
+              ...(isText(hit.lastAt, 64) && { lastAt: hit.lastAt }),
+              ...(isObject(hit.place) && { place: hit.place }), ...(isText(hit.locate, 64) && { locate: hit.locate }),
+            });
+            continue;
+          }
           const session: Whose | null = terminals ? whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade) : kept(id) ? { lane: 'B', address: id } : null;
           if (session === null || named.has(session.address)) continue;
           if (terminals && isText(hit.sessionId, 512) && launches.get(hit.sessionId) !== ranks.terminal?.(hit.sessionId)?.launch) continue;

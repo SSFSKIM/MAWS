@@ -1047,7 +1047,7 @@ export class Endpoint implements EndpointModule {
       recordSource.onChange((target) => {
         this.artifactRanks.dropSession(target);
         this.streams.accessMoved();
-        this.calls.accessChanged(); // the question sheet's C7: a history read's sheet verdicts taken before it are none
+        this.calls.accessChanged(target.session); // the question sheet's C7: a history read's sheet verdicts taken before it are none
       }),
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
@@ -1174,6 +1174,12 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      engineParked: () => this.#services?.engineParked?.() === true,
+      searchOwners: () => {
+        const can = this.rl10.sminosCapabilities();
+        return can?.includes('ownership') ? can.includes('ownerships') ? 'many' : 'single' : null;
+      },
+      ownerships: sessions => this.rl10.ownerships(sessions),
       ownership: (session, afterPacking) => this.rl10.ownership(session, afterPacking),
       watchEngine: (session, changed) => {
         const services = this.#services;
@@ -1181,7 +1187,7 @@ export class Endpoint implements EndpointModule {
         const off = services.onEvent((owner, message) => {
           if (owner !== 'engine-host' || message.name !== 'session.status') return;
           const status = (message.payload as { status?: { engineSessionId?: string | null; process?: string } })?.status;
-          if (status?.process !== 'exited' && (!status?.engineSessionId || status.engineSessionId === session)) changed();
+          if (status?.process !== 'exited' && (!status?.engineSessionId || (typeof session === 'string' ? status.engineSessionId === session : session.has(status.engineSessionId)))) changed();
         });
         // mawsd reports the current generation synchronously on attachment.
         let generation: number | undefined;

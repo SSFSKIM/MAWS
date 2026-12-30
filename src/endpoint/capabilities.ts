@@ -176,6 +176,7 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
   // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
   // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
+  'rl2.search-ended', // SEARCH_ENDED_CAPABILITY: with a pre-search statement of ownership
   'rl2.search-places', // SEARCH_PLACES_CAPABILITY: session.search can name the message it quotes
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, X12): this endpoint says what the machine's

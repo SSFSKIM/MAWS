@@ -13,19 +13,19 @@ import { FarView } from '../lazy';
 import { FAR, noPlaceWords } from './copy';
 import { PlaceBar } from './FarLayer';
 import { nameOfMachine, readPlace, stopGoing } from './go';
-import { openPlace, READ_TOOL, type ToRead } from './open';
+import { openPlace, pickedTitles, READ_TOOL, type ToRead } from './open';
 import { endFar, NO_FAR, useFar } from './store';
 import type { FarWindow } from './window';
 
 /** `at`: null for a stored tab that names no conversation. */
-export interface ReadTab { id: string; at: ToRead | null; off: () => void }
+export interface ReadTab { id: string; at: (ToRead & { title?: string }) | null; off: () => void }
 
 const BUTTON = 'shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
-function toReadOf(params: unknown): ToRead | null {
+function toReadOf(params: unknown): ReadTab['at'] {
   const { machine, place } = (params ?? {}) as Partial<Record<keyof ToRead, unknown>>;
   const read = PlaceSchema.safeParse(place);
-  return read.success && typeof machine === 'string' && machine !== '' ? { machine, place: read.data } : null;
+  return read.success && typeof machine === 'string' && machine !== '' ? { machine, place: read.data, title: pickedTitles.get(params as object) } : null;
 }
 
 /** What finds the conversation again, and nothing said in it. */
@@ -50,7 +50,11 @@ function Named({ state, window }: { state: ReadTab; window: FarWindow }) {
 }
 
 function readIn({ id, at }: ReadTab): void {
-  if (at !== null) void readPlace(id, at, (machine) => openPlace({ machine, place: at.place }));
+  if (at !== null) {
+    const { title, machine, place } = at;
+    delete at.title;
+    void readPlace(id, { machine, place, title }, (next) => openPlace({ machine: next, place }));
+  }
 }
 
 function ReadBody({ state, ctx }: { state: ReadTab; ctx: PanelToolContext }) {

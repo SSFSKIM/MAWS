@@ -14,6 +14,7 @@ import type { EndpointServices } from './services';
 import type { SessionTarget } from './sources';
 import { askSheetSession, type Placement } from './targets';
 
+import { engineHolders } from './search-owners';
 import { mayReadEnded } from './whose-session';
 import type { OwnershipRead } from './rl10/ownership';
 
@@ -57,13 +58,8 @@ function admit(ctx: CallsContext, channel: RemoteChannel, decision: Granted, of:
 async function ended(ctx: CallsContext, session: string, dispatch: EndpointServices['dispatch'], afterPacking = false): Promise<OwnershipRead | null> {
   const held = await ctx.ownership?.(session, afterPacking);
   if (!held?.current()) return null;
-  const rows = await dispatch('engine-host', 'engine.sessions', undefined);
-  if (!rows.ok || !Array.isArray(rows.value)) return null;
-  for (const row of rows.value) {
-    if (row?.process === 'exited') continue;
-    if (typeof row?.engineSessionId !== 'string' || !row.engineSessionId || row.engineSessionId === session) return null;
-  }
-  return held;
+  const running = await engineHolders(dispatch);
+  return running && !running.has(session) ? held : null;
 }
 
 /** Check and dispatch in one step, then check and hand to the channel in one step (also after asynchronous packing). */

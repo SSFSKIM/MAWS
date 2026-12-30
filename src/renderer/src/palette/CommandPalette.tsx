@@ -55,6 +55,7 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { conversationSnippet } from './snippet';
 import { useSearch, type HitGroup as FoundGroup, type SearchHit } from './search';
+import { openPlace } from '../transcript/far/open';
 import { goToPlace, locatePlace } from '../transcript/far/go';
 import { accessGone } from '../lane-b/access'; // RW4
 import { openPaletteArtifact } from './artifacts'; // U6b-5a M4
@@ -134,7 +135,8 @@ function useHandled(): ReadonlySet<string> {
 const RESULT_LIMIT = 50;
 
 // P5 O7 M6: one machine's hits as the palette draws them, each a record (not archived) or, wanting one, a listed row.
-type HitEntry = { appId: AppSessionId; snippet: string | null; hit?: SearchHit } & ({ kind: 'record'; record: SessionRecord } | { kind: 'listed'; listed: ListedSession });
+type ListedEntry = { appId: AppSessionId; snippet: string | null; hit?: SearchHit } & ({ kind: 'record'; record: SessionRecord } | { kind: 'listed'; listed: ListedSession });
+type HitEntry = ListedEntry | { appId: AppSessionId; snippet: string | null; kind: 'ended'; hit: SearchHit };
 interface HitGroup { machine: MachineRef; entries: HitEntry[] }
 
 function hitGroups(
@@ -158,6 +160,10 @@ function hitGroups(
     for (const hit of hits) {
       const { appSessionId: appId, snippet } = hit;
       if (accessGone(appId) !== null) continue; // RW4
+      if (hit.ended) {
+        if (hit.place || hit.locate) matches.set(appId, { appId, snippet, hit, kind: 'ended' });
+        continue;
+      }
       const record = records.get(appId);
       if (record) {
         if (!record.archived) matches.set(appId, { appId, snippet, hit, kind: 'record', record });
@@ -186,12 +192,12 @@ function hitGroups(
 // opens is the best match whichever machine holds it (decision 19). Each list is ranked already; they are ranked
 // together only when a listed row is there to merge.
 function sessionGroups(entries: Pick<PaletteEntries, 'sessions' | 'listed'>, query: string): HitGroup[] {
-  const records = entries.sessions.map((record): HitEntry => ({ appId: record.appId, snippet: null, kind: 'record', record }));
+  const records = entries.sessions.map((record): ListedEntry => ({ appId: record.appId, snippet: null, kind: 'record', record }));
   const all =
     entries.listed.length === 0
       ? records
-      : ranked<HitEntry>(
-          [...records, ...entries.listed.map((row): HitEntry => ({ appId: row.appId, snippet: null, kind: 'listed', listed: row }))],
+      : ranked<ListedEntry>(
+          [...records, ...entries.listed.map((row): ListedEntry => ({ appId: row.appId, snippet: null, kind: 'listed', listed: row }))],
           query,
           (entry) => (entry.kind === 'record' ? entry.record.title.text : listedTitle(entry.listed)),
         );
@@ -404,7 +410,9 @@ function Palette({ run }: { run(id: ActionId): void }) {
   const drawGroupOf = (of: HitGroup[]) => (group: HitGroup) => (
     <Command.Group key={group.machine} heading={headingOf(group.machine, of)} data-search-machine={group.machine} className={GROUP}>
       {group.entries.slice(0, RESULT_LIMIT).map((entry) =>
-        entry.kind === 'record' ? (
+        entry.kind === 'ended' ? (
+          <EndedItem key={entry.appId} hit={entry.hit} onOpen={openSession} />
+        ) : entry.kind === 'record' ? (
           <SessionItem key={entry.appId} record={entry.record} snippet={entry.snippet} project={entry.record.projectId ? (projects.get(entry.record.projectId) ?? null) : null} onOpen={openSession} />
         ) : (
           <ListedItem key={entry.appId} listed={entry.listed} snippet={entry.snippet} onOpen={openSession} />
@@ -413,11 +421,36 @@ function Palette({ run }: { run(id: ActionId): void }) {
     </Command.Group>
   );
 
+  // Before a legacy hit has a place there is no session tab for its progress.
+  // Stay in the palette so a new search, a second pick or Escape can cancel it.
+  const locating = useRef<object | null>(null);
+  const [message, setMessage] = useState<{ text: string; context: typeof live.context }>();
+  const notice = message?.context === live.context ? message.text : '';
+  const say = (text: string) => setMessage({ context: live.context, text });
+  useLayoutEffect(() => () => { locating.current = null; }, [live.context]);
   const openSession = (appSessionId: AppSessionId, here: boolean) => {
-    close();
     const hit = groups.flatMap((group) => group.entries).find((entry) => entry.appId === appSessionId)?.hit;
-    if (!openListed(appSessionId, { here })) useLayout.getState().openSession(appSessionId, { here });
     const machine = machineOf(appSessionId);
+    if (hit?.ended) {
+      if (hit.place) {
+        close();
+        openPlace({ machine, here, title: hit.title, place: hit.place });
+      } else if (hit.locate) {
+        const pick = {};
+        locating.current = pick;
+        say('Finding this message…');
+        void ipc.invoke('session.search', { query, terminal: true, places: true, ended: true, locate: hit.locate }, { machine }).catch(() => null).then(result => {
+          if (locating.current !== pick) return;
+          const place = result?.ok && result.value.hits.find(row => row.ended && row.appSessionId === appSessionId)?.place;
+          if (!place) return say(result?.ok ? 'This message is no longer here.' : 'Couldn’t open this conversation.');
+          close();
+          openPlace({ machine, here, title: hit.title, place });
+        });
+      }
+      return;
+    }
+    close();
+    if (!openListed(appSessionId, { here })) useLayout.getState().openSession(appSessionId, { here });
     if (hit?.place) void goToPlace({ machine, tab: appSessionId, place: hit.place });
     else if (hit?.locate) void locatePlace(appSessionId, machine, query, hit.locate);
   };
@@ -538,7 +571,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
         : typed && (typedGroups.some((g) => g.entries.length > RESULT_LIMIT) || entries.projects.length > RESULT_LIMIT || entries.channels.length > RESULT_LIMIT || artifactGroups.some((g) => g.rows.length > RESULT_LIMIT))) && (
         <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{PALETTE.firstShown(RESULT_LIMIT)}</p>
       )}
-      {search.words && <div role="status" className="max-h-[12vh] overflow-y-auto border-t border-border px-3 py-2 text-ui-sm text-fg-muted">{search.words}</div>}
+      {(notice || search.words) && <div role="status" className="max-h-[12vh] overflow-y-auto border-t border-border px-3 py-2 text-ui-sm text-fg-muted">{notice || search.words}</div>}
     </Command>
   );
 }
@@ -556,6 +589,18 @@ function Snippet({ text }: { text: string }) {
   return <span className="line-clamp-2 text-ui-sm text-fg-muted">{at < 0 ? line : (
     <>{line.slice(0, at)}<strong className="font-medium text-fg">{line.slice(at, at + query.length)}</strong>{line.slice(at + query.length)}</>
   )}</span>;
+}
+
+function EndedItem({ hit, onOpen }: { hit: SearchHit; onOpen(id: AppSessionId, here: boolean): void }) {
+  const now = useNow();
+  const last = Date.parse(hit.lastAt ?? '');
+  return (
+    <Command.Item value={ROW.session(hit.appSessionId)} onSelect={() => onOpen(hit.appSessionId, false)} className={`${ITEM} ${hit.snippet ? 'h-auto min-h-(--row-h) py-1.5' : ''}`}>
+      <span className="w-4 shrink-0" />
+      <span className="min-w-0 flex-1"><span className="block truncate">{hit.title || 'Earlier conversation'}</span>{hit.snippet && <Snippet text={hit.snippet} />}</span>
+      <span className="ml-auto shrink-0 text-ui-sm text-fg-muted">Ended{Number.isFinite(last) && ` · ${formatAge(now - last)}`}</span>
+    </Command.Item>
+  );
 }
 
 function SessionItem({ record, project, snippet, onOpen, recent }: { recent?: boolean; snippet?: string | null; record: SessionRecord; project: ProjectRecord | null; onOpen(id: AppSessionId, here: boolean): void }) {

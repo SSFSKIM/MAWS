@@ -163,7 +163,7 @@ useLayout.subscribe((state, before) => {
 export async function locatePlace(tab: AppSessionId, machine: MachineRef, query: string, locate: string): Promise<void> {
   stopGoing(tab);
   const stop = () => { going.delete(tab); setFar(tab, { going: null }); };
-  going.set(tab, { stop });
+  going.set(tab, { stop, machine });
   setFar(tab, { said: null, going: { is: 'finding', share: null } });
   const result = await ipc.invoke('session.search', { query, places: true, locate, ...(machine !== ipc.localMachine && { terminal: true }) }, { machine }).catch(() => null);
   if (going.get(tab)?.stop !== stop) return;
@@ -288,7 +288,7 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
  * To a place in the tab opened to read its conversation in (./open.ts): there is no present to look in, nor to read back.
  * `openAt`: where another machine lists the conversation by now, and this one has nothing of it, to go there.
  */
-export async function readPlace(tab: string, { machine, place }: { machine: string; place: Place }, openAt: (machine: string) => void): Promise<Arrival> {
+export async function readPlace(tab: string, { machine, place, title }: { machine: string; place: Place; title?: string }, openAt: (machine: string) => void): Promise<Arrival> {
   stopGoing(tab);
   const ended = new AbortController();
   going.set(tab, { machine, stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
@@ -299,7 +299,9 @@ export async function readPlace(tab: string, { machine, place }: { machine: stri
   going.delete(tab);
   setFar(tab, { going: null });
   if (heard.is === 'window') {
-    openFar(tab, new FarWindow(machine, heard), around);
+    const shown = title && heard.session.is === 'ended' && !heard.session.title
+      ? { ...heard, session: { ...heard.session, title } } : heard;
+    openFar(tab, new FarWindow(machine, shown), around);
     return 'window';
   }
   const elsewhere = heard.is === 'gone' && heard.why !== 'cleaned' ? null : listedElsewhere(conversation, machine);

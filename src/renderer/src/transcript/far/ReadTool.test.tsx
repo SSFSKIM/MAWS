@@ -107,6 +107,20 @@ describe('a conversation no session is in', () => {
     await waitFor(() => expect(useTranscriptStore.getState().entries[key]).toBeUndefined());
   });
 
+  it('uses the clicked name for an authorized unnamed window only, never for the layout or a later ask', async () => {
+    host.keep(C, talk(9)).ended = { at: null, title: null };
+    act(() => openPlace({ machine: OTHER_MACHINE, place: { conversation: C, message: 'm3-u0' as MessageUuid }, title: 'Logbook' }));
+    const { id } = tabs()[0]!;
+    expect(JSON.stringify(layout().panelParams[id])).not.toContain('Logbook');
+    body();
+    await waitFor(() => expect(title()).toBe('Logbook'));
+    expect(within(drawn()).getByRole('heading').textContent).toBe('Logbook');
+    expect(JSON.stringify(layout().panelParams[id])).not.toContain('Logbook');
+    act(() => forgetUnsent());
+    expect(title()).toBe('Conversation');
+    await waitFor(() => expect(within(drawn()).getByRole('heading').textContent).toBe('Conversation'));
+  });
+
   it('keeps what finds it again, and neither its title nor the words looked for in it', async () => {
     act(() => openPlace({ machine: TEST_MACHINE, place: { conversation: C, message: 'm3-u0' as MessageUuid, block: 0, words: 'answer' } }));
     const { id } = tabs()[0]!;

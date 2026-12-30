@@ -75,12 +75,12 @@ export interface FakeSminos {
  * sminos connected to the endpoint whose `rl10.json` is `info` (`{socket, token}`) as machine `machine`, welcomed, its
  * restatement closed with no session yet. The bundle is written under `scratch`.
  */
-export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string): Promise<FakeSminos> {
+export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string, ended?: { session: string; owner: string }): Promise<FakeSminos> {
   const outfile = join(scratch, 'fake-sminos.cjs');
   await build({ entryPoints: [FAKE_SMINOS], outfile, bundle: true, format: 'cjs', platform: 'node', target: 'node22', logLevel: 'error', alias: { '@shared': join(REPO_ROOT, 'src/shared') } });
   const { FakeSminos } = createRequire(__filename)(outfile) as FakeSminosModule;
   const s = await FakeSminos.open(info.socket);
-  s.send(helloFrame(info.token, 'e2e-remote'));
+  s.send({ ...helloFrame(info.token, 'e2e-remote'), capabilities: ended ? ['ownership', 'ownerships'] : [] });
   await expect.poll(() => s.received.some((frame) => frame.t === 'welcome'), { timeout: 15_000, message: 'the endpoint’s welcome' }).toBe(true);
   s.send(restatedFrame());
   const present = new Set<string>();
@@ -101,7 +101,13 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
     for (; read < s.received.length; read++) {
       const f = s.received[read];
       const sub = typeof f.sub === 'string' ? f.sub : '';
-      if (f.t === 'subscribe') {
+      if (ended && (f.t === 'ownership?' || f.t === 'ownerships?')) {
+        const of = (id: unknown) => id === ended.session
+          ? { standing: 'ended', reason: 'ended', record: 'final', owners: [ended.owner], lane: 'A', named: [], machines: [] }
+          : { standing: 'unknown', record: 'none', named: [], machines: [] };
+        if (f.t === 'ownership?') s.send({ t: 'ownership', id: f.id, session: f.session, ...of(f.session) });
+        else s.send({ t: 'ownerships', id: f.id, held: Object.fromEntries((f.sessions as string[]).map(id => [id, of(id)])), otherStores: false });
+      } else if (f.t === 'subscribe') {
         const held = sessions.get(String(f.session));
         if (held === undefined) continue;
         const agentId = typeof f.agentId === 'string' ? f.agentId : null;

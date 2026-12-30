@@ -3626,6 +3626,8 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
 // B's keeps its pane through the link's drop, one status line above it, and the reader keeps their place (A4); a Stop
 // pressed in A reaches B's engine and the turn ends (A11). A's way to B is the hub alone (the relay), so cutting its pipe
 // takes the link down.
+const PAST_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d7';
+const PAST_REPLY = 'The lighthouse was repainted last week.';
 const PLACE_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d5';
 const PLACE_TURNS = 10; // enough of B's history for the pane to scroll
 const longReply = (turn: number) => Array.from({ length: 12 }, (_, k) => `B’s reply ${turn}, paragraph ${k + 1}.`).join('\n\n');
@@ -3703,12 +3705,16 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   const scene = (held.scene = await startRemoteScene({
     scratch: join(opts.root, 'scene'),
     aUserData: opts.aUserData,
-    directPipe: opts.search?.direct,
+    directPipe: opts.search?.direct, ended: opts.search ? PAST_SESSION : undefined,
     b: {
       root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
       env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', ...opts.bEnv },
       prepare: ({ claudeConfigDir }) => {
-        if (opts.search) seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, opts.search.terminal);
+        if (opts.search) {
+          seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, opts.search.terminal);
+          seedTranscript(claudeConfigDir, checkout, PAST_SESSION,
+            [terminalRow(1, 'user', 'Read the logbook.', checkout), terminalRow(2, 'assistant', PAST_REPLY, checkout)].map(row => ({ ...row, sessionId: PAST_SESSION })));
+        }
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
       },
@@ -4654,6 +4660,16 @@ for (const direct of [true, false]) test(`Find it: both sessions on another mach
       await expect.poll(() => page.evaluate(() => (CSS.highlights as unknown as Map<string, Set<Range>>).get('transcript-place')?.size ?? 0)).toBe(1);
       await picture(index ? 'terminal' : 'app');
     }
+    await search();
+    await input.fill('lighthouse');
+    const earlier = palette.getByRole('option').filter({ hasText: PAST_REPLY });
+    await expect(earlier).toContainText('Ended', { timeout: 30_000 });
+    await picture('ended');
+    await earlier.click();
+    await expect(main(page).locator('[data-landed]').filter({ hasText: PAST_REPLY })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => page.evaluate(() => (CSS.highlights as unknown as Map<string, Set<Range>>).get('transcript-place')?.size ?? 0)).toBe(1);
+    await expect(main(page).getByRole('heading', { name: 'Read the logbook.' })).toBeVisible();
+    await picture('earlier');
     await search();
     scene.aDirect?.cut();
     scene.aHub.cut();

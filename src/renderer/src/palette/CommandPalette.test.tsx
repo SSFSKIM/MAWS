@@ -33,6 +33,7 @@ import { RECENT_MAX } from './recent';
 import { conversationSnippet } from './snippet';
 import { connectTranscriptKeys } from '../transcript/keys'; // UX wave U3b, landing 2 (M7)
 import { registerPaneControls } from '../transcript/view/pane-controls';
+import * as places from '../transcript/far/open';
 import { paneDomId } from '../main/pane-dom';
 
 const file = scenarioFile('nine-sessions');
@@ -253,6 +254,28 @@ describe('conversation search across machines', () => {
     useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
   });
 
+  it('admits ended hits as the machine fills and opens their exact place without a session tab', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const open = vi.spyOn(places, 'openPlace').mockImplementation(() => {});
+    const place = { conversation: 'before', message: 'reply', words: 'deploy' };
+    try {
+      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map(m => ({ ...m, capabilities: ['rl2.search-places', 'rl2.search-ended', 'rl2.whose-session'] })));
+      act(() => openConversationSearch('deploy'));
+      render(<CommandPalette />);
+      await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+      await act(async () => {
+        for (const ended of [undefined, 'filling', 'complete']) await fake.reply('session.search', { hits: [], indexing: false, incomplete: false, ended });
+      });
+      expect(within(dialog()).getByRole('status').textContent).toContain('older conversations on Studio');
+      await vi.waitFor(() => expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, THIRD, OTHER_MACHINE]), { timeout: 2500 });
+      await act(async () => fake.reply('session.search', { hits: [{ appSessionId: 'before', ended: true, title: 'Old lighthouse', lastAt: new Date(Date.now() - 6 * 86400000).toISOString(), snippet: 'deploy here', place }], ended: 'complete', indexing: false, incomplete: false }));
+      expect(options('Studio')[0]).toContain('Ended · 6d');
+      await userEvent.click(within(dialog()).getByText('Old lighthouse'));
+      expect(open).toHaveBeenCalledWith({ machine: OTHER_MACHINE, place, title: 'Old lighthouse', here: false });
+    } finally { open.mockRestore(); }
+  });
+
   it('gives a listed terminal a place in Recent, without requesting text', async () => {
     const row = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', title: 'Terminal build' }), appId: onB('term') };
     useSessions.setState({ listed: new Map([[row.appId, row]]) });
@@ -267,12 +290,12 @@ describe('conversation search across machines', () => {
     try {
       const fake = fakeClient();
       const reply = (hits: unknown[], indexing = false, nth = 0) => act(async () => {
-        const heard = fake.reply('session.search', { hits, indexing, incomplete: false }, nth);
+        const heard = fake.reply('session.search', { hits, indexing, incomplete: false, ended: 'complete' }, nth);
         await vi.advanceTimersByTimeAsync(0);
         await heard;
       });
       window.maws = fake.client as unknown as PreloadBridge;
-      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'down' } : { ...m, capabilities: ['rl2.whose-session', 'rl2.search-places'] }));
+      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'down' } : { ...m, capabilities: ['rl2.whose-session', 'rl2.search-places', 'rl2.search-ended'] }));
       act(() => openConversationSearch('deploy'));
       render(<CommandPalette />);
       await act(() => vi.advanceTimersByTimeAsync(150));
@@ -286,7 +309,7 @@ describe('conversation search across machines', () => {
       expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, OTHER_MACHINE]);
       await reply([]);
       expect(within(dialog()).queryByText('Nothing matches')).toBeNull();
-      act(() => useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'up', generation: 2, capabilities: ['rl2.search-places', 'rl2.whose-session'] } : m)));
+      act(() => useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'up', generation: 2, capabilities: ['rl2.search-places', 'rl2.search-ended', 'rl2.whose-session'] } : m)));
       await act(() => vi.advanceTimersByTimeAsync(150));
       expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, OTHER_MACHINE, THIRD]);
       await reply([]);
