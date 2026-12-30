@@ -1,5 +1,5 @@
 // What this machine's parts are (machine-parts.ts): what is told with nothing asked, what a look finds, and what starts for it.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -211,15 +211,47 @@ describe('a look', () => {
     const first = s.parts.check();
     await vi.waitFor(() => expect(runs).toHaveLength(1));
     let may = true;
-    const waited = s.parts.check(async () => may);
+    const waited = s.parts.check(async () => (may ? () => true : null));
     may = false;
     end({ status: 0, stdout: '{"loggedIn":true}' });
     await first;
     expect((await waited).claude.is).toBe('ok');
     expect(runs).toHaveLength(1);
-    const [no, yes] = [s.parts.check(async () => false), s.parts.check(async () => true)];
+    const [no, yes] = [s.parts.check(async () => null), s.parts.check(async () => () => true)];
     await Promise.all([no, yes]);
-    expect(runs, 'the one that found nothing running asked its caller already').toHaveLength(3);
+    expect(runs, 'the first may not, and the one who waited for it may').toHaveLength(2);
+  });
+
+  it('what one who waited may do is read again where it moved while the others’ was read', async () => {
+    installed();
+    const s = scene();
+    let may = true;
+    let read = 0;
+    let slow!: () => void;
+    const other = new Promise<void>((resolve) => (slow = resolve));
+    const running = s.parts.check(async () => null);
+    const waited = s.parts.check(async () => ((read += 1), may ? () => may : null));
+    const second = s.parts.check(async () => (await other, null));
+    await vi.waitFor(() => expect(read).toBe(1));
+    may = false;
+    slow();
+    await Promise.all([running, waited, second]);
+    expect([read, runs]).toEqual([2, []]);
+  });
+
+  it('a stop ends the look that runs, whatever it had started, and starts none that waited', async () => {
+    const pids = join(dir, 'pids');
+    const chosen = file(join(dir, 'chosen/claude'), `#!/bin/sh\necho $$ >> ${pids}\n/bin/sh -c 'echo $$ >> ${pids}; exec /bin/sleep 60'\necho done\n`, 0o755);
+    file(join(dir, 'machine-settings.json'), JSON.stringify({ version: 1, engine: { binaryPath: chosen } }));
+    const s = scene({ run: undefined, stepMs: 60_000 });
+    const all = () => (existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []);
+    const looking = s.parts.check();
+    const waited = s.parts.check();
+    await vi.waitFor(() => expect(all()).toHaveLength(2), 5_000);
+    s.parts.stop();
+    await Promise.all([looking, waited]);
+    await vi.waitFor(() => { for (const pid of all()) expect(() => process.kill(pid, 0)).toThrow(); }, 5_000);
+    expect(all()).toHaveLength(2);
   });
 
   it('what didn’t end by itself said nothing, whatever it printed, and is gone before the next look', async () => {
@@ -250,6 +282,10 @@ describe('a look', () => {
     file(join(home, 'Library/LaunchAgents/com.doperpowers.sminos-daemon.plist'));
     answers['/bin/launchctl'] = { status: 113, stdout: '' };
     expect((await s.parts.check()).sminos).toMatchObject({ installed: true, running: false });
+    await s.parts.sminosHere(Date.now() - 30_000);
+    expect(s.parts.now().sminos, 'its time to come over, and a look within it found its service stopped').toMatchObject({ running: false, looked: expect.any(String) });
+    await s.parts.sminosHere(Date.now() + 1_000);
+    expect(s.parts.now().sminos, 'it was here since that look').toMatchObject({ installed: true, running: null });
     answers['/bin/launchctl'] = { status: 0, stdout: 'x = {\n\tstate = running\n}' };
     expect((await s.parts.check()).sminos).toMatchObject({ installed: true, running: true });
   });

@@ -60,7 +60,8 @@ type Following = {
   checks: number; failed: boolean; wanted: number; barred: boolean;
   off(): void;
 };
-type Met = { under: string; refused: number; answered: number };
+/** `looked`: the last look that said how the sign-in is, which settles what was met before it; by this Mac's clock, the others by the machine's. */
+type Met = { under: string; refused: number; answered: number; looked: number };
 
 const REOPENS: ReadonlySet<string> = new Set(['behind', 'unavailable']);
 const iso = (at: number): string => new Date(at).toISOString();
@@ -140,10 +141,9 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   function signIn(machine: MachineRef, binding: string): MachineSaid['signIn'] {
     const one = met.get(machine);
     if (one === undefined || one.under !== binding) return undefined;
-    const { ahead = 0, facts } = held.get(machine) ?? {};
+    const { ahead = 0 } = held.get(machine) ?? {};
     const at = Math.max(one.refused, one.answered);
-    const looked = Date.parse(facts?.parts.claude?.looked ?? '');
-    return Number.isFinite(looked) && looked >= at - ahead ? undefined : { is: one.refused > one.answered ? 'refused' : 'answered', at: iso(at - ahead) };
+    return at === 0 ? undefined : { is: one.refused > one.answered ? 'refused' : 'answered', at: iso(at - ahead) };
   }
   function of(machine: MachineRef): MachineSaid | undefined {
     const follows = followed.get(machine);
@@ -177,6 +177,18 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   // ---- A statement ----
 
+  /** A look says how the sign-in is now, so what a chat met before it is over, and stays so. */
+  function settle(machine: MachineRef, { under, facts, ahead }: Held): void {
+    const claude = facts?.parts.claude;
+    const looked = Date.parse(claude?.looked ?? '');
+    if (!Number.isFinite(looked) || claude?.is === 'unknown') return; // it didn't learn it
+    const one = met.get(machine);
+    const was = one?.under === under ? one : undefined;
+    if (was !== undefined && was.looked >= looked) return;
+    const since = (at: number | undefined) => (at !== undefined && at - ahead > looked ? at : 0);
+    met.set(machine, { under, refused: since(was?.refused), answered: since(was?.answered), looked });
+  }
+
   /** Whether it was taken as this machine's word of now, whatever became of what it says. */
   function take(machine: MachineRef, follows: Following, value: unknown, feed: Subscription | null): boolean | Promise<boolean> {
     const { channel } = follows;
@@ -190,12 +202,13 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       if (says.facts !== undefined && noRight(follows.link)) return false; // made before its rights went
       if (under === null || now !== under) return false; // of a machine or a person that is another by now
       const was = held.get(machine);
-      const later = was?.mark?.start !== says.mark.start || says.mark.at > was.mark.at || (says.mark.at === was.mark.at && feed !== null) || was.under !== under;
+      const later = was?.mark?.start !== says.mark.start || says.mark.at > was.mark.at || was.under !== under;
       if (later) {
         const at = deps.now();
         const ahead = Math.round((says.mark.at - at) / 5_000) * 5_000; // its clock's error, not the way here
         const next: Held = { under, at, ahead, may: says.may, mark: says.mark, live: feed !== null || was?.live === true, ...(says.facts !== undefined && { facts: byThisClock(says.facts, ahead) }) };
         held.set(machine, next);
+        settle(machine, next);
         if (JSON.stringify(next.facts) !== JSON.stringify(was?.facts)) keep(); // before the window hears of it: what it may no longer know is gone
       } else if (feed !== null) was!.live = true;
       tell();
@@ -253,6 +266,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     const { sub } = follows;
     if (sub === null) return;
     follows.sub = null;
+    unlive(machine, follows.link); // what it said isn't of now until the next one says it
     sub.close();
     follow(machine, follows);
   }
@@ -362,7 +376,8 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
         const at = Date.parse(event.at);
         if (!Number.isFinite(at) || at - (held.get(machine)?.ahead ?? 0) < started) continue; // of before this run: old news, drawn again
         const was = met.get(machine);
-        const one = was?.under === bound.binding ? was : { under: bound.binding, refused: 0, answered: 0 };
+        const one = was?.under === bound.binding ? was : { under: bound.binding, refused: 0, answered: 0, looked: 0 };
+        if (at - (held.get(machine)?.ahead ?? 0) <= one.looked) continue; // a look since then said how it is
         met.set(machine, refused ? { ...one, refused: Math.max(one.refused, at) } : { ...one, answered: Math.max(one.answered, at) });
         moved = true;
       }
