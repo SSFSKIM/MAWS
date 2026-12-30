@@ -26,6 +26,7 @@ export function installRequestOf(item: CatalogItem, tab: CatalogTab): PluginsReq
     null,
     {
       catalog: {
+        id: item.id,
         name: item.name,
         marketplace: { name: route.marketplaceName, source: route.marketplaceSource, present: route.present },
         skills: tab === 'skills' ? (item.components?.skills ?? []) : null,

@@ -11,6 +11,7 @@ import type * as z from 'zod';
 import { marketplaceWord, marksOfSource, pluginWord, type ConnectorEndSchema, type End, type FileEndSchema, type PluginEndSchema, type PluginItem, type Values, type WhyRefused } from '@shared/customized/act';
 import { connectorWord, entryOf, isConnectorItem, type ConnectorItem, type Visit } from '@shared/customized/act-connectors';
 import { TEXT_MAX, type FileItem } from '@shared/customized/act-files';
+import type { SettingsItem } from '@shared/customized/act-settings';
 import { marksUnder } from '@shared/customized/marks';
 import type { HostOn } from '@shared/host/runtime';
 import type { PluginOption } from '@shared/ipc/schema/customization';
@@ -19,6 +20,8 @@ import type { PluginsAction, PluginsActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import type { PreRunCheck } from '../plugins/runner';
 import { ApplyingFiles, sweepReplaced, type Asked } from './apply-files';
+import { applySettings } from './apply-settings';
+import type { PluginsRunner } from '../plugins/runner';
 import { doConnector, visited, type ConnectorDeps } from './connectors';
 import { lookingAt, textOf } from './files';
 import type { Login } from './login';
@@ -26,6 +29,7 @@ import { lookAtConnectors, lookAtPlugins, type LookDeps } from './look';
 
 export interface ApplyDeps extends LookDeps, ConnectorDeps {
   binary(): Promise<BinaryCheck>;
+  config?: PluginsRunner['config'];
   one<A extends PluginsAction>(action: A, input: PluginsActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome>;
   /** Sets a plugin's options, in the same queue. */
   configure(plugin: string, values: Values, cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome>;
@@ -102,6 +106,18 @@ export class Applying {
   /** A skill or an instruction (./apply-files.ts). `bundle`: the endpoint's file that has its bytes. */
   async file(token: string, asked: Asked, item: FileItem, bundle?: string): Promise<z.infer<typeof FileEndSchema>> {
     return this.#turn(token, () => this.#files.one(asked, item, bundle, () => this.#stopped));
+  }
+
+  async settings(token: string, asked: Asked, item: SettingsItem, bundle?: string) {
+    return this.#turn(token, async () => applySettings(asked, item, bundle, {
+      captureEnv: () => this.deps.captureEnv(), platform: this.deps.platform,
+      config: async (line, cwd, check, stage) => {
+        const binary = await this.deps.binary();
+        if (!binary.ok || this.#stopped || !this.deps.config) return null;
+        try { return await this.deps.config(line, cwd, binary.path, check, stage, (id) => { this.#opId = id; }); }
+        finally { this.#opId = null; }
+      },
+    }, () => this.#stopped));
   }
 
   async #turn<T>(token: string, work: () => Promise<T>): Promise<T | { is: 'not-begun' }> {
@@ -263,6 +279,7 @@ export function registerApply(on: HostOn, deps: ApplyDeps): void {
   on('customization.apply', async ({ op, at, key, folder, item }) => (await applying.one(tokenOf(op, at), { key, folder }, item)) as z.infer<typeof PluginEndSchema>);
   on('customization.applyConnector', async ({ op, at, key, folder, item }) => (await applying.one(tokenOf(op, at), { key, folder }, item as ConnectorItem)) as z.infer<typeof ConnectorEndSchema>);
   on('customization.applyFiles', async ({ op, at, key, folder, item, bundle }) => applying.file(tokenOf(op, at), { key, folder }, item, bundle));
+  on('customization.applySettings', async ({ op, at, key, folder, item, bundle }) => applying.settings(tokenOf(op, at), { key, folder }, item, bundle));
   on('customization.applyStop', async ({ op, at }) => ({ stopped: applying.stop(tokenOf(op, at)) }));
   on('customization.applyVisit', async ({ op, at, came }) => ({ visit: await applying.visit(tokenOf(op, at), came) }));
   on('customization.connectors', async ({ key, ids }) => {

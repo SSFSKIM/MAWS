@@ -2,6 +2,8 @@
 // goes and what came of it. The things themselves are named as the page names them.
 import { ITEMS_MAX, type End, type WhyRefused } from '@shared/customized/act';
 import { isFileDo, type FileDo } from '@shared/customized/act-files';
+import { isSettingDo, type SettingDo } from '@shared/customized/act-settings';
+import { SETTINGS_DONE, anySettings, settingActs, settingLine, settingName } from './setting-words';
 import type { Beside } from '@shared/customized/beside';
 import type { Changing, Do, Listed, Option, Thing } from '@shared/customized/list';
 import { refusalWords } from '@shared/machine/restart-words';
@@ -10,21 +12,21 @@ import { anyFiles, fileActs, fileAsked, fileLine, fileName, fileOptionWords, FIL
 import { atWords, listed as named, runsWords } from './words';
 
 export interface Act { thing: Thing; label: string }
-const ACTS: Record<Exclude<Do, FileDo>, string> = {
+const ACTS: Record<Exclude<Do, FileDo | SettingDo>, string> = {
   'plugin-add': 'Add…', 'plugin-update': 'Update…', 'plugin-on': 'Turn on…', 'plugin-off': 'Turn off…', 'plugin-set': 'Its options…', 'plugin-remove': 'Remove…',
   'marketplace-add': 'Add…', 'marketplace-update': 'Update…', 'marketplace-remove': 'Remove…',
   ...CONNECTOR_ACTS,
 };
-export const nameOf = ({ do: act, id }: Thing): string => (isFileDo(act) ? fileName({ do: act, id }) : act.startsWith('plugin') && id.lastIndexOf('@') > 0 ? id.slice(0, id.lastIndexOf('@')) : id);
+export const nameOf = ({ do: act, id }: Thing): string => (isSettingDo(act) ? settingName({ do: act, id }) : isFileDo(act) ? fileName({ do: act, id }) : act.startsWith('plugin') && id.lastIndexOf('@') > 0 ? id.slice(0, id.lastIndexOf('@')) : id);
 const marketOf = (id: string): string => id.slice(id.lastIndexOf('@') + 1);
 
 /** What a machine takes beside plugins: connectors; skills and instructions, with its name for their words. */
-export interface Takes { connectors: boolean; files: string | null }
+export interface Takes { settings?: boolean; connectors: boolean; files: string | null }
 /** What each thing offers, by its row's key; the one it is most likely opened for first. */
 export function actsOf(beside: Beside, takes: Takes): ReadonlyMap<string, Act[]> {
   const { plugins, marketplaces, connectors } = beside;
-  const acts = (id: string, ...all: Exclude<Do, FileDo>[]): Act[] => all.map((each) => ({ thing: { do: each, id }, label: ACTS[each] }));
-  const options = (here: { options?: true | undefined } | null): Exclude<Do, FileDo>[] => (here?.options === true ? ['plugin-set'] : []); // what they are is read on this Mac
+  const acts = (id: string, ...all: Exclude<Do, FileDo | SettingDo>[]): Act[] => all.map((each) => ({ thing: { do: each, id }, label: ACTS[each] }));
+  const options = (here: { options?: true | undefined } | null): Exclude<Do, FileDo | SettingDo>[] => (here?.options === true ? ['plugin-set'] : []); // what they are is read on this Mac
   const used = new Set(plugins.rows.filter(({ there }) => there !== null).map(({ id }) => marketOf(id)));
   return new Map([
     ...plugins.rows.map(({ id, here, there, values }): [string, Act[]] => [`plugin ${id}`,
@@ -36,11 +38,12 @@ export function actsOf(beside: Beside, takes: Takes): ReadonlyMap<string, Act[]>
     // Claude Code takes a marketplace's plugins with it, so one that has some there isn't removed from here
     ...marketplaces.rows.filter(({ withPlugin }) => !withPlugin).map(({ id, is }): [string, Act[]] => [`marketplace ${id}`, is === 'absent' ? acts(id, 'marketplace-add') : used.has(id) ? acts(id, 'marketplace-update') : acts(id, 'marketplace-update', 'marketplace-remove')]),
     ...(takes.connectors ? connectors.rows : []).map((row): [string, Act[]] => [`connector ${row.of} ${row.id}`, acts(row.id, ...connectorActs(row))]),
+    ...(takes.settings ? settingActs(beside) : []),
     ...(takes.files === null ? [] : fileActs(beside, takes.files)),
   ]);
 }
 /** Whether the whole list would have a line (main makes it: src/main/machines/setup-list.ts). */
-export const anyToList = (beside: Beside, takes: Takes): boolean => (takes.files !== null && anyFiles(beside)) || (takes.connectors && beside.connectors.rows.some(connectorToList)) || anyPlugins(beside);
+export const anyToList = (beside: Beside, takes: Takes): boolean => (takes.settings === true && anySettings(beside)) || (takes.files !== null && anyFiles(beside)) || (takes.connectors && beside.connectors.rows.some(connectorToList)) || anyPlugins(beside);
 const anyPlugins = ({ plugins, marketplaces }: Beside): boolean => plugins.rows.some(({ is, here, there, values }) => here !== null && (is === 'absent' || (is === 'different' && there !== null && (here.version !== there.version || here.on !== there.on || (values.length > 0 && here.options === true))))) || marketplaces.rows.some(({ is, withPlugin }) => is === 'absent' && !withPlugin);
 
 export const CHANGE = {
@@ -73,6 +76,10 @@ export function askedOf(machine: string, of: Thing | null, ticked: number, thing
   if (of === null) return { title: `Make ${machine} like this Mac`, lead: `${ticked === 0 ? 'Nothing goes' : `${things(ticked)} ${ticked === 1 ? 'goes' : 'go'}`} to ${machine}. What only ${machine} has stays as it is.${ticked >= ITEMS_MAX ? ` At most ${ITEMS_MAX} go at once.` : ''}`, act: `Change ${machine}`, danger: false };
   if (isFileDo(of.do)) return fileAsked(machine, of, thing);
   const name = nameOf(of);
+  if (isSettingDo(of.do)) {
+    const remove = of.do.endsWith('-remove');
+    return { title: remove ? `Remove ${name} from ${machine}` : `Change ${name} on ${machine}`, lead: null, act: remove ? `Remove from ${machine}` : `Change ${machine}`, danger: remove };
+  }
   if (isConnector(of.do)) return connectorAsked(of.do, name, machine);
   const say = (title: string, act: string, lead: string | null = null, danger = false): Asked => ({ title, act, lead, danger });
   switch (of.do) {
@@ -90,11 +97,12 @@ const NO = (thing: Thing, machine: string): Record<Exclude<NonNullable<Listed['n
   const form = 'It can’t be given to another machine';
   if (thing.do !== 'plugin-add' && thing.do !== 'marketplace-add') {
     const own = `That it comes from the same marketplace on ${machine} as here isn’t known, so nothing of this Mac’s goes to it`;
-    return { folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}`, form };
+    return { linked: form, folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}`, form };
   }
   const market = thing.do === 'plugin-add' ? 'Its marketplace' : 'It';
   const there = `Add ${thing.do === 'plugin-add' ? 'the marketplace' : 'it'} on ${machine} itself`;
   return {
+    linked: form,
     folder: `${market} is a folder of this Mac, which ${machine} doesn’t have`,
     'sign-in': `The address of ${thing.do === 'plugin-add' ? 'its marketplace' : 'it'} may hold a sign-in, so it isn’t sent. ${there}`,
     source: `Where ${thing.do === 'plugin-add' ? 'its marketplace' : 'it'} comes from can’t be sent. ${there}`,
@@ -104,6 +112,7 @@ const NO = (thing: Thing, machine: string): Record<Exclude<NonNullable<Listed['n
 };
 /** What a line of the list says beside its name. `runs`: said louder, since it is code there. */
 export function lineOf(thing: Listed, machine: string, linux = false, now = Date.now()): { words: string; runs: string | null; label?: string } {
+  if (isSettingDo(thing.do)) return settingLine(thing, machine);
   if (isFileDo(thing.do)) return fileLine(thing, machine, linux, now);
   if (isConnector(thing.do)) return connectorLine({ ...thing, do: thing.do }, machine);
   if (thing.no !== null && thing.no !== 'large') return { words: NO(thing, machine)[thing.no], runs: null };
@@ -136,13 +145,14 @@ export function lineOf(thing: Listed, machine: string, linux = false, now = Date
 }
 
 /** What an option that doesn't go by itself says beside its box or its field. */
-export const optionWords = (option: Option, machine: string, { do: of, from }: Pick<Listed, 'do' | 'from'>, typed?: string): string => (isFileDo(of) ? fileOptionWords : isConnector(of) ? connectorOption(option, machine, typed, from) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
+export const optionWords = (option: Option, machine: string, { do: of, from }: Pick<Listed, 'do' | 'from'>, typed?: string): string => (isSettingDo(of) ? option.is === 'typed' ? 'Leave empty for this Mac’s value.' : 'The script may hold a key. Tick it to send it with the command.' : isFileDo(of) ? fileOptionWords : isConnector(of) ? connectorOption(option, machine, typed, from) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
 
 /** Why there is no list, or why nothing of it was done. */
 export function whyNot(why: string, machine: string): string {
   const ofFiles = filesWhyNot(why, machine);
   if (ofFiles !== null) return ofFiles;
   switch (why) {
+    case 'route': return 'This connector is no longer listed at that address. Open it again to check.';
     case 'nothing': return `There is nothing to change on ${machine} by this.`;
     case 'here': return 'What this Mac has couldn’t be read, so there is no list.';
     case 'look': case 'changed': return `What is on ${machine} was looked at again since. Try it once more.`;
@@ -156,7 +166,7 @@ const DONE: Record<Do, string> = {
   'plugin-add': 'added', 'plugin-update': 'updated', 'plugin-on': 'turned on', 'plugin-off': 'turned off', 'plugin-set': 'set up', 'plugin-remove': 'removed',
   'marketplace-add': 'added', 'marketplace-update': 'updated', 'marketplace-remove': 'removed',
   ...CONNECTOR_DONE,
-  ...FILES_DONE,
+  ...FILES_DONE, ...SETTINGS_DONE,
 };
 const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   'no-claude': `Claude Code on ${machine} couldn’t be asked`,
@@ -177,6 +187,11 @@ const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   gone: `It was taken away on ${machine} to be replaced, and Claude Code took neither the new one nor the old one back. Add it again`,
   time: 'It took too long and was ended',
   claude: `Claude Code on ${machine} refused it`,
+  unread: `The file on ${machine} can’t be read right now. Try again`,
+  invalid: `The settings on ${machine} or the new value aren’t valid. Check them there`,
+  'unknown-setting': `Claude Code on ${machine} doesn’t take this setting`,
+  restless: `The file on ${machine} kept changing. Try it again`,
+  'needs-tools': 'Documents and Dashboards need Artifacts. Change those tools together',
   ...FILES_REFUSED(machine),
 });
 export type EndPart = 'undone' | 'yours' | 'done' | 'unknown';
@@ -189,6 +204,7 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
     stopped: ['undone', 'Stopped in the middle'], 'not-begun': ['undone', 'Not begun'], unknown: ['unknown', 'begun, and what became of it isn’t known'],
   };
   if (end === null) return { part: 'unknown', words: stands === 'going' ? '' : 'what became of it isn’t known' };
+  if (isSettingDo(thing.do) && end.is === 'changed' && end.part && end.kept) return { part: 'undone', words: `It changed on ${machine} while MAWS was saving it. Check the file and the copy that was kept` };
   const partly = end.part === true ? '. Part of it was done before that' : '';
   if (end.is === 'refused') return { part: 'undone', words: `${REFUSED(machine)[end.why ?? 'claude']}${partly}` };
   if (end.is === 'already' && end.unset === true) return { part: 'yours', words: 'was there already, and its options were left as they are' };
@@ -203,7 +219,7 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
 export interface Left { thing: Thing; label: string; name: string; words: string | null }
 export function leftOf({ plugins, connectors }: Beside, thing: Changing['things'][number]): Left | null {
   const { id, end } = thing;
-  if (isFileDo(thing.do)) return null;
+  if (isFileDo(thing.do) || isSettingDo(thing.do)) return null;
   const connector = connectors.rows.find((each) => each.of === 'claude' && each.id === id && each.there !== null);
   const signIn = (words: string | null): Left => ({ thing: { do: 'connector-signin', id }, label: ACTS['connector-signin'], name: `Sign in to ${id}`, words });
   if (thing.do === 'connector-signin') return end !== null && end.is !== 'done' && connector !== undefined ? signIn(null) : null; // once more

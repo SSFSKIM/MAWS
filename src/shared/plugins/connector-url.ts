@@ -8,6 +8,8 @@
 // - An endpoint is compared by origin and path, a trailing slash aside; a query (which may carry a token) and a fragment
 //   are not part of it.
 
+import { isMcpUrl } from './cli';
+
 export type PatternCheck = 'match' | 'no_match' | 'unreadable';
 
 export function patternCheck(url: string, pattern: string): PatternCheck {
@@ -19,6 +21,10 @@ export function patternCheck(url: string, pattern: string): PatternCheck {
   }
   return regex.test(url) ? 'match' : 'no_match';
 }
+
+/** Whether a directory's record takes `url` for the address it leaves to the person: one of its choices, else one of its form. */
+export const takesAddress = (url: string, { among, like }: { among: readonly { url: string }[]; like: string | null }): boolean =>
+  isMcpUrl(url) && (among.length > 0 ? among.some((each) => each.url === url) : like !== null && patternCheck(url, like) === 'match');
 
 /** The endpoint a URL names: origin and path, without a trailing slash; null when it is not an http or https URL. */
 export function endpointOf(url: string): string | null {

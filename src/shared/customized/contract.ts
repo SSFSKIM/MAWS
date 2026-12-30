@@ -9,6 +9,7 @@
 //
 // `read: false` on a kind: it couldn't be read whole, so nothing is claimed of what isn't in it.
 import * as z from 'zod';
+import { scriptPath } from './plain';
 
 /** The endpoint answers `MACHINE_CUSTOMIZED_CALL`; asked of nobody who didn't list it. */
 export const MACHINE_CUSTOMIZED_CAPABILITY = 'rl2.machine-customized';
@@ -24,7 +25,7 @@ const kind = <T extends z.ZodType>(row: T) => z.strictObject({ read: z.boolean()
  * `key`: made for one look, 32 bytes in hex; it is in no log and is gone with the answer. `programs`: the names of the
  * programs this Mac's own setup starts, of which the machine says whether it has them.
  */
-export const LookInputSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), programs: z.array(Name).max(LOOK_BOUNDS.programs) });
+export const LookInputSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), programs: z.array(Name).max(LOOK_BOUNDS.programs), scripts: z.array(z.string().max(1024).refine(scriptPath)).max(LOOK_BOUNDS.programs).optional() });
 export type LookInput = z.infer<typeof LookInputSchema>;
 
 /** What a plugin brings that runs by itself on the machine. */
@@ -65,6 +66,7 @@ export type InstructionKind = (typeof INSTRUCTIONS)[number];
 export const InstructionRowSchema = z.strictObject({ id: z.string().min(1).max(1024) /* its path below Claude's folder */, is: z.enum(INSTRUCTIONS), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional() });
 export const ConnectorRowSchema = z.strictObject({
   id: Name,
+  private: z.literal(true).optional(), // the URL of a MAWS chat connector cannot go on a command line
   transport: z.enum(['stdio', 'http', 'sse', 'ws', 'unknown']),
   host: z.string().max(LOOK_BOUNDS.name).nullable(), // of its address
   program: z.string().max(LOOK_BOUNDS.name).nullable(), // that it starts
@@ -76,11 +78,11 @@ export const ConnectorRowSchema = z.strictObject({
 });
 /** `value`: one that is plainly no secret. Without it the setting is told by its name alone. */
 const Plain = z.union([z.string().max(200), z.number(), z.boolean()]);
-export const SettingRowSchema = z.strictObject({ key: Name, value: Plain.optional(), mark: Mark });
+export const SettingRowSchema = z.strictObject({ key: Name, value: Plain.optional(), inSettings: z.literal(true).optional(), mark: Mark });
 /** One entry of a list setting, `…` in it for what isn't said, so it is no copy of it; null: it may hold a key, so that there is one is all that is said. */
 export const EntryRowSchema = z.strictObject({ key: Name, entry: z.string().max(200).nullable(), mark: Mark });
 /** A setting that starts a program. `on`: a hook's event. `script`: a file below Claude's folder it names, and `file` that one; null: it isn't there, or `why` it isn't known. */
-export const RunRowSchema = z.strictObject({ key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional(), mark: Mark });
+export const RunRowSchema = z.strictObject({ hook: Mark.optional(), key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional(), mark: Mark });
 
 export const LookSchema = z.strictObject({
   folder: z.string().max(4096), // Claude's folder on it, for its owner to open
@@ -91,6 +93,7 @@ export const LookSchema = z.strictObject({
   connectors: kind(ConnectorRowSchema),
   // Claude Code's own settings of the person, by what may be said of them; `read` is one for its files and for all of them being here
   settings: z.strictObject({ read: z.boolean(), values: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows), entries: z.array(EntryRowSchema).max(LOOK_BOUNDS.rows), runs: z.array(RunRowSchema).max(LOOK_BOUNDS.rows), variables: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows) }),
+  scripts: z.array(z.strictObject({ path: z.string(), file: FileSchema.nullable(), unread: z.boolean(), linked: z.literal(true).optional() })).max(LOOK_BOUNDS.programs).optional(),
   has: z.record(Name, z.boolean()), // of the asked programs
 });
 export type Look = z.infer<typeof LookSchema>;

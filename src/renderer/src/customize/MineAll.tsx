@@ -39,6 +39,7 @@ import { PAGE } from './copy';
 import { usePluginIcons } from './discover/read';
 import { DISCOVER } from './discover/copy';
 import { InventoryState } from './InventoryState';
+import { pluginOnMachines } from './on-machines';
 import { usePagePlace } from '../pages/place';
 import { useClearSearch, useCustomizePage } from './page';
 import { usePlace, WithoutReload } from './place';
@@ -164,6 +165,7 @@ export function MineAll({ onDetail, toList }: { onDetail(open: boolean): void; t
           marketplaces={marketplaces}
           listError={installed.error}
           backTo={L.myItems}
+          onMachines={pluginOnMachines(pluginDetail)}
           onBack={back}
         />
       )}

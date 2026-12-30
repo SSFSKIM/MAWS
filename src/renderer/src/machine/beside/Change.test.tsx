@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
+import { MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/act-settings';
 import { beside } from '@shared/customized/beside';
 import type { End } from '@shared/customized/act';
 import type { Changing, Listed } from '@shared/customized/list';
@@ -13,9 +14,11 @@ import { MACHINE_SAYS_CAPABILITY, NEEDS } from '@shared/machine/says';
 import { twoSetups } from '../../../../../test/support/customized';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
+import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { actsOf, askedOf, cameWords, endOf, lineOf } from './change-words';
+import { settingName } from './setting-words';
 import { SetupPage } from './SetupPage';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
@@ -31,7 +34,7 @@ const THINGS: Listed[] = [
   line({ at: 2, do: 'plugin-update', id: 'code-review@official', group: 'raised', versions: { here: '1.4.0', there: '1.2.0' } }),
   line({ at: 3, do: 'plugin-off', id: 'loud@official', group: 'otherwise', ticked: false }),
 ];
-const changing = (over: Partial<Changing>): Changing => ({ sent: AT, stands: 'going', over: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', end: null }, { do: 'plugin-update', id: 'code-review@official', end: null }], now: 0, stopping: false, also: [], ...over });
+const changing = (over: Partial<Changing>): Changing => ({ op: 'sent-op', sent: AT, stands: 'going', over: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', end: null }, { do: 'plugin-update', id: 'code-review@official', end: null }], now: 0, stopping: false, also: [], ...over });
 
 let fake: ReturnType<typeof fakeClient>;
 beforeEach(() => {
@@ -88,10 +91,36 @@ describe('the words', () => {
     expect([came(null), came({ is: 'unknown' }), came({ is: 'stopped', part: true }), came({ is: 'stopped' }), came({ is: 'not-begun' }, { refused: 'busy' })]).toEqual([
       'Whether maps was updated isn’t known.', 'Whether maps was updated isn’t known.', 'maps was only partly updated.', 'maps wasn’t updated.', 'Another change of studio is under way. Nothing was done.',
     ]);
+    const late = endOf({ do: 'setting-put', id: 'theme', end: { is: 'changed', part: true, kept: 'folder' } }, 'studio', 'over');
+    expect(late.part).toBe('undone');
+    expect(late.words).toContain('while MAWS was saving');
+    expect(late.words).not.toContain('it was left');
     const said = (end: End) => endOf({ do: 'plugin-update', id: 'maps@tools', end }, 'studio', 'over').words;
     expect([said({ is: 'refused', why: 'no-newer', part: true }), said({ is: 'already', unset: true })]).toEqual(['Its marketplace on studio has nothing newer. Part of it was done before that', 'was there already, and its options were left as they are']);
     expect(lineOf(line({ do: 'plugin-update', group: 'otherwise', no: 'other-marketplace' }), 'studio').words).toBe('On studio it comes from another marketplace named cartographers');
   });
+});
+
+it('makes a less guarded mode an explicit choice, and offers each rule alone only where supported', async () => {
+  await page();
+  expect(within(row('Mode of new sessions')).queryByRole('button')).toBeNull();
+  cleanup();
+  await page({ capabilities: [MACHINE_SAYS_CAPABILITY, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_SETTINGS_CAPABILITY] });
+  press('3 rules that allow');
+  expect(screen.getByRole('button', { name: 'Add Bash(git push *)' })).toBeTruthy();
+  press('Use this Mac’s Mode of new sessions');
+  await answers('customization.list', { is: 'list', question: 'q', things: [line({
+    do: 'setting-put', id: 'permissions.defaultMode', ticked: false, group: 'asked',
+    setting: { here: 'auto', there: 'plan', wider: true, private: false, script: null, replaces: false, event: null },
+  })] });
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.textContent).toContain('Auto in place of Plan');
+  expect(dialog.textContent).toContain('without asking');
+  const submit = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Change studio' });
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(within(dialog).getByRole('checkbox'));
+  fireEvent.click(submit);
+  expect(fake.invoked('customization.change').at(-1)).toEqual({ machine: OTHER_MACHINE, question: 'q', ticked: [0] });
 });
 
 describe('the whole list', () => {
@@ -120,7 +149,7 @@ describe('the whole list', () => {
     fireEvent.click(boxes[3]!);
     fireEvent.click(sheet.getByRole('button', { name: 'Change studio' }));
     expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q1', ticked: [0, 3] }]);
-    await answers('customization.change', { is: 'sent' });
+    await answers('customization.change', { is: 'sent', op: 'sent-op' });
     expect(screen.queryByRole('dialog')).toBeNull();
     await answers('customization.changing', changing({}));
     expect(head()).toBe('studio is being changed');
@@ -206,7 +235,7 @@ it('has a plugin’s secret typed and its own tick for what may be a key, and te
   fireEvent.click(sheet.getByRole('checkbox', { name: 'Hook' }));
   fireEvent.click(sheet.getByRole('button', { name: 'Add to studio' }));
   expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q4', ticked: [0], options: [{ at: 0, name: 'key', value: 'typed-here' }, { at: 0, name: 'hook' }] }]);
-  await answers('customization.change', { is: 'sent' });
+  await answers('customization.change', { is: 'sent', op: 'sent-op' });
   await answers('customization.changing', changing({ stands: 'over', over: AT, now: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', asks: true, end: { is: 'done' } }] }));
   expect(document.querySelector('[data-machine-part="yours"]')!.textContent).toBe('Left to youmap-reviewadded, and has options to fill in');
   expect(screen.getByText(/^map-review was added at/)).toBeTruthy();
@@ -231,4 +260,69 @@ it('looks once more at a machine whose change ended after the look that is shown
   await reads();
   while (fake.pending('customization.changing') > 0) await answers('customization.changing', over(NOW + 1_000));
   expect(fake.invoked('customization.beside'), 'once of each').toHaveLength(looks);
+});
+
+it('names a hook replacement even when the script itself stays, and offers removal of settings.json overrides only', () => {
+  const setting = { here: 'sh', there: 'sh', event: 'PreToolUse', private: false, wider: true, script: null, replaces: false, replacesHook: true as const };
+  const { words } = lineOf(line({ id: 'hooks 0', do: 'run-put', setting }), 'studio');
+  expect(words).toMatch(/replace.*hook/i);
+  const { here, there } = twoSetups(NOW);
+  const view = beside(here, there);
+  view.settings.values = [
+    { id: 'respectGitignore', is: 'extra', here: null, there: true, inSettings: true },
+    { id: 'workflowSizeGuideline', is: 'extra', here: null, there: 'small' },
+  ];
+  const acts = actsOf(view, { connectors: false, settings: true, files: null });
+  expect(acts.get('setting value respectGitignore')).toMatchObject([{ thing: { do: 'setting-remove' } }]);
+  expect(acts.has('setting value workflowSizeGuideline')).toBe(false);
+});
+
+it('explains what is no longer checked when hooks are disabled or messages are accepted', () => {
+  const words = (id: string, here: boolean | string, what: 'maws-set' | 'setting-put' = 'setting-put') =>
+    lineOf(line({ id, do: what, setting: { here, there: null, event: null, private: false, wider: true, script: null, replaces: false } }), 'studio').words;
+  expect(words('disableAllHooks', true)).toMatch(/hooks.*(block|stop|ask)/i);
+  expect(words('hooks', false, 'maws-set')).toMatch(/hooks.*(block|stop|ask)/i);
+  expect(words('crossSessionInbound', 'accept')).toMatch(/messages from .*sessions/i);
+});
+
+describe('what a setting can change on the other machine', () => {
+  const say = (id: string, what: Listed['do'], choice: Partial<NonNullable<Listed['setting']>>) => lineOf(line({
+    do: what, id, setting: { here: null, there: null, wider: false, private: false, script: null, replaces: false, event: null, ...choice },
+  }), 'studio').words;
+
+  it('is one line like the others: no full stop of its own, and a rule is called by what it does', () => {
+    expect(say('theme', 'setting-put', { here: 'light', there: 'dark' })).toBe('light in place of dark');
+    expect(settingName({ do: 'entry-add', id: 'permissions.deny 2' })).toBe('Deny');
+  });
+
+  it('names the conversations that will be deleted, including a return to the default', () => {
+    expect(say('cleanupPeriodDays', 'setting-put', { here: 7 })).toMatch(/deletes conversations on studio.*7 days/i);
+    expect(say('cleanupPeriodDays', 'setting-remove', { there: 60 })).toMatch(/deletes conversations on studio.*30 days/i);
+    expect(say('cleanupPeriodDays', 'setting-put', { here: 60 })).not.toMatch(/deletes/i);
+    expect(say('syncClaudeAiSkills', 'setting-put', { here: false })).toMatch(/trash/i);
+  });
+
+  it('describes what each permission hook can decide, without implying an old hook goes', () => {
+    expect(say('hooks 0', 'run-put', { event: 'PermissionRequest', wider: true })).toMatch(/approve actions without asking you/i);
+    const words = say('hooks 0', 'run-put', { event: 'PreToolUse', wider: true });
+    expect(words).toMatch(/allow or block actions/i);
+    expect(words).not.toMatch(/old hook/i);
+  });
+
+  it('names the sign-in change when adding or removing a credential helper', () => {
+    expect(say('apiKeyHelper 0', 'run-put', {})).toMatch(/how Claude signs in on studio/i);
+    expect(say('awsAuthRefresh 1', 'run-remove', {})).toMatch(/how Claude signs in on studio/i);
+  });
+
+  it('warns about other uses of a replaced status line script, not approval prompts', () => {
+    const words = say('statusLine 0', 'run-put', { script: 'line.sh', replaces: true, wider: true });
+    expect(words).toMatch(/other commands.*use/i);
+    expect(words).not.toMatch(/without asking/i);
+  });
+});
+
+it('has a way to Discover for the machine, beside the whole list', async () => {
+  await page();
+  press('Add…');
+  expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: OTHER_MACHINE, view: 'customize', add: 'all' });
 });

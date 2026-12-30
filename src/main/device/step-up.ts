@@ -36,6 +36,7 @@
 // signed, and `live` is read once after a yes. It is neither an org state nor an act, so it goes through neither of
 // their signers, and only the record domains (`RECORD_DOMAINS`) are signed here.
 import { systemPreferences, type SystemPreferences } from 'electron';
+import { isSettingDo } from '@shared/customized/act-settings';
 import { hostOf, plainAddress, plainCommand, programOf } from '@shared/customized/plain';
 import { OWN_STARTS } from '@shared/sessions/waking';
 import { json, shown } from './prompt-text';
@@ -429,6 +430,10 @@ function connectorWords(entry: unknown): string[] {
 function customizeLines({ items }: Action['args']): string[] {
   return (Array.isArray(items) ? (items as unknown[]) : []).map((item, at) => {
     const { do: act, id, values, entry, files, ...more } = item as Record<string, unknown>;
+    if (typeof act === 'string' && isSettingDo(act)) {
+      const script = more.script as { path?: string } | undefined;
+      return [`${at + 1}: ${json(act)} ${json(id)}`, ...(typeof more.on === 'string' ? [json(more.on)] : []), ...(script?.path ? [json(script.path)] : [])].join(', ');
+    }
     const names = Array.isArray(values) ? values.map((each) => String((each as Record<string, unknown>).name)) : typeof values === 'object' && values !== null ? Object.keys(values) : [];
     return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => !['was', 'market', 'home', 'bundle', 'size', 'private'].includes(name)).map(([name, value]) => `${name} ${json(value)}`), ...(typeof entry === 'object' && entry !== null ? connectorWords(entry) : []), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : []), ...(Array.isArray(files) ? [`files ${(files as Record<string, unknown>[]).map(({ path, program }) => `${json(path)}${program === true ? ' (a program)' : ''}`).join(', ')}`] : [])].join(', ');
   });

@@ -10,7 +10,7 @@ export const GRID = { kind: 'projects' } as const;
 export function leavePage(): void {
   const { destination, closeDestination, openDestination } = useLayout.getState();
   if (destination?.kind === 'taskBoard' && destination.task === null && fleetBack(useFleetLeft)) return;
-  if (destination?.kind === 'machine' && destination.view !== undefined) return openDestination({ kind: 'machine', ref: destination.ref }); // RW10 G11: to the machine's page first
+  if (destination?.kind === 'machine' && destination.view !== undefined) return openDestination({ kind: 'machine', ref: destination.ref, ...(destination.add !== undefined && { view: 'customize' as const }) }); // RW10 G11: to the page it was opened from first
   closeDestination();
 }
 

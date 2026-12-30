@@ -221,7 +221,10 @@ export function recover(root: string, where: Home): Promise<ReadonlySet<string>>
   return work;
 }
 
-export class Moved extends Error {}
+export class Moved extends Error {
+  /** Set only when the old inode changed during publication and has been kept. */
+  constructor(readonly kept?: Kept) { super(); }
+}
 
 type Change = {
   root: string; where: Home; place: string; old: boolean; kind: 'file' | 'folder' | 'remove';
@@ -229,10 +232,12 @@ type Change = {
   again(): Promise<void>;
   halt(): void;
   save?: (path: string) => Promise<Kept>;
+  /** Settings and scripts: compare the linked file either side of the rename. */
+  matches?(path: string, which: 'old' | 'published'): Promise<boolean>;
 };
 
 /** Stage and commit on the destination volume. A failed rollback leaves "was" and the record for recovery. */
-export async function swap({ root, where, place, old, kind, prepare, again, halt, save }: Change): Promise<Kept | null> {
+export async function swap({ root, where, place, old, kind, prepare, again, halt, save, matches }: Change): Promise<Kept | null> {
   const id = randomUUID();
   const file = registry(root, id);
   const paths = slots(place, id);
@@ -255,15 +260,33 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
     requireIt(await identity(made) === s.made && await identity(was) === null);
     halt();
     if (!old) {
-      if (kind === 'file') await link(made, place);
+      if (kind === 'file') await link(made, place).catch((error: NodeJS.ErrnoException) => {
+        if (matches && error.code === 'EEXIST') throw new Moved();
+        throw error;
+      });
       else await rename(made, place);
       return null;
     }
     if (kind === 'file') await link(place, was);
     else await rename(place, was); // removal detaches even a link, never its target
+    if (matches && await identity(was) !== s.was) {
+      // Another rename won before the link. Its inode isn't the one in our record.
+      await retained(paths, place, where, save);
+      throw new Moved();
+    }
+    let kept: Kept;
+    let changed = false;
     try {
+      if (matches) {
+        // A new Claude must always find the deny rules, even if we crash now.
+        // Compare the actual linked inode and leave only the rename after lstat.
+        if (!await matches(was, 'old')) throw new Moved();
+        halt();
+        if (await identity(place) !== s.was) throw new Moved();
+      }
       if (kind !== 'remove') await rename(made, place);
-      return await retained(paths, place, where, save);
+      if (matches) changed = !await matches(was, 'old').catch(() => false);
+      kept = await retained(paths, place, where, save);
     } catch (error) {
       const now = await checked(file, s, paths);
       if (await identity(was, now) === s.was) {
@@ -271,12 +294,16 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
         if (current === null) await rename(was, place);
         else if (current === s.was) await unlink(was);
         else if (current === s.made) {
+          // An editor may have saved in place since publication. Leave its save live and "was" for recovery.
+          if (matches && (!await matches(place, 'published').catch(() => false) || await identity(place, now) !== s.made)) throw error;
           if (kind === 'folder') await rename(place, made);
           await rename(was, place);
         }
       }
       throw error;
     }
+    if (changed) throw new Moved(kept);
+    return kept;
   } finally {
     try {
       if (s && written) await clean(file, s, paths).catch(() => {});

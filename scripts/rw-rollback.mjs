@@ -1,6 +1,7 @@
 // Staging 20/21 rollback preflight. Count only: no live store constructors (some repair
 // their files by moving them aside), no request to another process, no raw errors or values.
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import process from 'node:process';
@@ -138,6 +139,15 @@ function check([root, ...options]) {
   for (const item of presses?.presses ?? []) pending('restart', item.ref);
   const setups = read('machine-setups.json', z.strictObject({ version: v, departures: mark, lists: z.array(setup) }));
   for (const item of setups?.lists ?? []) if (item.over === null) pending('setup', item.ref);
+  // A changed setup of this machine. An interrupted swap can hold the only copy of a skill or of
+  // the settings, and only a build that knows the record puts it back. Files that were on their
+  // way may be keys, and only such a build empties their folder.
+  const names = (folder) => {
+    try { return readdirSync(folder); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  };
+  const claude = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+  if (names(claude).some((name) => /^\.maws-swap-.*\.json$/.test(name))) pending('interruptedSetup');
+  if (names(join(root, 'mawsd/endpoint/customize-files')).length > 0) pending('setupFiles');
   const jobs = read('machine-upkeep.json', z.strictObject({ version: v, departures: mark, asked: z.array(upkeep) }));
   for (const item of jobs?.asked ?? []) if (item.step === 'let-go' || item.step === 'in') pending('upkeep', item.ref);
   stopped();

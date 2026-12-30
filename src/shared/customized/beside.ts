@@ -40,11 +40,12 @@ const ConnectorSchema = z.strictObject({
   id: z.string(), is: Is, of: z.enum(['claude', 'maws']), // `maws`: of the chats MAWS runs alone
   here: Reaches, there: Reaches,
   lacks: z.boolean(), // the program it has there, or would have, isn't there
+  private: z.literal(true).optional(),
   address: z.boolean(), // the address, or the program with its arguments, is another
   names: z.array(z.string()), // the headers and variables that are set on one side alone, or otherwise
   sets: z.array(z.string()), // all that are set there, or here where only this Mac has it
 });
-const SettingSchema = z.strictObject({ id: z.string(), is: Is, here: Plain.nullable(), there: Plain.nullable() });
+const SettingSchema = z.strictObject({ id: z.string(), is: Is, inSettings: z.literal(true).optional(), here: Plain.nullable(), there: Plain.nullable() });
 /** A list setting's entries of one state. An entry that isn't said is null. */
 const EntriesSchema = z.strictObject({ id: z.string(), is: Is, entries: z.array(z.string().nullable()) });
 const Starts = z.strictObject({ program: z.string().nullable(), script: z.string().nullable() }).nullable();
@@ -134,30 +135,41 @@ function connectors(of: 'claude' | 'maws', here: readonly ConnectorRow[], there:
     const address = h !== null && t !== null && h.mark !== t.mark;
     const names = h === null || t === null ? [] : [...apart(h.headers, t.headers), ...apart(h.variables, t.variables)];
     const sets = [...(t ?? h)!.headers, ...(t ?? h)!.variables].map(({ name }) => name);
-    return { id, is: h === null || t === null ? alone(h) : address || lacks || names.length > 0 ? 'different' : 'same', of, here: reaches(h), there: reaches(t), lacks, address, names, sets };
+    return { id, is: h === null || t === null ? alone(h) : address || lacks || names.length > 0 ? 'different' : 'same', of, here: reaches(h), there: reaches(t), lacks, address, names, sets, ...((h?.private || t?.private) && { private: true as const }) };
   });
 }
 
-function runs(here: Look, there: Look, read: Read): Beside['settings']['runs'] {
+export function runPairs(here: Look, there: Look, read = both(here.settings, there.settings)) {
   type Run = Look['settings']['runs'][number];
   const once = (rows: readonly Run[]) => [...new Map(rows.map((row) => [`${row.key} ${row.mark}`, row])).values()];
   const others = once(there.settings.runs);
   const take = (which: (row: Run) => boolean): Run | null => { const at = others.findIndex(which); return at < 0 ? null : others.splice(at, 1)[0]!; };
   const mine = once(here.settings.runs);
   const exact = new Map(mine.map((row) => [row, take((each) => each.key === row.key && each.mark === row.mark)]));
+  const replacement = (row: Run) => {
+    if (row.on === null) return take((each) => each.key === row.key && each.on === null);
+    // More than one handler can call the same script. Don't choose between them by order.
+    if (!row.hook || mine.filter((each) => !exact.get(each) && each.hook === row.hook).length !== 1 ||
+      others.filter((each) => each.hook === row.hook).length !== 1) return null;
+    return take((each) => each.hook === row.hook);
+  };
   const rows = [
-    ...mine.map((row): [Run, Run | null] => [row, exact.get(row) ?? take((each) => each.key === row.key && each.on === row.on && (row.on === null || (each.program === row.program && each.script === row.script)))]),
+    ...mine.map((row): [Run, Run | null] => [row, exact.get(row) ?? replacement(row)]),
     ...others.map((row): [null, Run] => [null, row]),
   ].filter(([h, t]) => (h === null ? read.here : t !== null || read.there));
-  return rows.map(([h, t], at) => {
+  return rows;
+}
+function runs(here: Look, there: Look, read: Read): Beside['settings']['runs'] {
+  return runPairs(here, there, read).map(([h, t], at) => {
     const { key, on } = (h ?? t)!;
     const starts = (row: typeof h) => row && { program: row.program, script: row.script };
     const lacks = lacking(h, t, there.has);
-    const file = h === null || t === null || h.script === null || t.script !== h.script ? null
-      : h.why !== undefined || t.why !== undefined ? ('unknown' as const)
+    const unread = h?.why !== undefined || t?.why !== undefined || there.scripts?.some((probe) => probe.path === h?.script && probe.unread);
+    const file = unread ? ('unknown' as const)
+      : h === null || t === null || h.script === null || t.script !== h.script ? null
         : h.file === null ? null // it isn't here either, or no more than there
           : t.file === null ? ('absent' as const) : t.file.mark !== h.file.mark ? ('different' as const) : null;
-    const is: State = h === null || t === null ? alone(h) : h.mark !== t.mark || lacks || (file !== null && file !== 'unknown') ? 'different' : file === 'unknown' ? 'unknown' : 'same';
+    const is: State = file === 'unknown' ? 'unknown' : h === null || t === null ? alone(h) : h.mark !== t.mark || lacks || file !== null ? 'different' : 'same';
     return { id: `${key} ${at}`, on, is, here: starts(h), there: starts(t), lacks, file };
   });
 }
@@ -166,7 +178,7 @@ function settings(here: Look, there: Look): Beside['settings'] {
   const read = both(here.settings, there.settings);
   type Row = Look['settings']['values'][number];
   const beside = (h: readonly Row[], t: readonly Row[]) => pairs(h, t, read, (row) => row.key).map(({ id, here: a, there: b }) => (
-    { id, is: a === null || b === null ? alone(a) : a.mark === b.mark ? ('same' as const) : ('different' as const), here: a?.value ?? null, there: b?.value ?? null }));
+    { id, ...(b?.inSettings && { inSettings: true as const }), is: a === null || b === null ? alone(a) : a.mark === b.mark ? ('same' as const) : ('different' as const), here: a?.value ?? null, there: b?.value ?? null }));
   const entries = pairs(here.settings.entries, there.settings.entries, read, (row) => `${row.key} ${row.mark}`);
   const lines = new Map<string, Beside['settings']['entries'][number]>();
   for (const { here: h, there: t } of entries) {

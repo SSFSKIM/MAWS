@@ -13,6 +13,11 @@ export const READY = {
   runsOn: 'What you started there goes on meanwhile.',
   before: 'Before you can chat there',
   sessions: 'If you start sessions in a terminal there',
+  // the last row, once a chat can be had there (RW10 G11, P6)
+  likeTitle: 'Make it like this Mac',
+  like: (machine: string) => `Your chats on ${machine} can have the plugins, skills, connectors and instructions they have here. It can wait.`,
+  seeList: 'See the list…',
+  far: (ended: number, all: number) => `${ended} of ${all} done. It goes on with this closed too.`,
   howItWent: 'How it went',
   done: 'Done',
   useInChat: 'Use in this chat',

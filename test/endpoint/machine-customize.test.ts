@@ -62,6 +62,17 @@ it('a member owner’s goes with one step-up, is told item by item and asked abo
   expect(`${readFileSync(join(dir, 'ops.jsonl'), 'utf8')}${f.services.lines.join('\n')}`).not.toMatch(/planted|cccc/);
 });
 
+it('a setting and a MAWS chat default take the same touch and leave no value behind', async () => {
+  const { f, asked } = await machine();
+  const a = await openRemote(f, org.a1, org.A);
+  const args = { ...ARGS, items: [{ do: 'variable-put', id: 'TOKEN', was: 'absent', json: '"PLANTED"' }, { do: 'maws-set', id: 'archiveDays', was: 'e'.repeat(22), value: 7 }] };
+  expect((await press(f, a, args, false)).outcome).toBe('step-up');
+  const { outcome } = await press(f, a, args);
+  expect(outcome).toEqual({ state: 'done', result: { ends: [{ is: 'done' }, { is: 'done' }] } });
+  expect(asked).toEqual(['applySettings', 'applyMaws', 'applied']);
+  expect(JSON.stringify([outcome, f.services.lines, readFileSync(join(f.services.machine.stateDir, 'ops.jsonl'), 'utf8')])).not.toContain('PLANTED');
+});
+
 it('is nobody else’s, whatever they were given', async () => {
   const { f, asked } = await machine();
   const body: Grant = { org: ORG, machine: f.ref, machineKey: await keyId(f.key.pub), member: org.B, rights: ['spawn', 'shell', 'machine-admin'], version: 1, issued: iso(Date.now()) };

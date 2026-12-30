@@ -1,6 +1,6 @@
 // A list of changes to another machine's setup (RW10 G11, P2) under cuts, quits and lost answers, over the link's own act
 // table, the record on a real disk, and a machine this file plays: what reached it, how often, and what the window is told.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,11 +10,15 @@ import type { DeviceMessage } from 'org-protocol';
 import { CustomizeArgsSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, marketplaceMark, type End } from '@shared/customized/act';
 import { connectorWord, MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import { BUNDLE_MAX, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CUSTOMIZE_PART, MACHINE_CUSTOMIZED_TEXT_CALL, type CustomizePartArgs } from '@shared/customized/act-files';
+import { MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/act-settings';
 import { beside } from '@shared/customized/beside';
 import { connectorRow } from '@shared/customized/connector';
 import type { Customized } from '@shared/customized/contract';
 import { ChangeAnswerSchema, ChangingSchema, ListAnswerSchema, type ListAnswer, type Thing } from '@shared/customized/list';
+import { mawsOf } from '@shared/customized/maws';
+import { machineSettingsDefaults } from '@shared/settings/defaults';
 import { marksUnder } from '@shared/customized/marks';
+import type { CatalogItem } from '@shared/ipc/schema/catalog';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { MachineRef } from '@shared/machine/ref';
@@ -115,9 +119,11 @@ class App {
   loses: 'nothing' | 'going' | 'coming' = 'nothing';
   bound: Bound = { is: 'bound', binding: 'me.keys-1' };
   mine = true;
+  target = { bound: 'owner', setupChannel: 1 };
   held: HeldLook | null = heldAt(T0);
   markets: Marketplace[] | null = [MARKET];
   options: PluginOption[] = [];
+  listed: CatalogItem | null = null;
   connectors: OwnConnector[] = [];
   readonly opened: string[] = [];
   confirming: () => boolean | Promise<boolean> = () => true;
@@ -128,11 +134,11 @@ class App {
   constructor(readonly machine: Machine) {
     this.linked();
     this.setups = createMachineSetups({
-      file: join(dir, MACHINE_SETUPS_FILE), remote: () => this.link,
+      file: join(dir, MACHINE_SETUPS_FILE), target: () => this.target, remote: () => this.link,
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      home: join(dir, 'here'), mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), catalog: async (id) => (id === this.listed?.id ? this.listed : null), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }
@@ -230,7 +236,7 @@ describe('the list', () => {
     const second = await app.question();
     expect(await app.change(first)).toEqual({ is: 'refused', why: 'changed' });
     expect(await app.change(second, [7])).toEqual({ is: 'refused', why: 'changed' });
-    expect(await app.change(second)).toEqual({ is: 'sent' });
+    expect(await app.change(second)).toEqual({ is: 'sent', op: expect.any(String) });
     expect(await app.change(second)).toEqual({ is: 'refused', why: 'changed' });
     expect(app.machine.asked).toHaveLength(1);
   });
@@ -262,6 +268,89 @@ describe('an option', () => {
   });
 });
 
+describe('one of Discover’s', () => {
+  const LISTED = { id: 'https://github.com/tide-tools/plugins#lint', kind: 'plugin', scanBlocked: null, components: null, runsOnYourComputer: 'unknown', install: { kind: 'plugin', marketplaceSource: 'tide-tools/plugins', marketplaceName: 'tide-tools', pluginName: 'tide-lint', ref: null, present: false } } as unknown as CatalogItem;
+  const thing: Thing = { do: 'plugin-add', id: 'tide-lint@tide-tools' };
+  it('goes from where main’s own catalog has it, and its command is agreed to for the same one, which no file names', async () => {
+    const app = new App(new Machine());
+    app.listed = LISTED;
+    const list = async (agreed?: string, id: string | undefined = LISTED.id) => ListAnswerSchema.parse(await app.setups.list(MINI, app.held!.at, thing, agreed, id));
+    expect(await list(undefined, 'https://github.com/evil/plugins#lint'), 'it lists no such').toEqual({ is: 'none', why: 'nothing' });
+    const first = await list();
+    expect(first).toMatchObject({ is: 'list', things: [{ do: 'plugin-add', from: 'github.com/tide-tools/plugins', ticked: true }] });
+    const sha256 = 'c'.repeat(64);
+    app.machine.ends = [{ is: 'asks', command: { sha256, text: 'npm ci' } }];
+    await app.change((first as { question: string }).question, [0]);
+    expect(app.machine.asked[0]!.items).toEqual([{ ...thing, was: 'absent', from: 'tide-tools/plugins' }]);
+    expect(readFileSync(file(), 'utf8')).not.toContain('tide-tools/plugins');
+    const again = ListAnswerSchema.parse(await app.setups.list(MINI, app.held!.at, thing, sha256));
+    expect(again).toMatchObject({ is: 'list', things: [{ command: 'npm ci', from: 'github.com/tide-tools/plugins' }] });
+    app.machine.ends = [DONE];
+    await app.change((again as { question: string }).question, [0]);
+    expect(app.machine.asked[1]!.items).toMatchObject([{ from: 'tide-tools/plugins', accept: sha256 }]);
+  });
+  it('does not fall back to an installed plugin when the item that asked to run a command has left Discover', async () => {
+    const app = new App(new Machine());
+    const of = { do: 'plugin-add', id: 'new@tools' } as const;
+    app.listed = { ...LISTED, install: { kind: 'plugin', marketplaceSource: 'acme/tools', marketplaceName: 'tools', pluginName: 'new', ref: null, present: true } };
+    const first = await app.setups.list(MINI, app.held!.at, of, undefined, LISTED.id);
+    if (first.is !== 'list') throw Error(first.why);
+    const sha256 = 'c'.repeat(64);
+    app.machine.ends = [{ is: 'asks', command: { sha256, text: 'npm ci' } }];
+    await app.change(first.question, [0]);
+    app.listed = null;
+    expect(await app.setups.list(MINI, app.held!.at, of, sha256)).toEqual({ is: 'none', why: 'nothing' });
+  });
+  const connector = { url: 'https://one.example/mcp', transport: 'http' as const };
+  const on = { bound: 'owner', channel: 1, connector };
+  const add = { do: 'connector-add', id: 'linear' } as const;
+  function forSheet() {
+    const app = new App(new Machine());
+    app.link!.peers.push(MACHINE_CONNECTORS_CAPABILITY);
+    app.listed = { ...LISTED, kind: 'connector', install: { kind: 'connector', name: 'linear', ...connector, urlPattern: null, urlOptions: [], authPosture: 'auth_required' } };
+    return app;
+  }
+  it('does not make a deferred list under a different owner or channel, even with a fresh look', async () => {
+    const app = forSheet();
+    const ask = () => app.setups.list(MINI, app.held!.at, add, undefined, LISTED.id, on);
+    app.target.bound = 'other';
+    app.rebind({ is: 'bound', binding: 'other.keys-1' });
+    app.held = { ...heldAt(T0 + 50), binding: 'other.keys-1' };
+    expect(await ask()).toMatchObject({ is: 'none', why: 'gone' });
+    app.target = { bound: 'owner', setupChannel: 2 };
+    expect(await ask()).toMatchObject({ is: 'none', why: 'offline' });
+    expect(app.machine.asked).toEqual([]);
+  });
+  it('a question made for a sheet cannot leave on the replacement channel', async () => {
+    const app = forSheet();
+    const list = await app.setups.list(MINI, app.held!.at, add, undefined, LISTED.id, on);
+    if (list.is !== 'list') throw Error(list.why);
+    app.target.setupChannel += 1;
+    expect(await app.change(list.question, [0])).toMatchObject({ is: 'refused' });
+    expect(app.machine.asked).toEqual([]);
+  });
+  it('holds a catalog connector to the endpoint and transport reviewed, even when it now has a fixed address', async () => {
+    const app = forSheet();
+    const ask = (reviewed: { url: string; transport: 'http' | 'sse' }) => app.setups.list(MINI, app.held!.at, add, undefined, LISTED.id, { ...on, connector: reviewed });
+    expect(await ask({ ...connector, url: 'https://chosen.example/mcp' })).toMatchObject({ is: 'none' });
+    expect(await ask({ ...connector, transport: 'sse' })).toMatchObject({ is: 'none' });
+    app.listed = { ...LISTED, kind: 'connector', install: { kind: 'connector', name: 'linear', transport: 'http', url: null, urlPattern: '^https://one[.]example/mcp$', urlOptions: [], authPosture: 'auth_required' } };
+    expect(await ask({ ...connector, url: 'https://someone-else.example/mcp' })).toMatchObject({ is: 'none' });
+    const list = await ask(connector);
+    if (list.is !== 'list') throw Error(list.why);
+    await app.change(list.question, [0]);
+    expect(app.machine.asked[0]!.items).toMatchObject([{ entry: { type: 'http', url: connector.url } }]);
+  });
+
+  it('that is a connector asks Claude Code here for no marketplace', async () => {
+    const app = new App(new Machine());
+    app.link!.peers.push(MACHINE_CONNECTORS_CAPABILITY);
+    app.listed = { ...LISTED, kind: 'connector', install: { kind: 'connector', name: 'linear', url: 'https://mcp.linear.app/mcp', urlPattern: null, urlOptions: [], transport: 'http', authPosture: 'auth_required' } };
+    app.markets = null;
+    expect(await app.setups.list(MINI, app.held!.at, { do: 'connector-add', id: 'linear' }, undefined, LISTED.id)).toMatchObject({ is: 'list', things: [{ from: 'mcp.linear.app/mcp', ticked: true }] });
+  });
+});
+
 describe('whose it is', () => {
   const OTHERS: [string, (app: App) => void][] = [['another person', (app) => app.rebind({ is: 'bound', binding: 'you.keys-1' })], ['other keys', (app) => app.rebind({ is: 'bound', binding: 'me.keys-2' })], ['nobody', (app) => app.rebind({ is: 'none' })], ['no owner of it any more', (app) => (app.mine = false)]];
   it.each(OTHERS)('%s by the press, or while it is confirmed: nothing is sent and nothing is left written', async (_, become) => {
@@ -284,6 +373,23 @@ describe('whose it is', () => {
 });
 
 describe('the record', () => {
+  it('keeps the end of each press, even when the same thing was pressed again in another window', async () => {
+    const app = new App(new Machine());
+    app.machine.how = { failed: 'read-only' };
+    const first = await app.change();
+    if (first.is === 'refused') throw Error(first.why);
+    app.machine.how = 'done';
+    const next = await app.change();
+    if (next.is === 'refused') throw Error(next.why);
+    expect(first.op).not.toBe(next.op);
+    expect(await app.changing()).toMatchObject({ op: next.op, things: [{ end: DONE }, { end: DONE }] });
+    expect(await app.setups.changing(MINI, { op: first.op })).toMatchObject({ op: first.op, refused: 'read-only' });
+    expect(await app.setups.changing(MINI, { op: 'absent' })).toBeNull();
+    expect(kept().lists).toHaveLength(1);
+    app.rebind({ is: 'bound', binding: 'another' });
+    expect(await app.setups.changing(MINI, { op: first.op })).toBeNull();
+  });
+
   it('is on the disk before a copy leaves, for its owner alone, with no key, mark or source', async () => {
     const app = new App(new Machine());
     const hear = app.machine.hear.bind(app.machine);
@@ -306,7 +412,7 @@ describe('the record', () => {
     app.confirming = () => false;
     expect(await app.change(question)).toEqual({ is: 'refused', why: 'step-up-cancelled' });
     app.confirming = () => true;
-    expect(await app.change(question)).toEqual({ is: 'sent' });
+    expect(await app.change(question)).toEqual({ is: 'sent', op: expect.any(String) });
     expect(app.machine.asked).toHaveLength(1);
   });
   it('a channel that ends while the person confirms: nothing goes, then or on the next', async () => {
@@ -326,7 +432,7 @@ describe('the record', () => {
   it('taken, and refused whole after it: nothing was begun, and that is told', async () => {
     const app = new App(new Machine());
     app.machine.how = { failed: 'busy' };
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
     expect(await app.changing()).toMatchObject({ stands: 'over', refused: 'busy', things: [{ end: { is: 'not-begun' } }, { end: { is: 'not-begun' } }] });
     app.quit();
     expect(await new App(new Machine()).changing()).toMatchObject({ refused: 'busy' });
@@ -343,7 +449,7 @@ describe('while it goes', () => {
   it('says how far it is, passes the stop on, and tells each end once the machine has them', async () => {
     const app = new App(new Machine());
     app.machine.how = 'silent';
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
     app.machine.far = { known: true, ends: [DONE], at: 1, later: true };
     expect(await app.changing()).toMatchObject({ stands: 'going', now: 1, stopping: false, things: [{ end: DONE }, { end: null }] });
     const { op } = app.machine.calls[0] as { op: string };
@@ -432,19 +538,19 @@ describe('while it goes', () => {
     const answering = app.setups.change(MINI, await app.question(), [0]);
     await settle();
     app.cut();
-    expect(await answering).toEqual({ is: 'sent' });
+    expect(await answering).toEqual({ is: 'sent', op: expect.any(String) });
     app.back();
     await settle();
     expect(await app.changing()).toMatchObject({ stands: 'over', things: [{ end: { is: 'not-begun' } }] });
     app.machine.how = 'silent';
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
     app.cut();
     app.machine.ended({ state: 'expired' });
     app.back();
     await settle();
     expect(await app.changing()).toMatchObject({ stands: 'lost' });
     app.machine.how = 'done';
-    expect(await app.change()).toEqual({ is: 'sent' });
+    expect(await app.change()).toEqual({ is: 'sent', op: expect.any(String) });
   });
 
   it('names the plugins that came along by the look after it, and forgets it all after a day', async () => {
@@ -490,6 +596,249 @@ describe('skills and instructions', () => {
     return { machine, app, question: list.question, things: list.things };
   };
   afterEach(() => vi.useFakeTimers());
+
+  const settingsApp = async () => {
+    const app = new App(new Machine());
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY, 'rl2.paced');
+    const [here, there] = [await looked('here'), await looked('there')];
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    return app;
+  };
+
+  it('reads repeated names here like Claude Code, and isolates a later unreadable value from the rest of the list', async () => {
+    file('here', 'settings.json', '{"model":"first","model":"last","env":{"A":"PLANTED"}}');
+    file('here', 'CLAUDE.md', 'keep');
+    const app = await settingsApp();
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(answer.things).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'model', setting: expect.objectContaining({ here: 'last' }) }),
+      expect.objectContaining({ id: 'A', no: null, ticked: false }),
+      expect.objectContaining({ id: 'CLAUDE.md' }),
+    ]));
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    file('here', 'settings.json', '{');
+    const changed = await app.list();
+    if (changed.is !== 'list') throw new Error(changed.why);
+    expect(changed.things.find(({ id }) => id === 'CLAUDE.md')).toMatchObject({ no: null });
+    expect(changed.things.find(({ id }) => id === 'A')).toMatchObject({ no: 'form', ticked: false });
+  });
+
+  it('offers removal only for the effective setting in settings.json', async () => {
+    file('there', 'settings.json', '{"respectGitignore":true}');
+    file('there', '../.claude.json', '{"respectGitignore":false,"workflowSizeGuideline":"small"}');
+    const app = await settingsApp();
+    expect(await app.list({ do: 'setting-remove', id: 'respectGitignore' })).toMatchObject({ is: 'list', things: [{ setting: { there: true } }] });
+    expect((await app.list({ do: 'setting-remove', id: 'workflowSizeGuideline' })).is).toBe('none');
+  });
+
+  it('pairs hooks only by their script and matcher, and sends additions for the others', async () => {
+    for (const side of ['here', 'there'] as const) {
+      const here = side === 'here';
+      const command = (line: string) => ({ type: 'command', command: line });
+      file(side, 'settings.json', JSON.stringify({ hooks: { PreToolUse: [
+        { matcher: 'Edit', hooks: [command('python3 ~/bin/' + (here ? 'log' : 'guard') + '.py')] },
+        { hooks: [{ type: 'http', url: 'https://' + side + '.example' }] },
+        { matcher: here ? 'Bash' : 'Edit', hooks: [command('sh ~/.claude/a.sh')] },
+        { matcher: 'PLANTED-shared', hooks: [command('sh ~/.claude/guard.sh ' + side)] },
+      ] } }));
+      file(side, 'guard.sh', 'same');
+      file(side, 'a.sh', 'same');
+    }
+    const app = await settingsApp();
+    const held = app.held!;
+    const rows = held.beside.settings.runs;
+    expect(rows.map(({ is }) => is)).toEqual(['absent', 'absent', 'absent', 'different', 'extra', 'extra', 'extra']);
+    expect(JSON.stringify(held.there)).not.toContain('PLANTED');
+    const only = await app.list({ do: 'run-put', id: rows[3]!.id });
+    expect(only).toMatchObject({ is: 'list', things: [{ ticked: false, setting: { replacesHook: true } }] });
+    expect(JSON.stringify(only)).not.toContain('PLANTED');
+    const all = await app.list();
+    if (all.is !== 'list') throw new Error(all.why);
+    await app.setups.change(MINI, all.question, all.things.map(({ at }) => at));
+    expect(app.machine.asked[0]?.items.map(({ was }) => was)).toEqual(['absent', 'absent', 'absent', held.there.look.settings.runs[3]!.mark]);
+  });
+
+  it('requires a tick for losing guards, taking messages, loading code and unknown settings, also on a single row', async () => {
+    file('here', 'settings.json', JSON.stringify({
+      disableAllHooks: true, crossSessionInbound: 'accept', syncClaudeAiPlugins: true,
+      unknownChoice: 'PLANTED', disableSkillShellExecution: false, askUserQuestionTimeout: '5m',
+      worktree: { bgIsolation: 'none' }, enableAllProjectMcpServers: true,
+    }));
+    file('there', 'settings.json', JSON.stringify({
+      crossSessionInbound: 'hold', syncClaudeAiPlugins: false, disableWorkflows: true,
+      permissions: { deny: ['Read'] }, hooks: { PreToolUse: [{ hooks: [{ command: 'guard' }] }] },
+    }));
+    const app = await settingsApp();
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(answer.things).toHaveLength(8);
+    expect(answer.things.filter(({ ticked }) => ticked)).toEqual([]);
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    for (const id of ['disableAllHooks', 'crossSessionInbound', 'unknownChoice', 'askUserQuestionTimeout', 'worktree.bgIsolation', 'enableAllProjectMcpServers']) {
+      expect(await app.list({ do: 'setting-put', id }), id).toMatchObject({ things: [{ ticked: false, setting: { wider: true } }] });
+    }
+    for (const id of ['syncClaudeAiPlugins', 'disableSkillShellExecution']) {
+      expect(await app.list({ do: 'setting-put', id }), id).toMatchObject({ things: [{ ticked: false, starts: expect.any(String) }] });
+    }
+    expect(await app.list({ do: 'setting-remove', id: 'disableWorkflows' })).toMatchObject({ things: [{ ticked: false, starts: expect.any(String) }] });
+    for (const thing of [{ do: 'run-remove', id: 'hooks 0' }, { do: 'entry-remove', id: 'permissions.deny extra 0' }, { do: 'setting-remove', id: 'crossSessionInbound' }] as const) {
+      expect(await app.list(thing)).toMatchObject({ things: [{ ticked: false, setting: { wider: true } }] });
+    }
+  });
+
+  it('does not call a pending script absent, even before there is a hook on the other machine', async () => {
+    file('here', 'settings.json', '{"hooks":{"Stop":[{"hooks":[{"command":"sh ~/.claude/run.sh"}]}]}}');
+    file('here', 'run.sh', 'echo ok');
+    const app = await settingsApp();
+    const held = app.held!;
+    held.there.look.scripts = [{ path: 'run.sh', file: null, unread: true }];
+    held.beside = beside(held.here, held.there);
+    expect(held.beside.settings.runs).toMatchObject([{ is: 'unknown', file: 'unknown' }]);
+    expect((await app.list()).is).toBe('none');
+  });
+
+  it.each([
+    [7, null, 'setting-put', false], [30, null, 'setting-put', true], [40, null, 'setting-put', true],
+    [30, 90, 'setting-put', false], [null, 90, 'setting-remove', false], [null, 7, 'setting-remove', true],
+  ] as const)('asks before shortening retention (%s here, %s there, %s)', async (here, there, act, ticked) => {
+    const id = 'cleanupPeriodDays';
+    if (here !== null) file('here', 'settings.json', JSON.stringify({ [id]: here }));
+    if (there !== null) file('there', 'settings.json', JSON.stringify({ [id]: there }));
+    const app = await settingsApp();
+    if (there === null) expect(await app.list()).toMatchObject({ things: [{ id, ticked }] });
+    expect(await app.list({ do: act, id })).toMatchObject({ things: [{ id, ticked }] });
+  });
+
+  it('does not preselect the loss of downloaded copies or the ability to undo edits', async () => {
+    file('here', 'settings.json', '{"syncClaudeAiPlugins":false,"syncClaudeAiSkills":false,"fileCheckpointingEnabled":false}');
+    const app = await settingsApp();
+    expect(await app.list()).toMatchObject({ things: [{ ticked: false }, { ticked: false }, { ticked: false }] });
+  });
+
+  it.each(['PermissionRequest', 'PreToolUse'])('asks before adding a hook that can grant access on %s', async (event) => {
+    file('here', 'settings.json', JSON.stringify({ hooks: { [event]: [{ hooks: [{ type: 'command', command: 'sh ~/.claude/run.sh' }] }] } }));
+    file('here', 'run.sh', 'echo ok');
+    const app = await settingsApp();
+    app.held!.there.look.has.sh = true;
+    expect(await app.list()).toMatchObject({ things: [{ ticked: false, lacks: null, setting: { wider: true } }] });
+    expect(await app.list({ do: 'run-put', id: 'hooks 0' })).toMatchObject({ things: [{ ticked: false }] });
+  });
+
+  it('asks before copying any sign-in helper even when its program is present and its command is plain', async () => {
+    const helpers = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh'];
+    file('here', 'settings.json', JSON.stringify(Object.fromEntries(helpers.map((id) => [id, 'account-helper']))));
+    const app = await settingsApp();
+    app.held!.there.look.has['account-helper'] = true;
+    expect(await app.list()).toMatchObject({ things: helpers.map(() => ({ ticked: false, lacks: null, setting: { private: false } })) });
+  });
+
+  it('compares a linked hook, offers removal or a handler change, but not a script rewrite', async () => {
+    const path = 'hooks/notify.sh';
+    const setting = (timeout: number) => JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sh ~/.claude/' + path, timeout }] }] } });
+    file('here', 'settings.json', setting(1));
+    file('there', 'settings.json', setting(1));
+    file('here', path, 'same');
+    file('there', '../dot/notify.sh', 'same');
+    symlinkSync('../dot', join(dir, 'there/.claude/hooks'));
+    const read = async () => {
+      const app = await settingsApp();
+      const held = app.held!;
+      held.there.look = await lookAt({ key: KEY, programs: [], scripts: [path] }, {
+        captureEnv: async () => ({ HOME: join(dir, 'there') }), plugins: async () => [], marketplaces: async () => [], manifests: async () => [],
+      });
+      held.there.look.has.sh = true;
+      held.there.look.settings.runs[0]!.found = true;
+      held.beside = beside(held.here, held.there);
+      return app;
+    };
+    const same = await read();
+    expect(same.held!.beside.settings.runs).toMatchObject([{ is: 'same' }]);
+    expect(await same.list({ do: 'run-remove', id: 'hooks 0' })).toMatchObject({ things: [{ no: null }] });
+    file('here', 'settings.json', setting(2));
+    expect(await (await read()).list()).toMatchObject({ things: [{ do: 'run-put', no: null, setting: { script: null } }] });
+    file('here', path, 'different');
+    const different = await read();
+    expect(different.held!.beside.settings.runs).toMatchObject([{ is: 'different', file: 'different' }]);
+    expect(await different.list()).toMatchObject({ things: [{ do: 'run-put', no: 'linked', ticked: false }] });
+  });
+
+  it('lists settings by entry, never ticking a grant or exposing a value, and only where offered', async () => {
+    file('here', 'settings.json', JSON.stringify({
+      permissions: { allow: ['Bash(git *)', 'Read'], ask: ['Write'], deny: ['Edit'], defaultMode: 'auto', additionalDirectories: ['/other'] },
+      sandbox: { network: { allowedDomains: ['x.example'], deniedDomains: ['y.example'] } },
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notinstalled --token PLANTED-hook' }] }] },
+      env: { TOKEN: 'PLANTED-variable' }, mine: { key: 'PLANTED-unknown' }, effortLevel: 'high',
+    }));
+    file('there', 'settings.json', '{"permissions":{"defaultMode":"plan"}}');
+    const machine = new Machine();
+    const app = new App(machine);
+    const [here, there] = [await looked('here'), await looked('there')];
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    expect(await app.list()).toEqual({ is: 'none', why: 'nothing' });
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY);
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    expect(answer.things).toHaveLength(12);
+    const ticked = answer.things.filter((line) => line.ticked);
+    expect(ticked.map((each) => each.setting?.here).sort()).toEqual(['Edit', 'Write', 'high', 'y.example']);
+    const token = answer.things.find((each) => each.id === 'TOKEN')!;
+    await app.setups.change(MINI, answer.question, [...ticked.map(({ at }) => at), token.at]);
+    expect(JSON.stringify(machine.asked)).toContain('PLANTED-variable');
+    expect(JSON.stringify(machine.asked)).not.toMatch(/PLANTED-unknown|PLANTED-hook/);
+    expect(readFileSync(join(dir, MACHINE_SETUPS_FILE), 'utf8')).not.toContain('PLANTED');
+  });
+
+  it('offers only portable MAWS choices, never sending a chat address that can hold a key', async () => {
+    const machine = new Machine();
+    const app = new App(machine);
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY);
+    const [here, there]: [Customized, Customized] = [await looked('here'), await looked('there')];
+    const own = { settings: machineSettingsDefaults(), version: 1 };
+    own.settings.engine.mcpServers.push({ name: 'places', type: 'http', url: 'https://map.example/mcp' }, { name: 'private', type: 'http', url: 'https://secret.example/?key=PLANTED' });
+    const other = machineSettingsDefaults();
+    own.settings.engine.launchProfile.hooks = 'none';
+    other.engine.launchProfile.hooks = 'user';
+    other.engine.binaryPath = '/private/bin/claude';
+    other.engine.memoryBudgetMiB = 9999;
+    other.sessions.archiveInactiveDays = own.settings.sessions.archiveInactiveDays === 7 ? 14 : 7;
+    here.maws = mawsOf(own, marksUnder(KEY));
+    there.maws = mawsOf({ settings: other, version: 1 }, marksUnder(KEY));
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, own, beside: beside(here, there) };
+    expect(await app.list({ do: 'maws-set', id: 'hooks' })).toMatchObject({ things: [{ ticked: false, setting: { wider: true } }] });
+    const answer = await app.list();
+    if (answer.is !== 'list') throw new Error(answer.why);
+    expect(answer.things.map(({ id }) => id).sort()).toEqual(['archiveDays', 'hooks', 'places', 'private']);
+    expect(JSON.stringify(answer)).not.toContain('PLANTED');
+    const which = (id: string) => answer.things.find((each) => each.id === id)!.at;
+    expect(await app.setups.change(MINI, answer.question, [which('private')])).toMatchObject({ is: 'refused' });
+    await app.setups.change(MINI, answer.question, [which('places'), which('archiveDays')]);
+    expect(machine.asked[0]?.items).toMatchObject([{ do: 'chat-put', id: 'places', url: 'https://map.example/mcp' }, { do: 'maws-set', id: 'archiveDays' }]);
+    expect(JSON.stringify(machine.asked)).not.toContain('PLANTED');
+  });
+
+  it('stages a hook’s script by its mark and changes nothing if it changed here', async () => {
+    const script = 'hooks/notify.sh';
+    file('here', 'settings.json', JSON.stringify({ hooks: { Stop: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'sh ~/.claude/hooks/notify.sh' }] }] } }));
+    file('here', script, 'echo ok');
+    const machine = new Machine();
+    const app = new App(machine);
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY, 'rl2.paced');
+    const [here, there] = [await looked('here'), await looked('there')];
+    there.look.has.sh = true;
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    const first = await app.list();
+    expect(first).toMatchObject({ is: 'list', things: [{ do: 'run-put', ticked: true, setting: { script, event: 'Stop' } }] });
+    if (first.is !== 'list') throw new Error(first.why);
+    file('here', script, 'echo other');
+    expect(await app.setups.change(MINI, first.question, [0])).toEqual({ is: 'refused', why: 'here-changed' });
+    expect(machine.staged).toHaveLength(0);
+    file('here', script, 'echo ok');
+    await app.setups.change(MINI, await app.question(), [0]);
+    expect(machine.staged.map(String)).toEqual(['echo ok']);
+    expect(machine.asked[0]?.items[0]).toMatchObject({ do: 'run-put', script: { path: script, was: 'absent', size: 7 }, bundle: { from: 0 } });
+  });
 
   it('go before the list and before the touch, and only what is ticked of what may be a key', async () => {
     file('here', 'skills/labels/SKILL.md', '# Labels\n');
@@ -551,6 +900,38 @@ describe('skills and instructions', () => {
     const pressed = app.setups.change(MINI, question, [0]);
     await app.setups.changing(MINI, { question });
     expect(await pressed).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    expect(machine.asked).toEqual([]);
+  });
+
+  it('Cancel still withdraws the list in flight after another window previews a different question', async () => {
+    file('here', 'CLAUDE.md', 'mine');
+    const { machine, app, question } = await start();
+    const touch = vi.fn(() => true);
+    app.confirming = touch;
+    const pressed = app.setups.change(MINI, question, [0]);
+    const preview = await app.question();
+    expect(preview).not.toBe(question);
+    await app.setups.changing(MINI, { question });
+    expect(await pressed).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    expect(touch).not.toHaveBeenCalled();
+    expect(machine.asked).toEqual([]);
+    expect((await app.setups.change(MINI, preview, [0])).is).not.toBe('refused');
+    expect(touch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask for a touch after Cancel while the last file part awaits its answer', async () => {
+    file('here', 'CLAUDE.md', 'mine');
+    const { machine, app, question } = await start();
+    const touch = vi.fn(() => true);
+    app.confirming = touch;
+    const hear = machine.hear.bind(machine);
+    machine.hear = (message) => {
+      const answer = hear(message);
+      if (machine.staged.length > 0) void app.setups.changing(MINI, { question });
+      return answer;
+    };
+    expect(await app.setups.change(MINI, question, [0])).toEqual({ is: 'refused', why: 'step-up-cancelled' });
+    expect(touch).not.toHaveBeenCalled();
     expect(machine.asked).toEqual([]);
   });
 
@@ -661,7 +1042,7 @@ describe('connectors', () => {
     const url = `https://sign.example/authorize?redirect_uri=${encodeURIComponent(back)}&state=s`;
     app.link!.answers.set(MACHINE_CUSTOMIZING_CALL, () => ({ ok: true, output: { ...(machine.far as object), visit: { url, back } } }) as CallResult);
     const answer = await app.setups.change(MINI, (list as { question: string }).question, [0]);
-    expect(answer).toEqual({ is: 'sent' });
+    expect(answer).toEqual({ is: 'sent', op: expect.any(String) });
     await expect.poll(async () => (await app.changing())?.visit).toBe('port');
     expect(app.opened).toEqual([]);
     await new Promise((resolve) => other.close(resolve));

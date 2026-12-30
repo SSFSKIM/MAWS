@@ -43,6 +43,13 @@ describe('the sheet’s message', () => {
       '3: "connector-add" "maps", an address at "maps.example" with more in it than is shown', '4: "connector-set" "other", its "X-Key"', '5: "connector-add" "tiles", starts "tiles" with more than is shown',
     ]);
     expect(connectors).not.toMatch(/PLANTED|ann/);
+    const settings = renderAction(action('machine.customize', LOFT, { items: [
+      { do: 'variable-put', id: 'API_KEY', json: '"PLANTED-9"' },
+      { do: 'run-put', id: 'hooks', on: 'Stop', json: '{"command":"PLANTED-hook"}', script: { path: 'hooks/end', was: 'not-shown' } },
+      { do: 'maws-set', id: 'agentModel', value: 'PLANTED-model' },
+    ] }), view()).text;
+    expect(settings).toMatch(/API_KEY[\s\S]*Stop[\s\S]*hooks\/end[\s\S]*agentModel/);
+    expect(settings).not.toMatch(/PLANTED|not-shown/);
     expect(renderAction(action('machine.restart', LOFT), view()).summary).toBe(`Restart a part of MAWS on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', LOFT), view()).summary).toBe(`Fork a session on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', CERTIFIED), view()).summary).toBe('Fork a session on Attic');

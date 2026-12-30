@@ -8,12 +8,14 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pipeTo, type LoopbackPipe } from '../test/support/loopback-pipe';
 import { stubCalls, writePluginCliStub, type PluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
 import { invoke, value } from './support/c7-replay';
+import { chooseCustomize, customizePage } from './support/customize';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
+import { openAppDestination } from './support/shell';
 import { showView, sidebarOf } from './support/sidebar';
 
 test.skip(process.env.MAWS_MACHINE_SETUP_E2E !== '1', 'runs under pnpm e2e:machine-setup (MAWS_MACHINE_SETUP_E2E=1)');
@@ -90,7 +92,7 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     const here = writePluginCliStub(join(root, 'here'), ours);
     const bin = join(home, '.local', 'bin', 'claude');
     mkdirSync(dirname(bin), { recursive: true });
-    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; --version) echo '2.1.358 (Claude Code)';; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; --version) echo '2.1.358 (Claude Code)';; -p) echo "$*" >> '${join(there.dir, 'config.log')}'\ncase "$2" in /config) echo '  theme=dark|light';; '/config theme=light') echo '{"theme":"light"}' > "$CLAUDE_CONFIG_DIR/settings.json"; echo 'Set Theme to light';; *) echo 'PLANTED refused';; esac;; mcp) exec '${process.execPath}' '${join(there.dir, 'mcp-cli-script.js')}' "$@";; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
     copyFileSync(join(__dirname, '../test/support/mcp-cli-script.js'), join(there.dir, 'mcp-cli-script.js'));
     const scene = await startRemoteScene({
       scratch: join(root, 'scene'), aUserData,
@@ -172,8 +174,10 @@ for (const direct of [false, true]) {
       });
 
       await test.step('no secret of either reached the window, a log or anything kept', async () => {
-        const answer = JSON.stringify(value(await invoke(page, 'customization.beside', { machine: scene.b.ref })));
-        expect(answer).not.toContain(PLANTED);
+        const bound = value(await invoke(page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.bound;
+        const answer = value(await invoke(page, 'customization.beside', { machine: scene.b.ref, bound }));
+        expect(answer.is).toBe('read');
+        expect(JSON.stringify(answer)).not.toContain(PLANTED);
         expect(await page.content()).not.toContain(PLANTED);
         expect(scene.b.log()).not.toContain(PLANTED);
         expect(holding(scene.b.userData, []), 'kept there').toEqual([]);
@@ -232,7 +236,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   test.setTimeout(600_000);
   const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
   const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
-  const s = await stage(false, 'rl2.machine-customize-connectors,rl2.machine-customize-files' /* a machine that takes the plugins alone is offered nothing else */, (here, there) => {
+  const s = await stage(false, 'rl2.machine-customize-connectors,rl2.machine-customize-files,rl2.machine-customize-settings' /* a machine that takes the plugins alone is offered nothing else */, (here, there) => {
     here.marketplaces.find(({ name }) => name === 'cartographers')!.plugins = maps;
     here.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
     there.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
@@ -352,7 +356,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
 
 test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, and what changed meanwhile or leads away is left`, async () => {
   test.setTimeout(600_000);
-  const s = await stage(false, 'rl2.machine-customize-connectors', (here, there) => { here.installed = there.installed = []; here.marketplaces = there.marketplaces; }, {
+  const s = await stage(false, 'rl2.machine-customize-connectors,rl2.machine-customize-settings', (here, there) => { here.installed = there.installed = []; here.marketplaces = there.marketplaces; }, {
     'skills/elsewhere/SKILL.md': 'Here it is a skill\n', 'skills/atlas/SKILL.md': 'An atlas\n', 'skills/atlas/sheets.bin': 'x', 'skills/huge/SKILL.md': 'Too much\n', 'skills/huge/sheets.bin': 'x',
   });
   const { page, scene, claude } = s;
@@ -373,7 +377,7 @@ test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, 
     await open(page);
 
     await test.step('what can’t be looked into is said, and offers no change', async () => {
-      await expect(row('skills', 'elsewhere')).toContainText(`leads outside the home folder on ${NAME}`, { timeout: 60_000 });
+      await expect(row('skills', 'elsewhere')).toContainText(`not read: outside the home on ${NAME}`, { timeout: 60_000 });
       await expect(row('skills', 'elsewhere').getByRole('button', { name: /^(Add|Use|Remove)/ })).toHaveCount(0);
       await expect(row('skills', 'huge')).toContainText('too large to compare here');
       await row('skills', 'huge').hover();
@@ -504,7 +508,7 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
   test.setTimeout(600_000);
   const opened = join(realpathSync(mkdtempSync(join(tmpdir(), 'maws-opened-'))), 'opened.log');
   // both machines are this one, so this Mac listens one port on from where Claude Code there does
-  const s = await stage(false, undefined, () => {}, {}, { MAWS_E2E_OPEN_LOG: opened, MAWS_E2E_CALLBACK_SHIFT: '1' });
+  const s = await stage(false, 'rl2.machine-customize-settings', () => {}, {}, { MAWS_E2E_OPEN_LOG: opened, MAWS_E2E_CALLBACK_SHIFT: '1' });
   const { page, scene, there, claude } = s;
   const sheet = (name: string) => page.getByRole('dialog', { name });
   const row = (name: string) => part(page, 'connectors').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
@@ -620,6 +624,134 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
   } finally {
     await s.stop();
     rmSync(dirname(opened), { recursive: true, force: true });
+  }
+});
+
+test('settings go by entry, including a hook’s own file and MAWS chat defaults, but not a private address', async () => {
+  test.setTimeout(600_000);
+  const s = await stage(false, 'rl2.machine-customize-connectors', (here, there) => { here.installed = there.installed = []; here.marketplaces = there.marketplaces; });
+  const { page, scene, claude } = s;
+  const mine = join(s.a.userData, 'claude-config');
+  const file = join(claude, 'settings.json');
+  const their = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  try {
+    write(mine, {
+      'settings.json': {
+        theme: 'light', effortLevel: 'high', mine: { secret: PLANTED }, env: { TILES_KEY: PLANTED + '-variable' },
+        permissions: { defaultMode: 'auto', allow: ['Bash(git push *)'], deny: ['Edit'] },
+        statusLine: { type: 'command', command: 'sh ' + join(mine, 'hooks/line.sh') },
+      },
+      'hooks/line.sh': 'echo line\n',
+    });
+    value(await invoke(page, 'settings.set', { sessions: { archiveInactiveDays: 14 }, engine: { mcpServers: [
+      { name: 'places', type: 'http', url: 'https://places.example/mcp' },
+      { name: 'private', type: 'http', url: 'https://places.example/mcp?k=' + PLANTED },
+    ] } }));
+    await open(page);
+    await expect(part(page, 'settings')).toContainText('Mode of new sessions', { timeout: 60_000 });
+    await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
+    const list = page.getByRole('dialog', { name: 'Make ' + NAME + ' like this Mac' });
+    await expect(list).toContainText('Auto in place of Plan', { timeout: 60_000 });
+    expect(await list.innerText()).not.toContain(PLANTED);
+    await expect(list.getByRole('checkbox', { name: /^Allow / })).not.toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /^TILES_KEY/ })).not.toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /^mine / })).not.toBeChecked();
+    await expect(list.getByRole('checkbox', { name: /^private / })).toBeDisabled();
+    for (const box of (await list.locator('input[type=checkbox]:checked').all()).reverse()) await box.uncheck();
+    for (const name of [/^Theme/, /^Effort/, /^TILES_KEY/, /^Deny /, /^Status line/, /^Archive after/, /^places /]) await list.getByRole('checkbox', { name }).check();
+    await picture(page, 'settings-list');
+    writeFileSync(file, JSON.stringify({ ...their(), effortLevel: 'low' }));
+    await list.getByRole('button', { name: 'Change ' + NAME }).click();
+    await expect(setup(page)).toContainText('6 of 7 things were done', { timeout: 90_000 });
+    await expect(part(page, 'undone')).toContainText('Somebody changed it');
+    expect(their()).toMatchObject({ theme: 'light', effortLevel: 'low', env: { TILES_KEY: PLANTED + '-variable' },
+      permissions: { defaultMode: 'plan', deny: ['Edit'] }, statusLine: { command: 'sh ' + join(claude, 'hooks/line.sh') } });
+    expect(their()).not.toHaveProperty('mine');
+    expect(readFileSync(join(claude, 'hooks/line.sh'), 'utf8')).toBe('echo line\n');
+    expect(await scene.b.request('machineSettings.get')).toMatchObject({ settings: { sessions: { archiveInactiveDays: 14 }, engine: { mcpServers: [{ name: 'places', url: 'https://places.example/mcp' }] } } });
+    const calls = readFileSync(join(s.there.dir, 'config.log'), 'utf8');
+    expect(calls).toContain('/config theme=light');
+    expect([calls, scene.b.log(), await setup(page).innerText(), readFileSync(join(s.a.userData, 'machine-setups.json'), 'utf8')].join('')).not.toContain(PLANTED);
+    expect(holding(scene.b.userData, [])).toEqual([]);
+    await picture(page, 'settings-after');
+  } finally { await s.stop(); }
+});
+
+test(`a plugin is added on this Mac and ${NAME} on one press, its page says who has it, and Discover adds to ${NAME} alone`, async () => {
+  test.setTimeout(600_000);
+  const REPO = 'anthropics/claude-plugins-official';
+  const published: NonNullable<StubState['published']> = [{ name: 'claude-plugins-official', source: 'github', repo: REPO, plugins: ['code-simplifier', 'claude-md-management'].map((name) => ({ name, version: '1.0.0', description: name })) }];
+  const s = await stage(false, undefined, (here, there) => { here.published = published; there.published = published; }, {}, { MAWS_CATALOG_FIXTURES: join(__dirname, 'fixtures/catalog') });
+  const { page, scene, here, there } = s;
+  const has = (side: PluginCliStub, name: string) => side.state().installed.some(({ id }) => id === `${name}@claude-plugins-official`);
+  const card = async (within: Locator, name: string) => {
+    await within.getByRole('searchbox', { name: 'Search all sources' }).fill(name);
+    const found = within.locator(`[data-catalog-grid] [data-catalog-card][data-install-name="${name}"][data-install-marketplace="claude-plugins-official"]`);
+    await expect(found).toBeVisible({ timeout: 60_000 });
+    return found;
+  };
+  const sheet = page.locator('[data-plugins-sheet]');
+  const studio = sheet.getByRole('checkbox', { name: new RegExp(`^${NAME}`) });
+  try {
+    await test.step('the sheet says what each is asked for before the press, and each tells its own end', async () => {
+      await openAppDestination(page, 'Customize');
+      await chooseCustomize(page, { view: 'Discover', show: 'Plugins' });
+      await (await card(customizePage(page), 'code-simplifier')).locator('[data-catalog-add]').click();
+      await expect(studio).toBeEnabled({ timeout: 60_000 });
+      await studio.check();
+      await expect(sheet.locator('[data-on-line]')).toContainText(`github.com/${REPO}`, { timeout: 60_000 });
+      await picture(page, 'on-both');
+      expect([has(here, 'code-simplifier'), has(there, 'code-simplifier')], 'nothing before the press').toEqual([false, false]);
+      await sheet.getByRole('button', { name: 'Add to 2 machines' }).click();
+      const sent = page.locator('[data-setup-sent]');
+      await expect(sent.locator(`[data-sent-to="${NAME}"]`).getByRole('button', { name: `See ${NAME}` })).toBeVisible({ timeout: 90_000 });
+      await expect.poll(() => [has(here, 'code-simplifier'), has(there, 'code-simplifier')], { timeout: 60_000 }).toEqual([true, true]);
+      await picture(page, 'on-both-came-of-it');
+      await sent.getByRole('button', { name: 'Close' }).click();
+    });
+
+    await test.step('its page says that the other has it, and when that was seen', async () => {
+      await (await card(customizePage(page), 'code-simplifier')).locator('[data-catalog-description]').click();
+      await expect(page.locator(`[data-on-machine="${NAME}"]`)).toContainText('the same', { timeout: 60_000 });
+      await picture(page, 'thing-elsewhere');
+    });
+
+    await test.step(`Discover for ${NAME}`, async () => {
+      await open(page);
+      await setup(page).getByRole('button', { name: 'Add…' }).click({ timeout: 60_000 });
+      const add = page.locator('[data-add-page]').filter({ visible: true });
+      await expect(add.getByRole('heading', { level: 2 })).toHaveText(`Adding to ${NAME}. Nothing here is added to this Mac.`);
+      await expect((await card(add, 'code-simplifier')).locator('[data-catalog-installed]')).toHaveAttribute('aria-label', `Installed on ${NAME}`, { timeout: 60_000 });
+      await (await card(add, 'claude-md-management')).locator('[data-catalog-add]').click();
+      const asks = page.getByRole('dialog', { name: `Add claude-md-management to ${NAME}` });
+      await expect(asks).toBeVisible({ timeout: 60_000 });
+      await picture(page, 'add-there');
+      await asks.getByRole('button', { name: `Add to ${NAME}` }).click();
+      await expect(add).toContainText('claude-md-management was added at', { timeout: 90_000 });
+      expect([has(here, 'claude-md-management'), has(there, 'claude-md-management')]).toEqual([false, true]);
+      await picture(page, 'added-there');
+      await page.keyboard.press('Escape');
+      await expect(head(page)).toBeVisible({ timeout: 60_000 });
+    });
+
+    await test.step('one that doesn’t answer can’t be ticked, and says so', async () => {
+      scene.aHub.cut();
+      await expect(head(page)).toHaveText(`${NAME} doesn’t answer`, { timeout: 90_000 });
+      await openAppDestination(page, 'Customize');
+      await chooseCustomize(page, { view: 'Discover', show: 'Plugins' });
+      await (await card(customizePage(page), 'claude-md-management')).locator('[data-catalog-add]').click();
+      await expect(studio).toBeDisabled();
+      await expect(sheet).toContainText('Doesn’t answer. Add it from its page later');
+      await picture(page, 'on-away');
+      await sheet.getByRole('button', { name: 'Cancel' }).click();
+    });
+    expect(s.a.consoleErrors()).toEqual([]);
+  } catch (error) {
+    console.log(`[machine-setup] ${error instanceof Error ? error.message : String(error)}\n[machine-setup] shown: ${await page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-setup] asked there: ${JSON.stringify(stubCalls(there))}\n[machine-setup] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+    await page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    throw error;
+  } finally {
+    await s.stop();
   }
 });
 

@@ -1,6 +1,6 @@
 // The words of skills and instructions in a change of another machine's setup (RW10 G11, P4), beside those of the plugins
 // (./change-words.ts), which joins them.
-import { REPLACED_DAYS, REPLACED_FOLDER, isFileDo, type FileDo, type WHY_FILES } from '@shared/customized/act-files';
+import { REPLACED_DAYS, REPLACED_FOLDER, type FileDo, type WHY_FILES } from '@shared/customized/act-files';
 import type { Beside } from '@shared/customized/beside';
 import type { Changing, Listed, Thing } from '@shared/customized/list';
 import type { BothAnswer } from '@shared/customized/list-files';
@@ -103,7 +103,7 @@ type Ended = Changing['things'][number];
 export const withoutWords = ({ without }: Ended): string | null => (without === undefined || without.length === 0 ? null : `went without its ${named(without)}`);
 /** Where what was there before is. */
 export function keptWords(things: readonly Ended[], machine: string): string | null {
-  const kept = things.filter(({ do: act, end }) => isFileDo(act) && end?.kept !== undefined);
+  const kept = things.filter(({ end }) => end?.kept !== undefined);
   if (kept.length === 0) return null;
   const what = kept.every(({ do: act }) => act.endsWith('remove')) ? 'What was removed' : kept.every(({ do: act }) => act.endsWith('put')) ? 'What was replaced' : 'What was replaced or removed';
   return kept[0]!.end!.kept === 'trash' ? `${what} is in the Trash on ${machine}` : `${what} is in ${REPLACED_FOLDER} on ${machine} for ${REPLACED_DAYS} days`;

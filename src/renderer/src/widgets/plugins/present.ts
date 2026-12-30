@@ -10,6 +10,7 @@ import { OPERATION, PLUGIN_MANAGEMENT as W } from '../copy';
 // command, in words the caller already chose (customize/discover/present.ts), and the marketplace the route installs
 // from, which a first step adds at the sheet's scope when the engine does not have it yet.
 export interface CatalogInstall {
+  id: string; // the item's own, by which main finds it (RW10 G11, P6)
   name: string; // the item's display name
   marketplace: { name: string; source: string; present: boolean };
   skills: string[] | null; // asked from Skills: the skills the plugin carries, which the sheet names
@@ -23,6 +24,7 @@ export interface CatalogInstall {
 // which stays added when the install fails.
 // P4-AGG M4: a connector added from Discover: what its sheet shows beside the command (customize/connectors).
 export interface ConnectorAdd {
+  id: string; // the catalog item's own (RW10 G11, P6)
   name: string; // the display name
   publisher: string | null;
   trust: string; // the trust label

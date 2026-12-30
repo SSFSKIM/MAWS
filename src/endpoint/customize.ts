@@ -18,9 +18,10 @@ import { join } from 'node:path';
 import { ENDS, EndSchema, MACHINE_CUSTOMIZE_ACT, WHY_REFUSED, type CustomizeArgs, type Customizing, type CustomizingInput, type End, type WhyRefused } from '@shared/customized/act';
 import { isConnectorItem, type Visit } from '@shared/customized/act-connectors';
 import { isFileItem, KEPT, type Kept } from '@shared/customized/act-files';
+import { isMawsItem, isSettingItem } from '@shared/customized/act-settings';
 import { ledgerFile, syncDirectory, writeAll } from '@shared/host/ledger-file';
 import type { OpLedger } from '@shared/host/op-ledger';
-import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY, ENGINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY, ENGINE_CUSTOMIZE_FILES_CAPABILITY, ENGINE_CUSTOMIZE_SETTINGS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { SessionRanks } from './authorize';
 import { CustomizeFiles } from './customize-files';
 import type { EffectResult } from './endpoint-actions';
@@ -91,7 +92,7 @@ export class Customizer {
   async run(opId: string, member: string, { key, folder, items }: CustomizeArgs, device = ''): Promise<EffectResult> {
     if (this.#work !== null) return refused('busy');
     const offers = (capability: string): boolean => this.ctx.engineHostOffers(capability);
-    if (!offers(ENGINE_CUSTOMIZE_CAPABILITY) || (items.some(isConnectorItem) && !offers(ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY)) || (items.some(isFileItem) && !offers(ENGINE_CUSTOMIZE_FILES_CAPABILITY))) return refused('not-offered');
+    if (!offers(ENGINE_CUSTOMIZE_CAPABILITY) || (items.some(isSettingItem) && (!offers(ENGINE_CUSTOMIZE_SETTINGS_CAPABILITY) || !offers(ENGINE_CUSTOMIZE_FILES_CAPABILITY))) || (items.some(isConnectorItem) && !offers(ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY)) || (items.some(isFileItem) && !offers(ENGINE_CUSTOMIZE_FILES_CAPABILITY))) return refused('not-offered');
     const bundles = this.files.of({ member, device }, items);
     if (bundles === null) return refused('files');
     const work: Work = { opId, member, signIns: new Set(items.flatMap((item, at) => (item.do === 'connector-signin' ? [at] : []))), ends: [], at: null, stopped: false };
@@ -113,7 +114,9 @@ export class Customizer {
         work.at = at;
         const watched = this.#watch(work, at);
         const asked = { op: opId, at, key, folder };
-        const answer = await (isConnectorItem(item) ? this.ctx.dispatch('engine-host', 'customization.applyConnector', { ...asked, item })
+        const answer = await (isMawsItem(item) ? this.ctx.dispatch('machine', 'customization.applyMaws', { key, folder, item })
+          : isSettingItem(item) ? this.ctx.dispatch('engine-host', 'customization.applySettings', { ...asked, item, ...(bundles[at] !== undefined && { bundle: bundles[at] }) })
+          : isConnectorItem(item) ? this.ctx.dispatch('engine-host', 'customization.applyConnector', { ...asked, item })
           : isFileItem(item) ? this.ctx.dispatch('engine-host', 'customization.applyFiles', { ...asked, item, ...(bundles[at] !== undefined && { bundle: bundles[at] }) })
             : this.ctx.dispatch('engine-host', 'customization.apply', { ...asked, item })).catch(() => null);
         const lost = watched();

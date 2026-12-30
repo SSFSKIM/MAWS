@@ -8,6 +8,7 @@
 import * as z from 'zod';
 import { CameSchema, CONNECTOR_ITEMS, VisitSchema, WHY_CONNECTORS } from './act-connectors';
 import { FILE_ITEMS, KEPT, WHY_FILES } from './act-files';
+import { CLAUDE_ITEMS, MAWS_ITEMS, WHY_SETTINGS } from './act-settings';
 import { LOOK_BOUNDS, type Look, type Marks } from './contract';
 
 /** The endpoint takes `MACHINE_CUSTOMIZE_ACT` and answers `MACHINE_CUSTOMIZING_CALL`; asked of nobody who didn't list it. */
@@ -45,7 +46,7 @@ const PLUGIN_ITEMS = [
 /** Those `customization.apply` does on the machine: each further kind has a command of its own there. */
 export const PluginItemSchema = z.discriminatedUnion('do', PLUGIN_ITEMS);
 export type PluginItem = z.infer<typeof PluginItemSchema>;
-export const ItemSchema = z.discriminatedUnion('do', [...PLUGIN_ITEMS, ...CONNECTOR_ITEMS, ...FILE_ITEMS]);
+export const ItemSchema = z.discriminatedUnion('do', [...PLUGIN_ITEMS, ...CONNECTOR_ITEMS, ...FILE_ITEMS, ...CLAUDE_ITEMS, ...MAWS_ITEMS]);
 export type Item = z.infer<typeof ItemSchema>;
 /** `key`: the look's, under which each `was` was made. `folder`: Claude's folder there, as that look had it: where it is another now, nothing of the list is done. */
 export const CustomizeArgsSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), folder: z.string().min(1).max(4096), items: z.array(ItemSchema).min(1).max(ITEMS_MAX) });
@@ -73,13 +74,15 @@ const WHY_PLUGINS = [
   'time', // it took too long and was ended
   'claude', // Claude Code there refused it
 ] as const;
-export const WHY_REFUSED = [...WHY_PLUGINS, ...WHY_CONNECTORS, ...WHY_FILES] as const;
+export const WHY_REFUSED = [...WHY_PLUGINS, ...WHY_CONNECTORS, ...WHY_FILES, ...WHY_SETTINGS] as const;
 export type WhyRefused = (typeof WHY_REFUSED)[number];
 /** `unset`: it is there, and its options weren't taken. `part`: it isn't done, and something of it was done before that. */
 export const PluginEndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_PLUGINS).optional(), unset: z.literal(true).optional(), part: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
 export const ConnectorEndSchema = PluginEndSchema.extend({ why: z.enum([...WHY_PLUGINS, ...WHY_CONNECTORS]).optional() });
 /** `kept`: where what it replaced or removed is. */
 export const FileEndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_FILES).optional(), kept: z.enum(KEPT).optional() });
+export const SettingsEndSchema = FileEndSchema.extend({ why: z.enum([...WHY_FILES, ...WHY_SETTINGS, 'no-claude', 'claude', 'org', 'time']).optional(), part: z.literal(true).optional() });
+export type SettingsEnd = z.infer<typeof SettingsEndSchema>;
 export const EndSchema = PluginEndSchema.extend({ why: z.enum(WHY_REFUSED).optional(), kept: FileEndSchema.shape.kept });
 export type End = z.infer<typeof EndSchema>;
 

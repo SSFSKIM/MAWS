@@ -86,6 +86,20 @@ const alive = (pid: number) => {
   }
 };
 
+it('runs /config in a private profile, after the last check, with nothing in progress or replay', async () => {
+  const { runner, events } = make();
+  behave(`echo "PLANTED refusal"\n`);
+  const line = '/config theme=dark';
+  expect(await runner.config(line, cwd, bin, async () => {}, cwd, () => {})).toContain('PLANTED');
+  expect(calls()).toEqual(['-p /config theme=dark --no-session-persistence']);
+  const env = readFileSync(join(fake, 'env.txt'), 'utf8');
+  expect(env).toContain('HOME=' + cwd);
+  expect(env).toContain('CLAUDE_CONFIG_DIR=' + cwd);
+  await expect(runner.config(line, cwd, bin, async () => { throw new Error('changed'); }, cwd, () => {})).rejects.toThrow('changed');
+  expect(calls()).toHaveLength(1);
+  expect(events).toEqual([]);
+});
+
 describe('PluginsRunner mutations', () => {
   it('runs the exact argv in the operation’s directory and reports started, output, then the CLI’s result', async () => {
     behave(`echo "Cloning repository (timeout: 120s): https://example.com/m.git" >&2\n${INSTALLED}\n`);
