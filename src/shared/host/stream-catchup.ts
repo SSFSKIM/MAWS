@@ -487,7 +487,9 @@ export class SessionStreams {
     }
 
     // No opening validated these places. Never replay the journal from an unverified build's cursor.
-    const reset = stream.basis?.build != null;
+    // Two consecutive fallbacks can't validate each other either: the engine
+    // behind this link may have changed even where no opening was held.
+    const reset = stream.basis?.build != null || (catchUp && stream.first);
     if (reset) {
       catchUp = false;
       stream.cursor = null;

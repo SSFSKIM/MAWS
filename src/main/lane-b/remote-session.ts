@@ -1103,9 +1103,10 @@ export class RemoteSession {
   #withoutOpening(): void {
     this.#plain = true;
     this.#recent = null;
-    const drawn = this.#held !== null ? this.#windows === 'here' : this.#returned && this.#history !== null && this.#windows !== 'nothing';
-    this.#history = null; // a run of it began since: nothing of that goes on from a transcript as it was kept
-    if (drawn) {
+    // Even a window already on the journal fallback can be showing a previous
+    // build's events at these places. A snapshot without an opening proves no join.
+    this.#history = null;
+    if (this.#windows !== 'nothing') {
       this.#sayAskAgain();
       this.#windows = 'unsure';
     }

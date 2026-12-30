@@ -726,6 +726,19 @@ describe('the launch held here', () => {
     return sub;
   }
 
+  it('refreshes the journal fallback again when two successive snapshots have no opening', async () => {
+    const l = light();
+    const sub = await told(l, [said(1)]);
+    const at = { epoch: 'L1', seq: 1, idx: 0 };
+    for (let i = 0; i < 2; i++) {
+      sub.sink.subbed('snapshot', at);
+      sub.sink.snapshot(at, state([], { opening: undefined }));
+      sub.sink.ready?.(at, []);
+      expect(await l.session.open()).toBe(false);
+    }
+    expect(l.of('session.opened').slice(1)).toMatchObject([{ opening: null }, { opening: null }]);
+  });
+
   it('asks for the newest content with the subscription that brings an opening, and gives it to the first window that wants it', async () => {
     const answer = { ok: true, value: { recent: null } } as const;
     const recentContent = vi.fn(() => async () => answer);
