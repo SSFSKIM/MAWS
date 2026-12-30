@@ -271,6 +271,24 @@ describe('RL2 machines (P5 O7 M1)', () => {
     expect(m.manager.list().map((x) => x.ref)).toEqual([LOCAL]);
   });
 
+  it('distinguishes the actual channels inside one uninterrupted up generation for setup presses', () => {
+    const remote = fakeRemote([{ ref: D, name: 'mini', mine: true }]);
+    const connect = remote.connect.bind(remote);
+    let say!: (event: 'lost' | 'current') => void;
+    remote.connect = (machine) => Object.assign(connect(machine), { onChannel: (listener: typeof say) => (say = listener, () => {}) });
+    const m = manager([], undefined, remote, undefined, { bound: () => 'owner' });
+    const shown = () => m.changes.at(-1)!.find((x) => x.ref === D)!;
+    remote.links.get(D)!.up(D, 'mini');
+    say('current');
+    const first = shown().setupChannel;
+    expect(first).toEqual(expect.any(Number));
+    say('lost');
+    expect(shown().setupChannel).toBeUndefined();
+    say('current');
+    expect(shown().setupChannel).not.toBe(first);
+    expect(shown().generation).toBe(1);
+  });
+
   // The UX wave (U9, Interfaces §8): whether the signed-in member is one of an RL2 machine's owners, as the roster reads it
   // from the held state; absent where it doesn't say. It draws a control, never authorises.
   it('says whether the signed-in member owns an RL2 machine, whatever its link’s state, and again when that moves', () => {

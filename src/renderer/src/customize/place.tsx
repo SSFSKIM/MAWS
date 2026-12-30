@@ -23,6 +23,7 @@ import { usePluginsEnv, usePluginsRead } from '../widgets/plugins/read';
 import type { PluginSession } from '../widgets/plugins/session';
 import { useConnectorManage, type AskIn } from './connectors/manage';
 import { configuredOf } from './connectors/present';
+import { SentSheet } from '../machine/beside/Sent';
 import { useCustomizationInventory } from './inventory';
 
 export interface Place {
@@ -79,6 +80,7 @@ export function CustomizePlace({ cwd, projectId = null, name, attached, children
         {dialog === 'add' && <AddMarketplaceDialog onClose={() => setDialog(null)} />}
         {plugins.sheet}
         {connectors.sheet}
+        <SentSheet />
       </ManageProvider>
     </PlaceContext.Provider>
   );

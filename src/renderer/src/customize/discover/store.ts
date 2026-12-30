@@ -4,6 +4,7 @@
 // U11c M4) is a fourth entry: its search is its own, and its sort is never asked (main answers All in one order).
 import type { CatalogChip, CatalogQueryInput, CatalogSort, CatalogTab } from '@shared/ipc/schema/catalog';
 import { pageState } from '../../pages/place';
+import { useWhose } from './whose';
 
 export interface DiscoverChoices {
   text: string;
@@ -18,7 +19,18 @@ export interface DiscoverChoices {
 export const NO_CHOICES: DiscoverChoices = { text: '', chips: [], category: null, source: null, notInstalled: false, sort: 'installs', reverse: false };
 
 type DiscoverTab = CatalogTab;
-export const [useDiscoverStore, useDiscoverStoreHere] = pageState<Record<DiscoverTab, DiscoverChoices>>('customize', 'discover', { plugins: NO_CHOICES, skills: NO_CHOICES, connectors: NO_CHOICES, all: NO_CHOICES });
+const NONE: Record<DiscoverTab, DiscoverChoices> = { plugins: NO_CHOICES, skills: NO_CHOICES, connectors: NO_CHOICES, all: NO_CHOICES };
+const [useOwn, useOwnHere] = pageState('customize', 'discover', NONE);
+const [useTheirs, useTheirsHere] = pageState('machine', 'discover', NONE); // another machine's Discover (./whose.ts): what is looked for there is another search
+/** The choices of the Discover the caller is drawn in; `getState` and `setState` are those of this Mac's beside the sidebar. */
+export const useDiscoverStore = Object.assign(<U,>(selector: (state: typeof NONE) => U): U => {
+  const [own, theirs] = [useOwn(selector), useTheirs(selector)];
+  return useWhose() === null ? own : theirs;
+}, { getState: useOwn.getState, setState: useOwn.setState, getInitialState: useOwn.getInitialState });
+const useDiscoverStoreHere = () => {
+  const [own, theirs] = [useOwnHere(), useTheirsHere()];
+  return useWhose() === null ? own : theirs;
+};
 
 /** Changes the choices in the place the caller is drawn in. */
 export function useSetChoices(): (tab: DiscoverTab, patch: Partial<DiscoverChoices>) => void {

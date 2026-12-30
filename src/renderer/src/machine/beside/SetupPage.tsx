@@ -9,11 +9,9 @@ import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors
 import { MACHINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/customized/act-files';
 import { MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/act-settings';
 import type { Thing } from '@shared/customized/list';
-import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { useNow } from '../../app/use-now';
-import { ipc } from '../../ipc/client';
 import { useKept, usePagePlace } from '../../pages/place';
 import { openFolder } from '../../sessions/open-folder';
 import { PRIMARY, SECONDARY } from '../../sessions/ui';
@@ -33,11 +31,12 @@ import { PRESSES } from '../presses';
 import { CameOfIt, UnderWay, useChanging } from './Changes';
 import { useChange } from './ChangeSheet';
 import { actsOf, anyToList, cameWords, CHANGE, goingHead, leftOf, type Act } from './change-words';
+import { lookAt, type Read } from './looks';
+import { ON } from './on-words';
 import { RowActs } from './RowActs';
 import { setsUp } from './SetupRow';
 import { atWords, BESIDE, headOf, lookedWords, sectionsOf, unreadHead, type Icon, type Row, type Section, type SectionName, type Why } from './words';
 
-type Read = Extract<BesideAnswer, { is: 'read' }>;
 /** `under`: whose it is (MachineState's `bound`): a machine enrolled anew under the same ref, or another person's sign-in, is shown nothing of it. */
 interface Held { read: Read | null; why: Why | null; at: number; under: string | undefined }
 
@@ -52,7 +51,7 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
         {tab !== null && found !== null && (
           <button type="button" onClick={() => go({ kind: 'machine', ref: machine })} className={`${MORE} mb-1 -ml-2 inline-flex items-center gap-1`}><ChevronLeftIcon className="size-3.5" />{found.entry.name}</button>
         )}
-        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup key={found.entry.bound ?? ''} entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
+        {found === null ? <Heading words={MACHINE.gone(name)} name={name} /> : <Setup key={`${machine} ${found.entry.bound ?? ''}`} entry={found.entry} up={found.condition.phase === 'up'} now={now} />}
       </div>
     </div>
   );
@@ -61,6 +60,7 @@ export function SetupPage({ machine }: { machine: MachineRef }) {
 function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: number }) {
   const { ref: machine, name } = entry;
   const theirs = setsUp(entry);
+  const { go } = usePagePlace();
   const { bound } = entry;
   const [kept, setHeld] = useKept<Held | null>(`beside ${machine}`, null);
   const held = kept?.under === bound ? kept : null;
@@ -76,10 +76,9 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   const look = useCallback(async (): Promise<string | null> => {
     const mine = (asked.current += 1);
     setOut(true);
-    const answer = await ipc.invoke('customization.beside', { machine });
+    const said = await lookAt(machine);
     if (asked.current !== mine) return null;
     setOut(false);
-    const said: BesideAnswer = answer.ok ? answer.value : { is: 'unread', why: 'there' };
     const at = Date.now();
     setHeld((was) => (said.is === 'read' ? { read: said, why: null, at, under: bound } : { read: said.why === 'gone' || said.why === 'not-offered' || was === null || was.under !== bound ? null : was.read, why: said.why, at, under: bound }));
     return said.is === 'read' ? said.at : null;
@@ -87,7 +86,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   // what wasn't answered is looked at again as soon as the machine is back
   useLookAgain(up && theirs, () => held === null || held.why === 'offline' || Date.now() - held.at >= LOOK_AGAIN_MS, look);
 
-  const { changing, ask } = useChanging(machine, theirs, held?.read?.at ?? null, () => void look());
+  const { changing, ask } = useChanging(entry, theirs, held?.read?.at ?? null, () => void look());
   const change = useChange({ machine, name, linux: entry.said?.heard?.facts?.platform === 'linux', look: held?.read?.at ?? null, again: look, sent: () => void ask() });
   if (!theirs) return <Head told={unreadHead(name, 'gone', null)} name={name} />;
   if (changing?.stands === 'going') return (
@@ -124,13 +123,14 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
       {up && why === null && (
         <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {can && any && <button type="button" className={changing === null ? PRIMARY : SECONDARY} aria-busy={change.making || undefined} disabled={change.making} onClick={() => void change.begin(null)}>{CHANGE.all}</button>}
+          {can && <button type="button" className={SECONDARY} onClick={() => go({ kind: 'machine', ref: machine, view: 'customize', add: 'all' })}>{ON.add}</button>}
           {(change.told !== null || !able || (changing === null && any)) && <span role={change.told === null ? undefined : 'alert'} className={`min-w-0 text-ui-sm ${change.told === null ? 'text-fg-muted' : 'text-fg'}`}>{change.told ?? (able ? CHANGE.first(name) : CHANGE.older(name))}</span>}
         </div>
       )}
       {change.dialog}
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
-          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} left={(thing) => leftOf(read.beside, thing)} open={up ? (id) => void openFolder({ machine, path: `${read.beside.folder}/skills/${id}`, label: id }) : null} />}
+          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest === undefined ? {} : { agreed: digest }) : null} left={(thing) => leftOf(read.beside, thing)} open={up ? (id) => void openFolder({ machine, path: `${read.beside.folder}/skills/${id}`, label: id }) : null} />}
           {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} more={unfolded.includes(section.name)} onMore={(open) => setUnfolded((names) => (open ? [...names, section.name] : names.filter((each) => each !== section.name)))} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}

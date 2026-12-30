@@ -22,12 +22,14 @@ import { CardPlaceholders, KindLines, QueryGrid, Shelf, ShelfHeading } from './D
 import { addable, componentsWords, metricWords } from './present';
 import { useCatalogHome } from './read';
 import { queryOf, useDiscoverStore, useSetChoices } from './store';
+import { installedFor, useWhose } from './whose';
 
 type Tab = CatalogTab; // P4-AGG M4: Connectors too
 const SORTS: readonly CatalogSort[] = ['installs', 'updated', 'name'];
 
 function Featured({ item, tab, onOpen }: { item: CatalogItem; tab: CatalogKindTab; onOpen(item: CatalogItem): void }) {
   const metric = metricWords(item);
+  const installed = installedFor(useWhose(), item);
   return (
     <section
       aria-label={D.featured}
@@ -43,7 +45,7 @@ function Featured({ item, tab, onOpen }: { item: CatalogItem; tab: CatalogKindTa
         <h3 className="m-0 truncate text-[1.375rem] leading-tight font-semibold text-fg">{item.name}</h3>
         <p className="m-0 line-clamp-2 max-w-[60ch] text-ui text-fg-muted">{item.description ?? ''}</p>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-ui-sm text-fg-muted">
-          {item.installed === 'here' ? <InstalledMark /> : addable(item) && <AddButton item={item} tab={tab} variant="text" />}
+          {installed === 'here' ? <InstalledMark /> : addable(item) && <AddButton item={item} tab={tab} variant="text" />}
           {metric && <span data-catalog-metric className="tabular-nums">{metric}</span>}
           <span aria-hidden>·</span>
           <span className="truncate">{componentsWords(item)}</span>
@@ -86,6 +88,7 @@ export function DiscoverHome({ tab, cwd, onOpen }: { tab: Tab; cwd: string | nul
   const choices = useDiscoverStore((s) => s[tab]);
   const setChoices = useSetChoices();
   const { go } = usePagePlace();
+  const whose = useWhose();
   if (!home.data)
     return home.isError ? (
       <p role="alert" className="m-0 flex flex-wrap items-baseline gap-2 text-ui-sm text-danger">
@@ -116,7 +119,7 @@ export function DiscoverHome({ tab, cwd, onOpen }: { tab: Tab; cwd: string | nul
                 total={shelf.total}
                 tab={kind}
                 onOpen={(item) => onOpen(item, kind)}
-                onSeeAll={() => go({ kind: 'customize', view: 'discover', show: kind })}
+                onSeeAll={() => (whose === null ? go({ kind: 'customize', view: 'discover', show: kind }) : whose.show(kind))}
               />
             </KindLines>
           );

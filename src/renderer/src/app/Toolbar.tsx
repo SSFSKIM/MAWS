@@ -43,6 +43,7 @@ import { OWNER, SHARE } from '../sessions/share/copy'; // P5 O8 M6b, M5b
 import { OpenInSubmenu } from '../open-in/OpenInMenu'; // UX wave U6b-4a
 import { useOtherMachine } from '../open-in/open'; // UX wave U6b-4a
 import { readable, useWhileShown } from './shown'; // perf-under-load M7
+import { ON } from '../machine/beside/on-words';
 import { useMachines } from '../stores/machines'; // RW11 H1
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
@@ -100,6 +101,8 @@ export function Toolbar() {
   );
 }
 
+const UP = 'min-w-0 cursor-default truncate rounded-sm font-semibold outline-focus hover:underline hover:underline-offset-3 focus-visible:outline-2'; // to the page it was opened from
+
 // UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). Every page
 // draws its name, which labels the page's region (the owner's ruling of 2026-12-22, over the word cut's W6).
 function PageTitle({ destination }: { destination: Destination }) {
@@ -123,9 +126,15 @@ function PageTitle({ destination }: { destination: Destination }) {
       <h1 id={PAGE_TITLE_ID} className="m-0 flex min-w-0 items-baseline text-ui font-semibold text-fg">
         {destination.kind === 'machine' && destination.view !== undefined ? (
           <>
-            <button type="button" className="min-w-0 cursor-default truncate rounded-sm font-semibold outline-focus hover:underline hover:underline-offset-3 focus-visible:outline-2" onClick={() => useLayout.getState().openDestination({ kind: 'machine', ref: destination.ref })}>{name}</button>
+            <button type="button" className={UP} onClick={() => useLayout.getState().openDestination({ kind: 'machine', ref: destination.ref })}>{name}</button>
             <span aria-hidden className="mx-1.5 font-normal text-fg-muted">›</span>
-            <span className="shrink-0">{DESTINATION.names.customize}</span>
+            {destination.add === undefined ? <span className="shrink-0">{DESTINATION.names.customize}</span> : (
+              <>
+                <button type="button" className={UP} onClick={() => useLayout.getState().openDestination({ kind: 'machine', ref: destination.ref, view: 'customize' })}>{DESTINATION.names.customize}</button>
+                <span aria-hidden className="mx-1.5 font-normal text-fg-muted">›</span>
+                <span className="shrink-0">{ON.addTitle}</span>
+              </>
+            )}
           </>
         ) : <span className="min-w-0 truncate">{name}</span>}
       </h1>

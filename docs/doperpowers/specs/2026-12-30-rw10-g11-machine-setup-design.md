@@ -150,7 +150,8 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | P3 | `45e076dbff` | #1490 | merged; IPC 151, RL2 1.63 |
 | P4 | `c6332097cd` (P2) | — | built, reviewed twice; IPC 152, RL2 1.64 |
 | P5 | `3fc82db14c` (P4) | — | built, reviewed twice; IPC 153, RL2 1.65 |
-| P6 | — | — | not begun |
+| P6, from everywhere | `b8fff9c6d2` (P4) | — | built, not run in the app yet; no wire number |
+| P6, Spaces and the To-human switch | — | — | apart |
 
 ## Outcomes & Retrospective
 
@@ -223,3 +224,20 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *Joining.* `rl2.machine-customize-settings` requires `engine.customizeSettings` and the files capability. The existing one act carries the settings alongside the other items. The endpoint hands one to `customization.applySettings` on the engine host or `customization.applyMaws` on the spine; neither is a window command. The list uses the held look and its own local values. Another caller should ask for that list, not build items from the page.
 - *Review, round 1*: all seven fixed. 1: hook identity and replacement; 2: words and ticks for grants, lost guards and code; 3: absolute rules; 4: local reading; 5: which file wins; 6: a save during rollback; 7: connector order.
 - *Review, round 2*, the last: all six fixed. 1: loss and retention; 2: approval hooks; 3: absolute sandbox paths; 4: reading linked scripts without changing them; 5: sign-in helpers; 6: what replacing a shared script affects.
+
+**P6, from everywhere: what building it settled.**
+- *No second way to change anything.* All three doors end in P2's list and act. Several machines are as many lists, begun by one press and asked for one after another, each with its own touch, refusal and end. One that isn't confirmed holds up no other and can be asked again. The sheet that tells of them can be closed; what was begun goes on, and each machine's page has its end.
+- *What this Mac hasn't got.* The window names an item of Discover's (`customization.list`'s `catalog`), and main's own catalog says where it comes from; the window never supplies a marketplace source. Its marketplace is held to what the machine has under that name, a folder of this Mac and an address with a sign-in are refused as before, and nothing of this Mac's goes along. What of it runs by itself is told as the directory has it, or as not known. A connector goes at its listed address or at one the person gives within the listing's rule, which main checks too. The item isn't written down with the list, so a marketplace's command that waits to be read across a quit of the app is asked for from Discover again.
+- *What is said of another machine* is what this window saw in this run of the app, with its time once it is a minute old, and goes with the right to it. A look costs that machine a second, so none is made by drawing a thing's page. One is made by *Look at them now*, by ticking a machine in a sheet or pressing an act on a look older than a minute, and after a change; Discover for X looks as X's own page does. A machine nobody looked at "isn't looked at yet".
+- *The sheet that installs* lists for a plugin at the tick what the machine would be asked for, and says it under the boxes; what is the same for two is said once. A connector's name and address are typed in the sheet, so its list is made at the press. This Mac can be unticked. A scope of one project is this Mac's alone, and the sheet says that the others get it for all projects.
+- *Who can't be ticked.* One that is away, needs a newer MAWS or has the thing already is greyed with its reason. The machines that aren't the person's own are named in one sentence and have no box: a greyed row for each would be read every time and never used.
+- *A connector has no page here*, so its row unfolds *Other machines*. An item of Discover's has the part on its page too. A thing of one project, and what comes with a plugin, has none.
+- *Discover for X* names X in a line that stays, on every button, in the sheet and in the title. What is marked as installed is what X has. Its search is one of its own. The filter *Not installed* isn't there, since main narrows by this Mac; a marketplace that only X has isn't listed, and a connector of the person's own making is made on this Mac first and goes to X from X's page.
+- *After adding a machine* the row gives no number: counting reads both machines before anybody asked. It opens the list in place and tells how far it is, also when the sheet is opened again for a machine that was already added.
+- *Contracts for what is built beside it.* A look goes through `lookAt` (`machine/beside/looks.ts`), so that every door knows of it. `useChange`'s `begin` takes the thing and then `{ agreed, catalog }`; without a look it makes one first.
+- *What stands until a machine's turn.* A tick and its preview go with the owner and the connection that answered, even when the connection is replaced too quickly to show as down. The press names both. Main holds a connector to the address and transport shown, and a marketplace here to its verified source, branch included. Losing the last machine never ticks This Mac.
+- *Which answer.* Main gives back the operation's own name and keeps its end for open sheets for a day. A missing answer is not known. Ready follows an active one through its end even when reopened; the machine's own page shows the latest.
+- *The wire doesn't change:* the list and the page's place are the window's and main's own, and nothing new crosses to a machine.
+- *Review, round 1:* all eight fixed. 1–2 and 5: the target and route; 3–4 and 7: private looks, ticks and late answers; 6 and 8: each operation's end and progress on reopening.
+- *Review, round 2:* closed with three fixes. Discover checks the listing even for a plugin installed here, Cancel follows the list being sent rather than the last preview, and two looks by the same owner share one answer.
+- *Not proven yet:* the scene with a plugin added on both, its page and Discover for X (`e2e/machine-setup.spec.ts`) is written and waits for the pool, with the pictures beside drawings 08 and 09.

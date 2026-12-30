@@ -36,7 +36,7 @@ export function connectorAddOf(item: CatalogItem): PluginsRequest | null {
     'mcp-add',
     { name: route.name, url, transport: route.transport, scope: 'user' },
     null,
-    { connector: { name: item.name, publisher: item.publisher, trust: trustOf(item).label, urlPattern: route.urlPattern, urlOptions: route.urlOptions, authPosture: route.authPosture } },
+    { connector: { id: item.id, name: item.name, publisher: item.publisher, trust: trustOf(item).label, urlPattern: route.urlPattern, urlOptions: route.urlOptions, authPosture: route.authPosture } },
   );
 }
 

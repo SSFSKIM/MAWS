@@ -10,6 +10,7 @@ import type { CatalogItem, CatalogKindTab } from '@shared/ipc/schema/catalog';
 import { formatDate } from '@shared/app/date-format';
 import { OperationLine } from '../../widgets/plugins/manage';
 import { BackButton, backOnChord } from '../../widgets/plugins/PluginDetail';
+import { itemOnMachines } from '../on-machines';
 import { ItemImage } from '../image/ItemImage';
 import { catalogSeedOf } from '../image/tile';
 import { catalogKey } from './add';
@@ -17,6 +18,7 @@ import { AddButton, InstalledMark, TrustLabel } from './CatalogCard';
 import { DISCOVER as D } from './copy';
 import { addable, marketplaceOf, metricWords, runsCodeWords, trustOf } from './present';
 import { useCatalogItem } from './read';
+import { installedFor, useWhose } from './whose';
 
 export function CatalogDetail({ item: opened, tab, cwd, onBack }: { item: CatalogItem; tab: CatalogKindTab; cwd: string | null; onBack(): void }) {
   const root = useRef<HTMLDivElement>(null);
@@ -24,6 +26,8 @@ export function CatalogDetail({ item: opened, tab, cwd, onBack }: { item: Catalo
   // the item as the catalog reads it now, else as it was opened (an install's change may drop and return it)
   const read = useCatalogItem(opened.id, cwd);
   const item = read.data ?? opened;
+  const whose = useWhose();
+  const installed = installedFor(whose, item);
   const metric = metricWords(item);
   const c = item.components;
   const warning = runsCodeWords(item);
@@ -44,13 +48,13 @@ export function CatalogDetail({ item: opened, tab, cwd, onBack }: { item: Catalo
               <TrustLabel item={item} explained />
             </p>
           </div>
-          {item.installed === 'here' ? <InstalledMark /> : addable(item) && <AddButton item={item} tab={tab} variant="text" />}
+          {installed === 'here' ? <InstalledMark /> : addable(item) && <AddButton item={item} tab={tab} variant="text" />}
         </div>
         <p data-trust-words className="m-0 text-ui-sm text-fg-muted">
           {trustOf(item).tooltip}
         </p>
         <div className="flex flex-col gap-0.5 text-ui-sm text-fg-muted">
-          {item.installed === 'elsewhere' && <p className="m-0">{D.installedElsewhere}</p>}
+          {installed === 'elsewhere' && <p className="m-0">{D.installedElsewhere}</p>}
           {marketplace && <p className="m-0">{D.from(marketplace)}</p>}
           {item.alsoListedBy.length > 0 && <p data-also-listed className="m-0">{D.alsoListedBy(item.alsoListedBy)}</p>}
           {item.install.kind === 'manual' && (
@@ -105,6 +109,7 @@ export function CatalogDetail({ item: opened, tab, cwd, onBack }: { item: Catalo
             </dl>
           )}
         </section>
+        {whose === null && itemOnMachines(item)}
       </div>
     </div>
   );

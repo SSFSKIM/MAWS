@@ -22,6 +22,8 @@ import { Tip } from '../../ui/tip';
 import { CONNECTORS as C } from './copy';
 import { CustomConnectorSheet } from './CustomConnectorSheet';
 import { Configured, Problem, Unresolved, type ConnectorSheetEnv } from './sheet-parts';
+import { useOn } from '../../machine/beside/on';
+import { ON } from '../../machine/beside/on-words';
 import { existingOf, nameProblem, scopesFor, urlProblem, writesFor } from './present';
 
 type Add = McpRemoteAdd; // Discover's add: a remote server by name and URL (UX wave U11g narrows the action's two inputs)
@@ -72,9 +74,15 @@ function AddSheet({ request, env, onConfirm, onClose }: { request: PluginsReques
   const confirmed: PluginsRequest | null = valid ? ({ ...request, input: { name, url, transport: asked.transport, scope } } as PluginsRequest) : null;
   const engine = env.engine.state === 'ready' ? env.engine.env : null;
   const scopes = scopesFor(env.cwd);
+  const on = useOn({ what: connector === undefined ? null : { kind: 'connector', id: name }, catalog: connector?.id ?? '', name: connector?.name ?? '', project: scope !== 'user', connector: { url, transport: asked.transport } }); // RW10 G11 P6
+  const hereToo = engine !== null && servers !== null && existing === null;
   return (
     <Sheet title={C.addTitle(connector?.name ?? asked.name)} width="w-[min(520px,90vw)]" onClose={onClose} data-plugins-sheet="mcp-add">
-      <SheetForm canSubmit={engine !== null && confirmed !== null && servers !== null && existing === null} onSubmit={() => engine && confirmed && onConfirm(confirmed, engine.binary)} submitLabel={W.submit['mcp-add']} submitClass={PRIMARY}>
+      <SheetForm canSubmit={confirmed !== null && (hereToo || !on.here) && on.ready} onSubmit={() => {
+        on.begin();
+        if (!on.here) onClose();
+        else if (engine && confirmed) onConfirm(confirmed, engine.binary);
+      }} submitLabel={on.label ?? W.submit['mcp-add']} submitClass={PRIMARY}>
         <div data-plugins-sheet-body className="-mx-1 flex max-h-[calc(82vh-8rem)] min-h-0 flex-col gap-3 overflow-y-auto px-1 text-ui-sm">
           {connector && (
             <p data-connector-byline className="m-0 text-fg-muted">
@@ -83,10 +91,10 @@ function AddSheet({ request, env, onConfirm, onClose }: { request: PluginsReques
           )}
           <label className="flex flex-col gap-1">
             <span className="text-fg-muted">{C.name}</span>
-            <input value={name} onChange={(event) => setName(event.target.value.trim())} aria-invalid={nameWrong !== null || existing !== null} aria-describedby="connector-name-problem" spellCheck={false} className={`${FIELD} font-mono`} />
+            <input value={name} onChange={(event) => setName(event.target.value.trim())} aria-invalid={nameWrong !== null || (existing !== null && on.here)} aria-describedby="connector-name-problem" spellCheck={false} className={`${FIELD} font-mono`} />
           </label>
-          <Problem id="connector-name-problem" text={nameWrong ?? (existing && C.exists(existing.scope, existing.path))} />
-          <Configured configured={env.configured} retry={env.retryServers} />
+          <Problem id="connector-name-problem" text={nameWrong ?? (existing && on.here ? C.exists(existing.scope, existing.path) : null)} />
+          {on.here && <Configured configured={env.configured} retry={env.retryServers} />}
           {options.length > 0 ? (
             <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
               <legend className="mb-1 p-0 text-fg-muted">{C.urlChoice}</legend>
@@ -123,7 +131,8 @@ function AddSheet({ request, env, onConfirm, onClose }: { request: PluginsReques
           <p className="m-0 text-fg-muted">
             {C.transport}: <span className="text-fg">{C.transportName[asked.transport]}</span>
           </p>
-          {scopes.length > 1 ? (
+          {on.field}
+          {!on.here ? null : scopes.length > 1 ? (
             <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
               <legend className="mb-1 p-0 text-fg-muted">{W.scope}</legend>
               <div className="flex gap-3">
@@ -140,12 +149,16 @@ function AddSheet({ request, env, onConfirm, onClose }: { request: PluginsReques
           )}
           {connector && (
             <p data-connector-auth={connector.authPosture} className="m-0 text-fg">
-              {connector.authPosture === 'no_auth' ? C.noSignIn : C.signInAfter}
+              {connector.authPosture === 'no_auth' ? C.noSignIn : on.here ? C.signInAfter : ON.signIn}
             </p>
           )}
-          <Unresolved engine={env.engine} />
-          <p className="m-0 text-fg-muted">{C.takesEffect}</p>
-          <Details engine={env.engine} request={confirmed} scope={scope} cwd={env.runCwd} />
+          {on.here && (
+            <>
+              <Unresolved engine={env.engine} />
+              <p className="m-0 text-fg-muted">{C.takesEffect}</p>
+              <Details engine={env.engine} request={confirmed} scope={scope} cwd={env.runCwd} />
+            </>
+          )}
         </div>
       </SheetForm>
     </Sheet>

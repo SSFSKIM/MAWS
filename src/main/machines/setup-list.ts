@@ -7,13 +7,14 @@ import type { Look, LookFile } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
 import { namesAKey, plainAddress, plainText } from '@shared/customized/plain';
+import type { CatalogItem } from '@shared/ipc/schema/catalog';
 import type { ConnectorLine } from './setup-connectors';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { planFiles, type Sends } from './setup-list-files';
 
 /** What was shown, and this Mac's own marketplaces with their sources, which the window never has. */
-export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** This Mac's home folder: Claude's can be elsewhere. */ home: string; /** Those of this Mac's plugins, by id. */ settings?: readonly Planned[]; options?: Readonly<Record<string, readonly PluginOption[]>>; /** What of the connectors can go (./setup-connectors.ts). */ connectors?: readonly ConnectorLine[]; /** That machine takes skills and instructions (P4); with what this Mac's too large ones come to. */ files?: Readonly<Record<string, { files: number; bytes: number }>> | null }
+export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** This Mac's home folder: Claude's can be elsewhere. */ home: string; settings?: readonly Planned[]; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>>; /** What of the connectors can go (./setup-connectors.ts). */ connectors?: readonly ConnectorLine[]; /** That machine takes skills and instructions (P4); with what this Mac's too large ones come to. */ files?: Readonly<Record<string, { files: number; bytes: number }>> | null; /** P6: the one thing asked for, as Discover here lists it. */ catalog?: CatalogItem }
 /** `own`: this Mac's values that go only if each is ticked. `make`: the item of a connector, by what was ticked and typed; `item` is what it is with nothing of that. */
 export interface Planned { listed: Listed; item: Item | null; own: Values; make?: ConnectorLine['make']; /** Of a skill or an instruction. */ files?: Sends; script?: LookFile }
 
@@ -30,7 +31,19 @@ export function laterOf(here: string | null, there: string | null): 'here' | 'th
 /** Whether a value is plainly no secret, and means the same on another machine. */
 const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value.trim()) || plainAddress(value.trim()));
 
-export function planOf({ key, beside, here, there, markets, home, options, connectors = [], settings = [], files: amounts }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
+/** Where another machine can have a marketplace that Discover lists, or why it can't. */
+function listedAt(from: string): { from: string } | { no: NonNullable<Listed['no']> } {
+  if (/^[/~.]/.test(from)) return { no: 'folder' };
+  if (/^https?:/.test(from) && !plainAddress(from)) return { no: 'sign-in' };
+  return SourceSchema.safeParse(from).success ? { from } : { no: 'source' };
+}
+/** What of a plugin that isn't here runs by itself, by who lists it; null: nobody says. */
+function runsOf({ components, runsOnYourComputer }: CatalogItem): string[] | null {
+  if (components === null || runsOnYourComputer === 'unknown' || components.mcpServers.some(({ transport }) => transport === 'unknown')) return null;
+  return [...(components.hooks ? ['hooks'] : []), ...(components.mcpServers.some(({ transport }) => transport === 'stdio') ? ['servers'] : []), ...(components.cli ? ['a command-line tool'] : [])];
+}
+
+export function planOf({ key, beside, here, there, markets, home, options, connectors = [], settings = [], files: amounts, catalog }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
   const mark = marksUnder(key);
   const planned: Planned[] = [];
   const line = (thing: Thing, item: Item | null, given: Partial<Listed>, own: Values = {}): void => {
@@ -79,6 +92,26 @@ export function planOf({ key, beside, here, there, markets, home, options, conne
     const theirs = there.plugins.rows.find((each) => each.id === id)?.set;
     return new Set(theirs == null ? [] : here.plugins.rows.find((each) => each.id === id)?.set?.map(({ name }) => name).filter((name) => !theirs.some((each) => each.name === name)));
   };
+
+  // A Discover press is for the item that is still listed, even if this Mac also has it installed.
+  if (of?.do === 'plugin-add' && catalog !== undefined) {
+    const route = catalog.install;
+    if (catalog.kind !== 'plugin' || catalog.scanBlocked !== null || route.kind !== 'plugin' || of.id !== `${route.pluginName}@${route.marketplaceName}`) return [];
+    if (!there.plugins.read || there.plugins.rows.some(({ id }) => id === of.id)) return [];
+    const { marketplaceName: name, marketplaceSource } = route;
+    const theirs = there.marketplaces.rows.find((each) => each.name === name);
+    // Discover lists a locator without its branch. Only where there is no marketplace here is that the whole source.
+    const own = markets.find((each) => each.name === name);
+    const mine = here.marketplaces.rows.find((each) => each.name === name);
+    const installed = here.plugins.rows.find(({ id }) => id === of.id);
+    const absent = installed === undefined && !route.present && here.marketplaces.read && mine === undefined && own === undefined;
+    const from = absent ? listedAt(marketplaceSource) : own?.locator === marketplaceSource && still(of.id) ? source(name) : { no: 'source' as const };
+    const same = theirs !== undefined && (mine !== undefined ? mine.mark === theirs.mark : 'from' in from && marksOfSource(mark, name, from.from).includes(theirs.mark));
+    const at = 'no' in from || theirs === undefined ? from : same ? { market: marketplaceWord(mark, theirs) } : { no: 'other-marketplace' as const };
+    const { options: beside, own: values, ...set } = installed === undefined || 'no' in at ? { options: [], own: {} } : optionsOf(of.id, null, true);
+    line(of, 'no' in at ? null : { do: 'plugin-add', id: of.id, was: 'absent', ...at, ...accept, ...set }, { options: beside, runs: installed === undefined ? runsOf(catalog) : (installed.runs ?? null), needs: needsOf(of.id), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) }, values);
+    return planned;
+  }
 
   for (const row of beside.plugins.rows) {
     const { id } = row;

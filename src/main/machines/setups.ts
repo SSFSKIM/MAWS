@@ -21,7 +21,8 @@ import { isSettingItem, MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/a
 import type { LookFile } from '@shared/customized/contract';
 import { packScript, planSettings } from './setup-settings';
 import type { BothAnswer } from '@shared/customized/list-files';
-import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Option, type Thing } from '@shared/customized/list';
+import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ChangingInput, type ListAnswer, type OnTarget, type Option, type Thing } from '@shared/customized/list';
+import type { CatalogItem } from '@shared/ipc/schema/catalog';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -32,7 +33,7 @@ import type { HeldLook } from './customized';
 import { readMark, type DepartureStore } from './departures';
 import type { ActOutcome, LeavingOp } from './remote/acts';
 import type { RemoteLink } from './remote/link';
-import { connectorLines, connectorsToRead, type ConnectorLine, type OwnConnector } from './setup-connectors';
+import { connectorLines, connectorsToRead, listedConnector, type ConnectorLine, type OwnConnector } from './setup-connectors';
 import { sendBundles, type SetupFiles } from './setup-files';
 import { filesGo, type Sends } from './setup-list-files';
 import { planOf, type Planned } from './setup-list';
@@ -46,6 +47,7 @@ const NOTHING_DONE: readonly string[] = [...CUSTOMIZE_REFUSALS, 'grade'];
 
 export interface MachineSetupsDeps {
   file: string;
+  target(machine: MachineRef): { bound?: string | undefined; setupChannel?: number | undefined } | undefined;
   remote(machine: MachineRef): RemoteLink | null;
   onRemote(listener: (machines: readonly MachineRef[]) => void): () => void;
   bound(machine: MachineRef): Bound;
@@ -63,6 +65,8 @@ export interface MachineSetupsDeps {
   options(plugins: readonly string[]): Promise<Record<string, PluginOption[]>>;
   /** Connectors of this Mac as they are configured, and its home folder; null: they couldn't be read. */
   connectors(key: string, ids: readonly string[]): Promise<{ home: string; connectors: readonly OwnConnector[] } | null>;
+  /** P6: an item of this Mac's Discover, for all projects; null: it lists none of that name any more. */
+  catalog(id: string): Promise<CatalogItem | null>;
   /** Opens a page a machine's sign-in gave in the person's browser. */
   openUrl(url: string, machine: MachineRef): boolean;
   port?(at: number): number; // where a sign-in's browser is waited for (./sign-in.ts)
@@ -72,10 +76,11 @@ export interface MachineSetupsDeps {
   log(line: string): void;
 }
 export interface MachineSetups {
-  list(machine: MachineRef, look: string, of?: Thing, agreed?: string): Promise<ListAnswer>;
+  /** `catalog`: `of` is that item of Discover's, by which main knows where it comes from. */
+  list(machine: MachineRef, look: string, of?: Thing, agreed?: string, catalog?: string, on?: OnTarget): Promise<ListAnswer>;
   change(machine: MachineRef, question: string, ticked: readonly number[], options?: readonly Given[]): Promise<ChangeAnswer>;
   /** `stop`: ends the list that was sent then, and no later one. `open`: opens the page of the sign-in at work in that list once more. `question`: that list isn't to go after all, if it hasn't left. */
-  changing(machine: MachineRef, how?: { stop?: string | undefined; open?: string | undefined; question?: string | undefined }): Promise<Changing | null>;
+  changing(machine: MachineRef, how?: Omit<ChangingInput, 'machine' | 'bound'>): Promise<Changing | null>;
   /** P4: both texts of a line of the list. */
   both(machine: MachineRef, question: string, at: number): Promise<BothAnswer>;
   readonly departures: DepartureStore;
@@ -84,7 +89,7 @@ export interface MachineSetups {
 
 /** An option that was ticked by itself, or typed. */
 export type Given = NonNullable<z.infer<typeof ChangeInputSchema>['options']>[number];
-type Question = { id: string; under: string; key: string; folder: string; lines: Planned[]; plugins: string[]; held: HeldLook; /** The lines whose two texts were asked for. */ seen: Set<number> };
+type Question = { id: string; on: OnTarget | undefined; under: string; key: string; folder: string; lines: Planned[]; plugins: string[]; held: HeldLook; /** The item of Discover's it is about. */ catalog: string | null; /** The lines whose two texts were asked for. */ seen: Set<number> };
 type Rec = {
   machine: MachineRef; under: string; at: number; op: Omit<LeavingOp, 'executor'>; things: Named[];
   /** What came of each; null: that isn't known, or not yet. */
@@ -97,6 +102,8 @@ type Rec = {
   asking: boolean; now: number | null; stopping: boolean;
   /** The plugins that were there before it, of this run alone. */
   before: readonly string[] | null;
+  /** P6: the item of Discover's it was, of this run alone: its name is made of an address, which is written nowhere. */
+  catalog: string | null;
 };
 
 const HERE: End = { is: 'refused', why: 'here' };
@@ -173,7 +180,7 @@ function readKept(file: string, log: (line: string) => void): { recs: Rec[]; mar
       const { things } = kept.data;
       const over = isTime(one.over) ? Date.parse(one.over) : null;
       const ends = things.map(({ end }) => end);
-      recs.push({ machine: one.ref as MachineRef, under: one.under, at: Date.parse(one.at), op: one.op, things: things.map(({ do: act, id, asks, without, here }) => ({ do: act, id, ...(asks && { asks }), ...(without && { without }), ...(here && { here }) })), ends: !ends.includes(null) && over !== null ? (ends as End[]) : null, told: ends, over, lost: one.lost === true, refused: typeof one.refused === 'string' ? one.refused.slice(0, 64) : null, asking: false, now: null, stopping: false, before: null });
+      recs.push({ machine: one.ref as MachineRef, under: one.under, at: Date.parse(one.at), op: one.op, things: things.map(({ do: act, id, asks, without, here }) => ({ do: act, id, ...(asks && { asks }), ...(without && { without }), ...(here && { here }) })), ends: !ends.includes(null) && over !== null ? (ends as End[]) : null, told: ends, over, lost: one.lost === true, refused: typeof one.refused === 'string' ? one.refused.slice(0, 64) : null, asking: false, now: null, stopping: false, before: null, catalog: null });
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${file} could not be read (${(error as Error).message}); what was asked of the machines before is not known`);
@@ -185,11 +192,12 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
   const { log } = deps;
   const was = readKept(deps.file, log);
   let mark = was.mark;
-  let recs = was.recs; // one of a machine
+  // Newest first. Older ends stay for the open windows for a day, not on disk: a quit closes those sheets.
+  let recs = was.recs;
   const questions = new Map<MachineRef, Question>();
-  const confirming = new Set<MachineRef>();
+  // Another window can replace the preview without replacing the press whose files are being sent.
+  const confirming = new Map<MachineRef, { question: string; withdrawn: boolean }>();
   const visits = new Map<Rec, Visiting>(); // the sign-ins this Mac's browser is waited for
-  const withdrawn = new Set<string>(); // the lists the person took back before they left
   const links = new Map<MachineRef, { link: RemoteLink; off(): void }>();
   let asked = 0;
   let stopped = false;
@@ -197,7 +205,12 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
   // ---- The file ----
 
   function write(): void {
-    const lists = recs.map(({ machine, under, at, op, things, ends, told, over, lost, refused }) => ({
+    const latest = new Set<MachineRef>();
+    const lists = recs.filter(({ machine }) => {
+      if (latest.has(machine)) return false;
+      latest.add(machine);
+      return true;
+    }).map(({ machine, under, at, op, things, ends, told, over, lost, refused }) => ({
       ref: machine, under, at: new Date(at).toISOString(), op, over: over === null ? null : new Date(over).toISOString(), ...(lost && { lost }), ...(refused !== null && { refused }),
       things: known({ things, ends, told }).map((end, i) => ({ ...things[i]!, end })),
     }));
@@ -210,7 +223,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       log(`${deps.file} could not be written: ${(error as Error).message}`); // it says less than is so: what has ended is asked about once more
     }
   }
-  const of = (machine: MachineRef): Rec | undefined => recs.find((rec) => rec.machine === machine);
+  const of = (machine: MachineRef, op?: string): Rec | undefined => recs.find((rec) => rec.machine === machine && (op === undefined || rec.op.opId === op));
   const holds = (rec: Rec): boolean => !stopped && recs.includes(rec);
   function drop(rec: Rec): void {
     recs = recs.filter((one) => one !== rec);
@@ -226,7 +239,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
   /** `told`: the person was told that it left. One that did nothing and wasn't leaves nothing behind. */
   function end(rec: Rec, outcome: ActOutcome, told: boolean): ChangeAnswer {
     rec.asking = false;
-    if (!holds(rec)) return { is: 'sent' };
+    if (!holds(rec)) return { is: 'sent', op: rec.op.opId };
     const code = outcome.state === 'failed' && isRecord(outcome.error) && typeof outcome.error.code === 'string' ? outcome.error.code : null;
     const why = outcome.state === 'refused' ? outcome.reason : outcome.state === 'not-sent' ? 'offline' : code !== null && NOTHING_DONE.includes(code) ? code : null;
     if (why !== null && !told) {
@@ -236,18 +249,18 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
     const said = outcome.state === 'done' ? readTolerant(CustomizedEndsSchema, outcome.result) : null;
     if (why !== null) {
       rec.ends = placed<End>(rec.things, [], { is: 'not-begun' });
-      if (code !== null) rec.refused = why;
+      rec.refused = why;
     } else if (said?.ok === true) rec.ends = placed<End>(rec.things, said.value.ends, { is: 'unknown' });
     else if (outcome.state === 'unknown' && outcome.reason === 'closed') return askSoon(rec); // its link ended, and the machine's next one is asked
     else rec.lost = true;
     rec.over = deps.now();
     rec.now = null;
     keep();
-    return { is: rec.lost ? 'sent' : 'over' };
+    return { is: rec.lost ? 'sent' : 'over', op: rec.op.opId };
   }
   function askSoon(rec: Rec): ChangeAnswer {
     askAbout(rec.machine);
-    return { is: 'sent' };
+    return { is: 'sent', op: rec.op.opId };
   }
   async function ask(rec: Rec, link: RemoteLink): Promise<void> {
     rec.asking = true;
@@ -344,31 +357,45 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
     return under === null || !(await deps.mine(machine)) ? 'gone' : { link, under, files: peers.includes(MACHINE_CUSTOMIZE_FILES_CAPABILITY) };
   }
 
+  const moved = (machine: MachineRef, on: OnTarget | undefined) => {
+    if (on === undefined) return null;
+    const now = deps.target(machine);
+    return now?.bound !== on.bound ? 'gone' : now.setupChannel !== on.channel ? 'offline' : null;
+  };
+
   return {
-    async list(machine, look, thing, agreed) {
-      questions.delete(machine);
+    async list(machine, look, thing, agreed, picked, on) {
       const none = (why: Extract<ListAnswer, { is: 'none' }>['why']): ListAnswer => ({ is: 'none', why });
+      const before = moved(machine, on);
+      if (before !== null) return none(before);
+      questions.delete(machine);
       const at = await reach(machine);
       if (typeof at === 'string') return none(at);
+      if (!boundNow(machine, at.under) || moved(machine, on) !== null) return none('gone');
       const held = deps.held(machine);
       if (held === null || held.at !== look || held.binding !== at.under) return none('look');
-      const markets = await deps.marketplaces(held.here.look.folder).catch(() => null);
+      const id = picked ?? (agreed === undefined ? null : (of(machine)?.catalog ?? null)); // its command is read, and it is the same one
+      const catalog = id === null || thing === undefined ? null : await deps.catalog(id).catch(() => null);
+      if (id !== null && catalog === null) return none('nothing');
+      const markets = thing?.do.startsWith('connector-') === true ? [] : await deps.marketplaces(held.here.look.folder).catch(() => null);
       if (markets === null) return none('here');
       if (deps.held(machine) !== held) return none('look');
       const command = agreed === undefined ? undefined : known(of(machine) ?? { things: [], ends: null, told: [] }).find((end) => end?.command?.sha256 === agreed)?.command;
       if (agreed !== undefined && command === undefined) return none('look');
       let connectors: readonly ConnectorLine[] = [];
       if (at.link.peerCapabilities()?.includes(MACHINE_CONNECTORS_CAPABILITY) === true) {
-        const ids = connectorsToRead(held.beside, thing);
+        const listed = catalog === null ? null : listedConnector(catalog, thing!, held.there.look, on?.connector);
+        if (on !== undefined && thing?.do === 'connector-add' && (on.connector === undefined || listed === null)) return none('route');
+        const ids = catalog === null ? connectorsToRead(held.beside, thing) : [];
         const own = ids.length === 0 ? { home: '/', connectors: [] } : await deps.connectors(held.key, ids).catch(() => null);
         if (own === null) return none('here');
-        const lines = connectorLines({ key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, own: own.connectors, home: own.home }, thing);
+        const lines = catalog !== null ? (listed === null ? [] : [listed]) : connectorLines({ key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, own: own.connectors, home: own.home }, thing);
         if (lines === null || deps.held(machine) !== held) return none('look'); // it is otherwise here than it was shown
         connectors = lines;
       }
       const settings = at.link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY) ? await planSettings(held, deps.home, thing).catch(() => thing ? null : []) : [];
       if (settings === null) return none('look');
-      const shown = { connectors, settings, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, files: null as Record<string, { files: number; bytes: number }> | null };
+      const shown = { connectors, settings, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, ...(catalog !== null && { catalog }), files: null as Record<string, { files: number; bytes: number }> | null };
       if (at.files) {
         const large = held.beside.skills.rows.filter(({ id, why }) => why?.side === 'here' && why.of === 'too-large' && (thing === undefined || thing.id === id)).map(({ id }) => id);
         shown.files = large.length === 0 ? {} : await deps.files.amounts(held.here.look.folder, held.key, large).catch(() => ({}));
@@ -377,10 +404,13 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       const withOptions = held.here.look.plugins.rows.filter(({ id, options }) => options === true && (thing?.do === 'plugin-set' ? thing.id === id : planned.some((each) => each.item !== null && each.item.id === id) || (thing === undefined && (held.beside.plugins.rows.find((row) => row.id === id)?.values.length ?? 0) > 0))).map(({ id }) => id);
       if (withOptions.length > 0) planned = planOf({ ...shown, options: await deps.options(withOptions).catch(() => ({})) }, thing, command);
       if (deps.held(machine) !== held) return none('look');
+      if (!boundNow(machine, at.under) || !deps.mineNow(machine)) return none('gone');
+      const after = moved(machine, on);
+      if (after !== null) return none(after);
       if (planned.length === 0) return none('nothing');
-      const id = String((asked += 1));
-      questions.set(machine, { id, under: at.under, key: held.key, folder: held.there.look.folder, lines: planned, plugins: held.there.look.plugins.rows.map((row) => row.id), held, seen: new Set() });
-      return { is: 'list', question: id, things: planned.map(({ listed }) => listed) };
+      const question = String((asked += 1));
+      questions.set(machine, { id: question, on, under: at.under, key: held.key, folder: held.there.look.folder, lines: planned, plugins: held.there.look.plugins.rows.map((row) => row.id), held, catalog: catalog === null ? null : id, seen: new Set() });
+      return { is: 'list', question, things: planned.map(({ listed }) => listed) };
     },
 
     async change(machine, question, ticked, options = []) {
@@ -390,13 +420,16 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (chosen.length === 0 || !chosen.every((each) => each !== null) || ticked.some((at) => held.lines[at]?.listed.file?.both === true && !held.seen.has(at))) return { is: 'refused', why: 'changed' };
       const last = of(machine);
       if (confirming.has(machine) || (last !== undefined && last.over === null)) return { is: 'refused', why: 'busy' };
-      confirming.add(machine);
+      const press = { question, withdrawn: false };
+      confirming.set(machine, press);
       try {
         const at = await reach(machine);
         if (typeof at === 'string') return { is: 'refused', why: at };
         const { under } = held;
         if (at.under !== under) return { is: 'refused', why: 'rebound' };
-        const stillGoes = () => boundNow(machine, under) && deps.mineNow(machine) && !withdrawn.has(question);
+        const away = moved(machine, held.on);
+        if (away !== null) return { is: 'refused', why: away };
+        const stillGoes = () => moved(machine, held.on) === null && boundNow(machine, under) && deps.mineNow(machine) && !press.withdrawn;
         const settings = chosen.some(({ item }) => isSettingItem(item));
         if (settings && !at.link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY)) return { is: 'refused', why: 'not-offered' };
         const sends = chosen.flatMap(({ item, files }) => (files === undefined ? [] : [{ item: item as FileItem, files }]));
@@ -417,16 +450,17 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         const args: CustomizeArgs = { key: held.key, folder: held.folder, items: items.filter((item) => item !== null) };
         if (args.items.length === 0) return { is: 'refused', why: 'here-changed' };
         const kept = await sendBundles(at.link, packed.bundles, deps.now, stillGoes); // they are there before the person confirms: from then on nothing takes long
-        if (kept !== null) return { is: 'refused', why: withdrawn.has(question) ? 'step-up-cancelled' : kept === 'withdrawn' ? 'rebound' : kept };
+        if (press.withdrawn) return { is: 'refused', why: 'step-up-cancelled' };
+        if (kept !== null) return { is: 'refused', why: kept === 'withdrawn' ? 'rebound' : kept };
         let rec: Rec | null = null;
         let told = false;
         const handle = at.link.act({
           action: MACHINE_CUSTOMIZE_ACT, args, executor: 'endpoint', stepUp: 'required', requires: settings ? MACHINE_SETTINGS_CAPABILITY : things.some((each) => each.do.startsWith('connector-')) ? MACHINE_CONNECTORS_CAPABILITY : MACHINE_CUSTOMIZE_CAPABILITY, atOnce: true,
           open: stillGoes,
           leaving: async ({ opId, opCreated, ledger }) => {
-            const next: Rec = { machine, under, at: deps.now(), op: { opId, opCreated, ledger }, things, ends: null, told: [], refused: null, over: null, lost: false, asking: true, now: null, stopping: false, before: held.plugins };
+            const next: Rec = { machine, under, at: deps.now(), op: { opId, opCreated, ledger }, things, ends: null, told: [], refused: null, over: null, lost: false, asking: true, now: null, stopping: false, before: held.plugins, catalog: held.catalog };
             const were = recs;
-            recs = [...recs.filter((one) => one.machine !== machine), next];
+            recs = [next, ...recs.filter((one) => one.over === null || next.at - one.over <= TOLD_MS)];
             try {
               write();
             } catch (error) {
@@ -434,7 +468,6 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
               throw error;
             }
             rec = next;
-            confirming.delete(machine); // its record keeps the next one away from here on
           },
           noted: ({ ledger }) => {
             if (rec === null) return;
@@ -448,19 +481,18 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
             if (rec === null || (progress !== 'accepted' && progress !== 'unknown')) return;
             told = true;
             visit(rec, true);
-            resolve({ is: 'sent' });
+            resolve({ is: 'sent', op: rec.op.opId });
           });
         });
         const ended = handle.outcome.then((outcome): ChangeAnswer => {
           const refused = outcome.state === 'refused' ? outcome.reason : null;
           if (refused !== 'step-up-cancelled' && questions.get(machine) === held) questions.delete(machine);
           const answer = rec === null ? { is: 'refused' as const, why: refused ?? 'offline' } : end(rec, outcome, told);
-          return answer.is === 'refused' && answer.why === 'withdrawn' ? { is: 'refused', why: withdrawn.has(question) ? 'step-up-cancelled' : 'rebound' } : answer;
+          return answer.is === 'refused' && answer.why === 'withdrawn' ? { is: 'refused', why: press.withdrawn ? 'step-up-cancelled' : 'rebound' } : answer;
         });
         return await Promise.race([ended, left]);
       } finally {
         confirming.delete(machine);
-        withdrawn.delete(question);
       }
     },
 
@@ -486,9 +518,10 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       return there.value.is !== 'text' ? none(there.value.is) : 'why' in here ? none(here.why) : { is: 'both', here: here.text, there: there.value.text };
     },
 
-    async changing(machine, { stop, open, question } = {}) {
-      if (question !== undefined && confirming.has(machine) && questions.get(machine)?.id === question) withdrawn.add(question);
-      const rec = of(machine);
+    async changing(machine, { stop, open, question, op } = {}) {
+      const press = confirming.get(machine);
+      if (press !== undefined && press.question === question) press.withdrawn = true;
+      const rec = of(machine, op);
       if (rec === undefined || !boundNow(machine, rec.under) || !deps.mineNow(machine)) return null;
       if (rec.over !== null && deps.now() - rec.over > TOLD_MS) {
         drop(rec);
@@ -501,12 +534,13 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (stops && far !== null) rec.stopping = true; // not before the machine has it: a Stop that didn't come can be pressed again
       visit(rec, false);
       if (open === sent) await visits.get(rec)?.open();
+      if (!holds(rec) || !boundNow(machine, rec.under) || !deps.mineNow(machine)) return null;
       const waits = rec.over === null ? (visits.get(rec)?.is() ?? null) : null;
       const held = deps.held(machine);
       const things = new Set(rec.things.map(({ id }) => id));
-      const also = rec.over === null || rec.before === null || held === null || Date.parse(held.at) < rec.over ? [] : held.there.look.plugins.rows.map(({ id }) => id).filter((id) => !rec.before!.includes(id) && !things.has(id));
+      const also = rec.over === null || rec.before === null || held === null || held.binding !== rec.under || of(machine) !== rec || Date.parse(held.at) < rec.over ? [] : held.there.look.plugins.rows.map(({ id }) => id).filter((id) => !rec.before!.includes(id) && !things.has(id));
       return {
-        sent, stands: rec.lost ? 'lost' : rec.over === null ? 'going' : 'over', over: rec.over === null ? null : new Date(rec.over).toISOString(),
+        op: rec.op.opId, sent, stands: rec.lost ? 'lost' : rec.over === null ? 'going' : 'over', over: rec.over === null ? null : new Date(rec.over).toISOString(),
         things: known(rec).map((end, at) => ({ ...rec.things[at]!, end })), now: rec.over === null ? rec.now : null, stopping: rec.over === null && rec.stopping, also, ...(rec.refused !== null && { refused: rec.refused }), ...(waits !== null && { visit: waits }),
       };
     },

@@ -37,6 +37,7 @@ export const BESIDE = {
   openFolder: (machine: string) => `Open Claude’s folder on ${machine}`,
   sections: { plugins: 'Plugins', skills: 'Skills', instructions: 'Instructions', connectors: 'Connectors', settings: 'Settings', maws: 'Chats in MAWS' } satisfies Record<SectionName, string>,
   same: (count: number) => `${count} the same`,
+  older: 'Seeing it needs a newer MAWS there.',
   account: 'Those of your claude.ai account come with the sign-in there.',
 } as const;
 
@@ -57,7 +58,7 @@ export function unreadHead(machine: string, why: Why, at: string | null): Told {
   const below = at === null ? [] : [`What is below is from ${at}.`];
   switch (why) {
     case 'offline': return { words: `${machine} doesn’t answer`, more: [...below, `It is looked at again once ${machine} is back.`] };
-    case 'not-offered': return { words: `How ${machine} is set up isn’t known here`, more: ['Seeing it needs a newer MAWS there. Chats there work as always.'] };
+    case 'not-offered': return { words: `How ${machine} is set up isn’t known here`, more: [`${BESIDE.older} Chats there work as always.`] };
     case 'gone': return { words: `How ${machine} is set up is for its owners alone`, more: [] };
     case 'here': return { words: 'This Mac’s own setup couldn’t be read', more: [...below] };
     case 'there': return { words: `How ${machine} is set up couldn’t be read`, more: [...below] };

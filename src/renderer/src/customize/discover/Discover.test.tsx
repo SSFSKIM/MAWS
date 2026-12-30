@@ -18,7 +18,11 @@ import { NO_CHOICES, useDiscoverStore } from './store';
 import { item } from './test-items';
 import type { ProjectId } from '@shared/graph/ids';
 import { project as projectRecord } from '../../../../../test/support/builders';
-import { at, TEST_MACHINE } from '../../../../../test/support/machine';
+import { beside } from '@shared/customized/beside';
+import { twoSetups } from '../../../../../test/support/customized';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { useLooks } from '../../machine/beside/looks';
+import { useMachines } from '../../stores/machines';
 import { ipc } from '../../ipc/client';
 import { useSessions } from '../../stores/sessions';
 import { forgetKeptOperations } from '../../widgets/plugins/operation';
@@ -129,6 +133,14 @@ function answer(name: CommandName, input: unknown): unknown {
       else queueMicrotask(done);
       return { opId };
     }
+    case 'customization.beside':
+      return { is: 'read', at: new Date().toISOString(), beside: beside(twoSetups(Date.now()).here, twoSetups(Date.now()).there) };
+    case 'customization.list':
+      return { is: 'list', question: 'q1', things: [{ ...(input as { of: object }).of, at: 0, group: 'asked', ticked: true, from: '/srv/maws-discover-test', runs: ['hooks'], needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null }] };
+    case 'customization.change':
+      return { is: 'sent', op: 'sent-op' };
+    case 'customization.changing':
+      return null;
     default:
       throw new Error(`unscripted ${name}`);
   }
@@ -174,6 +186,8 @@ afterEach(() => {
   useLibraryStore.setState(useLibraryStore.getInitialState());
   useDiscoverStore.setState({ plugins: NO_CHOICES, skills: NO_CHOICES });
   useSessions.setState({ projects: new Map() });
+  useMachines.setState({ roster: 'unread', machines: new Map() });
+  useLooks.setState(useLooks.getInitialState(), true);
   useCustomizeProject.setState({ projectId: undefined }, true);
   useCustomizePage.setState({ search: '' });
   useLayout.setState({ destination: null });
@@ -273,6 +287,27 @@ describe('Customize › Discover, Show: Plugins', () => {
     expect(invoked('marketplaces.add')).toEqual([{ cwd: PROJECT, binary: BINARY, source: '/tmp/discover/maws-discover-test', scope: 'project' }]);
     expect(invoked('plugins.install')).toEqual([{ cwd: PROJECT, binary: BINARY, plugin: 'hooked@maws-discover-test', scope: 'project' }]);
     expect(calls.findIndex((c) => c.name === 'marketplaces.add')).toBeLessThan(calls.findIndex((c) => c.name === 'plugins.install'));
+  });
+
+  // RW10 G11 P6
+  it('with another machine of the person’s, its page says whether that has it, and the sheet adds it to both, each told by itself', async () => {
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: '', generation: 1, bound: 'owner', setupChannel: 1, owner: true, mine: true, rights: ['machine-admin'], capabilities: ['rl2.machine-customized', 'rl2.machine-customize'], build: '1' }]);
+    mountPlugins();
+    await discover();
+    fireEvent.click(within(card(hooked.id)).getByRole('button', { name: 'Add hooked' }));
+    await resolved();
+    expect(invoked('customization.beside')).toEqual([]);
+    fireEvent.click(within(sheet()).getByRole('checkbox', { name: /^studio/ }));
+    await waitFor(() => expect(sheet().querySelector('[data-on-line]')!.textContent).toContain('/srv/maws-discover-test'));
+    expect(invoked('customization.list')).toEqual([expect.objectContaining({ machine: OTHER_MACHINE, of: { do: 'plugin-add', id: 'hooked@maws-discover-test' }, catalog: hooked.id })]);
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Add to 2 machines' }));
+    await waitFor(() => expect(document.querySelector('[data-sent-to="This Mac"]')!.textContent).toContain('done'));
+    expect(invoked('plugins.install')).toHaveLength(1);
+    expect(invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q1', ticked: [0] }]);
+    expect(document.querySelector('[data-sent-to="studio"]')!.textContent).toContain('isn’t known');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(card(frontend.id)).getAllByRole('button')[0]!);
+    expect((await found('[data-on-machine="studio"]')).textContent).toContain('the same');
   });
 
   it('a failed add installs nothing; a failed install after the add says the marketplace stays and offers its removal', async () => {

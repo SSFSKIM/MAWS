@@ -3,8 +3,10 @@
 // (src/main/machines/setups.ts), made from the look on the page, so what is ticked here is what goes.
 import { useId, useState, type ReactNode } from 'react';
 import { ITEMS_MAX } from '@shared/customized/act';
-import type { ListAnswer, Listed, Option, Thing } from '@shared/customized/list';
+import type { ListAnswer, Listed, OnTarget, Option, Thing } from '@shared/customized/list';
 import type { MachineRef } from '@shared/machine/ref';
+import { takesAddress } from '@shared/plugins/connector-url';
+import { CONNECTORS } from '../../customize/connectors/copy';
 import { ipc } from '../../ipc/client';
 import { Sheet, SheetForm } from '../../sessions/Sheet';
 import { CHOICE, DANGER, FIELD, PRIMARY } from '../../sessions/ui';
@@ -16,9 +18,22 @@ type List = Extract<ListAnswer, { is: 'list' }>;
 /** Options that were ticked or typed, by their line and name; what is typed is here alone, and gone with the sheet. */
 type Given = ReadonlyMap<string, { at: number; name: string; value?: string }>;
 interface Open { of: Thing | null; list: List; ticked: ReadonlySet<number>; given: Given; seen: ReadonlySet<number>; note: string | null; sending: boolean }
+/** `agreed`: the digest of the command that the thing's marketplace asks to run. `catalog`: the item of Discover's that the thing is. */
+export interface Asking { agreed?: string; catalog?: string; on?: OnTarget }
+/** The list main makes of it, from the last look; that is made once more where another one was made since, or there is none (`look` null). `again`: looks, and says when. */
+export async function listOf(machine: MachineRef, look: string | null, of: Thing | null, again: () => Promise<string | null>, more: Asking = {}): Promise<ListAnswer | null> {
+  const ask = async (at: string | null): Promise<ListAnswer | null> => {
+    if (at === null) return null;
+    const answer = await ipc.invoke('customization.list', { machine, look: at, ...(of !== null && { of }), ...more });
+    return answer.ok ? answer.value : null;
+  };
+  const list = await ask(look);
+  // a permission or a hook is asked for by its place in that look, which another may give to something else
+  const placed = of !== null && /^(entry|run)-/.test(of.do);
+  return look === null || (list?.is === 'none' && list.why === 'look' && !placed) ? ask(await again()) : list;
+}
 export interface Change {
-  /** `agreed`: the digest of the command that the thing's marketplace asks to run. */
-  begin(of: Thing | null, agreed?: string): Promise<void>;
+  begin(of: Thing | null, more?: Asking): Promise<void>;
   /** A list is being made. */
   making: boolean;
   /** Why there is none. */
@@ -27,21 +42,15 @@ export interface Change {
 }
 
 /** `look`: when what the page shows was read. `again`: looks once more and says when. `sent`: it left. */
-export function useChange({ machine, name, linux, look, again, sent }: { machine: MachineRef; name: string; linux: boolean; look: string | null; again(): Promise<string | null>; sent(): void }): Change {
+export function useChange({ machine, name, linux, look, again, sent }: { machine: MachineRef; name: string; linux: boolean; look: string | null; again(): Promise<string | null>; sent(op: string): void }): Change {
   const [making, setMaking] = useState(false);
   const [told, setTold] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
-  const ask = async (at: string | null, of: Thing | null, agreed: string | undefined): Promise<ListAnswer | null> => {
-    if (at === null) return null;
-    const answer = await ipc.invoke('customization.list', { machine, look: at, ...(of !== null && { of }), ...(agreed !== undefined && { agreed }) });
-    return answer.ok ? answer.value : null;
-  };
-  const begin: Change['begin'] = async (of, agreed) => {
+  const begin: Change['begin'] = async (of, more) => {
     if (making || open !== null) return;
     setMaking(true);
     setTold(null);
-    let list = await ask(look, of, agreed);
-    if (list?.is === 'none' && list.why === 'look' && !of?.do.startsWith('entry-') && !of?.do.startsWith('run-')) list = await ask(await again(), of, agreed); // another window looked since
+    const list = await listOf(machine, look, of, again, more);
     setMaking(false);
     if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).slice(0, ITEMS_MAX).map(({ at }) => at)), given: new Map(), seen: new Set(), note: null, sending: false });
     else setTold(whyNot(list?.why ?? 'failed', name));
@@ -54,7 +63,7 @@ export function useChange({ machine, name, linux, look, again, sent }: { machine
     if (said.is === 'refused' && said.why === 'step-up-cancelled') return setOpen((now) => now && { ...now, sending: false, note: whyNot(said.why, name) });
     setOpen(null);
     if (said.is === 'refused') setTold(whyNot(said.why, name));
-    else sent();
+    else sent(said.op);
   };
   const close = () => {
     if (open?.sending === true) void ipc.invoke('customization.changing', { machine, question: open.list.question }); // its files are on their way, and nothing is to come of them
@@ -70,7 +79,10 @@ const ORDER = ['added', 'raised', 'otherwise', 'asked'] as const;
 /** Whether a line can go: what it can't do without is given, and one of values alone has one of them. */
 const says = (thing: Listed, given: Given): boolean => {
   if (thing.file !== undefined) return thing.file.must === null || thing.file.must.some((name) => given.has(`${thing.at} ${name}`));
-  const has = ({ is, name }: Option): boolean => is === 'copied' || (given.has(`${thing.at} ${name}`) && given.get(`${thing.at} ${name}`)!.value !== '');
+  const has = ({ is, name, address }: Option): boolean => {
+    const one = given.get(`${thing.at} ${name}`);
+    return is === 'copied' || (one !== undefined && (address === undefined ? one.value !== '' : takesAddress(one.value ?? '', address)));
+  };
   if (thing.setting) return thing.options.every((option) => !option.required || has(option));
   return ((thing.do !== 'plugin-set' && thing.do !== 'connector-set') || thing.options.some(has)) && thing.options.every((option) => !option.required || !thing.do.startsWith('connector-') || has(option));
 };
@@ -144,6 +156,7 @@ function OptionLine({ sending, of, typed, option, machine, alone, given, onGive 
   const mine = given !== undefined && given.value === undefined; // this Mac's, by its tick
   const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, of, typed)}</span>;
   const grid = `grid items-baseline gap-x-2.5 py-1 ${alone ? 'grid-cols-[minmax(0,150px)_minmax(0,1fr)]' : 'grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)]'}`;
+  if (option.address !== undefined) return <Address option={option} machine={machine} value={given?.value ?? ''} onGive={onGive} />;
   if (option.is === 'chosen') return (
     <label className={`grid grid-cols-[14px_minmax(0,126px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${alone ? '' : 'ml-6'}`}>
       <input disabled={sending} type="checkbox" aria-label={option.title} aria-describedby={id} className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={given !== undefined} onChange={(event) => onGive(event.target.checked)} />
@@ -165,6 +178,29 @@ function OptionLine({ sending, of, typed, option, machine, alone, given, onGive 
         {!mine && <input disabled={sending} type="password" autoComplete="off" spellCheck={false} aria-label={CHANGE.typed(option.title, machine)} aria-describedby={id} className={FIELD} value={given?.value ?? ''} onChange={(event) => onGive(event.target.value)} />}
         {words}
       </span>
+    </div>
+  );
+}
+
+/** An address that Discover leaves to the person: a choice, or one of the form it names. It is no key, so it is typed in clear. */
+function Address({ option: { title, address }, machine, value, onGive }: { option: Option; machine: string; value: string; onGive(value: string): void }) {
+  const id = useId();
+  const { among, like } = address!;
+  if (among.length > 0) return (
+    <fieldset className="m-0 flex flex-col gap-1 border-0 p-0 py-1">
+      <legend className="mb-1 p-0 text-ui-sm text-fg-muted">{title}</legend>
+      {among.map(({ url, label }) => (
+        <label key={url} className="flex items-baseline gap-2">
+          <input type="radio" name={id} className={`${CHOICE} m-0`} checked={value === url} onChange={() => onGive(url)} />
+          <span className="min-w-0">{label} <span className="font-mono text-ui-sm text-fg-muted">{url}</span></span>
+        </label>
+      ))}
+    </fieldset>
+  );
+  return (
+    <div className="flex flex-col gap-1 py-1">
+      <input type="text" autoComplete="off" spellCheck={false} aria-label={CHANGE.typed(title, machine)} aria-describedby={id} aria-invalid={value !== '' && !takesAddress(value, address!)} placeholder="https://" className={`${FIELD} font-mono`} value={value} onChange={(event) => onGive(event.target.value.trim())} />
+      <span id={id} className="text-ui-sm text-fg-muted [overflow-wrap:anywhere]">{CONNECTORS.pattern(like ?? '')}</span>
     </div>
   );
 }

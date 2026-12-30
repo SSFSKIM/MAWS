@@ -18,6 +18,7 @@ import { cardTabOf, KindLines, QueryGrid, ShelfHeading } from './DiscoverGrid';
 import { DiscoverHome, SortControl } from './DiscoverHome';
 import { FilterRow } from './DiscoverToolbar';
 import { useCatalogItem } from './read';
+import { installedFor, useWhose } from './whose';
 import { filtering, NO_CHOICES, queryOf, useDiscoverStore, useSetChoices } from './store';
 import { OperationLine, useManage } from '../../widgets/plugins/manage';
 import { factsOf } from '../../widgets/plugins/operation';
@@ -62,6 +63,7 @@ function LeftResult({ opKey, cwd }: { opKey: string; cwd: string | null }) {
 export function DiscoverPane({ tab, cwd, onOpenInstalled, onDetail, toList = 0 }: { tab: Tab; cwd: string | null; onOpenInstalled(item: CatalogItem): void; onDetail?(open: boolean): void; toList?: number }) {
   const choices = useDiscoverStore((s) => s[tab]);
   const setChoices = useSetChoices();
+  const whose = useWhose();
   const [opened, setDetail] = useState<{ item: CatalogItem; as: CatalogKindTab } | null>(null);
   const detail = opened?.item ?? null;
   const [listed, setListed] = useState(toList);
@@ -72,7 +74,7 @@ export function DiscoverPane({ tab, cwd, onOpenInstalled, onDetail, toList = 0 }
   const pane = useRef<HTMLDivElement>(null);
   const left = useRef<{ id: string; scrollTop: number } | null>(null);
   const open = (item: CatalogItem, as: CatalogKindTab = cardTabOf(tab, item)) => {
-    if (item.installed === 'here') return onOpenInstalled(item);
+    if (installedFor(whose, item) === 'here') return onOpenInstalled(item);
     left.current = { id: item.id, scrollTop: pane.current?.scrollTop ?? 0 };
     setDetail({ item, as });
   };

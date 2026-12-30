@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isolatedGitEnv } from '../../../test/support/git-env';
+import { missingCapability } from '../../../test/support/missing-capability';
 import { indexTopLevelFiles, parseIndex } from './git-index';
 import { discoverRepo, guardedFiles, type GitFiles } from './git-reads';
 
@@ -51,18 +52,26 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe('a checkout’s top-level files, read from its index', () => {
-  it('are HEAD’s for a clean checkout, in index versions 2, 3 and 4, SHA-1 and SHA-256, with a skipped hash', async () => {
+  it('are HEAD’s for a clean checkout, in index versions 2, 3 and 4, SHA-1 and SHA-256', async () => {
     const path = checkout(join(home, 'Developer/repo'));
     expect(await indexOf(path)).toEqual(lsTree(path));
     for (const version of ['3', '4', '2']) {
       git(path, 'update-index', '--index-version', version);
       expect([version, await indexOf(path)]).toEqual([version, lsTree(path)]);
     }
-    git(path, '-c', 'index.skipHash=true', 'update-index', '--index-version', '4');
-    expect(readFileSync(join(path, '.git/index')).subarray(-20).every((byte) => byte === 0)).toBe(true);
-    expect(await indexOf(path)).toEqual(lsTree(path));
     const sha256 = checkout(join(home, 'Developer/sha256'), ['--object-format=sha256']);
     expect(await indexOf(sha256)).toEqual(lsTree(sha256));
+  });
+
+  it('are HEAD’s when git writes a skipped hash', async (ctx) => {
+    const path = checkout(join(home, 'Developer/repo'));
+    git(path, '-c', 'index.skipHash=true', 'update-index', '--index-version', '4');
+    // Git accepts unknown config keys silently. Only a normal checksum means it ignored this one.
+    const index = readFileSync(join(path, '.git/index'));
+    const hash = index.subarray(-20);
+    if (hash.equals(createHash('sha1').update(index.subarray(0, -20)).digest())) missingCapability(ctx, 'git ignores index.skipHash');
+    expect(hash).toEqual(Buffer.alloc(20));
+    expect(await indexOf(path)).toEqual(lsTree(path));
   });
 
   it('leave out what git keeps out of the work tree (skip-worktree, intent-to-add), and take a staged change', async () => {

@@ -9,6 +9,7 @@ import { OpenInChooser } from '../open-in/OpenInMenu';
 import { skillRowKey, type SkillDetailExtras } from '../widgets/skills/SkillsLibrary';
 import type { SkillRow } from '../widgets/skills/skills';
 import { SKILL_ACTIONS } from './copy';
+import { skillOnMachines } from './on-machines';
 import { usePlace } from './place';
 import { isSkillFileApp, openSkillFile, skillNoteOf } from './skill-actions';
 
@@ -74,4 +75,5 @@ export const skillExtrasOf =
   (row: SkillRow): SkillDetailExtras => ({
     ...(row.path !== undefined && { actions: <SkillOpenIn cwd={cwd} row={{ ...row, path: row.path }} />, alert: <SkillRefusal row={row} /> }),
     note: skillNoteOf(row),
+    onMachines: skillOnMachines(row),
   });

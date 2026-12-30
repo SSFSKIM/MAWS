@@ -62,6 +62,27 @@ it('tells why it doesn’t know, in words of its own', async () => {
   expect(await why((l) => l.link.answers.set(MACHINE_CUSTOMIZED_CALL, () => ({ ok: true, output: { look: 'PLANTED' } }) as never))).toEqual(['there', 1]);
 });
 
+it('a late answer from an earlier binding leaves the new owner’s held look alone', async () => {
+  const { s, link, beside, held } = lab();
+  const answer = link.answers.get(MACHINE_CUSTOMIZED_CALL)!;
+  let release!: () => void;
+  let sent!: () => void;
+  const waiting = new Promise<void>((resolve) => void (sent = resolve));
+  link.answers.set(MACHINE_CUSTOMIZED_CALL, async (input) => {
+    sent();
+    await new Promise<void>((resolve) => void (release = resolve));
+    return answer(input);
+  });
+  const first = beside();
+  await waiting;
+  s.bound = 'me.keys-2';
+  link.answers.set(MACHINE_CUSTOMIZED_CALL, answer);
+  expect((await beside()).is).toBe('read');
+  release();
+  expect(await first).toEqual({ is: 'unread', why: 'gone' });
+  expect(held()?.binding).toBe('me.keys-2');
+});
+
 it('tells nothing of a machine that is another’s, or another one, by the time it answers', async () => {
   const { s, link, beside } = lab();
   const answer = link.answers.get(MACHINE_CUSTOMIZED_CALL)!;

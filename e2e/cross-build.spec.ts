@@ -26,6 +26,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
+import { daemonPaths } from '@shared/daemon/files';
+import { reachMachine } from '../src/mawsd/machine-client';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput } from '@shared/ipc/schema';
@@ -40,6 +42,7 @@ import { addressed } from './support/address';
 import { invoke, replaySpec, turnsJournal, value } from './support/c7-replay';
 import { fitTo } from './support/cross-build-samples';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { seedTranscripts } from './support/maws-tools';
 import { isAlive } from './support/processes';
 import { B_NAME, startRemoteScene, type RemoteScene } from './support/remote-scene';
 import { activeMainTab } from './support/shell';
@@ -125,6 +128,8 @@ const restartAsked = (daemonPid: number) => new RegExp(`\\[hosts\\] mawsd pid ${
 async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<string[]> {
   const said: string[] = [`${keeper.label} (wire ${wireOf(keeper)}) keeps a session; ${attacher.label} (wire ${wireOf(attacher)}) attaches`];
   const stub = s.useStub({ rowMs: Number(ROW_MS) });
+  // Reading a live launch's first page also asks for its transcript. A made-up app id has none.
+  const other = seedTranscripts(join(s.userData, 'claude-config'), s.repo, ['Launch after handover'])[0]!;
 
   const first = await s.launch({ MAWS_E2E_QUIT_ANSWER: 'keep', MAWS_E2E_REPLAY_ROW_MS: ROW_MS }, keeper.root);
   const own = await s.ready(first.page, (st) => st.daemon !== null);
@@ -142,15 +147,34 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
     await expect(activeMainTab(first.page), 'the session’s chat in front').toHaveAttribute('data-tab-id', chat, { timeout: 20_000 });
     await expect.poll(() => existsSync(join(s.userData, 'layout.json')) && readFileSync(join(s.userData, 'layout.json'), 'utf8').includes(id), { message: `${keeper.label} stored it` }).toBe(true);
   } else test.info().annotations.push({ type: 'skipped check', description: 'the stored layout: one of the two builds is from before the spaces of tabs' });
+  // RW12: the shell and unsent draft live in different places from the engine. Check both after its handover.
+  const cut = process.env.RW_TRANSITION === 'cut';
+  const resume = cut || process.env.RW_TRANSITION === '1' ? await leaveWork(first.page, id, s) : null;
   value(await invoke(first.page, 'session.send', { appSessionId: id, content: PROMPT }));
   await expect.poll(async () => (await eventsOf(first.page, id)).length, { message: 'a few rows have streamed' }).toBeGreaterThan(5);
   const engine = (await statusOf(first.page, id)).pid;
   expect(engine, 'the kept session runs a process (the stub, under a session host)').not.toBeNull();
   expect(first.maws.consoleErrors()).toEqual([]);
   await s.quit(first);
-  expect(first.quitLines()).toContain('quit-guard: 1 mid-turn, not asked: they outlive the app');
+  if (resume) expect(first.quitLines()).toContainEqual(expect.stringMatching(/^quit-guard: 1 mid-turn, (?:1 busy terminal, )?not asked: they outlive the app$/));
+  else expect(first.quitLines()).toContain('quit-guard: 1 mid-turn, not asked: they outlive the app');
   expect(isAlive(kept.pid), 'the kept supervisor outlives its app').toBe(true);
   const seqAtQuit = Math.max(...s.journal(id).map((r) => r.seq));
+  // The install stopped between services: the old daemon has left, nothing started the new one.
+  // Wait for the pending question in that gap, not just for a live process.
+  if (cut) {
+    const reached = await reachMachine(daemonPaths(s.userData), { build: 'rw12' });
+    if (!reached.ok) throw new Error(reached.why);
+    try {
+      expect(await reached.link.request('daemon.restart', undefined)).toMatchObject({ ok: true });
+    } finally {
+      reached.link.close();
+    }
+    await expect.poll(() => isAlive(keeperDaemon), { timeout: 30_000 }).toBe(false);
+    expect(isAlive(kept.pid)).toBe(true);
+    expect(isAlive(engine!)).toBe(true);
+    said.push('  interrupted: mawsd gone, supervisor and engine still running');
+  }
   await expect.poll(() => s.journal(id).some(isRequestRow), { timeout: 30_000, message: 'the request reaches the journal while no app runs' }).toBe(true);
 
   // the other build's app: the keeper's mawsd restarts onto its build, the kept host hands over, and a host of its build adopts
@@ -162,7 +186,7 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
   expect(served, `${attacher.label} on a supervisor of its own build at once`).toMatchObject({ matches: 'same', supervisor: { buildId: build, exitWhenIdle: false } });
   await expect.poll(() => isAlive(kept.pid), { timeout: 15_000, message: 'the kept supervisor is gone' }).toBe(false);
   await expect.poll(() => isAlive(keeperDaemon), { timeout: 15_000, message: 'the keeper’s mawsd is gone' }).toBe(false);
-  expect(second.output(), `${attacher.label}'s main asks the keeper's mawsd, of another build, to restart`).toMatch(restartAsked(keeperDaemon));
+  if (!cut) expect(second.output(), `${attacher.label}'s main asks the keeper's mawsd, of another build, to restart`).toMatch(restartAsked(keeperDaemon));
   const hello = `client connected: appPid ${served.daemon!.pid} build ${build} wire ${wireOf(attacher)} capabilities [`;
   if (sameWire(keeper, attacher)) skipWireSkew(keeper, "the hello to the kept host across the minor, at the attacher's wire (host.log)");
   else expect(s.log(), 'host.log: the attaching app’s mawsd’s hello to the kept host, at its own minor').toContain(hello);
@@ -180,6 +204,7 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
   }
   if (attacher.root === undefined) await expect(second.page.locator('[data-region="sidebar"]').getByRole('button', { name: 'New chat', exact: true }), 'New chat, once this build’s mawsd serves').toBeEnabled({ timeout: 30_000 });
 
+  if (resume) said.push(await resume(second.page));
   // the tail: what was journaled while no app ran reaches this build, its live derivation included
   const atAttach = await eventsOf(second.page, id);
   const seqOf = (e: SessionEvent) => Number(suffix(e.id).split(':')[0]);
@@ -188,7 +213,7 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
   await expect.poll(async () => (await pendingPermissions(second.page, id)).length, { message: 'the request raised while away, once' }).toBe(1);
 
   // a launch on the successor plays a turn; the kept request answered there, the adopted session plays on
-  const launched = `xb-launch-${Date.now()}` as AppSessionId;
+  const launched = await s.record(second.page, other);
   await launchOn(attacher, second.page, launched, turnsJournal(s.root, 'launch', 1), s);
   value(await invoke(second.page, 'session.send', { appSessionId: launched, content: 'turn 1' }));
   await turnEnded(second.page, launched, 30_000);
@@ -206,6 +231,27 @@ async function crossing(s: Scratch, keeper: Build, attacher: Build): Promise<str
   said.push(dropped.length === 0 ? '  dropped: nothing, at either end' : `  dropped (the tolerant reader): ${dropped.map((l) => l.trim()).join(' | ')}`);
   expect(second.maws.consoleErrors()).toEqual([]);
   return said;
+}
+
+async function leaveWork(page: Page, appSessionId: AppSessionId, s: Scratch) {
+  const { ptyId, pid } = value(await invoke(page, 'pty.spawn', { appSessionId, label: 'terminal', cwd: s.repo, cols: 80, rows: 24, shell: '/bin/sh', args: [] }));
+  const host = value(await invoke(page, 'pty.hostState', undefined)).pid;
+  expect(host).not.toBeNull();
+  const draft = { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Still writing' }] }] }, attachments: [], updatedAt: new Date().toISOString() };
+  value(await invoke(page, 'session.drafts.set', { appSessionId, draft, replaces: null }));
+  const check = async (where: Page, name: string) => {
+    const file = join(s.root, name);
+    value(await invoke(where, 'pty.write', { ptyId, data: `echo $$ > ${shellQuoted(file)}\n` }));
+    await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8').trim(), { timeout: 15_000 }).toBe(String(pid));
+  };
+  await check(page, 'before');
+  return async (next: Page) => {
+    expect(value(await invoke(next, 'session.drafts.get', { appSessionId }))).toEqual(draft);
+    expect(value(await invoke(next, 'pty.list', undefined)).ptys).toContainEqual(expect.objectContaining({ ptyId, pid, alive: true }));
+    expect(value(await invoke(next, 'pty.hostState', undefined)).pid).toBe(host);
+    await check(next, 'after');
+    return `  the draft survived; the same shell (pid ${pid}) under pty host ${host} took input`;
+  };
 }
 
 const record = (lines: string[]) => {
@@ -269,7 +315,7 @@ interface RecordingsOnB {
 // Machine B, a private `mawsd` of this build holding a session MAWS runs on a replay, its door the stand-in and its record
 // the placed question's, seeded once the session is B's; A, `aBuild`'s app,
 // reaches it over RL2. B's log is attached for a failure; both machines' processes end on every way out.
-async function recordingsOnB(aBuild: Build, body: (scene: RecordingsOnB) => Promise<void>): Promise<void> {
+async function recordingsOnB(aBuild: Build, body: (scene: RecordingsOnB) => Promise<void>, machineRoot?: string): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-xb-c9-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-xb-c9-a-'));
   const [checkout, journals, bHome] = ['b-checkout', 'journals', 'b-home'].map((name) => join(root, name)) as [string, string, string];
@@ -289,6 +335,7 @@ async function recordingsOnB(aBuild: Build, body: (scene: RecordingsOnB) => Prom
       scratch: join(root, 'scene'),
       aUserData,
       b: {
+        ...(machineRoot !== undefined && { buildRoot: machineRoot }),
         root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
         env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', HOME: bHome, MAWS_SMINOS_CLI: door },
         prepare: ({ claudeConfigDir }) => {
@@ -369,8 +416,10 @@ async function settle(steps: (() => unknown)[], passed: boolean): Promise<void> 
 const videosViewed = (viewed: unknown) =>
   (viewed as { value: { items: { part: string; question?: { videos?: { sha256: string }[] } }[] } }).value.items.flatMap((item) => (item.part === 'open' ? (item.question?.videos ?? []) : [])).map((video) => video.sha256);
 
-test('(a video, the peer’s app for this build’s machine) the peer’s app reaches a mawsd of this build as B: it takes B’s view with the recordings, draws the question with each recording as its own build draws one and the picture, whose row draws its body from B, and a Send of it reaches B’s door; nothing refused', async () => {
-  const { here, peer } = builds();
+test('(a video, the peer’s app for this build’s machine) the peer’s app reaches a mawsd of this build as B: it takes B’s view with the recordings, draws the question with each recording as its own build draws one and the picture from B, and a Send of it reaches B’s door; nothing refused', async () => {
+  const pair = builds();
+  const peer = process.env.RW_CLIENT === 'current' ? pair.here : pair.peer;
+  const here = process.env.RW_MACHINE === 'prior' ? pair.peer : pair.here;
   test.skip(!drawsRecordings(peer), drawsRecordingsWhy(peer));
   test.setTimeout(480_000);
   const said = [`${peer.label} (wire ${wireOf(peer)}) as A; ${here.label} (wire ${wireOf(here)}) as machine B`];
@@ -388,19 +437,24 @@ test('(a video, the peer’s app for this build’s machine) the peer’s app re
     const card = page.locator('[data-sheet-tool] [data-sheet-question="q1"]');
     await expect(card).toBeVisible({ timeout: 60_000 });
     const context = card.locator('[data-sheet-markdown]');
+    const inline = sourceOf(peer, 'src/renderer/src/tools/sheet/host.ts').includes('readRemotePicture');
     const pictureLink = context.locator('[data-chip="path"]', { hasText: PLACED.picture });
-    await expect(pictureLink, 'the placed picture: its path link').toBeVisible();
-    await expect(card.locator('img, video, button[aria-label^="Play"]'), 'nothing drawn from bytes').toHaveCount(0);
+    if (!inline) {
+      await expect(pictureLink, 'the placed picture: its path link').toBeVisible();
+      await expect(card.locator('img'), 'not drawn until its row opens').toHaveCount(0);
+    }
+    await expect(card.locator('video, button[aria-label^="Play"]'), 'recordings play on B').toHaveCount(0);
     await expect(context.locator(`[data-attached-file="${SHEET_MEDIA.mp4.id}"] [data-attached-cannot]`), 'the placed recording: its name and the sentence').toContainText('run.mp4');
     const listed = card.locator(`[data-sheet-reference="${SHEET_MEDIA.webm.id}"]`);
     await listed.getByRole('button').first().click();
     await expect(listed.locator('[data-attached-cannot]'), 'the listed recording, opened').toContainText('run.webm');
     said.push('  the peer: each recording its name and the sentence');
-    // the picture's body from B, through the row its chip brings into view
-    await pictureLink.click();
-    const pictureRow = card.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"]`);
-    const picture = pictureRow.locator('img[data-reference-body="image"]');
-    await expect(picture, `the picture's row, its body from B\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 30_000 });
+    // RW10 draws a picture in place, including on an older machine via sheet.body.
+    if (!inline) await pictureLink.click();
+    const picture = inline
+      ? context.locator(`[data-attached-file="${SHEET_MEDIA.picture.id}"] img`)
+      : card.locator(`[data-sheet-reference="${SHEET_MEDIA.picture.id}"] img[data-reference-body="image"]`);
+    await expect(picture, `the picture from B\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 10_000 }).toEqual([true, 160]);
     await expect(card.locator('video')).toHaveCount(0);
 
@@ -415,8 +469,8 @@ test('(a video, the peer’s app for this build’s machine) the peer’s app re
     expect(aLog().split('\n').filter((line) => MAIN_REFUSES.test(line) || SHEET_REFUSED.test(line)), `${peer.label}'s main refuses nothing B answered`).toEqual([]);
     expect(b.log().split('\n').filter((line) => SHEET_REFUSED.test(line)), `B refuses nothing ${peer.label}'s app sent`).toEqual([]);
     expect(a.consoleErrors()).toEqual([]);
-    said.push('  the picture’s row drew its body from B; a Send reached B’s door; nothing refused');
-  });
+    said.push(`  the picture from B drew ${inline ? 'inline' : 'in its row'}; a Send reached B’s door; nothing refused`);
+  }, here.root);
   record(said);
 });
 

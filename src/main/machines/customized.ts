@@ -61,7 +61,10 @@ export function createCustomized(deps: CustomizedDeps): CustomizedLooks {
     const scripts = [...new Set(here.look.settings.runs.flatMap(({ script, file }) => script !== null && file && scriptPath(script) ? [script] : []))].slice(0, LOOK_BOUNDS.programs);
     const input: LookInput = { key, ...(scripts.length > 0 && link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY) && { scripts }), programs: programsOf(here, LOOK_BOUNDS.programs) };
     const answer = await link.call(MACHINE_CUSTOMIZED_CALL, input, { oneChannel: true, timeoutMs: LOOK_MS });
-    if (!(await still(machine, binding))) { held.delete(machine); return unread('gone'); }
+    if (!(await still(machine, binding))) {
+      if (held.get(machine)?.binding === binding) held.delete(machine);
+      return unread('gone');
+    }
     if (!answer.ok) {
       const { code } = answer.error;
       return unread(NOT_THEIRS.includes(code) ? 'gone' : code === 'not-offered' ? 'not-offered' : code === 'offline' || code === 'timeout' ? 'offline' : 'there');
