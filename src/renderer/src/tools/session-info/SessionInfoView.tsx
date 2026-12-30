@@ -189,7 +189,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // W2: a session whose first launch C10 still runs (its intent, no status) chooses its route on the intent (the model
   // widget's Route segment), never by a restart from here, as the usage popover's footer branched before routingFacts
   const firstLaunch = useSetup((s) => s.intents.has(appSessionId)) && status === null;
-  const routed = routingFacts(record, status, snapshot, settings, directLogin);
+  const routed = routingFacts(record, status, windows.source === 'unknown' ? null : snapshot, settings, directLogin);
   const facts = firstLaunch ? { ...routed, targets: [], canSwitch: false, switchLabel: '' } : routed;
   let lane = null;
   if (status) {

@@ -1,5 +1,5 @@
 // The "+" menu (C7 execution document, "Mentions, palette and the "+" menu"): files and folders or photos through main's
-// picker (images and PDFs attach as bytes, anything else is mentioned by path), Add directory… (W10, C9: the session's
+// picker (everything by bytes for a remote session, images and PDFs here), Add directory… (W10, C9: the session's
 // additional directories, where the toolbar's `+ dir` chip was; given the frame's binding, so the editor harness, which
 // has none, shows no such item), the slash palette at `/`, and the Connectors and Plugins widgets (`/mcp`, `/plugins`),
 // disabled with the palette's Not available here where a host registers no widgets. The toolbar that holds it is the
@@ -16,6 +16,8 @@ import { DropdownMenu } from 'radix-ui';
 import { useRef, useState, type RefObject } from 'react';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { ipc } from '../../ipc/client';
+import { placeOf, usePlace } from '../../ipc/place';
+import { isRemoteLaneB } from '../../lane-b/remote-session';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
 import { HiddenBandItems } from '../frame/BandMenu'; // the mod client repair's U4
@@ -64,18 +66,21 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const plugins = usePluginMenu(appSessionId, { enabled: open && pluginsOpen });
   const toolEdits = useToolEdits(tools); // board ticket 421: held here, so a menu closed and opened again keeps a write still out
+  const place = usePlace(appSessionId ?? null);
+  const upload = !terminalMedia && (place.at !== 'session' || (appSessionId !== undefined && isRemoteLaneB(appSessionId)));
   const pick = async (kind: 'files' | 'photos') => {
-    const files = ipc.invoke('layout.pickFiles', { kind, directory: terminalMedia || cwd === '' ? null : cwd, multiple: true }).then((result) => {
+    const files = ipc.invoke('layout.pickFiles', { kind, directory: terminalMedia || upload || cwd === '' ? null : cwd, multiple: true, ...(upload && { upload: true }) }).then((result) => {
+      if (placeOf(appSessionId ?? null).machine !== place.machine) return [];
       if (result.ok) return result.value.files;
       toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
       return [];
     });
-    if (terminalMedia) return editor.current?.attachPicked(files);
+    if (terminalMedia || upload) return editor.current?.attachPicked(files, addDirectory.disabled === null);
     const picked = await files;
     await editor.current?.attachPicked(picked);
   };
   const picker = (kind: 'files' | 'photos') => {
-    const label = kind === 'photos' ? 'Photos…' : terminalMedia ? 'Images and PDFs…' : 'Files and folders…';
+    const label = kind === 'photos' ? 'Photos…' : terminalMedia ? 'Images and PDFs…' : upload ? 'Files…' : 'Files and folders…';
     const icon = kind === 'photos' ? <PhotoIcon /> : <AttachIcon />;
     return terminalMedia && !terminalMedia.available
       ? <RefusedMenuItem kit={DropdownMenu} label={label} reason={terminalMedia.reason} lead={icon} className={`${ACTION} aria-disabled:text-fg-faint`} />
