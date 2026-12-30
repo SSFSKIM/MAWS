@@ -37,7 +37,7 @@ import { confirmDraft, draftConflict, isConfirmed, isTooLong, questionSentence, 
 import { CardButton } from '../request-card/controls';
 import { CARD, CardHead, CardTitle, fromOf, InlineHead, OptionPreviews, OptionText, QueuedAnswer, QUIET, ROW, ROW_PRESS, Upload, useCardSource, type OptionHover } from './card-parts';
 import { SHEET_WORDS } from './copy';
-import type { SheetHost } from './host';
+import type { DraftPicture, SheetHost } from './host';
 import { Chevron } from './icons';
 import { standsOver, type CardPress } from './press-words';
 
@@ -47,7 +47,7 @@ export interface QuestionCardProps {
   draft: QuestionDraft | undefined;
   mark: 'none' | 'updated' | 'stale';
   busy: boolean; // an act of this surface on this question is in flight
-  host: Pick<SheetHost, 'body' | 'saveImage' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame' | 'file'>; // what both a door's and a store's host give (a store's gives no `file`: E8)
+  host: Pick<SheetHost, 'body' | 'saveImage' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame' | 'file' | 'elsewhereName'>; // what both a door's and a store's host give (a store's gives no `file`: E8)
   density?: 'full' | 'compact' | 'inline'; // compact: folded to its row line until chosen; inline: whole, under its question alone, in a box of the surface's own
   aside?: ReactNode; // inline: what the surface says of the card at its head's end
   foot?: ReactNode; // inline: the sheet's Send, on the line of this card's Dismiss
@@ -65,7 +65,7 @@ export interface QuestionCardProps {
   onDraft(update: (current: QuestionDraft | undefined) => QuestionDraft | null): void;
   onDismiss(): void;
   onRetract(key: string): void; // take back the queued answer that stands on the question, or on a store's host the press's line that does
-  onAttach(path: string): void; // a pasted image, saved: the handler as it was at the paste is the one called, and joins the draft as it is when it lands, confirming nothing
+  onAttach(path: string, picture?: DraftPicture): void; // a pasted image, saved: the handler as it was at the paste is the one called, and joins the draft as it is when it lands, confirming nothing
   onAgain?(press: string): void; // H7 (KS6): the same press again, by its key
 }
 
@@ -192,8 +192,9 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
           .arrayBuffer()
           .then((bytes) => save(session, { mediaType: file.type as SheetImageType, bytes: new Uint8Array(bytes) }))
           .catch(() => ({ ok: false as const, why: SHEET_WORDS.pasteFailed }));
-        if (saved.ok) land(saved.path);
-        else setPasteNote(saved.why);
+        if (!saved.ok) setPasteNote(saved.why);
+        else if (saved.picture) land(saved.path, saved.picture);
+        else land(saved.path);
       }
     })();
   };

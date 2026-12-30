@@ -32,6 +32,8 @@ export interface OlderPagesController {
   readonly key: string;
   readonly state: { getState(): OlderPagesView };
   loadOlder(): void;
+  /** RW10 G13: asked this many screens ahead of a reader who moves up; without it, at the top. */
+  readonly ahead?: number;
 }
 
 /** Within this many pixels of the top the reader has reached it, and older rows are asked for. */
@@ -58,12 +60,16 @@ export function useOlderPages(controller: OlderPagesController, list: RefObject<
   useEffect(() => {
     const element = list.current?.scrollElement;
     if (!element) return;
+    let last = element.scrollTop;
     const scrolled = () => {
-      if (element.scrollTop <= TOP) ask();
+      const { scrollTop } = element;
+      const near = scrollTop <= TOP || (scrollTop < last && scrollTop <= (controller.ahead ?? 0) * element.clientHeight);
+      last = scrollTop;
+      if (near) ask();
     };
     element.addEventListener('scroll', scrolled, { passive: true });
     return () => element.removeEventListener('scroll', scrolled);
-  }, [ask, list]);
+  }, [ask, list, controller]);
 
   // The store installing a page's rebuilt source.
   useEffect(() => {

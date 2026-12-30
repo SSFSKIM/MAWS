@@ -168,7 +168,7 @@ export function startOwnerChannel(deps: OwnerChannelDeps): OwnerChannel {
   deps.register('ownerChannel.cancel', (input) => service.cancel(input));
   deps.register('ownerChannel.markRead', (input) => service.markRead(input));
   // M4 end
-  deps.register('ownerChannel.folds', ({ appSessionId }) => storedFolds({ sessions: deps.index.sessions, configHome: mods.configHome }, appSessionId as AppSessionId)); // U2b
+  deps.register('ownerChannel.folds', ({ appSessionId, ...scope }) => storedFolds({ sessions: deps.index.sessions, configHome: mods.configHome }, appSessionId as AppSessionId, scope));
 
   deps.register('mods.list', ({ appSessionId }) => modsList(mods, appSessionId as AppSessionId | undefined));
   deps.register('mods.setSessionOverride', ({ appSessionId, id, value }) => {

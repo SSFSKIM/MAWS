@@ -15,12 +15,14 @@
 // to the record it has a role on; its caches, `sheet.changed` and the attention item stay keyed by the storage session
 // (X5). A summary's app session is its keeper's, else its storage session's. A session the record names a predecessor is
 // `readStatus`'s fourth answer, which a launch reads to give it no proof of the sheet.
+import { IncomingParts } from '@shared/transfer/incoming';
+import { pressUploadName } from '@shared/sheet/store';
 import type { ShellSource } from '@shared/host/shell-env';
 import { join } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
-import type { EventPayload } from '@shared/ipc/schema';
+import type { CommandOutput, EventPayload } from '@shared/ipc/schema';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import type { SheetClosedLine, SheetClosedQuestion } from '@shared/sheet/closed';
 import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetMark, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
@@ -29,7 +31,7 @@ import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
 import { readClosed, readClosedBody, readClosedQuestion } from './closed'; // the question sheet's C11
 import { DOOR_NOT_STARTED, putLines } from './door';
-import { FILE_FAILED, FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
+import { picturePage, hasUpload, stageUpload, UPLOAD_MAX_BYTES, FILE_FAILED, FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
 import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, recordStampSync, sheetRoot, type RecordIo, type RecordKept, type Unreadable } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
@@ -133,7 +135,8 @@ export interface SheetService {
   closed(session: string): Promise<SheetClosedLine[] | null>;
   closedQuestion(session: string, id: string): Promise<SheetClosedQuestion | null>;
   closedBody(session: string, id: string, ref: string): Promise<SheetBody>;
-  upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
+  picture(session: string, ref: string, offset: number): Promise<CommandOutput<'sheet.picture'>>;
+  upload(session: string, image: { mediaType: SheetImageType; data: string } | { bytes: Buffer; name: string; judged: SheetJudged }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
   verified(session: string): SheetModel | null; // the model last verified, as the last announcement stood: no read, nothing located (§H's items)
   summary(session: string): SheetSummary | null; // C6.3: that one record's summary as the service holds it now: no read, no other record looked at
@@ -643,6 +646,11 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       // Confinement (§C): an inbox that is a link or not a regular file is refused before anything runs, as the reader
       // refuses to read it; the writer's own check is not relied on.
       if (!(await isInboxConfined(record))) return refused('The sheet’s inbox is a link or not a regular file.');
+      if (judged) {
+        for (const path of new Set(parsed.flatMap((line) => line.images ?? []))) {
+          if (!(await hasUpload(record, path))) return refused('A picture is missing from the sheet. Paste it again.');
+        }
+      }
       const send = async (): Promise<SheetPutResult> => {
         const located = await locateWithin(deadline);
         if (located === null) return OUT_OF_TIME;
@@ -667,6 +675,21 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       if (home === null) return GONE;
       const session = storageOf(asked);
       return bodyFrom(session, 'upload' in of ? null : await modelOf(session), of);
+    },
+
+    async picture(asked, ref, offset) {
+      if (!isSheetSession(asked) || !SHA256.test(ref) || !Number.isSafeInteger(offset) || offset < 0) return { ok: false };
+      await ready;
+      if (home === null) return { ok: false };
+      const storage = storageOf(asked);
+      const read = await readStored(storage);
+      if (!read.fresh || read.is !== 'model') return { ok: false };
+      const { model } = read;
+      const kept = { keeper: keeperOf(model), keeperGen: model.keeperGen ?? 0, ...(model.fallback !== undefined && { fellBack: true as const }) };
+      const image = !isVideoHash(model, ref) && model.open.flatMap(q => q.references).find(r => r.kind === 'image' && r.sha256 === ref);
+      if (!image) return { ok: false, ...kept };
+      const page = await picturePage(join(sheetRoot(home), storage), ref, offset);
+      return page && page.mediaType === image.mediaType && page.bytes === image.bytes ? { ...page, ...kept } : { ok: false, ...kept };
     },
 
     async file(asked, video, offset, length) {
@@ -750,7 +773,10 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       if (!isSheetSession(session)) return { ok: false, why: 'A sheet’s session is named by its engine session id.' };
       await ready;
       if (home === null) return { ok: false, why: 'This Mac has no sminos home to answer in.' };
-      return writeUpload(join(sheetRoot(home), storageOf(session)), image.mediaType, image.data);
+      const record = join(sheetRoot(home), storageOf(session));
+      if ('data' in image) return writeUpload(record, image.mediaType, image.data);
+      const saved = await stageUpload(record, image.name, image.bytes, image.judged);
+      return saved === 'staged' ? { ok: true, path: image.name } : { ok: false, why: saved === 'moved' ? 'The sheet moved. Check the question and send again.' : 'The picture could not be saved.' };
     },
 
     onChange(listener) {
@@ -797,15 +823,15 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
   };
 }
 
-type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload' | 'sheet.file' | 'sheet.closed' | 'sheet.closedQuestion' | 'sheet.closedBody';
+type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.picture' | 'sheet.uploadPart' | 'sheet.upload' | 'sheet.file' | 'sheet.closed' | 'sheet.closedQuestion' | 'sheet.closedBody';
 type Register = <N extends SheetCommand>(name: N, handler: ServiceHandler<N>) => void;
 
 /**
  * The wire's handlers (§D): `sheet.put` stamps `by: 'maws'` on every line of a local caller; the service refuses what it
  * must. The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3): a request that
  * came through the endpoint (`context.remote`, which `mawsd`'s front sets, never a request's args) writes only as a
- * claimed act admitted for its device class, its lines stamped from that class; and it reads no model and adds no image
- * (N13: no remote caller is sent the model; the endpoint offers neither).
+ * claimed act admitted for its device class, its lines stamped from that class; and it reads no model. Only a claimed part can
+ * add an image from another machine, on the keeper that part was judged on.
  */
 export function registerSheet(service: SheetService, register: Register): void {
   register('sheet.list', async () => ({ sessions: await service.list(), door: service.door() }));
@@ -837,6 +863,7 @@ export function registerSheet(service: SheetService, register: Register): void {
   });
   // C8 (N21; M4's fix round): a remote caller's body comes of one verified read of the record, and names that read's
   // provenance; a record that cannot be verified now gives none (the endpoint answers `unavailable`)
+  register('sheet.picture', ({ session, ref, offset }) => service.picture(session, ref, offset));
   register('sheet.body', async ({ session, of }, context) => {
     if (!context.remote) return service.body(session, of);
     const read = await service.verifiedBody(session, of);
@@ -851,6 +878,22 @@ export function registerSheet(service: SheetService, register: Register): void {
   register('sheet.closed', async ({ session }, context) => ({ closed: context.remote ? null : await service.closed(session) }));
   register('sheet.closedQuestion', async ({ session, id }, context) => ({ question: context.remote ? null : await service.closedQuestion(session, id) }));
   register('sheet.closedBody', async ({ session, id, ref }, context) => (context.remote ? GONE : service.closedBody(session, id, ref)));
+  const pictures = new IncomingParts(UPLOAD_MAX_BYTES);
+  register('sheet.uploadPart', async ({ session, mediaType, part, judged }, context) => {
+    const op = context.op;
+    if (!context.remote || op?.clientClass !== 'native-mac' || !judged) return { ok: false, why: 'This device cannot add an image to a sheet.' };
+    const current = await service.current(session);
+    const record = service.resolve(session);
+    if (record && service.summary(record.storage)?.unreadable) return { ok: false, why: UNREADABLE_PUT };
+    if (!current || !record || current.keeper !== judged.keeper || current.keeperGen !== judged.keeperGen) return { ok: false, why: 'The sheet moved. Check the question and send again.' };
+    try {
+      const bytes = pictures.accept(op, { session, storage: record.storage, judged, mediaType }, part);
+      if (!Buffer.isBuffer(bytes)) return bytes;
+      return service.upload(record.storage, { bytes, name: pressUploadName(part.sha256, mediaType), judged });
+    } catch (error) {
+      return { ok: false, why: error instanceof Error ? error.message : 'The picture could not be saved.' };
+    }
+  });
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
   );

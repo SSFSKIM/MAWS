@@ -11,8 +11,7 @@
 // anything of another lane's surface is declared):
 // - the session's lifecycle and its record, which the machine's own app runs (launch, stop, start, take over, delete, the
 //   setup intent, replays): a remote session starts from "+ Session" and resumes by a send;
-// - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, the working
-//   directory, the prompt history's append);
+// - changing the working directory;
 // - what is kept per window (visibility, the mods' surfaces and their panes, a pane's answer);
 // - what acts on the asking client (open or reveal a file on the machine, a screenshot's preview there);
 // - the owner channel, attention's acknowledgement, the side thread's open and its send to the main conversation, and
@@ -31,6 +30,8 @@ import { PLACES_CAPABILITY, PLACES_FIND_CAPABILITY } from '../graph/history-plac
 import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
 
+const routeSwitch = (machine: string) => `The route is switched on ${machine}: the session starts again for it.`;
+const modWindows = (machine: string) => `Mods draw in ${machine}’s own windows.`;
 const NOT_YET = 'Not on another machine yet';
 const notYet = (what: string) => `${NOT_YET}: ${what}`;
 
@@ -38,7 +39,7 @@ const notYet = (what: string) => `${NOT_YET}: ${what}`;
 export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> = {
   // the session's lifecycle and record
   'session.launch': notYet('start it again by sending a message, or start a new session with + Session'),
-  'session.stop': notYet('stopping the session’s process'),
+  'session.stop': routeSwitch('that machine'),
   'session.start': notYet('start a session there with + Session'),
   'session.takeOver': notYet('taking over a session another process holds'),
   'session.deletions.keep': notYet('deleting a session'),
@@ -53,33 +54,30 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'session.replay.launch': notYet('replays'),
   'session.replay.control': notYet('replays'),
   // the composer's extras
-  'session.bash': notYet('! shell commands'),
-  'session.memoryAppend': notYet('# memory notes'),
   'session.setCwd': notYet('changing the working directory'),
-  'session.history.append': notYet('adding to the prompt history'),
   // per window (P5 O8 M6a: a member's drafts are offered, kept per member on the machine)
   'session.setVisible': notYet('the machine’s own windows'),
-  'session.ui.render': notYet('mod surfaces'),
-  'session.ui.renderSite': notYet('mod surfaces'), // UX wave U2b: as session.ui.render
-  'session.ui.press': notYet('mod surfaces'),
-  'session.ui.input': notYet('mod surfaces'),
-  'session.ui.select': notYet('mod surfaces'),
-  'session.ui.focus': notYet('mod surfaces'),
-  'session.ui.scroll': notYet('mod surfaces'),
-  'session.ui.panes': notYet('mod surfaces'),
-  'session.ui.paneShow': notYet('mod surfaces'),
-  'session.ui.paneFocus': notYet('mod surfaces'),
-  'session.ui.close': notYet('mod surfaces'),
-  'session.ui.promptEdit': notYet('mod surfaces'),
-  'session.ui.answer': notYet('mod surfaces'),
-  'session.ui.held': notYet('mod surfaces'), // the mod client repair's U2, to `clientFault`
-  'session.ui.claimNotification': notYet('mod surfaces'),
-  'session.ui.reply': notYet('mod surfaces'),
-  'session.ui.draftEdit': notYet('mod surfaces'),
-  'session.ui.clientModule': notYet('mod surfaces'),
-  'session.ui.clientPress': notYet('mod surfaces'),
-  'session.ui.clientMessage': notYet('mod surfaces'),
-  'session.ui.clientFault': notYet('mod surfaces'),
+  'session.ui.render': modWindows('that machine'),
+  'session.ui.renderSite': modWindows('that machine'), // UX wave U2b: as session.ui.render
+  'session.ui.press': modWindows('that machine'),
+  'session.ui.input': modWindows('that machine'),
+  'session.ui.select': modWindows('that machine'),
+  'session.ui.focus': modWindows('that machine'),
+  'session.ui.scroll': modWindows('that machine'),
+  'session.ui.panes': modWindows('that machine'),
+  'session.ui.paneShow': modWindows('that machine'),
+  'session.ui.paneFocus': modWindows('that machine'),
+  'session.ui.close': modWindows('that machine'),
+  'session.ui.promptEdit': modWindows('that machine'),
+  'session.ui.answer': modWindows('that machine'),
+  'session.ui.held': modWindows('that machine'), // the mod client repair's U2, to `clientFault`
+  'session.ui.claimNotification': modWindows('that machine'),
+  'session.ui.reply': modWindows('that machine'),
+  'session.ui.draftEdit': modWindows('that machine'),
+  'session.ui.clientModule': modWindows('that machine'),
+  'session.ui.clientPress': modWindows('that machine'),
+  'session.ui.clientMessage': modWindows('that machine'),
+  'session.ui.clientFault': modWindows('that machine'),
   // on the asking client
   'files.openExternal': notYet('opening a file there; open a copy here instead'),
   'files.reveal': notYet('showing a file in that machine’s Finder'),
@@ -90,14 +88,11 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'ownerChannel.answered': notYet('the owner channel'),
   'ownerChannel.cancel': notYet('the owner channel'),
   'ownerChannel.markRead': notYet('the owner channel'),
-  'ownerChannel.folds': notYet('the owner channel'), // UX wave U2b: as ownerChannel.state
   'side.thread.open': notYet('side threads'),
   'side.sendToMain': notYet('sending a side answer to the main conversation'),
-  'mods.list': notYet('the mods that machine runs'),
+  'mods.list': modWindows('that machine'),
   'mods.setSessionOverride': notYet('turning a mod on or off for one session'),
   'mods.setFoldSummaries': notYet('the mods that machine runs'), // UX wave U2b: that machine's own switch
-  // UX wave U11a M8 (docs/doperpowers/plans/2026-11-12-ux-wave-U11a-settings-connectors-org.md, §A): until U11f
-  'connectors.signInDynamicServer': notYet('signing in to a connector from a plugin or from MAWS’s own list'),
 };
 
 /** The capability an endpoint lists once it serves the session acts the UX wave offers (UC-7.4). */
@@ -107,6 +102,8 @@ export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
  * that one flag alone), Reload skills, and a plan's answer that names the mode after it.
  */
 export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
+export const COMPOSER_ACTS_CAPABILITY = 'rl2.composer-acts';
+export const ADD_DIRECTORY_CAPABILITY = 'rl2.add-directory';
 export const DELETE_CONVERSATION_CAPABILITY = 'rl2.delete-conversation';
 export const WORKTREE_FORK_CAPABILITY = 'rl2.worktree-fork';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
@@ -171,6 +168,7 @@ export const FOLDER_TERMINALS_CAPABILITY = 'rl2.folder-terminals';
 export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
+export const SHEET_PICTURES_CAPABILITY = 'rl2.sheet-pictures';
 
 /**
  * A command a machine takes only when its endpoint's handshake lists the capability named: the device sends it to no
@@ -192,6 +190,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
+  'session.addDirectory': ADD_DIRECTORY_CAPABILITY,
+  'session.bash': COMPOSER_ACTS_CAPABILITY,
+  'session.memoryAppend': COMPOSER_ACTS_CAPABILITY,
   'session.tellAgent': RUN_ACTS_CAPABILITY,
   'session.applyFlagSettings': RUN_ACTS_CAPABILITY,
   'session.reloadSkills': RUN_ACTS_CAPABILITY,
@@ -205,6 +206,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.terminalDraft.get': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
+  'ownerChannel.folds': 'rl2.folds',
+  'connectors.signInDynamicServer': 'rl2.dynamic-sign-in',
+  'session.history.append': 'rl2.prompt-history',
   'session.fates': FATES_CAPABILITY, // RW10 G7: a read, so no ACT_WORDS row
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's
   // sheet on another machine, read, fetched, answered and listed through main's adapter (src/main/lane-b/remote-sheet.ts);
@@ -212,7 +216,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.view': SHEET_CAPABILITY,
   'sheet.lookup': SHEET_CAPABILITY,
   'sheet.body': SHEET_CAPABILITY,
+  'sheet.picture': SHEET_PICTURES_CAPABILITY,
   'sheet.put': SHEET_CAPABILITY,
+  'sheet.uploadPart': SHEET_PICTURES_CAPABILITY,
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
@@ -242,6 +248,7 @@ export type ActWords = { act: string; done: string; closes?: true; noun?: string
 /** UC-7.5's words per act. A pane's answer has none yet (U12 adds its). */
 export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   'session.fork': { act: 'fork', done: 'forked', closes: true },
+  'connectors.signInDynamicServer': { act: 'sign in', done: 'signed in', closes: true },
   'session.delete': { act: 'delete a conversation', done: 'deleted', closes: true },
   'session.archive': { act: 'archive', done: 'archived', closes: true },
   'session.update': { act: 'unarchive', done: 'unarchived', closes: true },
@@ -257,6 +264,9 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   // its default): a waiting message taken back (Edit, ↑ and Delete pass their own labels) and sent now
   'session.steer.cancel': { act: 'take back', done: 'taken back' },
   'session.steer.sendNow': { act: 'send now', done: 'sent now' },
+  'session.addDirectory': { act: 'add a folder', done: 'added', noun: 'Adding a folder', closes: true },
+  'session.bash': { act: 'run a shell command', done: 'run', noun: 'Running a shell command', closes: true },
+  'session.memoryAppend': { act: 'save a memory note', done: 'saved', noun: 'Saving a memory note', closes: true },
   'session.tellAgent': { act: 'write to this agent', done: 'sent', noun: 'Writing to this agent' },
   'session.applyFlagSettings': { act: 'change Fast', done: 'changed', noun: 'Fast' },
   'session.reloadSkills': { act: 'reload skills', done: 'reloaded', noun: 'Reload skills' },
@@ -280,6 +290,9 @@ export type RemoteStanding = {
   machine: string; // the machine's name
   phase: LinkPhase;
   capabilities: readonly string[] | null; // the roster's list; null while none is known (the link is not up)
+  shell?: boolean;
+  admin?: boolean;
+  manages?: boolean;
   owner: boolean | null; // MachineState.owner; null while not known
   away?: string; // RW11 H1: why the machine is away, for a sentence's reason (condition.ts's `awayReason`); without it, that it doesn't answer
   kept?: string; // RW5: why no Send, Stop or answer goes while the tab shows what was kept of the session (view-words.ts's `keptWords`)
@@ -296,6 +309,8 @@ const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperC
  * `removed` phase is main's to word. RW5: an answer, while what asks for it is drawn from what was kept of the session.
  */
 export function disabledWords(command: CommandName, standing: RemoteStanding, label?: string, needs = REMOTE_NEEDS[command]): string | null {
+  if (command === 'session.stop') return routeSwitch(standing.machine);
+  if (command === 'mods.list' || command.startsWith('session.ui.')) return modWindows(standing.machine);
   const declared = REMOTE_UNAVAILABLE[command];
   if (declared !== undefined) return declared;
   const words = ACT_WORDS[command];
@@ -305,7 +320,14 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
-  if (standing.kept !== undefined && ANSWERS.has(command)) return standing.kept;
+  if (command === 'session.addDirectory') {
+    if (standing.owner !== true) return `Only ${machine}’s owners can add a folder there.`;
+    if (standing.manages === false) return 'Only the session’s owners can add a folder.';
+    if (standing.kept !== undefined) return standing.kept;
+  }
+  if (command === 'session.bash' && standing.shell === false) return `You need shell access on ${machine} to run a command there.`;
+  if (command === 'session.memoryAppend' && standing.manages === false) return 'Only the session’s owners can save a memory note.';
+  if (standing.kept !== undefined && (ANSWERS.has(command) || needs === COMPOSER_ACTS_CAPABILITY)) return standing.kept;
   if (command === 'session.delete' && standing.owner === false) return `Only ${machine}’s owners can delete a conversation there.`;
   if (command === 'session.fork' && standing.owner === false) return `Only ${machine}’s owners can fork a session there.`;
   if (command === 'artifacts.undelete' && standing.owner === false) return `Only ${machine}’s owners can restore an artifact there.`; // UX wave U10b
@@ -336,9 +358,16 @@ export function refusalReason(command: CommandName, machine: string, refusal: st
     case 'owners-only':
       return `only ${machine}’s owners can`;
     // UX wave U6f (decision 18): a read or a save of a file outside the folders would enter a folder macOS protects there
+    case 'no-folder':
+      return `there is no folder there on ${machine}`;
+    case 'outside-home':
+    case 'symlink-escape':
+      return `choose a folder inside the home folder on ${machine}`;
     case 'protected':
+      if (command === 'session.addDirectory') return `open the private folder on ${machine} first`;
       return `the file is in a folder macOS protects on ${machine}`;
     case 'grade': {
+      if (command === 'session.bash') return `you need shell access on ${machine} and permission to send messages in this session`;
       const grade = refusedAt(command);
       if (grade === 'spawn') return `you can’t start sessions on ${machine}`;
       if (grade === 'manage') return 'only the session’s owners can';
@@ -385,6 +414,8 @@ export function refusalWords(command: CommandName, machine: string, refusal: str
 export function unsureWords(command: CommandName, machine: string, standing: 'asking' | 'gone'): string {
   const asking = standing === 'asking';
   if (command === 'session.send' || command === 'session.steer' || command === 'session.send.waited' || command === 'session.send.waking') return asking ? `Checking whether ${machine} got this…` : `${machine} can’t say whether this arrived. Check the conversation before sending it again.`;
+  if (command === 'session.bash') return asking ? `Checking whether the command ran on ${machine}…` : `${machine} can’t say whether the command ran`;
+  if (command === 'session.memoryAppend') return asking ? `Checking whether the note was saved on ${machine}…` : `${machine} can’t say whether the note was saved`;
   if (command === 'session.interrupt') return asking ? `Checking whether ${machine} got your Stop…` : `${machine} can’t say whether your Stop arrived`;
   return asking ? `${machine} hasn’t confirmed this yet` : `${machine} can’t say whether this was done`;
 }

@@ -3,7 +3,7 @@
 // as the app mounts it, over the app's real host and the sheet's real Markdown, read through the window's client (a fake).
 // Its payload is the set's `mixed-video` as a build of before Track V sends it (`earlier.before.json`, the set's V15): its
 // recordings hold no `changed`. Every id and word is invented.
-// - Another machine's session (row 23): its host reads no file, so a recording, placed or in the list, is its name and the
+// - Another machine's session (row 23): its host reads pictures only, so a recording, placed or in the list, is its name and the
 //   sentence and nothing of it is asked of anyone: no `sheet.file` at any machine, no `sheet.body` for its hash.
 // - This Mac on a service of the build before (row 22): the recording is read at its press through `sheet.file`, which
 //   that service does not know; the card then draws its name and the sentence, and never asks `sheet.body` for it.
@@ -102,15 +102,17 @@ describe('the side sheet of a session on another machine whose recordings it can
 
   it('draws each recording as its name and the sentence, placed or in its row, and asks nobody for its bytes', async () => {
     await shown();
-    for (const video of PLACED) expect(cannotOf(contextOf(), video), `${video.path}, where the context placed it`).toBe(shownAsName(video));
-    expect(cardOf().querySelector('video, img, button[aria-label^="Play"]'), 'nothing drawn from bytes, and nothing to press').toBeNull();
+    const away = (video: SheetVideo) => `${nameOf(video)}Watch this recording on Studio.`;
+    for (const video of PLACED) expect(cannotOf(contextOf(), video), `${video.path}, where the context placed it`).toBe(away(video));
+    expect(cardOf().querySelector('video, button[aria-label^="Play"]'), 'no recording to press').toBeNull();
     for (const video of LISTED) {
       const row = cardOf().querySelector<HTMLElement>(`[data-sheet-reference="${video.sha256}"]`)!;
       fireEvent.click(row.querySelector('button')!);
-      expect(cannotOf(row, video), `${video.path}, its row opened`).toBe(shownAsName(video));
+      expect(cannotOf(row, video), `${video.path}, its row opened`).toBe(away(video));
     }
     expect(fake.invoked('sheet.file'), 'no page of a recording asked, at any machine').toEqual([]);
-    expect(fake.invoked('sheet.body'), 'and no body asked of anyone before a press').toEqual([]);
+    expect(bodiesOfVideos()).toEqual([]);
+    expect(fake.machines('sheet.body')).toContain(OTHER_MACHINE);
   });
 });
 

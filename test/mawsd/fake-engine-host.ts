@@ -7,7 +7,7 @@
 import type { SessionEvent } from '@shared/graph/events';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { contentOf, openingOf, recentOf } from '../support/launch-window'; // RW5
+import { FIRST_READS, LAUNCH_READS, launchAnswer } from '../support/launch-window'; // RW5
 
 export type HostSession = {
   appSessionId: string;
@@ -34,6 +34,9 @@ export class FakeEngineHost {
   readonly sessions = new Map<string, HostSession>();
   /** RW5: whether it is a build that opens a launch light. */
   light = true;
+  /** RW10 G13: whether it bounds that opening when it is asked to, and which build it is. */
+  firsts = true;
+  build = 'build-1';
   readonly calls: Array<{ name: string; input: unknown }> = [];
   parkedNow = false;
   #linked = true;
@@ -164,7 +167,7 @@ export class FakeEngineHost {
     const { appSessionId, afterSeq, limit } = (input ?? {}) as { appSessionId?: string; afterSeq?: number | null; limit?: number | null };
     const s = appSessionId === undefined ? undefined : this.sessions.get(appSessionId);
     if (s === undefined) return no;
-    if (!this.light && (name === 'session.opening' || name === 'session.content' || name === 'session.recentContent')) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
+    if ((!this.light && LAUNCH_READS.has(name)) || (!this.firsts && FIRST_READS.has(name))) return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
     switch (name) {
       case 'session.status':
         return ok(this.status(s));
@@ -176,12 +179,12 @@ export class FakeEngineHost {
         return ok({ items: s.items });
       case 'session.catalog':
         return ok(s.catalog);
-      case 'session.opening': // RW5
-        return ok({ opening: openingOf(s.launchId, s.rows, (input as { after?: { launchId: string; seq: number; idx: number } }).after) });
+      case 'session.opening': // RW5; RW10 G13
+      case 'session.earlier':
+      case 'session.tally':
       case 'session.content':
-        return ok({ page: (input as { launchId: string }).launchId === s.launchId ? contentOf(s.rows, input as { after: number | null; through: number; maxBytes: number }) : null });
       case 'session.recentContent':
-        return ok({ recent: recentOf(s.launchId, s.rows, (input as { maxBytes: number }).maxBytes) });
+        return ok(launchAnswer(name, input, s, this.build, this.firsts));
       default:
         return { t: 'res', id: 'x', ok: false, error: { code: 'unknown_command', message: name } };
     }

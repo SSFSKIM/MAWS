@@ -458,7 +458,6 @@ export class Authorizer {
       if (org === null || ref === null) return refuse('unavailable');
       const before = this.#stamp();
       const reads = new Reads(this.ctx, org, ref, new Date(now), who, dispatchAs(this.ctx.dispatch, who.client));
-      const moved = () => reads.recordsMoved() || reads.artifactsMoved() || reads.ceilingMoved() || !sameStamp(before, this.#stamp());
       let standing: Standing;
       try {
         if (request.kind === 'query') standing = decided(await this.#query(request, who, reads));
@@ -469,6 +468,11 @@ export class Authorizer {
         if (!(error instanceof Refused)) throw error;
         standing = decided(refuse(error.reason));
       }
+      // A retained share can look unchanged while the link or this conversation is being restated.
+      // Check it here and again through stands() when the gate hands the write to machine.op.
+      const history = request.kind === 'act' && request.name === 'session.history.append' && standing.decision.ok ? standing.decision.target : undefined;
+      const moved = () => reads.recordsMoved() || reads.artifactsMoved() || reads.ceilingMoved() || !sameStamp(before, this.#stamp())
+        || (history !== undefined && (this.ctx.records.linked?.() !== true || this.ctx.records.knows?.(history.session) !== true));
       if (moved()) continue;
       // An act's admission says whether it stands still, for an executor that awaits before its ledger (actions.ts); so
       // does a stream's, for its opening's publication and its re-checks (streams.ts; P5 O7 M5b); P5 O8 M6a: and a call's,
@@ -623,8 +627,11 @@ export class Authorizer {
     if (row.target === 'sheet' && target !== undefined && floor !== null && isSessionRank(floor)) passed = { session: target.session, grade: floor, ...(ownFloor ? { own: true as const } : {}) };
     // UX wave U9 (M2): a fork's floor is a right on the machine, which ranks nothing of its source: `view` on that too
     if (FORKS.has(name) && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'view')) return noRank(noStanding);
+    // A shell command also speaks in this session: its output goes to the model.
+    if (name === 'session.bash' && !rankAtLeast(sessionRank(record, who.member, await reads.owners()), 'converse')) return noRank(noStanding);
     // Placed on its recorded engine session, but not runnable against it now: said only to a caller who stands on it.
     if (resolved.kind === 'session' && resolved.unavailable === true) return no('unavailable');
+    if (name === 'session.history.append' && (target?.lane !== 'B' || (input as { conversation: string }).conversation !== target.session)) return no('no-target');
     // A checkout read's path, read only for a caller who views the session: in its checkout, or no target of it.
     const checkout = row.target !== 'checkout' || (target?.appSessionId !== undefined && (await withinCheckout(input, target.appSessionId, placing, this.#bounds, name)));
     if (checkout === false) return no('no-target');

@@ -33,6 +33,9 @@ export const JsonValueSchema = z
 
 export { NAMESPACES, type Namespace } from '../names'; // the zod-free half the preload bundles
 
+/** A running session as the person saw it; /clear changes the conversation without a new launch. */
+export const LaunchContextSchema = z.strictObject({ launchId: z.string().min(1), engineSessionId: z.string().min(1) });
+
 export const HostPingSchema = z.strictObject({ pid: z.number().int(), uptimeMs: z.number(), hostVersion: z.string() });
 export type HostPing = z.infer<typeof HostPingSchema>;
 

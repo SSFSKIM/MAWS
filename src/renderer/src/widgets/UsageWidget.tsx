@@ -85,6 +85,7 @@ function AccountWindows({ record, status, answer }: { record: SessionRecord; sta
   const snapshot = useUsage((s) => s.snapshot);
   const readError = useUsage((s) => s.readError);
   const now = useNow(POPOVER_TICK_MS);
+  if (shown.source === 'unknown') return null;
   if (shown.source === 'direct') return <DirectWindows windows={windowsFromGetUsage(answer, new Date(now).toISOString())} now={now} />;
   // until ClaudeUsage answers, a wait its answer ends; a failed read is said (a later snapshot replaces it); once it has
   // answered, what it said

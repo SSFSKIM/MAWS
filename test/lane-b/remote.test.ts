@@ -77,7 +77,7 @@ import { BRIDGE_SCRIPT } from '../../src/services/artifacts/scheme/bridge-script
 import { fakeDocuments, fakeServices, scratchArtifacts, type FakeServices } from '../endpoint/fake-services';
 import { End } from './port-pair';
 import { LaunchWindow, playLaunch } from '../support/launch-window'; // RW5
-import { ENGINE_OPENING_CAPABILITY } from '@shared/host/socket-protocol'; // RW5
+import { ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_OPENING_CAPABILITY } from '@shared/host/socket-protocol'; // RW5
 import { FakeLink } from './fake-link'; // UX wave U6f: the device's link whose acts a real endpoint runs
 // P5 O7 M5c: the machine's connectors as the spine's root composes them
 import { oauthIdentityOf } from '@shared/connectors/oauth-types';
@@ -87,6 +87,8 @@ import { composeConnectors } from '../../src/services/connectors';
 import { fileKeyCustody } from '../../src/services/connectors/custody';
 import type { DirectRoute } from '../../src/services/connectors/direct-route';
 import type { ConnectorOAuthProvider } from '../../src/services/connectors/oauth-provider';
+import { startSignIn } from '../../src/services/connectors/sign-in';
+import { createRelayedCallbacks } from '../../src/services/connectors/relayed-callback';
 import { productionConnectorOAuth } from '../../src/services/connectors/root';
 
 // The endpoint's `h2` list, the build's own by default, which a case narrows to an endpoint of an earlier build; each
@@ -508,12 +510,16 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
   });
 
   // RW5: a made-up session of the machine opened by a window here, whatever comes between (test/support/launch-window.ts)
-  it('tells a window the launch once and in order, whenever it asks, through channels cut, an engine host lost or an older one for a while, and a new launch; the machine is asked for no launch of it by the window', async () => {
+  // RW10 G13: and one longer than a first answer, held from a place on, whose older part the window pages back
+  it.each([['', 6, {}], [' of a long launch', 5, { acts: 900, huge: 9000 }]] as const)('tells a window the launch once and in order, whenever it asks, through channels cut, an engine host lost, an older one or another build for a while, and a new launch; the machine is asked for no launch of it by the window%s', async (_, seeds, size) => {
     const told: LaunchWindow['heard'][] = [];
-    for (let seed = 1; seed <= 6; seed += 1) {
+    for (let seed = 1; seed <= seeds; seed += 1) {
       const l = await lab({ link: { BACKOFF_MS: [0, 20] } });
+      // This generated launch has no side threads. An unhandled app-row read
+      // is a failure, not permission to mark the final page complete.
+      l.f.spine.handle('session.appEvents', () => ({ events: [] }));
       const { engineHostLists } = l.f.services;
-      l.f.services.engineHostLists = (capability) => (capability === ENGINE_OPENING_CAPABILITY ? l.host.light : engineHostLists(capability));
+      l.f.services.engineHostLists = (capability) => (capability === ENGINE_OPENING_CAPABILITY ? l.host.light : capability === ENGINE_FIRST_ANSWER_CAPABILITY ? l.host.light && l.host.firsts : engineHostLists(capability));
       const s = l.host.add('app-1');
       // more than one message holds, so a channel cut can cut it too
       s.catalog = { ...s.catalog, terminalSlashCommands: Array.from({ length: 1200 }, (_, i) => `${i}`.padEnd(1024, 'x')) };
@@ -538,16 +544,22 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
           l.host.upstream(false);
           l.host.upstream(true);
         },
+        () => {
+          l.host.firsts = !l.host.firsts;
+          l.host.build = `build-${seed}-${l.host.calls.length}`;
+          l.host.upstream(false);
+          l.host.upstream(true);
+        },
       ], () => {
-        l.host.light = true;
+        l.host.light = l.host.firsts = true;
         l.host.upstream(false);
         l.host.upstream(true);
-      });
+      }, size);
       if (!older) expect(l.host.calls.filter(({ name }) => name === 'session.events'), `seed ${seed}`).toEqual([]);
       cleanups.splice(0).reverse().forEach((cleanup) => cleanup());
       await stopAll(started);
     }
-    for (const way of ['light', 'tails'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
+    for (const way of ['light', 'acts' in size ? 'parts' : 'tails'] as const) expect(told.reduce((sum, heard) => sum + heard[way], 0), way).toBeGreaterThan(0);
   }, 120_000);
 
   it('opens a session from its tab: the record and the stream from the launch’s first event, each event at the host’s cursor, then live; the pane’s reads through the manager’s path', async () => {
@@ -774,7 +786,8 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     const opening = l.host.calls.length;
     const answer = (await l.a.cmd('session.events', { appSessionId: 'app-1', afterSeq: null, limit: null })) as Events;
     expect(ids(answer.events)).toEqual(ids([...small, ...fits.flat()]));
-    expect(answer).toMatchObject({ lastSeq: huge[0].seq, complete: true });
+    // Reaching the last row doesn't prove full coverage: the relay reader didn't get the gap's contents.
+    expect(answer).toMatchObject({ lastSeq: huge[0].seq, complete: false });
     expect(answer.historyUnavailable).toBeUndefined();
     expect(gapsOf(l.a, 'app-1')).toEqual([{ appSessionId: 'app-1', launchId: s.launchId, at: { seq: huge[0].seq } }]);
     const asked = l.host.calls.slice(opening).filter((c) => c.name === 'session.events').map((c) => c.input as { limit: number | null; maxBytes?: number });
@@ -1276,6 +1289,28 @@ describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
     expect(of(l.a, 'session.capabilitiesChanged', 'app-1')).toEqual([{ appSessionId: 'app-1', capabilities: { browser: { available: true } } }]);
   });
 
+  it('reads only the session’s fold summaries at view, not the rest of the owner channel', async () => {
+    const l = await lab();
+    l.host.add('app-1');
+    l.place('app-1');
+    const reader = await l.device('mac2', { member: 'B' });
+    const appSessionId = 'app-1';
+    const read = () => reader.route('ownerChannel.folds', { appSessionId });
+    const runs = [{ first: 'first', last: 'last', summary: 'Inspected 20 files' }];
+    const asked: unknown[] = [];
+    l.f.spine.handle('ownerChannel.folds', (input) => (asked.push(input), { runs }));
+    expect(await read()).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+    expect(asked).toEqual([]);
+    l.f.records.set({ lane: 'B', session: 'eng-app-1', owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, appSessionId);
+    expect(await read()).toMatchObject({ ok: true, value: { runs } });
+    expect(asked).toEqual([{ appSessionId, conversation: 'eng-app-1' }]);
+    expect((await reader.route('ownerChannel.state', { appSessionId })).ok).toBe(false);
+    endpointWithout('rl2.folds');
+    const old = await l.device('mac3');
+    expect(await old.route('ownerChannel.folds', { appSessionId })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(asked).toHaveLength(1);
+  });
+
   // RW10 G7
   it('reads what became of a remote session’s messages and hears their changes on its checkout feed, and asks a machine that knows nothing of them nothing', async () => {
     const l = await lab();
@@ -1726,9 +1761,7 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     expect(m.named('connectors.close')).toEqual([]); // held while hidden, never closed
   });
 
-  it('completes a Connect through the device’s own loopback listener, the consent’s redirect relayed to the machine, sealing the grant there', async () => {
-    vi.stubGlobal('fetch', vi.fn(oauthServers(fetch)));
-    cleanups.push(() => vi.unstubAllGlobals());
+  function withClientPort() {
     // the machine's services front's client port (mawsd's), its targets the endpoint's channels
     const front = createServicesFront({
       spine: { ensure: async () => ({}) as never },
@@ -1742,6 +1775,73 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     cleanups.push(() => front.close());
     const services = fakeServices();
     services.clientPort = { serve: (ref, target) => front.serveRemote(ref, target) };
+    return { services, front };
+  }
+
+  it('signs in a plugin through this Mac’s browser and cancels a second sign-in on the machine', async () => {
+    const { services, front } = withClientPort();
+    const l = await lab({ endpoint: { services } });
+    l.a.roster();
+    const appSessionId = 'app-1';
+    const { launchId, engineSessionId } = l.host.add(appSessionId);
+    if (engineSessionId === null) throw new Error('expected a running conversation');
+    l.place(appSessionId);
+    await opened(l.a, appSessionId, launchId);
+    const shown = { launch: launchId, conversation: engineSessionId };
+    const pins: unknown[] = [];
+    const relayed = createRelayedCallbacks();
+    const names = ['plugin:demo:docs', 'notes'];
+    const callbacks: string[] = [];
+    const service = startSignIn({
+      bus: { ...l.f.spine.bus, emit: (name, payload) => (l.host.emitMachine(name, payload), true) },
+      host: { call: (async (name: string, input: { callbackUrl: string; redirectUri: string; pressed?: unknown }) => {
+        if (name !== 'session.mcpStatus') pins.push(input.pressed);
+        if (name === 'session.mcpStatus') return { ok: true, value: { mcpServers: names.map((n) => ({ name: n, scope: 'dynamic', transport: 'http', config: { type: 'http', url: 'https://demo.example/mcp' }, status: n === names[0] && callbacks.length ? 'connected' : 'needs-auth' })) } };
+        if (name === 'session.mcpAuthenticate') return { ok: true, value: { ok: true, answer: { authUrl: 'https://demo.example/consent?redirect_uri=' + encodeURIComponent(input.redirectUri), requiresUserAction: true, callbackExpected: true, redirectScheme: 'custom', state: 'state' } } };
+        if (name === 'session.mcpOAuthCallback') callbacks.push(input.callbackUrl);
+        return { ok: true, value: { ok: true } };
+      }) as never },
+      onSessionStatus: () => () => {}, onHostLost: () => () => {}, onHostStreaming: () => () => {}, hostStreaming: () => true,
+      hostPinsSignIn: () => true,
+      sessions: async () => [{ appSessionId, process: 'ready', cwd: '/repo', launchId, engineSessionId }],
+      port: front.port, listen: async () => { throw new Error('listener on wrong machine'); }, relayed, machine: 'mini',
+    });
+    cleanups.push(() => service.stop());
+    l.f.spine.handle('connectors.callback', (input, { client }) => relayed.answer(client, input as never));
+    const begin = (name: string) => l.a.cmd('connectors.signInDynamicServer', { appSessionId, name }, { shown }) as Promise<{ opId: string }>;
+    const member = await l.device('mac2', { member: 'B' });
+    l.f.records.set({ lane: 'B', session: engineSessionId, owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, appSessionId);
+    await opened(member, appSessionId, launchId);
+    for (const name of names) {
+      expect(await member.route('connectors.signInDynamicServer', { appSessionId, name }, { shown })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+      expect(await l.a.route('connectors.signInDynamicServer', { appSessionId, name }, { shown: { ...shown, launch: 'previous' } })).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    }
+    expect(l.a.opened).toEqual([]);
+    for (const [index, name] of names.entries()) {
+      const confirmations = l.a.confirmed.length;
+      const { opId } = await begin(name);
+      expect(l.a.confirmed.length).toBe(confirmations + 1);
+      await until(() => l.a.opened.length > index, 'the consent URL here');
+      const redirect = new URL(new URL(l.a.opened[index]).searchParams.get('redirect_uri')!);
+      expect(redirect.hostname).toBe('127.0.0.1');
+      if (index === 0) expect((await browse(`${redirect.href}?code=test&state=state`)).status).toBe(200);
+      else expect(await l.a.cmd('connectors.signInCancel', { opId })).toEqual({ cancelled: true });
+      const end = index === 0 ? 'done' : 'cancelled';
+      await until(() => l.a.emitted.some((e) => e.name === 'connectors.signInChanged' && e.payload.opId === opId && e.payload.state === end), end);
+      await expect(browse(redirect.href)).rejects.toThrow();
+    }
+    expect(callbacks).toHaveLength(1);
+    expect(callbacks[0]).toContain('code=test');
+    expect(pins).toEqual(Array(4).fill({ launchId, engineSessionId })); // authenticate twice, callback and reconnect once
+    l.f.services.engineHostOffers = () => false;
+    const older = await l.device('mac3');
+    expect(older.link.peerCapabilities()).not.toContain('rl2.dynamic-sign-in');
+  });
+
+  it('completes a Connect through the device’s own loopback listener, the consent’s redirect relayed to the machine, sealing the grant there', async () => {
+    vi.stubGlobal('fetch', vi.fn(oauthServers(fetch)));
+    cleanups.push(() => vi.unstubAllGlobals());
+    const { services, front } = withClientPort();
     const { l, m } = await leaseLab({ endpoint: { services }, routeD: true, front });
     const tools = [{ server: 'notes', tool: 'search' }];
     const notesRow = async () => {

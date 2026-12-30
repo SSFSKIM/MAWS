@@ -9,8 +9,9 @@
 // device's sealed messages, which both carriers carry alike. A refusal before a channel exists closes the carrier, and
 // the carriers word that differently (the hub's multiplex has no reason text), so the suite reads the endpoint's own
 // word for it from its log.
-import { canonicalize, memoryOrgView, type ByteDuplex, type Channel, type ChannelMessage, type OrgState, type SignedOrgState } from 'org-protocol';
+import { canonicalize, connectChannel, memoryOrgView, type ByteDuplex, type Channel, type ChannelMessage, type OrgState, type SignedOrgState } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
+import * as older from '../../apps/org-protocol/test-support/older/channel-1.47.js';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
 import type { Endpoint } from '../../src/endpoint';
 import { throughTamper } from './carriers';
@@ -36,6 +37,10 @@ export type SuiteContext = {
   next(edit: (s: OrgState) => void | Promise<void>, after?: SignedOrgState): Promise<SignedOrgState>;
   /** Publishes the next state to the hub (whose notice brings it to the endpoint). */
   publish(state: SignedOrgState): Promise<void>;
+  /** The capabilities this build names. */
+  own(): readonly string[];
+  /** From the next channel on, the endpoint lists these instead (null: its own again), by the handshake of today's build or of RL2 1.47's. */
+  lists(names: readonly string[] | null, build?: 'today' | 'older'): void;
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -106,6 +111,34 @@ export function channelSuite(name: string, context: () => SuiteContext): void {
       expect([...ctx.services.holds].some((hold) => hold.startsWith('channel#'))).toBe(true);
       second.close('done');
       await until(() => ctx.endpoint.status().channels[ctx.carrier] === 0, 'no channel left');
+    });
+
+    // An app and a machine are updated apart, and a handshake that refuses the other's list is a link that never opens.
+    it('opens a channel past 64 capabilities, whichever end is an older build', async () => {
+      const ctx = context();
+      const eighty = (of: string) => Array.from({ length: 80 }, (_, i) => `${of}.${i}`);
+      const identity = (capabilities: string[]) => ({ org: ctx.org, member: ctx.admin.member, device: ctx.admin.device.device.id, clientClass: 'native-mac' as const, channelKey: ctx.admin.device.channel, build: 'channel-suite', capabilities });
+      const today = { connectChannel, memoryOrgView };
+      /** What the device read of the endpoint, once `caps` came. */
+      const reads = async (device: Pick<typeof older, 'connectChannel' | 'memoryOrgView'>, capabilities: string[]) => {
+        const channel = await device.connectChannel(ctx.dial, identity(capabilities), device.memoryOrgView({ chain: ctx.chain() }), { machine: ctx.ref });
+        const seen = watch(channel);
+        await until(() => seen.messages[0], 'caps');
+        channel.close('done');
+        await until(() => ctx.endpoint.status().channels[ctx.carrier] === 0, 'no channel left');
+        return channel.peer.capabilities;
+      };
+      try {
+        // The names it has, and those still to come: an older app reads the first 64 of them.
+        const names = [...(await reads(today, [])), ...eighty('m')]; // what of its own this one offers
+        ctx.lists([...ctx.own(), ...eighty('m')]);
+        expect(await reads(today, eighty('d'))).toEqual(names);
+        expect(await reads(older, ['d.0'])).toEqual(names.slice(0, 64));
+        ctx.lists(['m.0'], 'older');
+        expect(await reads(today, eighty('d'))).toEqual(['m.0']);
+      } finally {
+        ctx.lists(null);
+      }
     });
 
     it('refuses an unknown device, a device claiming another class, and a revoked device', async () => {

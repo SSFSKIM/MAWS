@@ -40,7 +40,12 @@ export const commands = {
     owner: 'machine',
   },
   'ownerChannel.markRead': { input: z.strictObject({ appSessionId: AppSessionIdSchema, markIds: z.union([z.array(MarkIdSchema), z.literal('all')]) }), output: z.void(), owner: 'machine' },
-  'ownerChannel.folds': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ runs: z.array(StoredRunSchema).max(STORED_RUNS_MAX).nullable() }), owner: 'machine' }, // U2b
+  // Over a link the endpoint supplies the authorized conversation. An unchanged version answers runs: null.
+  'ownerChannel.folds': {
+    input: z.strictObject({ appSessionId: AppSessionIdSchema, conversation: z.string().min(1).optional(), known: z.string().length(64).optional() }),
+    output: z.strictObject({ runs: z.array(StoredRunSchema).max(STORED_RUNS_MAX).nullable(), version: z.string().length(64).optional() }),
+    owner: 'machine',
+  },
 } as const satisfies Record<`ownerChannel.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

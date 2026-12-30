@@ -8,9 +8,9 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { OrgMember } from '@shared/ipc/schema/org'; // P5 O15 M2b
 import { bareOf } from '@shared/machine/address';
-import { digest, record, status } from '../../../../../../test/support/builders';
+import { digest, record, remoteRow, status } from '../../../../../../test/support/builders';
 import { fakeClient } from '../../../../../../test/support/fake-client';
-import { at } from '../../../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { useSessions } from '../../../stores/sessions';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { fateLookupOf } from '../../model/fates';
@@ -67,6 +67,32 @@ const live = () => useSessions.setState({ engine: new Map([[A, status(A)]]), rec
 
 beforeEach(() => useSessions.setState({ engine: new Map(), records: new Map(), digests: new Map() }));
 afterEach(cleanup);
+
+describe('remote SpawnThread', () => {
+  it('links a start to its exact listed terminal, not a copy of it on another machine, and loses the link with the listing', () => {
+    const id = '9c01d2e3-0000-4000-8000-000000000001';
+    const target = `${OTHER_MACHINE}/${id}` as AppSessionId;
+    const copy = at(id as AppSessionId);
+    const answer = `Started thread fixer (session 9c01d2e3 on studio): a persistent background Claude session with its own permissions. Address: @acme/9c01d2e3 — reach it with MessageAgent.\n[sminos: started ${target}]`;
+    const row = derived((b) => {
+      b.turn('u1');
+      b.toolUse('t1', 'SpawnThread', { prompt: 'Inspect the import', host: 'studio' });
+      b.result('t1', answer);
+    }).find((row) => row.kind === 'agent_message')!;
+    const open = vi.fn();
+    const wrong = { ...remoteRow(TEST_MACHINE, id, { lane: 'A', title: 'The other session' }), appId: copy };
+    const right = { ...remoteRow(OTHER_MACHINE, id, { lane: 'A', title: 'The actual thread' }), appId: target };
+    useSessions.setState({ listed: new Map([[copy, wrong]]) });
+    const { container } = renderRow(row, { storeKey: A, actions: { ...spyActions(), known: { open, newSessionOn: () => null } } });
+    expect(container.textContent).not.toContain('The other session');
+    expect(container.querySelector('.transcript-name-link')).toBeNull();
+    act(() => useSessions.setState({ listed: new Map([[copy, wrong], [target, right]]) }));
+    fireEvent.click(screen.getByRole('button', { name: 'The actual thread' }));
+    expect(open).toHaveBeenCalledExactlyOnceWith(target);
+    act(() => useSessions.setState({ listed: new Map() }));
+    expect(container.querySelector('.transcript-name-link')).toBeNull();
+  });
+});
 
 describe('a message from another session', () => {
   it('reads whom it is from and what it says, its direction in words for a screen reader; Reply opens the composer, which sends through replyToPeer', async () => {

@@ -54,6 +54,7 @@ export function registerSessionServiceHandlers(service: SessionService, { regist
     if ((remote || op) && !shown) throw new Error('Open the delete dialog again.');
     return service.remove(id(appSessionId), stopIfLive, shown);
   });
+  register('session.addDirectory', (input, { op }) => service.addDirectory(input, op));
   register('session.rename', ({ appSessionId, title }, { reader }) => service.rename(id(appSessionId), title, reader)); // U9 (R9): a reader's answer is their own reading
   register('session.revealPath', ({ path }, { client }) => service.revealPath(path, client));
   register('session.deletions.list', async () => ({ manifests: await service.listDeletions() }));

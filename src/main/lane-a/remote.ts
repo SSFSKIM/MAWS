@@ -73,7 +73,7 @@ import { GRACE_MS } from '@shared/intent/words'; // RW6
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult, EventName, EventPayload, Shown } from '@shared/ipc/schema';
-import { STARTED_AGAIN, wakingWords } from '@shared/sessions/waking'; // RW10 G2
+import { STARTED_AGAIN, TERMINAL_WAKES_CAPABILITY, TERMINAL_WAKING_SEND, wakingWords } from '@shared/sessions/waking';
 import { failureWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import { validateCommandOutput } from '@shared/ipc/validate';
@@ -331,7 +331,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }), ...(d.code !== undefined && { code: d.code }) }));
     const accepted = [...s.accepted].flatMap(([request, at]) => at.launch === w.fold.launch() && at.appearance === w.fold.raised(request)?.appearance ? [request] : []);
     const state = w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted });
-    return state.reason === NOT_RUNNING ? { ...state, reason: wakingWords('no-wake', s.link.name) } : state; // RW10 G2: G8 starts one
+    if (state.reason !== NOT_RUNNING) return state;
+    return w.fold.wakes() && peerLists(s.link, TERMINAL_WAKES_CAPABILITY) ? { ...state, wake: true } : { ...state, reason: wakingWords('no-wake', s.link.name) };
   }
 
   /**
@@ -376,6 +377,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (s === null || state === null) return refused('no-bridge', NOT_OPEN);
     const link = state.link!;
     if (link.reason !== null) return refused(link.refusal !== null ? 'refused' : link.clientClass === 'web-cards' ? 'class' : 'offline', link.reason);
+    if (state.wake) return refused('not-running', NOT_RUNNING);
     if (state.bridge !== 'live' || state.launch === null) return refused(state.reason === wakingWords('no-wake', s.link.name) ? 'no-wake' : 'no-bridge', state.reason ?? NO_BRIDGE);
     const op = rpc === null ? undefined : OP_OF[rpc];
     if (op !== undefined && !state.ops.includes(op)) return refused('unsupported', `not in this session’s sminos${state.sminos === null ? '' : ` (${state.sminos})`}`);
@@ -726,9 +728,31 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     }
   }
 
+  /** Only a person's plain Send can go to a stopped terminal. A caption belongs to the launch that took its files. */
+  async function readyToSend(s: Session | null, attempt?: Attempt, shown?: string) {
+    const live = await liveWithin(s, 'send', attempt);
+    if (s === null || attempt === undefined || shown !== undefined || 's' in live || live.state !== 'refused' || live.code !== 'not-running') return live;
+    if (attempt.conversation !== null && attempt.conversation !== s.id) return refused('moved', wakingWords('moved', s.link.name));
+    if (now() >= attempt.pressedAt + GRACE_MS) return refused('late', `the session isn’t running on ${s.link.name}. Send it again to start it`);
+    return { s, wake: attempt };
+  }
+
+  /** The engine id names the conversation; sminos owns both the start and the delivery, under this one recorded id. */
+  async function wakingSend(s: Session, text: string, attempt: Attempt, progress: (is: ActProgress) => void): Promise<ActOutcome> {
+    const handle = s.link.act({
+      action: TERMINAL_WAKING_SEND, requires: TERMINAL_WAKES_CAPABILITY,
+      args: { session: s.id, text, ...(attempt.resume && { resume: true }) },
+      pressedAt: attempt.pressedAt, sendBy: attempt.pressedAt + GRACE_MS,
+      ...attempt.hooks('laneA.send'), // A rolled-back app must still recognize the delivery when it asks the ledger.
+    });
+    attempt.made(handle);
+    const off = handle.onProgress(progress);
+    return toldGone(s, await handle.outcome.finally(off));
+  }
+
   async function send(s: Session | null, text: string, attempt?: Attempt, shown?: string): Promise<LaneASendOutput> {
     if (text.trimStart().startsWith('/')) return Promise.resolve({ key: null, state: 'refused', reason: 'a slash command goes as a command, not as words', code: 'bad-args' });
-    const live = await liveWithin(s, 'send', attempt);
+    const live = await readyToSend(s, attempt, shown);
     if (!('s' in live)) {
       const r = live as Extract<ControlResult, { state: 'refused' }>;
       return Promise.resolve({ key: null, state: 'refused', reason: r.message, code: r.code });
@@ -757,17 +781,20 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     s.sending = true;
     try {
       for (let head = s.sends[0]; head !== undefined; head = s.sends[0]) {
-        const live = await liveWithin(s.watches.size === 0 ? null : s, 'send', head.attempt);
+        const live = await readyToSend(s.watches.size === 0 ? null : s, head.attempt, head.shown);
         let fate: ReturnType<typeof sendFate>;
         if (!('s' in live)) {
           const r = live as Extract<ControlResult, { state: 'refused' }>;
           fate = { state: 'refused', reason: r.message, code: r.code };
-        } else if (head.shown !== undefined && head.shown !== live.launch) {
+        } else if (head.shown !== undefined && (!('launch' in live) || head.shown !== live.launch)) {
           fate = { state: 'refused', reason: 'the terminal session changed', code: 'context' };
         } else {
           const { key } = head;
           const progress = (is: ActProgress) => setDelivery(s, key, { code: is === 'unknown' ? 'checking' : undefined });
-          fate = sendFate(await act(live, 'send', { text: head.text }, { progress, attempt: head.attempt, pressedAt: Date.parse(s.deliveries.get(keyOf(key))!.at) }), s.link.name);
+          const outcome = 'wake' in live
+            ? await wakingSend(s, head.text, live.wake, progress)
+            : await act(live, 'send', { text: head.text }, { progress, attempt: head.attempt, pressedAt: Date.parse(s.deliveries.get(keyOf(key))!.at) });
+          fate = sendFate(outcome, s.link.name);
         }
         setDelivery(s, head.key, { ...fate, code: fate.code });
         s.sends.shift();

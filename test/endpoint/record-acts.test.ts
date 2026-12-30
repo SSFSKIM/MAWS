@@ -264,6 +264,16 @@ describe('record.policy', () => {
     ]);
   });
 
+  it('reports other owners only when requested, including owners behind @machine', async () => {
+    const f = await machine();
+    await withSminos(f, ['audience', 'record'], [laneA(), laneB({ owners: [org.A, org.B] })]);
+    const a = await openRemote(f, org.a1, org.A);
+    expect((await call(a, 'record.policy', { session: 'app-b', coOwners: true })).output).toMatchObject({ policies: [{ coOwners: true }] });
+    expect(await f.endpoint.local.call('record.policy', { session: 'la-1', coOwners: true })).toMatchObject({ output: { policies: [{ coOwners: false }] } });
+    await giveMachine(f, [org.A, org.B]);
+    expect(await f.endpoint.local.call('record.policy', { session: 'la-1', coOwners: true })).toMatchObject({ output: { policies: [{ coOwners: true }] } });
+  });
+
   it('names one session by its listing’s id; one the caller doesn’t own, or that no frame holds, answers `unavailable` alike', async () => {
     const f = await machine();
     await withSminos(f);

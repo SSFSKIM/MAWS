@@ -13,6 +13,8 @@ export const grades = {
   'session.open': 'view', // RW5
   'session.content': 'view',
   'session.recentContent': 'view',
+  'session.earlier': 'view',
+  'session.tally': 'view',
   'session.stop': 'manage',
   'session.pendingRequest': 'view',
   'session.pendingItems': 'view', // P5 O10 M8: the broker's items, as `session.pendingRequest` reads one
@@ -38,6 +40,8 @@ export const grades = {
   'session.setModel': 'converse',
   'session.setEffort': 'converse',
   'session.setThinking': 'converse',
+  'session.addDirectory': 'manage',
+  'session.applyDirectory': 'internal',
   'session.applyFlagSettings': { floor: 'manage', byEffect: true }, // graded by the settings it applies (no arbitrary flags)
   'session.stopTask': 'converse',
   'session.rewind': 'manage',

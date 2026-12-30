@@ -4,6 +4,7 @@
 // resolver at the decision and again at every hand-over (the standing check: sheet-standing.ts). The machine is the real
 // sheet service behind the stand-in door and the services' real ledger (test/endpoint/sheet-world.ts); sminos's records
 // and the index's bindings are the suite's own, which it moves while a request is held to show what each hand-over reads.
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SheetLine } from '@shared/sheet/model';
 import type { SessionRecord } from '../../src/endpoint/sources';
@@ -40,6 +41,32 @@ const KINDS = [
 ];
 
 describe.each(KINDS)('a $kind session’s sheet, held to the caller’s rank (A1, A9)', ({ place }) => {
+  it('the right to put is the right to upload, checked for every part, even with a keeper supplied by the caller', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const S = session(0x119);
+    seed(w, S);
+    const access = (grade: 'view' | 'converse') => place(w, S, { owners: [A], shares: [{ member: B, grade }] });
+    access('view');
+    const b = await w.open(b1, B);
+    const bytes = Buffer.from('iVBORw0KGgo=', 'base64');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const args = { session: S, mediaType: 'image/png', judged: { keeper: session(0x121), keeperGen: 3 },
+      part: { id: 'example-picture-10', offset: 0, bytes: bytes.length, data: bytes.toString('base64'), sha256 } };
+    const upload = () => b.act(b.device.action({ machine: b.machine, action: 'sheet.uploadPart', args }));
+    expect((await upload()).ack).toEqual({ state: 'refused', reason: 'grade' });
+    access('converse');
+    const sent = await upload();
+    expect(sent.ack).toEqual({ state: 'accepted' });
+    const path = `uploads/store-${sha256}.png`;
+    expect(await sent.done).toEqual({ state: 'done', result: { ok: true, path } });
+    const line = { ...answer('maws-picture-0001'), images: [path] };
+    expect((await b.put(S, [line])).outcome).toMatchObject({ state: 'done', result: { ok: true } });
+    expect(w.inbox(S)).toMatchObject([{ images: [path] }]);
+    access('view');
+    expect((await upload()).ack).toEqual({ state: 'refused', reason: 'grade' });
+  });
+
   it('reads the view, a lookup and a body for `view` and refuses its put; puts for `converse`; refuses each below `view`', async () => {
     const w = await sheetWorld();
     const { A, B, C, a1, b1, c1 } = w.org;

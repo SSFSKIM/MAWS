@@ -127,6 +127,14 @@ export class SideJournal {
     return uuid;
   }
 
+  // The probe's shell command, replayed output, echo and receipt, after this session's own init.
+  bash(): void {
+    const swap = { [RECORDED.echoed.session]: this.sessionId, '/private/tmp/maws-probe2-Jy7ian': this.cwd };
+    for (const row of rowsOf(ECHOED)) {
+      if (row.seq >= 5 && row.seq <= 14 && row.seq !== 12) this.push(row.direction, swapped(row.frame, swap));
+    }
+  }
+
   started(uuid: string): void {
     this.push('in', { type: 'command_lifecycle', command_uuid: uuid, state: 'started', uuid: this.uuid(), session_id: this.sessionId });
   }

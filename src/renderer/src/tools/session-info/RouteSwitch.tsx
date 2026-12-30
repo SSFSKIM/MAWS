@@ -2,8 +2,7 @@
 // line's usage popover footer until the status line went. One button per target the routing facts offer, a retry on
 // the target that failed, and the switch's progress and failure in words under it; the machine and its sheet are
 // C11's (`switch-route.ts`, `SwitchSheet`), unchanged.
-// P5 O7 M8: the switch restarts the session (`session.stop`), which a session on another machine doesn't take from here
-// yet (lane-b/remote-unavailable.ts): each button is greyed, saying why (board ticket 815: it keeps Tab, its reason the tip
+// The switch restarts the session, on its machine (lane-b/remote-unavailable.ts): each button is greyed, saying why (board ticket 815: it keeps Tab, its reason the tip
 // and the description); disabled while a switch runs.
 import type { AppSessionId } from '@shared/graph/ids';
 import { ROUTE, SWITCH, type SwitchTarget } from '../../gateway/copy';

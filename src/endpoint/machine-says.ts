@@ -28,7 +28,7 @@ export interface MachineSaysContext {
   turnsAt(): number | null;
   /** sminos on its link; null while there is none. */
   sminos(): { version: string | null; can: readonly string[] } | null;
-  /** The engine host said that it can't write down what is asked of it. */
+  /** The engine host said that it can't write down what is asked of it, and none has said since that it can. */
   chatsClosed(): boolean;
   now(): number;
   log(line: string): void;
@@ -140,11 +140,12 @@ export class MachineSaysFeeds {
       return says.may.chat && !channel.closed ? () => !channel.closed && this.#ctx.closed() === null && same(stamp, this.#ctx.stamp()) : null;
     };
     if (parts !== null && (await may()) !== null) await parts.check(may);
-    return this.#step(member, await this.#cut(member));
+    return this.#step(member);
   }
 
-  #step(member: string, { says, stamp }: { says: MachineSays; stamp: readonly unknown[] }): Step {
-    return () => (same(stamp, this.#ctx.stamp()) ? { ok: true, output: { says } } : this.#cut(member).then((again) => this.#step(member, again)));
+  async #step(member: string): Promise<Step> {
+    const { says, stamp } = await this.#cut(member);
+    return () => (same(stamp, this.#ctx.stamp()) ? { ok: true, output: { says } } : this.#step(member));
   }
 
   async #say(open: Open): Promise<void> {
@@ -207,7 +208,7 @@ export class MachineSaysFeeds {
   #facts({ platform, maws, chats, terminals, claude, sminos }: PartsNow): MachineFacts {
     return {
       platform,
-      parts: { maws: { is: 'ok', ...maws }, chats: this.#ctx.chatsClosed() ? { is: 'down', why: 'record' } : chats, terminals, claude, sminos: this.#sminosSays(sminos) },
+      parts: { maws: { is: 'ok', ...maws }, chats: chats.is !== 'down' && this.#ctx.chatsClosed() ? { is: 'down', why: 'record' } : chats, terminals, claude, sminos: this.#sminosSays(sminos) },
       needs: NEEDS,
     };
   }

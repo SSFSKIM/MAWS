@@ -75,6 +75,7 @@ import { isNoClient, NO_CLIENT_REASON, type ClientPort } from '@shared/client/po
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { CONNECTOR_ALREADY_CONNECTED, type ConnectorSignInChanged } from '@shared/ipc/schema/connectors';
+import { refusalReason } from '@shared/ipc/remote-unavailable';
 import type { ServicesBus } from '@shared/spine/bus';
 import { Work, type Settling } from '../work';
 import type { SessionPlugin } from '@shared/plugins/plugin-connector';
@@ -100,6 +101,7 @@ const REPLY_FLUSH_MS = 50; // the browser's page written before the listener clo
 const DYNAMIC_REDIRECT: { plugin: 'maws' | 'engine'; own: 'maws' | 'engine' } = { plugin: 'maws', own: 'maws' };
 const redirectOf = ({ name, configuration }: Pick<Operation, 'name' | 'configuration'>): 'maws' | 'engine' => (configuration.scope !== 'dynamic' ? 'maws' : DYNAMIC_REDIRECT[name.startsWith('plugin:') ? 'plugin' : 'own']);
 
+type SignInPin = NonNullable<CommandInput<'connectors.signInDynamicServer'>['pressed']>;
 type SignInCommand = 'session.mcpAuthenticate' | 'session.mcpOAuthCallback' | 'session.mcpReconnect' | 'session.mcpStatus' | 'customization.serverEndpoints';
 export interface SignInHost {
   call<N extends SignInCommand & CommandName>(name: N, input: CommandInput<N>): Promise<CommandResult<N>>;
@@ -110,7 +112,8 @@ export interface SignInDeps {
   listen: ListenLoopback;
   port: Pick<ClientPort, 'openExternal'>; // the client port (OX4): the engine's authorization URL, in the asking client's browser
   emit(event: ConnectorSignInChanged): void;
-  ready(appSessionId: string): boolean; // the session's process is ready now
+  ready(appSessionId: string, pressed?: SignInPin): boolean; // this process is ready now
+  hostPinsSignIn?(): boolean; // an older host would drop the pin
   onSessionGone(listener: (appSessionId: string) => void): () => void; // its process left ready
   // why the session's engine does not use this entry, or null (P5 O7 M8: no path, the entry of the name and scope it uses;
   // U11a M8: a dynamic one, the session's server). U11h: asked at each of the three points of a press held to the rule,
@@ -149,7 +152,7 @@ export interface Kept { pointOne?: PointOne }
 
 export interface SignIn extends Settling {
   // P5 O7 M5c: `callback`, a remote asker's loopback port (./relayed-callback.ts)
-  start(input: SignInRequest & { appSessionId: string }, client: ClientRef | null, callback?: { port: number }): { opId: string };
+  start(input: SignInRequest & { appSessionId: string; pressed?: SignInPin }, client: ClientRef | null, callback?: { port: number }): { opId: string };
   cancel(opId: string): boolean;
   stop(): void;
 }
@@ -168,6 +171,7 @@ const PORT_BUSY = 'another sign-in from this device is waiting on the same callb
 interface Operation {
   opId: string;
   name: string;
+  pressed?: SignInPin;
   connector: string; // connectorKey
   configuration: SignInRequest; // the entry asked for (P5 O7 M8: by its file, or by its name and scope alone; U11a M8: a dynamic one)
   appSessionId: string;
@@ -253,15 +257,33 @@ export function createSignIn(deps: SignInDeps): SignIn {
     };
   };
 
+  // The machine's receipt can outlive the launch, and even the host. Check before replacing an operation
+  // and on each call; the host checks again where it takes the engine's control client.
+  const pinFailure = (appSessionId: string, pressed?: SignInPin): { reason: Reason; message?: string } | null => {
+    if (!pressed) return null;
+    if (!deps.hostPinsSignIn?.()) return { reason: 'engine', message: refusalReason('connectors.signInDynamicServer', machine, 'host-older') };
+    return deps.ready(appSessionId, pressed) ? null : { reason: 'session_exited' };
+  };
+
   // A host call that answered: its value, or null after failing the operation (a session gone is `session_exited`).
   async function ask<N extends SignInCommand>(op: Operation, name: N, input: CommandInput<N>): Promise<CommandOutput<N> | null> {
+    const problem = pinFailure(op.appSessionId, op.pressed);
+    if (problem) {
+      move(op, 'failed', problem);
+      return null;
+    }
     let result: CommandResult<N>;
     try {
-      result = await deps.host.call(name, input);
+      const pinned = op.pressed && name !== 'session.mcpStatus' ? { ...input, pressed: op.pressed } : input;
+      result = await deps.host.call(name, pinned);
     } catch (error) {
       result = { ok: false, error: { code: 'internal', message: error instanceof Error ? error.message : String(error) } } as CommandResult<N>;
     }
     if (!live(op)) return null;
+    if (op.pressed && !deps.ready(op.appSessionId, op.pressed)) {
+      fail(op, 'session_exited');
+      return null;
+    }
     if (result.ok) return result.value as CommandOutput<N>;
     if (!deps.ready(op.appSessionId)) fail(op, 'session_exited');
     else fail(op, 'engine', result.error.message);
@@ -390,19 +412,19 @@ export function createSignIn(deps: SignInDeps): SignIn {
   });
 
   return {
-    start({ name, scope, cwd, path, entry, appSessionId }, client, callback) {
+    start({ name, scope, cwd, path, entry, appSessionId, pressed }, client, callback) {
       const connector = connectorKey({ name, scope, cwd });
       // P5 O7 M5c: the remote asker's arming first, so a port it has armed already refuses this one and changes nothing
       // else: the receipt, then the failure; an asker gone before the return ends the operation
       const opId = randomUUID();
-      let refused = false;
+      let refused = pinFailure(appSessionId, pressed);
       let receiver: RelayedReceiver | null = null;
-      if (callback !== undefined) {
+      if (!refused && callback !== undefined) {
         receiver = client === null ? null : relayed.arm(client, callback.port, () => {
           const op = operations.get(opId);
           if (op) fail(op, 'engine', `the connection to ${machine} ended before the sign-in returned`);
         });
-        refused = receiver === null;
+        if (receiver === null) refused = { reason: 'engine', message: PORT_BUSY };
       }
       // the connector's running sign-in, and the one driving this session's engine flow for the name
       if (!refused) {
@@ -413,7 +435,7 @@ export function createSignIn(deps: SignInDeps): SignIn {
       }
       let ended!: () => void;
       void flows.track(new Promise<void>((resolve) => (ended = resolve)));
-      const op: Operation = { opId, name, connector, configuration: { name, scope, cwd, path, entry }, appSessionId, client, state: 'starting', receiver, kept: heldToRule({ name, scope, entry }) ? {} : null, listener: null, timers: new Set(), ended };
+      const op: Operation = { opId, name, connector, pressed, configuration: { name, scope, cwd, path, entry }, appSessionId, client, state: 'starting', receiver, kept: heldToRule({ name, scope, entry }) ? {} : null, listener: null, timers: new Set(), ended };
       operations.set(op.opId, op);
       if (!refused) {
         byConnector.set(connector, op.opId);
@@ -421,7 +443,7 @@ export function createSignIn(deps: SignInDeps): SignIn {
       }
       deps.emit({ opId: op.opId, name, state: 'starting', reason: null, message: null, where: null });
       if (refused) {
-        queueMicrotask(() => fail(op, 'engine', PORT_BUSY));
+        queueMicrotask(() => move(op, 'failed', refused));
         return { opId: op.opId };
       }
       queueMicrotask(() => void run(op).catch((error: unknown) => {
@@ -449,7 +471,7 @@ export function createSignIn(deps: SignInDeps): SignIn {
 
 /** What the service reads of a session's status: its process and folder, and (UX wave U11h) the plugins the engine last
  * reported and when (`EngineSessionStatus.plugins`, `pluginsObservedAt`); absent, the session counts as having reported none. */
-export interface SessionReport { process: string; cwd: string; plugins?: readonly SessionPlugin[]; pluginsObservedAt?: string | null }
+export interface SessionReport { process: string; cwd: string; launchId?: string; engineSessionId?: string | null; plugins?: readonly SessionPlugin[]; pluginsObservedAt?: string | null }
 
 export interface SignInServiceDeps {
   bus: Pick<ServicesBus, 'register' | 'emit'>;
@@ -461,6 +483,7 @@ export interface SignInServiceDeps {
   // start only while the host streams: on the daemon shape a dispatch to a parked host starts it, ahead of the
   // discovery wake that waits only for a host it woke (src/mawsd/discovery-wake.ts)
   sessions(): Promise<readonly ({ appSessionId: string } & SessionReport)[]>;
+  hostPinsSignIn?(): boolean;
   hostStreaming(): boolean;
   onHostStreaming(listener: () => void): () => void;
   // UX wave U11h (§B, "Nothing moved since point 1"): the engine host's plugin runner's operations and its plugin and
@@ -476,8 +499,8 @@ export interface SignInServiceDeps {
 // `connectors.signIn` and `connectors.signInCancel`, over the sessions the spine hears ready from the engine host.
 export function startSignIn(deps: SignInServiceDeps): Settling & { stop(): void } {
   // a ready session → its directory and (UX wave U11h) the plugins it last reported, kept from its status until it leaves
-  const ready = new Map<string, { cwd: string; plugins: readonly SessionPlugin[]; observedAt: string | null }>();
-  const keptOf = ({ cwd, plugins, pluginsObservedAt }: SessionReport) => ({ cwd, plugins: plugins ?? [], observedAt: plugins === undefined ? null : (pluginsObservedAt ?? null) });
+  const keptOf = ({ cwd, launchId, engineSessionId, plugins, pluginsObservedAt }: SessionReport) => ({ cwd, launchId, engineSessionId, plugins: plugins ?? [], observedAt: plugins === undefined ? null : (pluginsObservedAt ?? null) });
+  const ready = new Map<string, ReturnType<typeof keptOf>>();
   const goneListeners = new Set<(appSessionId: string) => void>();
   const gone = (appSessionId: string) => {
     ready.delete(appSessionId);
@@ -564,7 +587,11 @@ export function startSignIn(deps: SignInServiceDeps): Settling & { stop(): void 
     machine: deps.machine,
     port: deps.port,
     emit: (event) => void deps.bus.emit('connectors.signInChanged', event),
-    ready: (appSessionId) => ready.has(appSessionId),
+    hostPinsSignIn: deps.hostPinsSignIn,
+    ready: (appSessionId, pressed) => {
+      const session = ready.get(appSessionId);
+      return session !== undefined && (!pressed || (session.launchId === pressed.launchId && session.engineSessionId === pressed.engineSessionId));
+    },
     onSessionGone: (listener) => (goneListeners.add(listener), () => goneListeners.delete(listener)),
     check,
   });
@@ -572,7 +599,7 @@ export function startSignIn(deps: SignInServiceDeps): Settling & { stop(): void 
   // P5 O7 M8: the server the session's engine uses for the name, of the scope asked, its entry read here (`check`)
   deps.bus.register('connectors.signInServer', ({ name, scope, cwd, appSessionId, callback }, { client }) => signIn.start({ name, scope, cwd, appSessionId }, client, callback));
   // UX wave U11a M8 (§A): a dynamic connector, the session's own server of the name; nothing at the door decides it
-  deps.bus.register('connectors.signInDynamicServer', ({ name, appSessionId, entry, callback }, { client }) => signIn.start({ name, scope: 'dynamic', cwd: null, appSessionId, entry }, client, callback));
+  deps.bus.register('connectors.signInDynamicServer', ({ name, appSessionId, entry, callback, pressed }, { client }) => signIn.start({ name, scope: 'dynamic', cwd: null, appSessionId, entry, pressed }, client, callback));
   deps.bus.register('connectors.signInCancel', ({ opId }) => ({ cancelled: signIn.cancel(opId) }));
   return {
     busy: () => signIn.busy(),
