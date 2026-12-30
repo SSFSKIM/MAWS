@@ -117,7 +117,7 @@ import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_DELETE_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -1431,6 +1431,10 @@ export class Endpoint implements EndpointModule {
           void this.rl10.members.recordChanged(record);
           this.#question?.sessionChanged(record); // H8: whether a sheet's session is archived
         }
+        if (owner === 'machine' && message.name === 'session.removed') {
+          const id = (message.payload as { appSessionId?: unknown } | null)?.appSessionId;
+          if (typeof id === 'string') void this.rl10.members.recordRemoved(id);
+        }
         // ticket 851 (R4-6): a prestart's pin hidden, committed or ended: its sminos member held, processed or dropped
         if (owner === 'engine-host' && message.name === 'engine.prestart') this.rl10.members.prestart(message.payload).catch((error: unknown) => log(`endpoint: a prestart's word was not taken: ${(error as Error).message}`));
         // ticket 851 (M4's review, finding 1): the engine host's start-up adoptions ended: the pins its hidden set left out settle
@@ -1835,6 +1839,7 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.delete-conversation') return this.#services?.engineHostOffers(ENGINE_DELETE_CAPABILITY) === true;
     if (capability === 'rl2.run-acts') return this.#services?.engineHostOffers(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY) === true; // RW10 G10: an earlier host would drop a plan's mode
     if (capability === 'rl2.dynamic-sign-in') return this.#services?.engineHostOffers(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true;
     if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;

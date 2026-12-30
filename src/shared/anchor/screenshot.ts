@@ -30,7 +30,7 @@ export async function readScreenshotBlock(path: string, roots: readonly string[]
   return { type: 'image', source: { type: 'base64', media_type: mediaType, data } };
 }
 
-async function readScreenshot(path: string, roots: readonly string[]): Promise<{ mediaType: NonNullable<ReturnType<typeof imageTypeOf>>; data: string }> {
+export async function readScreenshot(path: string, roots: readonly string[]): Promise<{ mediaType: NonNullable<ReturnType<typeof imageTypeOf>>; data: string }> {
   const real = await realpath(path).catch(() => null);
   if (real === null) throw new ScreenshotRefused('not found');
   const allowed = await Promise.all(roots.map((root) => realpath(root).catch(() => null)));

@@ -29,7 +29,7 @@ export function UpdateThere({ machine, name, title, lead, facts, line, allowed, 
   const any = useSetupRuns((s) => s.runs.get(machine));
   const run = any?.press === 'update-maws' ? any : undefined;
   const other = any !== undefined && run === undefined && any.at === 'running' ? any : null;
-  const never = useTerminals((s) => run !== undefined && neverOpened(s.terminals.find(({ id }) => id === run.terminal)));
+  const never = useTerminals((s) => run !== undefined && neverOpened(s.terminals.find(({ id }) => id === run.terminal), run.at));
   const elsewhere = useSetupRuns((s) => s.elsewhere.has(machine));
   const found = useCondition(machine);
   const up = found?.condition.phase === 'up';

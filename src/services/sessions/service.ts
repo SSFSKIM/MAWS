@@ -22,13 +22,14 @@ import { HANDOVER_REINIT_FAILED } from '@shared/graph/enums'; // P5 O16 M3b
 import type { EngineSessionStatus } from '@shared/engine/status'; // P5 O16 M3b
 import type { PtyId } from '@shared/ipc/schema/pty';
 import type { LaunchedBy, SessionRecord } from '@shared/graph/session';
-import { worktreeDirName } from '@shared/sessions/worktree';
+import { readRemoval, removeChecked } from './remove-worktree';
+import { worktreeDirName, type RemovalPreview } from '@shared/sessions/worktree';
 import type { FirstMessage, ForkTarget, Location, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import { isNoClient, NO_CLIENT_REASON } from '@shared/client/port';
 import type { ClientRef, HandlerOp, Reader } from '@shared/ipc/client';
-import type { ArchiveOutcome, DeleteOutcome, StartOptions } from '@shared/ipc/schema/session';
+import type { ArchiveOutcome, DeleteOutcome, DeleteShown, StartOptions } from '@shared/ipc/schema/session';
 import { emptyProgress, HostError, hostCall, STOP_WAIT_MS, WATCHDOG_MS, type SessionServiceDeps } from './context';
 import { DeletionManifests, type DeletionManifest } from './delete-manifest';
 import { checkAdditionalDirectories, checkLocation, sessionDirectoryOf, trustDirectoryOf, type RuleVerdict } from './intent-rules';
@@ -83,7 +84,7 @@ import { RewindNotes, type ConversationAct } from './rewind-note'; // P5 O3-D M4
 import { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
 import { untilLaunching } from './until-launching'; // U9 (M2)
 import { HostCommandError } from '@shared/host/runtime';
-import { ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
+import { ENGINE_DELETE_CAPABILITY, ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
 import { PrestartRequests, prestartLaunch, prestartShapeRefusal, skipped, type PrestartAnswer } from './prestart'; // ticket 851, M3
 import type { LaunchSpec } from '@shared/engine/launch-spec'; // ticket 851, M3's review
 
@@ -1330,11 +1331,17 @@ export class SessionService {
   // record exists when the asking device opens its tab), and a setup that fails before then throws its own sentence. Any
   // other guard outcome is answered as it is, its intent dropped: no card can be drawn for it on another machine.
   async forkFromAnotherMachine(appSessionId: AppSessionId, target: ForkTarget, args: { message: FirstMessage | null; rewindTo: MessageUuid | null }): Promise<StartOutcome> {
-    const allocated = await this.allocateFork(appSessionId, target, args, (source) => {
-      const mode = source.permissionMode.requested;
-      if (this.deps.aboveCeiling?.(mode) ?? true) throw new CeilingRefused(mode);
-    });
-    if (typeof allocated !== 'string') return allocated;
+    const allocated = await this.allocateFork(appSessionId, target, args, this.withinCeiling);
+    return typeof allocated === 'string' ? this.startForAnotherMachine(allocated) : allocated;
+  }
+
+  private readonly withinCeiling = (source: SessionRecord): void => {
+    const mode = source.permissionMode.requested;
+    if (this.deps.aboveCeiling?.(mode) ?? true) throw new CeilingRefused(mode);
+  };
+
+  // A fork's or a side thread's start for another machine: answered at `launching`, its intent dropped when it doesn't start.
+  private async startForAnotherMachine(allocated: AppSessionId): Promise<StartOutcome> {
     this.askedElsewhere.add(allocated); // observation set 4's review: its launches' auto fallback is held to the ceiling too
     const launching = untilLaunching((listener) => (this.setupListeners.add(listener), () => void this.setupListeners.delete(listener)), allocated);
     let outcome: StartOutcome;
@@ -1390,11 +1397,24 @@ export class SessionService {
   // thread's. A screenshot outside the allowed roots throws `ScreenshotRefused`, and a first message larger than a send
   // may be `InvalidSideInput`, both before anything is created.
   async openSideThread(appSessionId: AppSessionId, from: SideThreadFrom): Promise<StartOutcome> {
-    const allocated = await this.serial(appSessionId, async (): Promise<StartOutcome | AppSessionId> => {
+    const allocated = await this.allocateSideThread(appSessionId, from);
+    return typeof allocated === 'string' ? this.startFork(allocated) : allocated;
+  }
+
+  // RW10 G10: the same asked from another machine, held to the machine's ceiling and answered as a fork from there is.
+  async openSideThreadFromAnotherMachine(appSessionId: AppSessionId, from: SideThreadFrom): Promise<StartOutcome> {
+    const allocated = await this.allocateSideThread(appSessionId, from, this.withinCeiling);
+    return typeof allocated === 'string' ? this.startForAnotherMachine(allocated) : allocated;
+  }
+
+  // The thread's intent over the parent read here, unless a guard refuses or `judge` throws (each before anything is written).
+  private allocateSideThread(appSessionId: AppSessionId, from: SideThreadFrom, judge?: (source: SessionRecord) => void): Promise<StartOutcome | AppSessionId> {
+    return this.serial(appSessionId, async (): Promise<StartOutcome | AppSessionId> => {
       const s = await this.ready();
       const source = s.sessions.get(appSessionId);
       const refusal = await sideThreadRefusal(s, appSessionId);
       if (source === null || refusal !== null) return { status: 'refused', appSessionId, ...(refusal ?? { reason: 'unknown_session', message: `no session ${appSessionId}` }) };
+      judge?.(source);
       // UX wave U5a: a comment's `more` joins it, oldest first, in one first message; a refused screenshot of the k-th
       // later comment names `more.<k>`
       const content: ContentBlock[] =
@@ -1416,7 +1436,6 @@ export class SessionService {
       await this.putIntent(intent);
       return intent.appSessionId;
     });
-    return typeof allocated === 'string' ? this.startFork(allocated) : allocated;
   }
 
   // `side.sendToMain` (Design §8): the anchored comment to the parent itself.
@@ -1454,15 +1473,38 @@ export class SessionService {
     if (record !== null && record.engineSessionId !== null) this.deps.releaseEnd?.({ session: record.engineSessionId, cwd: record.directory });
   }
 
-  remove(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteOutcome> {
+  async checkWorktree(appSessionId: AppSessionId): Promise<RemovalPreview> {
+    return readRemoval(await this.ready(), appSessionId);
+  }
+
+  removeWorktree(appSessionId: AppSessionId, shown: RemovalPreview, discard: boolean) {
+    return this.serial(appSessionId, async () => removeChecked(await this.ready(), appSessionId, shown, discard));
+  }
+
+  private async checkRemoteDelete(): Promise<void> {
+    if (!(await this.hostLists(ENGINE_DELETE_CAPABILITY))) throw new Error('MAWS is finishing an update. Try again in a moment.');
+    if (!this.deps.checkTrash) throw new Error('This machine has no Trash. Nothing was deleted.');
+    await this.deps.checkTrash().catch(() => { throw new Error('This machine can’t use its Trash. Nothing was deleted.'); });
+  }
+
+  remove(appSessionId: AppSessionId, stopIfLive: boolean, shown?: DeleteShown): Promise<DeleteOutcome> {
     return this.serial(appSessionId, async () => {
+      if (shown) await this.checkRemoteDelete();
       const retiring = this.deps.index.sessions.get(appSessionId); // MAWS #974: read before the record goes
-      const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive);
+      const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive, shown);
       if (outcome.status === 'deleted') {
-        this.endRelease(retiring); // MAWS #974
-        await this.rewinds.clear(appSessionId); // P5 O3-D M4: no conversation to repair
-        // P5 O12 M11: the spawner's proof goes with the record; one left behind names a session that is gone
-        await this.spawnerProofs.remove(appSessionId).catch((error: unknown) => this.log(`the spawner's proof of ${appSessionId} was not removed: ${error instanceof Error ? error.message : String(error)}`));
+        // The record is gone. A leftover note must not turn a committed delete into a refusal.
+        const clean = async (what: string, remove: () => void | Promise<void>) => {
+          try {
+            await remove();
+          } catch (error) {
+            this.log(`could not clear ${what} for ${appSessionId}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        };
+        await clean('the deletion manifest', () => this.manifests.remove(appSessionId));
+        await clean('the release', () => this.endRelease(retiring));
+        await clean('the rewind note', () => this.rewinds.clear(appSessionId));
+        await clean('the spawner’s proof', () => this.spawnerProofs.remove(appSessionId));
       }
       return outcome;
     });
@@ -1470,7 +1512,10 @@ export class SessionService {
 
   // What a delete would move, for its sheet; a delete interrupted half-way, for the session's tab ("Finish deleting"
   // is `session.delete` again; "Keep" drops the manifest and leaves what did not move where it is).
-  previewDeletion = async (appSessionId: AppSessionId) => previewDeletion(await this.ready(), appSessionId);
+  previewDeletion = async (appSessionId: AppSessionId, remote = false) => {
+    if (remote) await this.checkRemoteDelete();
+    return previewDeletion(await this.ready(), appSessionId, remote);
+  };
   listDeletions = async (): Promise<DeletionManifest[]> => this.ready().then(() => this.manifests.list());
   keepDeletion = (appSessionId: AppSessionId): Promise<void> => this.serial(appSessionId, () => this.manifests.remove(appSessionId));
 

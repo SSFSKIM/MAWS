@@ -39,6 +39,8 @@ import { openComment, registerSidePane } from '../register';
 import { showSideChild, sidePaneOf, useSidePane } from '../store';
 import { CommentCardHost, type CardFrame } from './CardHost';
 import { useCommentCard } from './store';
+import { applyRemoteSession, resetRemoteLaneBStore } from '../../lane-b/remote-session'; // RW10 G10
+import { remoteSessionState } from '../../lane-b/test-support/remote-session';
 import { preloadOf } from '../../test-support/preload-of';
 import { accessibleText } from '../../test-support/accessible-text';
 
@@ -161,6 +163,12 @@ describe('the card becomes the thread', () => {
     expect(await within(echo as HTMLElement).findByRole('progressbar', { name: 'Starting…' })).toBeTruthy();
     expect(replyField().disabled).toBe(true); // no record yet
     expect(replyField().placeholder).toBe('Reply…'); // P442
+
+    // RW10 G10: on another machine, one its machine gives nothing of says so, with another try at the same thread
+    act(() => applyRemoteSession(remoteSessionState(child, { stream: 'ended', reason: 'mini can’t place this session' })));
+    expect(card()!.querySelector('[data-thread-unopened]')?.textContent).toBe('mini can’t place this sessionTry again');
+    expect(within(card()!).queryByRole('progressbar')).toBeNull();
+    act(() => resetRemoteLaneBStore());
 
     withRecord();
     await waitFor(() => expect(useTranscriptStore.getState().entries[child]?.phase).toBe('live'));

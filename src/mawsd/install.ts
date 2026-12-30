@@ -290,9 +290,20 @@ async function runsAsked(error: unknown, flip: ReleaseFlip, ran: number | null, 
     }
     now = pid();
   }
-  if (now !== 0) await deps.sleep(LIVES_MS);
-  if (now === 0 || pid() !== now) throw new NotRunningError(`${why}; mawsd doesn’t run now`);
-  if (runningRelease(unit, deps) !== (flip.flipped ? flip.previous : flip.release)) throw new UnderWayError(`${why}; which release runs now could not be told`);
+  // one that ended may be followed by one that stays: the manager tries again
+  for (let looks = 0, was = -1; now !== 0 && now !== was; looks++) {
+    if (looks === 3) throw new UnderWayError(`${why}; mawsd ends and is started again`);
+    await deps.sleep(LIVES_MS);
+    [was, now] = [now, pid()];
+  }
+  if (now === 0) throw new NotRunningError(`${why}; mawsd doesn’t run now`);
+  let runs: ReturnType<typeof runningRelease> = 'elsewhere';
+  try {
+    runs = runningRelease(unit, deps);
+  } catch {
+    // told below
+  }
+  if (runs !== (flip.flipped ? flip.previous : flip.release)) throw new UnderWayError(`${why}; which release runs now could not be told`);
   return !flip.flipped;
 }
 

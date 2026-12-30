@@ -50,15 +50,21 @@ export function registerSessionServiceHandlers(service: SessionService, { regist
   register('session.archive', ({ appSessionId, onlyIfIdle, unlessWorking }) => service.archive(id(appSessionId), { onlyIfIdle, unlessWorking }));
   register('session.takeOverPane', ({ pid }) => service.takeOverPane(pid));
   register('session.takeOver', ({ appSessionId, holder, paneId }) => service.takeOver(id(appSessionId), holder, paneId)); // W7
-  register('session.delete', ({ appSessionId, stopIfLive }) => service.remove(id(appSessionId), stopIfLive));
+  register('session.worktree.preview', ({ appSessionId }) => service.checkWorktree(id(appSessionId)));
+  register('session.worktree.remove', ({ appSessionId, shown, discard }) => service.removeWorktree(id(appSessionId), shown, discard));
+  register('session.delete', ({ appSessionId, stopIfLive, shown }, { op, remote }) => {
+    if ((remote || op) && !shown) throw new Error('Open the delete dialog again.');
+    return service.remove(id(appSessionId), stopIfLive, shown);
+  });
   register('session.addDirectory', (input, { op }) => service.addDirectory(input, op));
   register('session.rename', ({ appSessionId, title }, { reader }) => service.rename(id(appSessionId), title, reader)); // U9 (R9): a reader's answer is their own reading
   register('session.revealPath', ({ path }, { client }) => service.revealPath(path, client));
   register('session.deletions.list', async () => ({ manifests: await service.listDeletions() }));
   register('session.deletions.keep', ({ appSessionId }) => service.keepDeletion(id(appSessionId)));
-  register('session.deletions.preview', ({ appSessionId }) => service.previewDeletion(id(appSessionId)));
+  register('session.deletions.preview', ({ appSessionId }, { remote }) => service.previewDeletion(id(appSessionId), remote));
   // E3 start: the side namespace's main commands (E3 execution document, Design §3, §8 and §9)
-  register('side.thread.open', ({ appSessionId, from }) => relaySide(['from'], () => service.openSideThread(id(appSessionId), from)));
+  // RW10 G10: one under an operation's claim is another machine's, held to the ceiling as its fork is
+  register('side.thread.open', ({ appSessionId, from }, { op }) => relaySide(['from'], () => (op === undefined ? service.openSideThread(id(appSessionId), from) : relayCeiling(() => service.openSideThreadFromAnotherMachine(id(appSessionId), from)))));
   register('side.sendToMain', (input) => relaySide([], () => service.sendToMain(input)));
   register('side.screenshot.preview', ({ appSessionId, screenshot }) => relaySide([], () => service.screenshotPreview(id(appSessionId), screenshot.path))); // E11 F2b (Q4)
   // E3 end
@@ -103,7 +109,7 @@ async function relaySide<T>(at: string[], call: () => Promise<T>): Promise<T> {
   }
 }
 
-// The UX wave (U9, M2): a fork from another machine above the machine's ceiling is `internal` with the refusal and the
+// The UX wave (U9, M2): a fork, or a side thread, from another machine above the machine's ceiling is `internal` with the refusal and the
 // mode in `issues`, which the asking device words (src/main/lane-b/remote-outcomes.ts); every other throw as `relay`'s.
 async function relayCeiling<T>(call: () => Promise<T>): Promise<T> {
   try {

@@ -14,6 +14,7 @@ export interface ContentComment {
   anchor: Anchor;
   text: string;
   screenshot: AnchorScreenshot | null;
+  picture?: { mediaType: string; data: string }; // RW10 G10: the screenshot itself, from another machine
 }
 
 export function withoutScreenshot(anchor: Anchor): Anchor {
@@ -41,7 +42,8 @@ export function lineageAnchor(anchor: Anchor): Anchor {
 export async function commentsContent(comments: readonly ContentComment[], destination: Destination, roots: () => Promise<string[]>, at: (index: number) => (string | number)[]): Promise<ContentBlock[]> {
   let allowed: Promise<string[]> | null = null;
   const images: ContentBlock[] = [];
-  for (const [index, { screenshot }] of comments.entries()) {
+  for (const [index, { screenshot, picture }] of comments.entries()) {
+    if (picture !== undefined) images.push({ type: 'image', source: { type: 'base64', media_type: picture.mediaType, data: picture.data } });
     if (screenshot === null) continue;
     allowed ??= roots();
     try {
@@ -51,7 +53,7 @@ export async function commentsContent(comments: readonly ContentComment[], desti
     }
   }
   const text = commentsMessage(
-    comments.map((comment) => ({ anchor: withoutScreenshot(comment.anchor), text: comment.text, screenshot: comment.screenshot !== null })),
+    comments.map((comment) => ({ anchor: withoutScreenshot(comment.anchor), text: comment.text, screenshot: comment.screenshot !== null || comment.picture !== undefined })),
     destination,
   );
   return [...images, { type: 'text', text }];

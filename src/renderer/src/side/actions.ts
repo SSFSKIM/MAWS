@@ -15,12 +15,15 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { SIDE_QUESTION_CAP } from '@shared/ipc/schema/side'; // UX wave U5b: a comment's text cap
 import type { FirstMessage } from '@shared/sessions/intent';
+import type { SideThreadFrom } from '@shared/ipc/schema/side'; // RW10 G10
 import { ipc } from '../ipc/client';
 import { isRemoteLaneA } from '../lane-a/remote-session';
 import { panelHost, shownSession, usePanelHost } from '../panel/host';
 import { REMOTE_TERMINAL_TEXT_MAX } from '../session/controls/lane-a';
 import { screenshotRoom, sendToSession, sessionControls } from '../session/controls/controls-for';
-import { adoptFork, titleOf } from '../sessions/record-ops';
+import { isOverRl2 } from '../lane-b/remote-session'; // RW10 G10
+import { untilKnown } from '../lane-b/late-outcome';
+import { adoptFork, adoptThere, titleOf } from '../sessions/record-ops';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { toast } from '../stores/notices';
 import { useSessions, type SessionsState } from '../stores/sessions';
@@ -64,17 +67,23 @@ function revealNewThread(parent: AppSessionId, child: AppSessionId): void {
 // same text from the same input; the screenshot's image block is main's alone, and a prefill could not take it back.
 const threadMessage = (text: string): FirstMessage => ({ content: text, display: text });
 
+// A side thread opened from `from`, on the parent's machine, once (RW10 G10): one whose end isn't known yet is asked about
+// until it is, never sent again. One here is adopted as C10's fork is, `message` what its declined setup hands back.
+async function openedThread(parent: AppSessionId, from: SideThreadFrom, message: () => string, client: MawsBridge): Promise<{ ok: true; appSessionId: AppSessionId } | { ok: false; error: string }> {
+  const result = await untilKnown(client, await client.invoke('side.thread.open', { appSessionId: parent, from }));
+  if (!result.ok) return { ok: false, error: result.error.message };
+  return isOverRl2(parent) ? adoptThere(parent, result.value) : adoptFork(parent, result.value, threadMessage(message()));
+}
+
 // "Continue as a side thread": the answered exchanges (and what the person typed beside them) open a side thread of the
 // parent, adopted as C10's fork is, and the parent's pane turns to it: on screen from the parent's `/btw` card, and
 // from a thread's questions under its thread view (the parent there is the thread, not the shown session) waiting in
 // the thread's own panel, with a toast saying where.
 export async function promoteSide(parent: AppSessionId, text: string | null, client: MawsBridge = ipc): Promise<{ ok: true } | { ok: false; error: string }> {
   const exchanges = promotable(sidePaneOf(useSidePane.getState(), parent).exchanges ?? []);
-  const result = await client.invoke('side.thread.open', { appSessionId: parent, from: { kind: 'btw', exchanges, text } });
-  if (!result.ok) return { ok: false, error: result.error.message };
   // ticket 733a: the thread's session does not exist yet, so its segment's id is random (Design 3, "The tag id"); main
   // composes what is sent with an id of its own, and this copy is only what a declined setup hands back
-  const adopted = await adoptFork(parent, result.value, threadMessage(promotionMessage(exchanges, text, pastedTagId(null))));
+  const adopted = await openedThread(parent, { kind: 'btw', exchanges, text }, () => promotionMessage(exchanges, text, pastedTagId(null)), client);
   if (!adopted.ok) return adopted;
   revealNewThread(parent, adopted.appSessionId);
   return { ok: true };
@@ -121,10 +130,8 @@ function withoutScreenshot(anchor: Anchor): Anchor {
 
 async function openThread(parent: AppSessionId, [first, ...more]: CommentInput[], options: { reveal?: () => boolean }, client: MawsBridge): Promise<SendOutcome> {
   const from = { kind: 'comment' as const, ...first!, ...(more.length > 0 && { more }) };
-  const result = await client.invoke('side.thread.open', { appSessionId: parent, from });
-  if (!result.ok) return { ok: false, error: result.error.message };
-  const message = commentsMessage([first!, ...more].map(({ anchor, text, screenshot }) => ({ anchor, text, screenshot: screenshot !== null })), 'thread');
-  const adopted = await adoptFork(parent, result.value, threadMessage(message));
+  const message = () => commentsMessage([first!, ...more].map(({ anchor, text, screenshot }) => ({ anchor, text, screenshot: screenshot !== null })), 'thread');
+  const adopted = await openedThread(parent, from, message, client);
   if (!adopted.ok) return adopted;
   if (options.reveal?.() ?? true) revealNewThread(parent, adopted.appSessionId);
   return { ok: true, to: 'thread', child: adopted.appSessionId };

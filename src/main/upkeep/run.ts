@@ -436,6 +436,8 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       const from = buildNamed(state);
       const way = wayOf(state, link);
       const ends = await endsOf(machine, chats);
+      const since = await mayPress(machine, deps); // the machine took its time over that
+      if (since !== null) return { answered: false, why: since };
       if ((await deps.boundAt(machine)) !== under) return { answered: false, why: 'unread' };
       if (busy()) return { answered: false, why: 'busy' };
       const question = way.by === 'there' ? null : hold(way.by === 'ssh' ? { machine, under, act: 'update', from } : { machine, under, act: 'there' });
@@ -491,7 +493,11 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
           log(`upkeep: ${question.act} of ${machine} wasn't begun, it couldn't be written down: ${(error as Error).message}`);
           return refused('unwritten');
         }
-        for (const [each, { machine: of }] of [...questions]) if (of === machine) questions.delete(each); // what they asked about is over
+        for (const [each, { machine: of }] of [...questions]) {
+          if (of !== machine) continue;
+          questions.delete(each); // what they asked about is over
+          if (each !== id) deps.withdrawn(each);
+        }
         const work = (run: Live, session: SshSession) => (question.act === 'update' ? update(run, session, record, question, keys) : serve(run, session, record, question, keys));
         const over = (end: RunEnd) => {
           if (end.is === 'in' || end.is === 'unknown') return record.end(end.is);
@@ -514,6 +520,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       return true;
     },
     dismiss(machine) {
+      if (taking.has(machine)) return; // what is put away may be what is being confirmed
       if (seen().some(({ told }) => told.machine === machine && told.end === null)) return;
       unasked(machine);
       if (!going(machine)) runs.delete(machine);

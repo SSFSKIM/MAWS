@@ -50,7 +50,8 @@ export interface SessionServiceDeps {
   chatFolders: string; // the folder the chats in no project get theirs in (chat-folders.ts' chatFoldersParent)
   env: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>; // the environment the engine receives (C3's login-shell capture)
   emit: Emit;
-  trash: (path: string) => Promise<void>; // shell.trashItem
+  trash: (path: string) => Promise<void>;
+  checkTrash?(): Promise<void>;
   port: Pick<ClientPort, 'reveal'>; // the client port (OX4): `session.revealPath` shows a place in Finder
   replay?: ReplaySeam | null; // the e2e seam (MAWS_E2E_REPLAY_FIXTURES)
   folders?: () => Pick<FolderBindings, 'again' | 'forLaunch'> | null; // RW9 F6: the folders opened from another machine

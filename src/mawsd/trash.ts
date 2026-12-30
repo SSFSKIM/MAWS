@@ -12,7 +12,7 @@
 // empty directory and a file with an empty file, which a copy across devices fills; a symlink with its own copy (the link
 // it names), which needs no copy across devices. The root applies the e2e seam (`trashFor`, MAWS_E2E_TRASH_DIR) around this, as it does around main's.
 import { randomUUID } from 'node:crypto';
-import { cp, lstat, mkdir, readlink, rename as fsRename, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
+import { access, constants, cp, lstat, mkdir, readlink, rename as fsRename, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 
 export interface TrashOptions {
@@ -21,6 +21,20 @@ export interface TrashOptions {
   env: NodeJS.ProcessEnv;
   now?: () => Date;
   rename?: (from: string, to: string) => Promise<void>; // a test's EXDEV
+}
+
+const linuxTrash = ({ env, home }: TrashOptions) => join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'Trash');
+
+// Before offering to stop a chat, check that the same Trash the move uses can take it. Never fall back to unlink.
+export async function checkTrash(options: TrashOptions): Promise<void> {
+  const scratch = options.env.MAWS_E2E === '1' && options.env.MAWS_E2E_TRASH_DIR;
+  const dirs = scratch ? [scratch] : options.platform === 'darwin' ? [join(options.home, '.Trash')]
+    : options.platform === 'linux' ? ['files', 'info'].map((dir) => join(linuxTrash(options), dir)) : [];
+  if (dirs.length === 0) throw new Error('This machine has no Trash.');
+  for (const dir of dirs) {
+    if (!scratch) await mkdir(dir, { recursive: true, mode: 0o700 });
+    await access(dir, constants.W_OK | constants.X_OK);
+  }
 }
 
 export async function trashPath(path: string, options: TrashOptions): Promise<void> {
@@ -63,7 +77,7 @@ export async function trashPath(path: string, options: TrashOptions): Promise<vo
     }
   }
   if (options.platform === 'linux') {
-    const trash = join(options.env.XDG_DATA_HOME || join(options.home, '.local', 'share'), 'Trash');
+    const trash = linuxTrash(options);
     const files = join(trash, 'files');
     const info = join(trash, 'info');
     await mkdir(files, { recursive: true, mode: 0o700 });

@@ -320,8 +320,13 @@ describe('a restart that takes the service manager long', () => {
       await expect(update({}, NEW, ends(1, stopped))).rejects.toMatchObject({ name: 'NotRunningError' });
       expect(current()).toBe(name(OLD));
     });
-    it.each([['ends', () => start(null)], ['ends and is tried again', () => start(name(OLD))]])('and starts and %s: MAWS doesn’t run there', async (_, meanwhile) => {
-      await expect(update({}, NEW, { ...ends(1, stopped), sleep: async () => meanwhile() })).rejects.toMatchObject({ name: 'NotRunningError' });
+    it.each<[string, (looks: number) => void, string]>([
+      ['ends: MAWS doesn’t run there', () => start(null), 'NotRunningError'],
+      ['ends, and the next one stays: the old one runs', (looks) => looks === 1 && start(name(OLD)), 'UnitError'],
+      ['ends each time: nobody can say yet', () => start(name(OLD)), 'UnderWayError'],
+    ])('and starts and %s', async (_, meanwhile, says) => {
+      let looks = 0;
+      await expect(update({}, NEW, { ...ends(1, stopped), sleep: async () => meanwhile((looks += 1)) })).rejects.toMatchObject({ name: says });
     });
     it('and whose start takes long too: nobody can say yet', async () => {
       managers.script(START, { status: null });

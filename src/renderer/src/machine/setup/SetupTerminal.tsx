@@ -7,10 +7,10 @@ import { terminals, type TerminalInfo } from '../../terminal/registry';
 import { KeysAway } from '../../tools/terminal/KeysAway';
 import { TEXT_ACTION } from '../../settings-tab/parts';
 import { READY } from './copy';
-import { useSetupRuns } from './run';
+import { useSetupRuns, type RunAt } from './run';
 
-/** Whether a terminal couldn't be opened, which its own row says. */
-export const neverOpened = (info: TerminalInfo | undefined): boolean => info?.status === 'exited' && info.error !== null;
+/** Whether there is no terminal to use, nor was: it couldn't be opened, or was gone before its first prompt. */
+export const neverOpened = (info: TerminalInfo | undefined, at: RunAt | undefined): boolean => (info?.status === 'exited' && info.error !== null) || (at === 'starting' && (info?.status === 'exited' || info?.status === 'lost'));
 
 /** `again`: how one that couldn't be opened is tried again, where that is more than opening it. */
 export function SetupTerminal({ machine, name, again }: { machine: MachineRef; name: string; again?(): void }) {
@@ -25,7 +25,7 @@ export function SetupTerminal({ machine, name, again }: { machine: MachineRef; n
     return () => terminals.unmount(id);
   }, [id]);
   if (run === undefined) return null;
-  const never = info !== undefined && neverOpened(info);
+  const never = info !== undefined && neverOpened(info, run.at);
   return (
     <div className="mt-2 flex flex-col gap-1.5" data-setup-terminal={run.at}>
       <div className={`relative h-44 overflow-hidden rounded-sm border border-border bg-[var(--term-bg)] ${never ? 'hidden' : ''}`}>
@@ -35,7 +35,7 @@ export function SetupTerminal({ machine, name, again }: { machine: MachineRef; n
       {never && (
         <>
           <p role="alert" className="m-0 text-warning">
-            {info.error}{' '}
+            {info.error ?? READY.gone(name)}{' '}
             <button type="button" className={TEXT_ACTION} onClick={() => (again !== undefined ? again() : void terminals.respawn(info.id).catch(() => {}))}>{READY.tryAgain}</button>
           </p>
           {run.line !== '' && <Line words={READY.byHand(name)} line={run.line} />}

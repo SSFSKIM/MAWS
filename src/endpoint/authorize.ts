@@ -274,7 +274,7 @@ const decided = (decision: Decision): Standing => ({ decision });
 const standless = (decision: Decision): Decision => (!decision.ok && decision.reason === 'unavailable' ? { ...decision, settling: true } : decision);
 /** The part of a record a decision rests on. */
 /** UX wave U9 (M2): the rows that fork their target session, which the caller must also view (step 4). */
-const FORKS: ReadonlySet<string> = new Set(['session.fork']);
+const FORKS: ReadonlySet<string> = new Set(['session.fork', 'side.thread.open']);
 const standingOf = (record: SessionRecord | null) => (record === null ? null : JSON.stringify([record.owners, record.access ?? 'listed', record.shares ?? [], record.policyRev]));
 // C6.3 (the branch review): a decision's reads write nothing (`peek`), so no caller, below the floor or not, causes a write
 const peekRecord = (records: RecordSource, target: SessionTarget): SessionRecord | null => (records.peek !== undefined ? records.peek(target) : records.record(target));
@@ -841,6 +841,8 @@ export class Authorizer {
       return binding.target !== null && binding.member === who.member && queryable.has(request.name) && owned ? { ok: true, target: binding.target } : refuse('class');
     }
     if (binding.member !== who.member) return refuse('grade');
+    const destructive = request.name === 'session.delete' || request.name === 'session.worktree.remove';
+    if (destructive && !(await reads.owners()).includes(who.member)) return refuse('owners-only');
     // P5 O7 M5a: an artifact act's stored target, placed again through the rule: `view` on it still (the orphan form, the
     // machine's owners alone). A web-cards device acts on no artifact.
     if (binding.artifact !== undefined) {
@@ -858,6 +860,7 @@ export class Authorizer {
     if (waited && record === null) return refuse('unavailable');
     if (binding.target !== null) {
       const rank = sessionRank(record, who.member, await reads.owners());
+      if (destructive && !owns(record, who.member, await reads.owners())) return refuse('grade');
       if (waited && this.ctx.records.linked?.() === false) return refuse('unavailable');
       return rankAtLeast(rank, 'view') ? { ok: true, target: binding.target } : refuse(this.#noStanding());
     }

@@ -68,6 +68,24 @@ async function until(check: () => boolean, what: string, ms = 3_000): Promise<vo
   }
 }
 
+it('a stop for a remote deletion checks both the launch and its conversation before stopping', async () => {
+  const host = engineHost();
+  const id = 'app-delete' as AppSessionId;
+  await host.call('session.launch', { spec: spec(id, 'spikes/protocol-probe/fixtures/reads.jsonl') });
+  await until(() => host.ipc.table.get(id)?.lifecycle === 'ready', 'ready');
+  const status = host.ipc.table.get(id)!.status();
+  const shown = { launch: status.launchId, conversation: status.engineSessionId! };
+  try {
+    for (const stale of [{ ...shown, launch: 'older' }, { ...shown, conversation: 'older' }]) {
+      expect(await host.call('session.stop', { appSessionId: id, reason: 'archive', shown: stale })).toMatchObject({ skipped: true, exited: false });
+      expect(host.ipc.table.get(id)?.lifecycle).toBe('ready');
+    }
+    expect(await host.call('session.stop', { appSessionId: id, reason: 'archive', shown })).toMatchObject({ exited: true });
+  } finally {
+    await host.ipc.table.shutdown({ graceMs: 0 });
+  }
+});
+
 describe('engine.models', () => {
   it('answers builtin with no cache, cached after an initialize response was observed, live after refresh against a ready session', async () => {
     const host = engineHost();
