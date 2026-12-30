@@ -1,6 +1,6 @@
 # A folder on another machine, before a chat runs in it
 
-Contract X7: `rl2.folders`, IPC 119, RL2 1.28; its Git, `rl2.folders.git`, IPC 121, RL2 1.30. For whoever builds a tool on a folder that has no session. Why it is so: [the design](../doperpowers/specs/2026-12-30-rw9-f1-binding-design.md). Schemas: [`schema/folder.ts`](../../src/shared/ipc/schema/folder.ts), [`folder-binding.ts`](../../src/shared/machine/folder-binding.ts).
+Contract X7: `rl2.folders`, IPC 119, RL2 1.28; its Git, `rl2.folders.git`, IPC 122, RL2 1.31. For whoever builds a tool on a folder that has no session. Why it is so: [the design](../doperpowers/specs/2026-12-30-rw9-f1-binding-design.md). Schemas: [`schema/folder.ts`](../../src/shared/ipc/schema/folder.ts), [`folder-binding.ts`](../../src/shared/machine/folder-binding.ts).
 
 ## In one exchange
 
