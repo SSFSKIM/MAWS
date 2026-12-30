@@ -20,7 +20,7 @@ export async function saveAcross(
   const { content, ...target } = fields;
   if (typeof content !== 'string' || content.length < (MESSAGE_MAX_BYTES - 65536) / 6 || Buffer.byteLength(JSON.stringify(fields)) <= MESSAGE_MAX_BYTES - 65536) return whole();
   const bytes = Buffer.byteLength(content);
-  if (bytes > FILES_WRITE_MAX_BYTES) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'too-large' });
+  if (bytes > FILES_WRITE_MAX_BYTES) return { ok: false, error: ipcError('invalid_input', 'content too large') };
   const peers = link.peerCapabilities();
   if (!peers) return refusalResult(name, link.name, 'offline');
   if (!peers.includes(SAVE_PARTS_CAPABILITY) || !peers.includes('rl2.paced')) {

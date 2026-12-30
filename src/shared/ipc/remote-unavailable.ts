@@ -118,7 +118,7 @@ export const TERMINAL_RECORDS_CAPABILITY = 'rl2.terminal-records';
  */
 export const TERMINAL_RECORD_COMMANDS = [
   'session.get', 'session.observedFacts', 'session.capabilities',
-  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write', 'files.writePart',
+  'files.list', 'files.read', 'files.watch', 'files.unwatch', 'files.write', 'files.writePart', 'files.writeOutsidePart',
   'scm.status', 'scm.push.plan', 'scm.pr.plan', 'scm.remote.last', 'scm.pr.state',
   'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
   'git.status', 'git.branches', 'git.diff', 'git.log', 'git.watch', 'git.unwatch', 'git.lsFiles',
