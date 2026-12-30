@@ -133,12 +133,13 @@ X's own setup (G11). Terminal sessions (G8, G9). Mobile and web. Another machine
 
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
-| P1 | — | — | not-dispatched |
-| P2 | — | — | not-dispatched |
-| P3 | — | — | not-dispatched |
-| P4 | — | — | not-dispatched |
-| P5 | — | — | not-dispatched |
-| P6 | — | — | not-dispatched |
+| the pickers of row 21 | `5d14a04ad5` | #1447 | landed |
+| P1 | `d206ec4b3f` | — | in review |
+| P2 | — | — | building |
+| P3 | — | — | building |
+| P4 | — | — | building |
+| P5 | — | — | building |
+| P6 | — | — | building |
 
 ## Outcomes & Retrospective
 
