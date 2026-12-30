@@ -18,7 +18,7 @@ import { ownerOf } from '../machines/remote/owner';
 import type { OrgSession } from '../org/session';
 import type { Standing } from '@shared/sessions/stated';
 import type { StatedSessions } from '../sessions/stated';
-import { boundAt, boundTo, certifiedKeys, ofPerson, whose, type Account } from './binding';
+import { boundAt, boundTo, certifiedKeys, ofPerson, whose, type Account, type Bound } from './binding';
 import { createKeptStore, type Keychain, type KeptAddress, type KeptHeader, type KeptStore, type KeptUnder, type Stands } from './sealed-store';
 
 export type { KeptAddress, KeptHeader, KeptUnder, KeptValue } from './sealed-store';
@@ -46,6 +46,10 @@ export interface Kept {
   stands(at: Pick<KeptAddress, 'machine' | 'session'> & KeptUnder): Stands;
   /** Whether what was kept under `binding` is of who is signed in here, whatever became of its machine; null while that isn't known. */
   mine(binding: string): boolean | null;
+  /** The binding of who is here and of the machine as the org has it, as it stands (binding.ts); told of moves by `onChange`. */
+  bound(machine: MachineRef): Bound;
+  /** The same at the call, for what the machine says now, whether or not the account was read yet. */
+  boundAt(machine: MachineRef): ReturnType<typeof boundAt>;
   /** Asks about the session on each channel from now on, beside those something is kept of; the returned function ends it. */
   follow(at: SessionAt): () => void;
   /** Whether its machine has answered on the channel there is now. */
@@ -366,6 +370,8 @@ export function createKept(deps: KeptDeps): Kept {
       const now = account() === 'out' ? '' : whose({ session: deps.session, account });
       return now === null ? null : ofPerson(binding, now);
     },
+    bound: (machine) => boundTo(binding, machine),
+    boundAt: (machine) => boundAt(deps.session, certified, machine),
     follow(at) {
       const mine = {};
       wanted.set(mine, at);

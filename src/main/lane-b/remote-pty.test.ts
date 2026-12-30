@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandName } from '@shared/ipc/schema';
 import { FakeLink, type FakeStream } from '../../../test/lane-b/fake-link';
-import { createRemotePty } from './remote-pty';
+import { createRemotePty, REMOTE_PTY_TIMING } from './remote-pty';
 
 const INFO = { ptyId: 'pty-1', appSessionId: 'app-1', label: 'zsh', pid: 7, cwd: '/w', shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '2026-11-01T00:00:00.000Z', alive: true, paused: false, exit: null, offset: 0 };
 const RETRY: readonly [number, number] = [50, 400];
@@ -20,7 +20,7 @@ function lab() {
     emit: (_machine, name, payload) => void emitted.push({ name, payload }),
     bounded: (handle) => handle.outcome,
     pendingMs: 60_000,
-    timing: { streamRetryMs: RETRY, inputHeldMax: 4 << 20, keysKeptMs: 5_000 },
+    timing: { ...REMOTE_PTY_TIMING, streamRetryMs: RETRY },
     now: Date.now,
     log: (line) => void logs.push(line),
   });
@@ -147,6 +147,24 @@ describe('remote terminal streams (P5 O7 M3)', () => {
       l.last().sink.opened(OPEN);
       return l;
     };
+
+    it('counts the UTF-8 bytes and both paste markers together; a refusal sends nothing, even after a cut', async () => {
+      const l = await running();
+      const limit = REMOTE_PTY_TIMING.inputHeldMax;
+      const atLimit = '\x1b[200~' + 'é'.repeat((limit - 12) / 2) + '\x1b[201~';
+      const tooLarge = atLimit.replace('é', '界');
+      expect(await typed(l, tooLarge)).toMatchObject({ ok: false, error: { issues: { keys: 'too-large' } } });
+      expect(l.last().sent).toHaveLength(0);
+      l.last().sink.closed('carrier');
+      expect(l.last().request.pty).toMatchObject({ inputFrom: 0, inputSent: 0 });
+      expect(await typed(l, 'k')).toMatchObject({ ok: true });
+      expect(await typed(l, atLimit)).toMatchObject({ ok: false, error: { issues: { keys: 'full' } } });
+      l.last().sink.opened(OPEN);
+      expect(sent(l)).toBe('k');
+      l.last().sink.credit(1);
+      expect(await typed(l, atLimit)).toMatchObject({ ok: true });
+      expect(sent(l) === 'k' + atLimit).toBe(true);
+    });
 
     it('goes once and in order when the machine is back within 5 s', async () => {
       const l = await running();

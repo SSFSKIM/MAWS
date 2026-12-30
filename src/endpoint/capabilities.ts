@@ -177,4 +177,8 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.attempt',
   // RW11 H3: the rights on it end where it reads that the org dropped it. An app reads it before it shows what a removal does.
   'rl2.removal',
+  // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, X12): this endpoint says what the machine's
+  // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
+  // listed it.
+  'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
 ] as const;

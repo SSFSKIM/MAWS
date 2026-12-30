@@ -75,7 +75,7 @@ export const why = (run: BoardRun): string => (!run.started ? 'not started' : ru
  * Whether the locator's "not installed" is confirmed: the plugin registry is not there, or reads as the registry it
  * reads (version 2, with its `plugins`). A registry there that cannot be read, or reads out of shape, proves nothing.
  */
-async function registryAbsentOrRead(configHome: string): Promise<boolean> {
+export async function registryAbsentOrRead(configHome: string): Promise<boolean> {
   let text: string;
   try {
     text = await readFile(join(configHome, 'plugins', 'installed_plugins.json'), 'utf8');

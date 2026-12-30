@@ -121,7 +121,7 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 - What a window holds (the layout, the terminal ends) asks the same walk through main (`machines.departures`), each with its own mark.
 - Signed out, or a certificate that lapsed, is not a removal, and nothing is told.
 
-I chose clearing over binding: eight stores hold a ref, most in shapes of their own, and one walk is smaller and can be tested whole. The sealed store stays bound as it is. X12's kept answer joins this list, from whichever of H1 and H3 lands second: with `machines.departures.add` in main, or `followDepartures` in a window.
+I chose clearing over binding: eight stores hold a ref, most in shapes of their own, and one walk is smaller and can be tested whole. The sealed store stays bound as it is. X12's kept answer (`src/main/machines/said.ts`) joins this list though it is bound to the machine's keys too: what a machine said under other keys goes from the disk, also for a Mac that was away.
 
 Rows that came out of the building otherwise than first approved, and were approved so on 30 December: the SSH link, New chat's place, the sidebar removals owed, the sent-words records, and that a chat whose unsent words are only here stays to show them.
 
@@ -129,7 +129,7 @@ Rows that came out of the building otherwise than first approved, and were appro
 |---|---|---|
 | kept conversations, waiting words | go (the sealed store, as today), with a word where a waiting message of the person's goes | the same |
 | unsaved edits, drafts held here | stay as text here | stay as text here; so do, for this run, the words of a chat's box that was open in it, though the machine had saved them |
-| remembered questions | go | go |
+| remembered questions; what the machine said of itself (X12) | go | go |
 | layout and browser tabs, folder rows | stay | go, said once. A chat with unsent words of the person's here stays and shows them: where it was shown, else as a tab of the space shown |
 | page storage | goes (as F5 built it) | goes |
 | SSH link | stays; its next use compares the key there with the listed one | goes, judged by the head at each reading, with no mark: one that outlived a removal nobody saw is checked at its next use like a re-enrolled machine's |
