@@ -105,7 +105,7 @@ function fakeRemote(initial: { ref: MachineRef; name: string; owner?: boolean }[
   };
 }
 
-function manager(configured: string[], known?: Parameters<typeof writeKnownMachines>[1], remote?: RemoteSource, localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void }) {
+function manager(configured: string[], known?: Parameters<typeof writeKnownMachines>[1], remote?: RemoteSource, localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void }, more: Partial<Parameters<typeof createConnectionManager>[0]> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'maws-manager-'));
   dirs.push(dir);
   const knownMachinesFile = join(dir, KNOWN_MACHINES_FILE);
@@ -127,6 +127,7 @@ function manager(configured: string[], known?: Parameters<typeof writeKnownMachi
       return link;
     },
     remote,
+    ...more,
     ...(localCapabilities !== undefined && { localCapabilities }),
     log,
   });
@@ -310,6 +311,16 @@ describe('RL2 machines (P5 O7 M1)', () => {
     link.down();
     expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('capabilities');
     expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('build');
+  });
+
+  it('says what was asked of an RL2 machine from here, and again when that moves', () => {
+    const remote = fakeRemote([{ ref: D, name: 'mini' }]);
+    let pressed: MachineState['pressed'];
+    const m = manager([], undefined, remote, undefined, { pressed: (machine) => (machine === D ? pressed : undefined) });
+    expect(m.manager.list().find((x) => x.ref === D)).not.toHaveProperty('pressed');
+    pressed = [{ press: 'restart-chats', at: new Date().toISOString(), stands: 'taken' }];
+    m.manager.moved();
+    expect(m.changes.at(-1)!.find((x) => x.ref === D)).toMatchObject({ pressed });
   });
 
   it('reports a link’s refusal while it holds', () => {

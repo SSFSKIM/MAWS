@@ -77,7 +77,7 @@ export function questionOf(press: RestartPress, why: Fault['why'], machine: stri
   const ends =
     press !== 'restart-chats' && (stops.length > 0 || !known.stops)
       ? stops.length === 0
-        ? [press === 'end-older-terminals' ? 'Every terminal there that is older. Which ones run isn’t known.' : 'Every terminal there. Which ones run isn’t known.']
+        ? [press === 'end-older-terminals' ? 'Every older terminal there. Which ones run isn’t known.' : 'Every terminal there. Which ones run isn’t known.']
         : ['What runs in them ends with them.', ...(known.stops ? [] : ['Others may end too. Which ones isn’t known.'])]
       : [
           ...(stops.length > 0 ? (known.stops ? [] : ['What else stops isn’t known.']) : [!known.stops ? 'What stops isn’t known.' : quiet ? 'No chat.' : 'Nothing.']),

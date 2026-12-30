@@ -27,6 +27,7 @@ const action = (name: string, machine = STUDIO, args: Record<string, unknown> = 
 
 describe('the sheet’s message', () => {
   it('follows a name two machines share with its ref, and takes a certificate’s name where the head names none', () => {
+    expect(renderAction(action('machine.restart', LOFT), view()).summary).toBe(`Restart a part of MAWS on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', LOFT), view()).summary).toBe(`Fork a session on Loft (${LOFT})`);
     expect(renderAction(action('session.fork', CERTIFIED), view()).summary).toBe('Fork a session on Attic');
   });

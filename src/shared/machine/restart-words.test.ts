@@ -98,7 +98,7 @@ describe('the question', () => {
 
   it('says what isn’t known as that, and never as nothing', () => {
     const none = { known: { stops: false, goesOn: false } };
-    expect(questionOf('end-older-terminals', undefined, 'studio', asked(none))).toMatchObject({ stops: ['Every terminal there that is older. Which ones run isn’t known.'], goesOn: ['What goes on there isn’t known.'] });
+    expect(questionOf('end-older-terminals', undefined, 'studio', asked(none))).toMatchObject({ stops: ['Every older terminal there. Which ones run isn’t known.'], goesOn: ['What goes on there isn’t known.'] });
     expect(questionOf('restart-terminals', 'other-build', 'studio', asked(none))).toMatchObject({ stops: ['Every terminal there. Which ones run isn’t known.'] });
     expect(questionOf('restart-chats', 'record', 'studio', asked(none)).stops[0]).toBe('What stops isn’t known.');
     expect(questionOf('end-older-terminals', undefined, 'studio', asked({ ...none, stops: [TERMINAL], goesOn: [CHAT] }))).toMatchObject({
