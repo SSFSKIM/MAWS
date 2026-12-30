@@ -43,7 +43,7 @@ if (verb === 'add-json') {
     process.stdout.write(ok ? `Authenticated with "${name}".\n` : 'The sign-in failed\n');
     setTimeout(() => process.exit(ok ? 0 : 1), 50);
   });
-  server.listen(0, '127.0.0.1', () => {
+  server.listen(20_001 + 2 * Math.floor(Math.random() * 4_000), '127.0.0.1', () => { // below what the system hands out itself, so the port beside it is free too
     const url = `https://sign.example/authorize?response_type=code&redirect_uri=${encodeURIComponent(`http://localhost:${server.address().port}/callback`)}&state=${state}`;
     process.stdout.write(`Visit this URL to authorize:\n  \x1b]8;;${url}\x07${url}\x1b]8;;\x07\n\nWaiting for authorization… (^C to cancel)\n`);
   });
