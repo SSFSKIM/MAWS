@@ -2,7 +2,7 @@
 import type { SettingDo } from '@shared/customized/act-settings';
 import type { Beside } from '@shared/customized/beside';
 import type { Listed, Thing } from '@shared/customized/list';
-import { mawsEffect, settingEffect } from '@shared/customized/setting-effects';
+import { mawsEffect, permissionHook, settingEffect, signInHelper } from '@shared/customized/setting-effects';
 import { GLOBAL_SETTINGS } from '@shared/customized/plain';
 import type { Act } from './change-words';
 import { LISTS, MAWS, SETTINGS, valueWords } from './words';
@@ -55,6 +55,7 @@ export function settingName({ do: what, id }: Thing): string {
   return label(SETTINGS, id);
 }
 export function settingLine(thing: Listed, machine: string): { words: string; runs: string | null } {
+  if (thing.no === 'linked') return { words: `The script on ${machine} is behind a link. MAWS can read it but won’t replace it.`, runs: null };
   if (thing.no === 'sign-in') return { words: 'Its address may hold a key. MAWS puts it on the command line of each chat, so it stays here.', runs: null };
   if (!thing.setting || thing.no) return { words: `It can’t be copied. Change it on ${machine} itself.`, runs: null };
   const { here, there, wider, private: hidden, event, script, replaces } = thing.setting;
@@ -63,11 +64,16 @@ export function settingLine(thing: Listed, machine: string): { words: string; ru
   if (event) words.push('On ' + event);
   if (thing.do.startsWith('variable-')) words.push(remove ? 'Remove this variable' : 'Use this Mac’s value or type one below');
   else if (thing.do.startsWith('run-')) {
+    if (signInHelper(thing.id.split(' ')[0]!)) words.push(`Changes how Claude signs in on ${machine}`);
     if (remove) words.push(`Remove the command${there ? ' for ' + there : ''}. Its files stay`);
     else {
+      const permission = permissionHook(event);
+      if (permission) words.push(permission);
       if (thing.setting.replacesHook) words.push(`Replace the hook on ${machine}`);
       if (script) words.push((replaces ? 'Replace ' : 'Copy ') + script);
+      if (replaces) words.push(`Other commands on ${machine} may use this file`);
     }
+    if (event && (remove || replaces || thing.setting.replacesHook)) words.push('The old hook may have blocked actions or asked you first');
   } else {
     const show = (value: NonNullable<typeof here>) => valueWords(thing.id, value);
     if (remove) words.push(there === null ? 'Remove it' : 'Remove ' + show(there));
@@ -76,10 +82,9 @@ export function settingLine(thing: Listed, machine: string): { words: string; ru
   }
   if (hidden) words.push('It may hold a key');
   if (thing.lacks) words.push(`It may not start on ${machine}. Check ${thing.lacks} there`);
-  if (wider) {
-    const effect = thing.do === 'maws-set' ? mawsEffect(thing.id, here, there)
-      : thing.do.startsWith('setting-') ? settingEffect(thing.id, remove ? undefined : here, there) : null;
-    words.push(effect?.wider ?? (event ? 'The old hook may have blocked actions or asked you first' : 'Claude may do more without asking'));
-  }
+  const effect = thing.do === 'maws-set' ? mawsEffect(thing.id, here, there)
+    : thing.do.startsWith('setting-') ? settingEffect(thing.id, remove ? undefined : here, there) : null;
+  if (effect?.loss) words.push(effect.loss(machine));
+  if (wider && !thing.do.startsWith('run-')) words.push(effect?.wider ?? 'Claude may do more without asking');
   return { words: words.join('. ') + (words.length ? '.' : ''), runs: thing.starts };
 }

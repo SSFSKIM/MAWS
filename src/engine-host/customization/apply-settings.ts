@@ -179,7 +179,7 @@ export async function applySettings(asked: Asked, item: SettingsItem, bundle: st
     const stillUses = async () => {
       if (!uses) return;
       const l = await current(place);
-      const path = await available(l, uses.path);
+      const path = await available(l, uses.path, 'read');
       if (path === await location(l, 'settings.json')) throw new Halt(refused('alias'));
       const file = await readAt(path, SKILL_MAX);
       if ((file ? l.mark(['script', uses.path], [file.sha256, file.program]) : 'absent') !== uses.was) throw changed();

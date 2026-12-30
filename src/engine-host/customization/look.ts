@@ -423,9 +423,18 @@ export async function lookAt({ key, programs, scripts }: LookInput, deps: LookDe
     // Also look for a script that none of this machine's own hooks names yet.
     const probed: NonNullable<Look['scripts']> = [];
     for (const path of scripts ?? []) {
-      const at = await l.settled(join(l.root, path), pending);
-      const file = at === null ? null : typeof at === 'string' || at.real !== join(l.root, path) ? 'elsewhere' : await l.file(at.real, path, ['script']);
-      probed.push({ path, file: typeof file === 'string' ? null : file, unread: typeof file === 'string' });
+      const name = join(l.root, path);
+      const at = await l.settled(name, pending);
+      const file = at === null || typeof at === 'string' ? at : await l.file(at.real, path, ['script']);
+      // A missing script can still have a linked parent. Reading through it is not permission to replace the target.
+      let ancestor = name;
+      let found = at;
+      while (found === null && ancestor !== l.root) {
+        ancestor = dirname(ancestor);
+        found = await l.place(ancestor);
+      }
+      const linked = found && typeof found !== 'string' && found.real !== ancestor;
+      probed.push({ path, file: typeof file === 'string' ? null : file, unread: typeof file === 'string', ...(linked && { linked: true }) });
     }
     return probed;
   };

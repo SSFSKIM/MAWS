@@ -26,11 +26,11 @@ export async function current({ where, key }: Place): Promise<Looking> {
   if (l === null) throw outside();
   return l;
 }
-export async function location(l: Looking, path: string): Promise<string> {
+export async function location(l: Looking, path: string, use: 'read' | 'write' = 'write'): Promise<string> {
   const name = join(l.root, path);
   const at = await l.place(name, true);
   if (typeof at === 'string') throw outside();
-  if (path !== 'settings.json' && at !== null && at.real !== name) throw outside(); // a script isn't permission to write the target of a link
+  if (use === 'write' && path !== 'settings.json' && at !== null && at.real !== name) throw outside(); // a script isn't permission to write the target of a link
   if (path === 'settings.json' && at && at.real !== name) {
     if (isKeyFile(at.real) || /^\.(?:claude|config)\.json$/i.test(basename(at.real))) throw outside();
     const entry = await lstat(name);
@@ -39,12 +39,12 @@ export async function location(l: Looking, path: string): Promise<string> {
   return at?.real ?? name;
 }
 /** Before reading or starting a swap, not during our own swap. */
-export async function available(l: Looking, path: string): Promise<string> {
+export async function available(l: Looking, path: string, use: 'read' | 'write' = 'write'): Promise<string> {
   const pending = await recover(l.root, l.where).catch((error: unknown) => {
     if (absent(error)) return new Set<string>();
     throw error;
   });
-  const file = await location(l, path);
+  const file = await location(l, path, use);
   if (pending.has(file) || pending.has(join(l.root, path))) throw new Halt({ is: 'refused', why: 'unread' });
   return file;
 }

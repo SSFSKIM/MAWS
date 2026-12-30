@@ -39,7 +39,7 @@ export const ListedSchema = ThingSchema.extend({
   on: z.boolean(), // it is turned on with it
   command: z.string().nullable(), // what its marketplace asks to run there, which was read and is agreed to with the list
   /** Why it can't go. */
-  no: z.enum(['folder' /* its marketplace is a folder of this Mac */, 'sign-in' /* the address holds one */, 'source' /* it can't be told */, 'other-marketplace', 'form' /* a connector with something in it that can't be given to another */, 'large' /* a skill of more than goes */]).nullable(),
+  no: z.enum(['linked' /* the script is behind a link */, 'folder' /* its marketplace is a folder of this Mac */, 'sign-in' /* the address holds one */, 'source' /* it can't be told */, 'other-marketplace', 'form' /* a connector with something in it that can't be given to another */, 'large' /* a skill of more than goes */]).nullable(),
   setting: z.strictObject({
     here: z.union([z.string(), z.number(), z.boolean()]).nullable(), there: z.union([z.string(), z.number(), z.boolean()]).nullable(),
     wider: z.boolean(), private: z.boolean(), script: z.string().nullable(), replaces: z.boolean(), replacesHook: z.literal(true).optional(), event: z.string().nullable(),

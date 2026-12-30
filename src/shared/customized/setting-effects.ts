@@ -2,7 +2,7 @@
 // sheet use the same decision. Defaults: code.claude.com/docs/en/settings-reference.
 // Undefined removes the choice; null is a value that the look can't say.
 type Plain = string | number | boolean | null;
-type Effect = { wider?: string; starts?: string };
+type Effect = { wider?: string; starts?: string; loss?: (machine: string) => string };
 type Choice = (value: Plain | undefined, there: Plain) => Effect;
 const none: Effect = {};
 const unknown = { wider: 'Check what it does. It may run code or let Claude do more without asking' };
@@ -18,7 +18,7 @@ const ordinary = `
   advisorModel autoUpdatesChannel defaultShell editorMode effortLevel fallbackModel feedbackDrafts keybindingFlavor
   language maxEffortLevel model outputStyle preferredNotifChannel promptCacheTtl subagentPromptCacheTtl teammateMode
   teammateDefaultModel theme timeFormat timeZone tui viewMode workflowSizeGuideline worktree.baseRef diffTool
-  autoCompactWindow bashOutputMaxChars cleanupPeriodDays feedbackSurveyRate maxProseWidth skillListingBudgetFraction
+  autoCompactWindow bashOutputMaxChars feedbackSurveyRate maxProseWidth skillListingBudgetFraction
   skillListingMaxDescChars taskOutputMaxChars alwaysThinkingEnabled autoCompactEnabled autoScrollEnabled awaySummaryEnabled
   axScreenReader emojiCompletionEnabled fastMode idleCompaction includeCoAuthoredBy inputNeededNotifEnabled
   precomputeCompactionEnabled prefersReducedMotion promptSuggestionEnabled respectGitignore showClearContextOnPlanAccept
@@ -31,6 +31,12 @@ export const EFFECTS: ReadonlyMap<string, Choice> = new Map<string, Choice>([
   ...ordinary.map((key): [string, Choice] => [key, () => none]),
   ['agent', () => ({ wider: 'Changes the tools and instructions new sessions start with' })],
   ['askUserQuestionTimeout', (v) => v === 'never' || v === undefined ? none : { wider: 'Lets Claude continue without waiting for your answer' }],
+  ['cleanupPeriodDays', (v, there) => {
+    const days = v ?? 30;
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1) return { loss: () => 'Check how long conversations will be kept' };
+    if (days >= (typeof there === 'number' ? there : 30)) return none;
+    return { loss: (machine) => `Deletes conversations on ${machine} not used for ${days} ${days === 1 ? 'day' : 'days'}` };
+  }],
   ['crossSessionInbound', (v, there) => {
     if (v === 'refuse' || v === 'hold') return none;
     if (v === undefined) return there === 'accept' ? none : { wider: 'Lets Claude Code decide which messages from other sessions to deliver' };
@@ -42,7 +48,7 @@ export const EFFECTS: ReadonlyMap<string, Choice> = new Map<string, Choice>([
   ['agentPushNotifEnabled', allows('Lets Claude send notifications to your phone')],
   ['autoContinueAtUsageLimit', allows('Lets Claude resume work by itself when a usage limit resets')],
   ['autoMemoryEnabled', allows('Lets Claude read and write its memory')],
-  ['bashEditDiffEnabled', guard('May stop recording which files a command changed')],
+  ['bashEditDiffEnabled', when(false, { loss: () => 'May stop recording which files a command changed' })],
   ['disableAgentView', guard('Lets agents work in the background')],
   ['disableAllHooks', (v) => v === true ? hooksOff : { starts: 'your hooks, status line and file suggestions' }],
   ['disableArtifact', guard('Makes the Artifact tool available')],
@@ -55,7 +61,7 @@ export const EFFECTS: ReadonlyMap<string, Choice> = new Map<string, Choice>([
   ['enableArtifact', allows('Makes the Artifact tool available')],
   ['enableWorkflows', when(true, { starts: 'workflows' })],
   ['fastModePerSessionOptIn', guard('May let fast mode stay on without asking again')],
-  ['fileCheckpointingEnabled', guard('May stop saving the file copies used to undo edits')],
+  ['fileCheckpointingEnabled', (v) => v === false ? { loss: () => 'Stops saving the file copies used to undo edits in the terminal' } : none],
   ['includeGitInstructions', guard('May leave out the built-in instructions for commits and pull requests')],
   ['remoteControlAtStartup', allows('Connects Remote Control when a session starts')],
   ['respondToBashCommands', allows('Lets Claude respond automatically after a shell command')],
@@ -70,8 +76,8 @@ export const EFFECTS: ReadonlyMap<string, Choice> = new Map<string, Choice>([
   ['skipDangerousModePermissionPrompt', allows('Skips confirmation before bypassing permission checks')],
   ['skipWebFetchPreflight', allows('May skip the check before fetching a website')],
   ['switchModelsOnFlag', allows('Lets Claude switch models and continue after a safety warning')],
-  ['syncClaudeAiPlugins', (v) => v === false ? { wider: 'Stops loading your claude.ai plugins, including their hooks' } : { starts: 'plugins from your claude.ai account' }],
-  ['syncClaudeAiSkills', when(true, { starts: 'skills from your claude.ai account' })],
+  ['syncClaudeAiPlugins', (v) => v === false ? { wider: 'Stops loading your claude.ai plugins, including their hooks', loss: () => 'Moves the downloaded copies to the Trash' } : { starts: 'plugins from your claude.ai account' }],
+  ['syncClaudeAiSkills', (v) => v === false ? { loss: () => 'May move downloaded claude.ai skills to the Trash' } : { starts: 'skills from your claude.ai account' }],
   ['ultracode', when(true, { starts: 'workflows for new tasks' })],
   ['useAutoModeDuringPlan', allows('Lets auto mode approve commands during planning')],
   ['workflowKeywordTriggerEnabled', when(true, { starts: 'workflows when a prompt says ultracode' })],
@@ -96,4 +102,11 @@ export function mawsEffect(id: string, value: Plain, there: Plain): Effect {
   if (id === 'toHuman' && value === true) return { starts: 'To-human' };
   if (id.startsWith('tools.') && value === true) return { wider: 'Makes more tools available to Claude' };
   return none;
+}
+
+export const signInHelper = (key: string) => ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh'].includes(key);
+export function permissionHook(event: string | null): string | null {
+  if (event === 'PermissionRequest') return 'It can approve actions without asking you';
+  if (event === 'PreToolUse') return 'It can allow or block actions without asking you';
+  return null;
 }

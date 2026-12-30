@@ -1,6 +1,6 @@
 // A list of changes to another machine's setup (RW10 G11, P2) under cuts, quits and lost answers, over the link's own act
 // table, the record on a real disk, and a machine this file plays: what reached it, how often, and what the window is told.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -593,6 +593,71 @@ describe('skills and instructions', () => {
     held.beside = beside(held.here, held.there);
     expect(held.beside.settings.runs).toMatchObject([{ is: 'unknown', file: 'unknown' }]);
     expect((await app.list()).is).toBe('none');
+  });
+
+  it.each([
+    [7, null, 'setting-put', false], [30, null, 'setting-put', true], [40, null, 'setting-put', true],
+    [30, 90, 'setting-put', false], [null, 90, 'setting-remove', false], [null, 7, 'setting-remove', true],
+  ] as const)('asks before shortening retention (%s here, %s there, %s)', async (here, there, act, ticked) => {
+    const id = 'cleanupPeriodDays';
+    if (here !== null) file('here', 'settings.json', JSON.stringify({ [id]: here }));
+    if (there !== null) file('there', 'settings.json', JSON.stringify({ [id]: there }));
+    const app = await settingsApp();
+    if (there === null) expect(await app.list()).toMatchObject({ things: [{ id, ticked }] });
+    expect(await app.list({ do: act, id })).toMatchObject({ things: [{ id, ticked }] });
+  });
+
+  it('does not preselect the loss of downloaded copies or the ability to undo edits', async () => {
+    file('here', 'settings.json', '{"syncClaudeAiPlugins":false,"syncClaudeAiSkills":false,"fileCheckpointingEnabled":false}');
+    const app = await settingsApp();
+    expect(await app.list()).toMatchObject({ things: [{ ticked: false }, { ticked: false }, { ticked: false }] });
+  });
+
+  it.each(['PermissionRequest', 'PreToolUse'])('asks before adding a hook that can grant access on %s', async (event) => {
+    file('here', 'settings.json', JSON.stringify({ hooks: { [event]: [{ hooks: [{ type: 'command', command: 'sh ~/.claude/run.sh' }] }] } }));
+    file('here', 'run.sh', 'echo ok');
+    const app = await settingsApp();
+    app.held!.there.look.has.sh = true;
+    expect(await app.list()).toMatchObject({ things: [{ ticked: false, lacks: null, setting: { wider: true } }] });
+    expect(await app.list({ do: 'run-put', id: 'hooks 0' })).toMatchObject({ things: [{ ticked: false }] });
+  });
+
+  it('asks before copying any sign-in helper even when its program is present and its command is plain', async () => {
+    const helpers = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh'];
+    file('here', 'settings.json', JSON.stringify(Object.fromEntries(helpers.map((id) => [id, 'account-helper']))));
+    const app = await settingsApp();
+    app.held!.there.look.has['account-helper'] = true;
+    expect(await app.list()).toMatchObject({ things: helpers.map(() => ({ ticked: false, lacks: null, setting: { private: false } })) });
+  });
+
+  it('compares a linked hook, offers removal or a handler change, but not a script rewrite', async () => {
+    const path = 'hooks/notify.sh';
+    const setting = (timeout: number) => JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sh ~/.claude/' + path, timeout }] }] } });
+    file('here', 'settings.json', setting(1));
+    file('there', 'settings.json', setting(1));
+    file('here', path, 'same');
+    file('there', '../dot/notify.sh', 'same');
+    symlinkSync('../dot', join(dir, 'there/.claude/hooks'));
+    const read = async () => {
+      const app = await settingsApp();
+      const held = app.held!;
+      held.there.look = await lookAt({ key: KEY, programs: [], scripts: [path] }, {
+        captureEnv: async () => ({ HOME: join(dir, 'there') }), plugins: async () => [], marketplaces: async () => [], manifests: async () => [],
+      });
+      held.there.look.has.sh = true;
+      held.there.look.settings.runs[0]!.found = true;
+      held.beside = beside(held.here, held.there);
+      return app;
+    };
+    const same = await read();
+    expect(same.held!.beside.settings.runs).toMatchObject([{ is: 'same' }]);
+    expect(await same.list({ do: 'run-remove', id: 'hooks 0' })).toMatchObject({ things: [{ no: null }] });
+    file('here', 'settings.json', setting(2));
+    expect(await (await read()).list()).toMatchObject({ things: [{ do: 'run-put', no: null, setting: { script: null } }] });
+    file('here', path, 'different');
+    const different = await read();
+    expect(different.held!.beside.settings.runs).toMatchObject([{ is: 'different', file: 'different' }]);
+    expect(await different.list()).toMatchObject({ things: [{ do: 'run-put', no: 'linked', ticked: false }] });
   });
 
   it('lists settings by entry, never ticking a grant or exposing a value, and only where offered', async () => {

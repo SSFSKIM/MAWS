@@ -93,7 +93,7 @@ export const LookSchema = z.strictObject({
   connectors: kind(ConnectorRowSchema),
   // Claude Code's own settings of the person, by what may be said of them; `read` is one for its files and for all of them being here
   settings: z.strictObject({ read: z.boolean(), values: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows), entries: z.array(EntryRowSchema).max(LOOK_BOUNDS.rows), runs: z.array(RunRowSchema).max(LOOK_BOUNDS.rows), variables: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows) }),
-  scripts: z.array(z.strictObject({ path: z.string(), file: FileSchema.nullable(), unread: z.boolean() })).max(LOOK_BOUNDS.programs).optional(),
+  scripts: z.array(z.strictObject({ path: z.string(), file: FileSchema.nullable(), unread: z.boolean(), linked: z.literal(true).optional() })).max(LOOK_BOUNDS.programs).optional(),
   has: z.record(Name, z.boolean()), // of the asked programs
 });
 export type Look = z.infer<typeof LookSchema>;

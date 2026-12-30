@@ -373,3 +373,29 @@ it('refuses a hook replacement if the marked handler does not run the same scrip
   expect(await putHook('Edit', 'sh ~/.claude/guard.sh --strict')).toMatchObject({ is: 'done' });
   expect(await contents()).toBe(before.replace('guard.sh', 'guard.sh --strict'));
 });
+
+it.each(['allowRead', 'allowWrite', 'denyRead', 'denyWrite', 'ask'])('moves absolute sandbox paths in %s and marks them by home', async (list) => {
+  const id = 'sandbox.filesystem.' + list;
+  const item = { do: 'entry-add', id, was: 'absent', home: '/Users/me', json: '"//Users/me/.ssh"' } as const;
+  expect(await act(item)).toMatchObject({ is: 'done' });
+  expect(JSON.parse(await contents())).toEqual({ sandbox: { filesystem: { [list]: ['/' + home + '/.ssh'] } } });
+  expect((await look()).entries).toMatchObject([{ entry: '~/.ssh' }]);
+  expect(await act({ ...item, json: '"~/.ssh"' })).toEqual({ is: 'already' });
+  expect(await act({ ...item, json: '"//Users/me-too/.ssh"' })).toMatchObject({ is: 'done' });
+  expect(await contents()).toContain('//Users/me-too/.ssh');
+});
+
+it('can reference but cannot replace a script behind a link', async () => {
+  const real = join(home, 'dotfiles');
+  await mkdir(real);
+  await symlink(real, join(folder, 'hooks'));
+  const path = 'hooks/notify.sh';
+  await writeFile(join(real, 'notify.sh'), 'old');
+  const view = await lookAt({ key, programs: [], scripts: [path] }, { captureEnv, plugins: async () => [], marketplaces: async () => [], manifests: async () => [] });
+  expect(view.scripts).toMatchObject([{ path, unread: false, linked: true, file: { size: 3 } }]);
+  const was = view.scripts![0]!.file!.mark;
+  const item = { do: 'run-put', id: 'statusLine', on: null, was: 'absent', json: JSON.stringify({ command: 'sh ~/.claude/hooks/notify.sh' }) } as const;
+  expect(await act({ ...item, script: { path, was, size: 0, program: false } })).toMatchObject({ is: 'refused', why: 'elsewhere' });
+  expect(await act({ ...item, uses: { path, was } })).toMatchObject({ is: 'done' });
+  expect(await readFile(join(real, 'notify.sh'), 'utf8')).toBe('old');
+});

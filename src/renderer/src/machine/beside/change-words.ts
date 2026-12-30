@@ -97,11 +97,12 @@ const NO = (thing: Thing, machine: string): Record<Exclude<NonNullable<Listed['n
   const form = 'It can’t be given to another machine';
   if (thing.do !== 'plugin-add' && thing.do !== 'marketplace-add') {
     const own = `That it comes from the same marketplace on ${machine} as here isn’t known, so nothing of this Mac’s goes to it`;
-    return { folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}`, form };
+    return { linked: form, folder: own, 'sign-in': own, source: own, 'other-marketplace': `On ${machine} it comes from another marketplace named ${marketOf(thing.id)}`, form };
   }
   const market = thing.do === 'plugin-add' ? 'Its marketplace' : 'It';
   const there = `Add ${thing.do === 'plugin-add' ? 'the marketplace' : 'it'} on ${machine} itself`;
   return {
+    linked: form,
     folder: `${market} is a folder of this Mac, which ${machine} doesn’t have`,
     'sign-in': `The address of ${thing.do === 'plugin-add' ? 'its marketplace' : 'it'} may hold a sign-in, so it isn’t sent. ${there}`,
     source: `Where ${thing.do === 'plugin-add' ? 'its marketplace' : 'it'} comes from can’t be sent. ${there}`,

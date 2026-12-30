@@ -39,9 +39,13 @@ export function withScript(value: unknown, folders: string[], target: string): u
   return { ...value, command };
 }
 
-/** In a permission rule, Claude Code spells an absolute path with two slashes.
+/** In a permission rule or sandbox list, Claude Code can spell an absolute path with two slashes.
  * Match only the home at the start of the argument, never part of a URL or another user's name. */
 export function absoluteRule(key: string, rule: string, home: string, target: string): string | null {
+  if (key.startsWith('sandbox.filesystem.')) {
+    const prefix = '/' + home;
+    return rule === prefix || rule.startsWith(prefix + '/') ? target + rule.slice(prefix.length) : null;
+  }
   if (!['permissions.allow', 'permissions.ask', 'permissions.deny'].includes(key)) return null;
   const tool = /^[\w*-]+\(/.exec(rule)?.[0];
   if (!tool || !rule.startsWith(tool + '/' + home)) return null;

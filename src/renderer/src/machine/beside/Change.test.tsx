@@ -282,3 +282,34 @@ it('explains what is no longer checked when hooks are disabled or messages are a
   expect(words('hooks', false, 'maws-set')).toMatch(/hooks.*(block|stop|ask)/i);
   expect(words('crossSessionInbound', 'accept')).toMatch(/messages from .*sessions/i);
 });
+
+describe('what a setting can change on the other machine', () => {
+  const say = (id: string, what: Listed['do'], choice: Partial<NonNullable<Listed['setting']>>) => lineOf(line({
+    do: what, id, setting: { here: null, there: null, wider: false, private: false, script: null, replaces: false, event: null, ...choice },
+  }), 'studio').words;
+
+  it('names the conversations that will be deleted, including a return to the default', () => {
+    expect(say('cleanupPeriodDays', 'setting-put', { here: 7 })).toMatch(/deletes conversations on studio.*7 days/i);
+    expect(say('cleanupPeriodDays', 'setting-remove', { there: 60 })).toMatch(/deletes conversations on studio.*30 days/i);
+    expect(say('cleanupPeriodDays', 'setting-put', { here: 60 })).not.toMatch(/deletes/i);
+    expect(say('syncClaudeAiSkills', 'setting-put', { here: false })).toMatch(/trash/i);
+  });
+
+  it('describes what each permission hook can decide, without implying an old hook goes', () => {
+    expect(say('hooks 0', 'run-put', { event: 'PermissionRequest', wider: true })).toMatch(/approve actions without asking you/i);
+    const words = say('hooks 0', 'run-put', { event: 'PreToolUse', wider: true });
+    expect(words).toMatch(/allow or block actions/i);
+    expect(words).not.toMatch(/old hook/i);
+  });
+
+  it('names the sign-in change when adding or removing a credential helper', () => {
+    expect(say('apiKeyHelper 0', 'run-put', {})).toMatch(/how Claude signs in on studio/i);
+    expect(say('awsAuthRefresh 1', 'run-remove', {})).toMatch(/how Claude signs in on studio/i);
+  });
+
+  it('warns about other uses of a replaced status line script, not approval prompts', () => {
+    const words = say('statusLine 0', 'run-put', { script: 'line.sh', replaces: true, wider: true });
+    expect(words).toMatch(/other commands.*use/i);
+    expect(words).not.toMatch(/without asking/i);
+  });
+});
