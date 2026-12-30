@@ -2372,6 +2372,16 @@ for (const carrier of ['relay', 'direct'] as const) {
 
       let terminal = '';
       let pid = '';
+      // The shell ended and another started in its tab: ms from the press to its prompt
+      const anew = async () => {
+        await typeInTerminal(page, terminal, 'exit');
+        const ended = tool().getByRole('status', { name: 'terminal status' });
+        await quoting(expect(ended).toContainText('Process exited', { timeout: 30_000 }), said);
+        const from = Date.now();
+        await ended.getByRole('button', { name: 'New terminal', exact: true }).click();
+        await quoting(expect.poll(async () => (await terminalRows(page, terminal)).join('').trim(), { timeout: 60_000, intervals: [20], message: 'the next shell draws its prompt' }).not.toMatch(/exit|^$/), said);
+        return Date.now() - from;
+      };
       await test.step('the Terminal of a chat set to B says it needs a folder, and starts in the one that is opened', async () => {
         await newChatInNoProject(page);
         await chooseMachine(page, B_NAME);
@@ -2393,6 +2403,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         took.folderShell = Date.now() - from;
         await typeInTerminal(page, terminal, 'pwd');
         await answers(terminal, folder, 'the shell is in the folder');
+        took.folderShellNext = await anew();
         pid = await pidOf(terminal);
         await keep(terminal, 'first');
         await surface(page, 'terminal').locator(`[data-terminal-id="${terminal}"] textarea`).focus();
@@ -2630,6 +2641,7 @@ for (const carrier of ['relay', 'direct'] as const) {
       await test.step('the same tool in the session, for its times', async () => {
         await tool().locator(`[data-terminal-id="${terminal}"] textarea`).focus();
         [took.sessionKeyMedian, took.sessionKeyP95] = (await echoes(terminal)) as [number, number];
+        took.sessionShellNext = await anew();
         console.log(`[rw9-f5] ${carrier}, ms: ${JSON.stringify(took)}`);
       });
     } finally {
