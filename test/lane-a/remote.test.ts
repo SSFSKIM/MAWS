@@ -363,6 +363,7 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     l.plane.release('dismiss');
     expect(await dismissing).toEqual({ outcome: 'delivered' });
     expect(stateNow(l)?.accepted).toEqual([]);
+    expect(stateNow(l)?.settled.some((s) => s.request === request)).toBe(false);
   });
 
   // An older uplink cannot relay a dismissal even if the bridge takes it locally.

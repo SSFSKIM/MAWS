@@ -14,6 +14,7 @@ import { at } from '../../../../../test/support/machine';
 import { EMPTY_CATALOG } from '../../stores/catalog';
 import { applyLaneAState, connectLaneA, laneAModelsOf, readMachineModels, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
+import { raceOf } from '../../lane-a/race';
 import { resetUploadFollows } from '../../lane-a/uploads';
 import { resetLaneAWatches } from '../../lane-a/watches';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
@@ -204,6 +205,21 @@ describe('the other controls', () => {
     applyLaneAState(APP, laneAState(APP, { pending: [{ ...drawn, input: { command: 'rm -rf build' }, appearance: 'raise-2' }] }));
     expect(await controls.answer(card, allow, laneARequestId(drawn))).toMatchObject({ ok: false, error: { message: 'Not answered: the request changed. Review the current request.' } });
     expect(fake.invoked('laneA.answer')).toHaveLength(1);
+  });
+
+  it.each([true, false])('a re-raised question remains actionable when told the old settlement (late: %s)', async (late) => {
+    const q: LaneARaised = { request: 'req', session: 'eng-1', tool: 'AskUserQuestion', input: {}, async: true, appearance: 'first' };
+    const { fake, controls } = port({ pending: [q] });
+    const card = item(APP, 'permission', T0, { request: { requestId: 'req' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const sent = controls.answer(card, { kind: 'permission', decision: 'deny' }, laneARequestId(q));
+    await vi.waitFor(() => expect(fake.pending('laneA.answer')).toBe(1));
+    const replace = () => applyLaneAState(APP, laneAState(APP, { pending: [{ ...q, appearance: 'second' }] }));
+    if (late) replace();
+    await fake.reply('laneA.answer', { outcome: 'not_pending', settled: { request: 'req', session: 'eng-1', winner: 'web', outcome: 'withdrawn', by: 'other' } });
+    await sent;
+    if (!late) replace();
+    const { states, told } = useLaneA.getState();
+    expect(raceOf(states.get(APP)!, told.get(APP)?.get('req') ?? null, 'req', 0)).toEqual({ asked: true, settled: null, terminalOnly: false });
   });
 
   it('maps a refusal and an unknown outcome into the port’s error shape, never a new code', async () => {

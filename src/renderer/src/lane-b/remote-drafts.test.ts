@@ -91,6 +91,93 @@ describe('a machine that keeps each member’s draft', () => {
     expect(textOf(await portOf(machine.fake).load())).toBe('typed offline');
   });
 
+  it.each(['box', 'send'])('uses the terminal’s clear receipt for the next edit without another read: %s', async (where) => {
+    const id = addressOf(OTHER_MACHINE, 'engine-t' as AppSessionId);
+    overRl2(id, {}, 'A');
+    try {
+      const prior = draft('before clear');
+      const fake = fakeClient({ 'session.drafts.get': prior, 'session.terminalDraft.set': { cleared: 'clear-receipt' }, 'session.drafts.set': undefined });
+      const port = sessionDrafts(fake.client, id);
+      await port.load();
+      if (where === 'box') await port.save(null);
+      else await clearDraftVersion(fake.client, id, prior.updatedAt, 0);
+      await flush();
+      await port.save(draft('after clear'));
+      await flush();
+      expect(fake.invoked('session.drafts.get')).toHaveLength(1);
+      expect(fake.invoked('session.terminalDraft.set')).toContainEqual({ session: 'engine-t', draft: null, replaces: prior.updatedAt });
+      expect(fake.invoked('session.drafts.set').at(-1)).toMatchObject({ replaces: 'clear-receipt' });
+    } finally {
+      leaveRl2();
+    }
+  });
+
+  it('keeps the second coalesced edit when access is lost after the first was taken', async () => {
+    const machine = machineKeeping();
+    const port = portOf(machine.fake);
+    port.save(draft('first'));
+    const latest = draft('second');
+    port.save(latest);
+    await flush();
+    await machine.take();
+    expect(machine.fake.pending('session.drafts.set')).toBe(1);
+    forgetDraftRecovery((id) => id === REMOTE);
+    await machine.lose();
+    await flush();
+    resumeRemoteDraft(machine.fake.client, REMOTE);
+    expect(await port.load()).toEqual(latest);
+    expect(machine.saved()).toHaveLength(2);
+  });
+
+  it('keeps a new edit apart when the prerequisite read after a clear failed offline', async () => {
+    const fake = fakeClient();
+    const port = portOf(fake);
+    port.save(null);
+    await fake.reply('session.drafts.get', draft('cleared'));
+    await flush();
+    await fake.reply('session.drafts.set', undefined);
+    await flush();
+    const latest = draft('after clearing');
+    port.save(latest);
+    await flush();
+    await fake.fail('session.drafts.get', 'offline', 'host_unavailable');
+    await flush();
+    resumeRemoteDraft(fake.client, REMOTE);
+    await flush();
+    expect(fake.pending('session.drafts.get')).toBe(1);
+    await fake.reply('session.drafts.get', { ...draft('clear'), doc: null });
+    await flush();
+    expect(fake.pending('session.drafts.set')).toBe(0);
+    expect(fake.invoked('intent.unkept')).toContainEqual({ to: REMOTE, held: true });
+    expect(useNotices.getState().notices.at(-1)?.text).toContain("couldn't check the draft on mini");
+    expect(await port.load()).toEqual(latest);
+  });
+
+  it('keeps the reconnect base through a timeout and never revives an intervening clear', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fake = fakeClient();
+      const port = portOf(fake);
+      const latest = draft('before the cut');
+      port.save(latest);
+      await fake.reply('session.drafts.get', null);
+      await flush();
+      await fake.fail('session.drafts.set', 'offline', 'host_unavailable');
+      await flush();
+      resumeRemoteDraft(fake.client, REMOTE);
+      await flush();
+      await fake.fail('session.drafts.get', 'still slow', 'timeout');
+      await flush();
+      await vi.advanceTimersByTimeAsync(REMOTE_DRAFT_RETRY_MS);
+      await fake.reply('session.drafts.get', { ...draft('clear'), doc: null });
+      await flush();
+      expect(fake.pending('session.drafts.set')).toBe(0);
+      expect(await port.load()).toEqual(latest);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a recovery read in flight cannot become the next signed-in member’s base', async () => {
     const fake = fakeClient();
     const port = portOf(fake);

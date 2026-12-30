@@ -224,12 +224,13 @@ describe('the two names of the session', () => {
   it('uses the terminal’s address for drafts before its record arrives, and never sends them to an older host', async () => {
     const modern = lab({ peers: [...SERVES, 'rl2.terminal-tools'] });
     modern.link.answers.set('session.terminalDraft.get', () => ({ ok: true, output: null }));
-    modern.link.onAct = (act) => act.settle({ state: 'done', result: undefined });
+    modern.link.onAct = (act) => act.settle({ state: 'done', result: { cleared: 'stamped' } });
     expect(await modern.cmd('session.drafts.get', { appSessionId: E })).toEqual({ ok: true, value: null });
     expect(modern.asked('session.terminalDraft.get')).toEqual([{ name: 'session.terminalDraft.get', input: { session: E } }]);
     await held(modern);
     const input = { appSessionId: E, draft: null, replaces: 'v1' };
-    expect(await modern.cmd('session.drafts.set', input)).toMatchObject({ ok: true });
+    expect(await modern.cmd('session.drafts.set', input)).toEqual({ ok: true, value: undefined });
+    expect(await modern.cmd('session.terminalDraft.set', { session: E, draft: null, replaces: 'v1' })).toEqual({ ok: true, value: { cleared: 'stamped' } });
     expect(modern.link.acts.at(-1)?.request).toMatchObject({ action: 'session.terminalDraft.set', args: { session: E, draft: null, replaces: 'v1' }, requires: 'rl2.terminal-tools' });
     const old = lab();
     await held(old);

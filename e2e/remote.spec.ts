@@ -3573,14 +3573,14 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
       for (const theme of ['dark', 'light'] as const) await picture(page, 'mention', theme);
       await file.click();
       await expect(composerOf(page)).toContainText('kept.txt');
-      await page.keyboard.press('Meta+a');
+      await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.type(first);
       await expect.poll(() => kept(page), { timeout: 30_000 }).toContain(first);
       scene.aHub.cut();
       await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 60_000 }).not.toBe('up');
       await expect(composerOf(page)).toContainText(first);
       await composerOf(page).focus();
-      await page.keyboard.press('Meta+End');
+      await page.keyboard.press('ControlOrMeta+End');
       await page.keyboard.type(addition);
       await expect(composerOf(page)).toContainText(draft);
       scene.aHub.restore();

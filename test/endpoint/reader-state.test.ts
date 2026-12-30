@@ -265,7 +265,8 @@ describe('drafts per member', () => {
     expect((await save(first, 'here', 'mine')).outcome).toMatchObject({ state: 'failed' });
     expect((await save(first, null, 'mine')).outcome).toMatchObject({ state: 'failed' });
     expect(await read(first)).toMatchObject({ updatedAt: 'elsewhere' });
-    expect((await save(second, null, 'elsewhere')).outcome).toEqual({ state: 'done' });
+    const clear = (await save(second, null, 'elsewhere')).outcome;
+    expect(clear).toEqual({ state: 'done', result: { cleared: index.drafts.kept(appId, org.B)!.updatedAt } });
     expect((await save(first, 'here', 'elsewhere')).outcome).toMatchObject({ state: 'failed' });
     expect(await read(first)).toMatchObject({ doc: null, updatedAt: expect.any(String) });
     expect(code(await call(viewer, 'session.terminalDraft.get', { session: 'not-mine' }))).toBe('grade');

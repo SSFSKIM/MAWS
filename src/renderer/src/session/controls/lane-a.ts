@@ -516,6 +516,9 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
       if (out.outcome === 'not_pending') {
         // M6: who won, as the bridge named it, for the card (a background request past its window: the terminal's)
         const settled = out.settled;
+        const now = stateNow();
+        const current = now.pending.find((p) => p.request === raised.request);
+        if (now.launch !== launch || (current && current.appearance !== raised.appearance)) return { ok: true, value: { outcome: 'not_pending' } };
         if (item.request.requestId !== null && (settled !== null || out.terminalOnly === true)) {
           noteLaneASettlement(appSessionId, item.request.requestId, { winner: settled?.winner ?? null, outcome: settled?.outcome ?? null, by: settled?.by ?? null, ...(out.terminalOnly === true && { terminalOnly: true }) });
         }

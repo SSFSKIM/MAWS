@@ -1351,7 +1351,7 @@ export class EditorController {
   async addFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
     const epoch = this.attachmentEpoch;
     const taking = () => this.taking(epoch, signal);
-    if (!taking() || this.refusesLocalFiles()) return false;
+    if (!taking() || (files.length > 0 && this.refusesLocalFiles())) return false;
     if (at !== undefined && at > 0 && this.editor) this.editor.commands.setTextSelection(at);
     const machine = this.inputs.uploadsTo ?? null; // P5 O7 M4
     for (const file of files) {

@@ -532,6 +532,7 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     if ((name === 'session.drafts.get' || name === 'session.drafts.set') && typeof app === 'string' && laneB.terminals.terminal(machine, app)) {
       const { appSessionId: session, ...draft } = input as CommandInput<'session.drafts.set'>;
       const answer = await routed(machine, name === 'session.drafts.get' ? 'session.terminalDraft.get' : 'session.terminalDraft.set', { session, ...draft }, ctx);
+      if (name === 'session.drafts.set' && answer.ok) return { ok: true, value: undefined }; // legacy command stays void
       return barred() ? refused() : answer;
     }
     const asked = laneB.terminals.inward(machine, name, input, ctx);

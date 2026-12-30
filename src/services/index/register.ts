@@ -38,7 +38,10 @@ export function registerIndexHandlers(index: Index, { register }: Pick<ServicesB
     return app;
   };
   register('session.terminalDraft.get', ({ session }, { reader }) => keptDraft(draftApp(session), reader));
-  register('session.terminalDraft.set', ({ session, draft, replaces }, { reader }) => saveDraft(draftApp(session), draft, reader, replaces));
+  register('session.terminalDraft.set', ({ session, draft, replaces }, { reader }) => {
+    const revision = saveDraft(draftApp(session), draft, reader, replaces);
+    return draft === null ? { cleared: revision } : undefined;
+  });
   register('session.update', ({ appSessionId, patch }, { reader }) => {
     const app = appSessionId as AppSessionId;
     if (reader === undefined) return applyPatch(index, app, patch as SessionPatch);
@@ -102,9 +105,9 @@ export function registerIndexHandlers(index: Index, { register }: Pick<ServicesB
     return kept === null ? null : draftForLink(kept);
   }
   // M6a's re-review, K2: the attachments a save names as left on the machine by its device's read are kept
-  register('session.drafts.set', ({ appSessionId, draft, replaces }, { reader }) => saveDraft(appSessionId as AppSessionId, draft, reader, replaces));
+  register('session.drafts.set', ({ appSessionId, draft, replaces }, { reader }) => void saveDraft(appSessionId as AppSessionId, draft, reader, replaces));
   function saveDraft(app: AppSessionId, draft: Draft | null, reader?: Reader, replaces?: string | null) {
-    index.drafts.set(app, draft === null ? null : restoreWithheld(draft, index.drafts.get(app, reader)), reader, replaces);
+    return index.drafts.set(app, draft === null ? null : restoreWithheld(draft, index.drafts.get(app, reader)), reader, replaces);
   }
 }
 

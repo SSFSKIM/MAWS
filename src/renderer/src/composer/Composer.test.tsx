@@ -1924,6 +1924,17 @@ describe('a lane B session on another machine', () => {
     expect(noticesOf(), 'a press never does nothing without a word').toEqual([['Catching up with mini…', []]]);
   });
 
+  it('drains text-only insertions into a remote terminal without a file upload', async () => {
+    useSessions.setState({ records: new Map(), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]) });
+    applyLaneAState(R, laneAState(R));
+    mount([{ index: 0, id: R }]);
+    await type('here');
+    act(() => queueComposerAttachment(R, { files: [], text: 'adopt this' }));
+    await waitFor(() => expect(editorOf().editor.getText()).toContain('adopt this'));
+    expect(noticesOf()).toEqual([]);
+    resetLaneAStore();
+  });
+
   it('follows a remote terminal’s late folder for mentions and the branch without making it an app session', async () => {
     useSessions.setState({ records: new Map(), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]) });
     applyLaneAState(R, laneAState(R));
