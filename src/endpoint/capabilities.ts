@@ -176,4 +176,9 @@ export const ENDPOINT_CAPABILITIES = [
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.
   'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
+  // RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): this endpoint tells who may manage the
+  // machine what a restart or an update would stop (`machine.stops`), and takes the restart of a part (`machine.restart`);
+  // its `machine.check` says beside the statement that an older service still runs their terminals. A device asks none of
+  // it, and offers no restart, unless its `h2` listed this.
+  'rl2.machine-restart', // MACHINE_RESTART_CAPABILITY
 ] as const;

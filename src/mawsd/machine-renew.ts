@@ -17,6 +17,7 @@ import { readLock, SUPERVISOR_FILES } from '../engine-host/supervisor-files';
  * there has to be room for the largest file one of them makes before it begins another (journal.ts, JOURNAL_MAX_BYTES).
  */
 export const ROOM_BYTES = 128 * 1024 * 1024;
+const SETTLE_MS = 3_000;
 const LOOK = Buffer.alloc(4096, ' '); // a block, so that a full disk can't take it into one that it has already
 
 /** `id` names the process, or the stop: another one makes another. It says nothing of what lives in it. */
@@ -31,8 +32,10 @@ export interface MachineRenew {
   renewing(part: RestartPart): boolean;
   /** Why a new chats' part couldn't write now, or null. */
   room(): 'no-room' | 'no-write' | null;
-  /** The shells of the terminals' part, where it runs; null: it doesn't, or didn't say. */
+  /** The shells of the terminals' part: none in one that rests or stopped; null: it can't be asked, or didn't say. */
   terminals(): Promise<HeldTerminal[] | null>;
+  /** The sessions an agent has a page open for in the machine's own browser, which goes with `mawsd`. */
+  pages(): readonly string[];
   /** The caller looked for room; it is looked for again before a handover. */
   chats(): Promise<Renewed>;
   /** `still` is given the shells of one that runs, with no new one let in, and what it answers is asked in the step of the exit. */
@@ -46,6 +49,8 @@ export interface MachineRenewDeps {
   ptyDir: string;
   hosts: Pick<HostSupervisor, 'snapshot' | 'parked' | 'facts' | 'welcome' | 'dispatch' | 'wake' | 'renew' | 'renewing'>;
   builds: Record<Host, () => string>; // this build's id of each
+  pages(): readonly string[];
+  settleMs?: number;
   free?(dir: string): number;
 }
 
@@ -79,6 +84,8 @@ export function createMachineRenew(deps: MachineRenewDeps): MachineRenew {
     if (!listed.ok) return null;
     return listed.ptys.filter((pty) => pty.alive).map((pty) => ({ ptyId: pty.ptyId, appSessionId: pty.appSessionId, chat: 'chat' in pty ? pty.chat : null, cwd: pty.cwd }));
   };
+  const stopped = () => hosts.snapshot('pty-host').state === 'crashed' && hosts.facts('pty-host').reason === null; // its shells ended with it
+  const moves = () => !hosts.parked('pty-host') && ['starting', 'restarting'].includes(hosts.snapshot('pty-host').state);
   const runs = () => hosts.snapshot('pty-host').state === 'ready' && !hosts.parked('pty-host') && !hosts.renewing('pty-host');
 
   return {
@@ -101,7 +108,13 @@ export function createMachineRenew(deps: MachineRenewDeps): MachineRenew {
     renewing: (part) => hosts.renewing(HOST[part]),
     room,
     // asked again before each of its questions, since a question wakes one that rests
-    terminals: async () => (runs() ? heldBy((name) => (runs() ? hosts.dispatch('pty-host', name, undefined) : Promise.resolve({ ok: false, error: { code: 'host_unavailable', message: 'gone meanwhile' } }))) : null),
+    async terminals() {
+      // One on its way is waited for: that it wakes just now, for somebody, would show in an answer that doesn't know
+      for (const until = Date.now() + (deps.settleMs ?? SETTLE_MS); moves() && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 20));
+      if (hosts.parked('pty-host') || stopped()) return [];
+      return runs() ? heldBy((name) => (runs() ? hosts.dispatch('pty-host', name, undefined) : Promise.resolve({ ok: false, error: { code: 'host_unavailable', message: 'gone meanwhile' } }))) : null;
+    },
+    pages: deps.pages,
     async chats() {
       if (!hosts.parked('engine-host')) return hosts.renew('engine-host', () => room() === null);
       hosts.wake('engine-host'); // the one that couldn't write is gone: the next one looks for itself

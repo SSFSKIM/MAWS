@@ -1858,7 +1858,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     },
     channel: spineChannel(spine, log), // P5 O8 M7b: lane A's to-human entries, to the spine's journal (loaded for one if cold)
     ...(machineParts !== null && { parts: machineParts }),
-    renew: createMachineRenew({ profileDir, ptyDir: paths.ptyHost, hosts, builds: { 'engine-host': () => engineIdentity.buildId(), 'pty-host': () => ptyIdentity.buildId() } }), // RW11 H5
+    renew: createMachineRenew({ profileDir, ptyDir: paths.ptyHost, hosts, builds: { 'engine-host': () => engineIdentity.buildId(), 'pty-host': () => ptyIdentity.buildId() }, pages: () => route.openHere() }), // RW11 H5
     log: (line) => log(`[endpoint] ${line}`),
   };
 

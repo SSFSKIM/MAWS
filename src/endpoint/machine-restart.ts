@@ -1,0 +1,190 @@
+// What a press on another machine's page would stop, and the press itself (behind `rl2.machine-restart`;
+// docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md; the contract, src/shared/machine/restart.ts).
+//
+// Who may manage the machine is told what they may see, and nothing says that there is more: no count, no time, no
+// `known: false` that comes of a session they can't see. A part that is well, one that rests and an older terminals' part
+// that holds only what they aren't told of are one answer, so nobody learns from here that somebody works there.
+//
+// `start` is what was shown, as a word: the part's process or its stop, and where terminals would end, exactly those that
+// were told. It is made under a key that goes with this process, so what is in it can't be read from it, and a press kept
+// over a restart of `mawsd` is refused.
+import { createHmac, randomBytes } from 'node:crypto';
+import type { RestartArgs, RestartPart, RestartRefusal, Stops, StopsInput, StopsItem } from '@shared/machine/restart';
+import type { HeldTerminal, MachineRenew } from '../mawsd/machine-renew';
+import type { SessionRanks } from './authorize';
+import type { EffectResult } from './endpoint-actions';
+import type { HeldSession } from './record-policy';
+
+export interface MachineRestartContext {
+  renew(): MachineRenew | null; // null: a mawsd that gives none, which has nothing to press
+  /** The member's rights and standing now; what is asked of it once it isn't `current` is refused. */
+  ranks(member: string): Promise<SessionRanks>;
+  /** Why no act is taken from anyone now, as every act is refused for it. */
+  closed(): 'read-only' | 'state-too-old' | null;
+  /** The sessions sminos said it has, each with whether `endpoint.listings` lists it, and whether that is all of them. */
+  sessions(): { held: readonly (HeldSession & { listed: boolean })[]; whole: boolean };
+  /** The app session a terminal session's own terminals are under, where the loaded index knows. */
+  appOf(engineSession: string): string | null;
+  /** The engine host's process that said it can't write down what is asked; null: none did, or another one has said since that it can. */
+  chatsClosed(): { by: string | null } | null;
+}
+export type StopsResult = { ok: true; output: Stops } | { ok: false; code: string };
+type Step = () => StopsResult | Promise<Step>;
+type Terminal = Extract<StopsItem, { kind: 'terminal' }>;
+
+/** What there is to press: `ends`, whose terminals go, `unknown` those of a part that can't be asked. `older`: it can't be handed over. */
+type Fault = { id: string; ends: 'none' | 'told' | 'unknown'; older: boolean };
+
+const refused = (code: RestartRefusal | string): EffectResult => ({ ok: false, error: { code } });
+const inOrder = (items: StopsItem[]): StopsItem[] => {
+  const key = (item: StopsItem) => (item.kind === 'terminal' ? `${item.kind} ${item.ptyId}` : `${item.kind} ${item.session}`);
+  return items.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)); // the order things came in tells of the others
+};
+
+export class MachineRestart {
+  readonly #ctx: MachineRestartContext;
+  readonly #key = randomBytes(32);
+  readonly #out = new Set<RestartPart>();
+
+  constructor(ctx: MachineRestartContext) {
+    this.#ctx = ctx;
+  }
+
+  /** `machine.stops`: made in the step its answer goes in, on rights that stand then. */
+  async stops(member: string, input: StopsInput): Promise<Step> {
+    const ranks = await this.#ctx.ranks(member);
+    const may = () => ranks.holdsRight('machine-admin');
+    const renew = this.#ctx.renew();
+    const held = may() && ranks.holdsRight('shell') ? ((await renew?.terminals()) ?? null) : null;
+    return () => {
+      if (!ranks.current()) return this.stops(member, input);
+      if (!may()) return { ok: false, code: 'grade' };
+      const closed = this.#ctx.closed();
+      if (closed !== null) return { ok: false, code: closed };
+      return { ok: true, output: this.#answer(input, ranks, renew, held) };
+    };
+  }
+
+  /** `machine.restart`, decided and stepped up already: what was shown is looked at again, and the part pressed in the same step. */
+  async restart(member: string, { part, start, chats }: RestartArgs): Promise<EffectResult> {
+    const renew = this.#ctx.renew();
+    if (renew === null) return refused('changed');
+    if (this.#out.has(part) || renew.renewing(part)) return refused('busy');
+    this.#out.add(part);
+    try {
+      const ranks = await this.#standing(member);
+      const no = this.#refusal(ranks);
+      if (no !== null) return refused(no);
+      const fault = this.#fault(part, renew);
+      if (fault === null) return refused('changed');
+      if (part === 'chats') {
+        if (this.#word(part, fault, []) !== start) return refused('changed');
+        const why = fault.older ? 'older' : renew.room();
+        return why !== null ? refused(why) : this.#pressed(await renew.chats());
+      }
+      if (fault.ends !== 'told' && this.#word(part, fault, []) !== start) return refused('changed');
+      return this.#pressed(
+        await renew.endTerminals(async (held) => {
+          const now = await this.#standing(member);
+          return () => {
+            const again = this.#fault(part, renew);
+            const told = this.#told(held, now, chats);
+            return this.#refusal(now) === null && again !== null && told.length > 0 && this.#word(part, again, told) === start;
+          };
+        }),
+      );
+    } finally {
+      this.#out.delete(part);
+    }
+  }
+
+  /**
+   * Whether `member` is told of a terminal in an older service, for `machine.check` to say beside its statement; null once
+   * what that was read under stands no more.
+   */
+  async olderTerminals(member: string): Promise<() => boolean | null> {
+    const ranks = await this.#ctx.ranks(member);
+    const renew = this.#ctx.renew();
+    const older = () => renew !== null && this.#fault('terminals', renew)?.ends === 'told';
+    const held = ranks.holdsRight('machine-admin') && ranks.holdsRight('shell') && older() ? await renew!.terminals() : null;
+    return () => (!ranks.current() ? null : held !== null && older() && this.#told(held, ranks, undefined).length > 0);
+  }
+
+  #answer({ of, chats }: StopsInput, ranks: SessionRanks, renew: MachineRenew | null, held: HeldTerminal[] | null): Stops {
+    const terminals = held === null ? [] : this.#told(held, ranks, chats);
+    const known = held !== null; // the list is asked for only under the right to it
+    const { held: all, whole } = this.#ctx.sessions();
+    const sessions = all.flatMap((each): StopsItem[] => (each.listed && this.#holds(ranks, each, 'list') ? [{ kind: 'session', session: each.listingId! }] : []));
+    if (of === 'update') {
+      const open = new Set(renew?.pages() ?? []);
+      const pages = all.flatMap((each): StopsItem[] => (each.target.lane === 'B' && each.listingId !== null && open.has(each.listingId) && this.#holds(ranks, each, 'view') ? [{ kind: 'page', session: each.listingId }] : []));
+      return { can: 'yes', stops: inOrder(pages), goesOn: inOrder([...sessions, ...terminals]), known: { stops: whole, goesOn: whole && known } };
+    }
+    const fault = renew === null ? null : this.#fault(of, renew);
+    if (fault === null || renew === null || (fault.ends === 'told' && terminals.length === 0)) {
+      return { can: 'nothing', stops: [], goesOn: [], known: { stops: of === 'chats' || (whole && ranks.holdsRight('shell')), goesOn: true } };
+    }
+    if (of === 'terminals') {
+      const stops = fault.ends === 'told' ? terminals : [];
+      return { can: 'yes', start: this.#word(of, fault, stops), stops: inOrder(stops), goesOn: inOrder(sessions), known: { stops: fault.ends === 'none' || (fault.ends === 'told' && whole), goesOn: whole } };
+    }
+    const why = fault.older ? 'older' : renew.room();
+    return { can: why ?? 'yes', ...(why === null && { start: this.#word(of, fault, []) }), stops: [], goesOn: inOrder([...sessions, ...terminals]), known: { stops: true, goesOn: whole && known } };
+  }
+
+  /**
+   * What a press would mend. One whose place is held is tried again by itself, and another build's engine host is never
+   * ended from here. A chats' part that said it can't write is known by its process, and is the same one once it rests:
+   * whether it does is nobody's to know. Of the one after it nothing is known until it has said whether it can.
+   */
+  #fault(part: RestartPart, renew: MachineRenew): Fault | null {
+    const stands = renew.stands(part);
+    if (stands.is === 'stopped') return { id: stands.id, ends: 'none', older: false };
+    if (part === 'terminals') {
+      if (stands.is === 'refuses') return { id: stands.id, ends: 'unknown', older: false };
+      return stands.is === 'runs' && stands.otherBuild ? { id: stands.id, ends: 'told', older: false } : null;
+    }
+    const closed = this.#ctx.chatsClosed();
+    if (closed === null || closed.by === null || (stands.is === 'runs' ? stands.id !== closed.by : stands.is !== 'rests')) return null;
+    return { id: `closed ${closed.by}`, ends: 'none', older: stands.is === 'runs' && !stands.handsOver };
+  }
+
+  /** The terminals the member is told of: those of a session they may view, and of the chats they named, under the right to terminals. */
+  #told(held: readonly HeldTerminal[], ranks: SessionRanks, chats: readonly string[] | undefined): Terminal[] {
+    if (!ranks.holdsRight('shell')) return [];
+    const viewed = new Map<string, string>();
+    for (const each of this.#ctx.sessions().held) {
+      const app = each.target.lane === 'B' ? each.listingId : this.#ctx.appOf(each.target.session);
+      if (app !== null && each.listingId !== null && this.#holds(ranks, each, 'view')) viewed.set(app, each.listingId);
+    }
+    return held.flatMap(({ ptyId, appSessionId, chat, cwd }): Terminal[] => {
+      if (appSessionId === null) return chat !== null && chats?.includes(chat) === true ? [{ kind: 'terminal', ptyId, chat, cwd }] : [];
+      const session = viewed.get(appSessionId);
+      return session === undefined ? [] : [{ kind: 'terminal', ptyId, session, cwd }];
+    });
+  }
+
+  #holds(ranks: SessionRanks, { target }: HeldSession, grade: 'list' | 'view'): boolean {
+    return ranks.holds(target.lane === 'A' ? { target } : { target }, grade); // each lane's own placement, which the union isn't
+  }
+
+  #word(part: RestartPart, fault: Fault, terminals: readonly Terminal[]): string {
+    return createHmac('sha256', this.#key).update(JSON.stringify([part, fault.ends, fault.id, terminals.map((each) => each.ptyId).sort()])).digest('base64url');
+  }
+
+  async #standing(member: string): Promise<SessionRanks> {
+    for (;;) {
+      const ranks = await this.#ctx.ranks(member);
+      if (ranks.current()) return ranks;
+    }
+  }
+
+  #refusal(ranks: SessionRanks): string | null {
+    if (!ranks.current()) return 'changed';
+    return ranks.holdsRight('machine-admin') ? this.#ctx.closed() : 'grade';
+  }
+
+  #pressed(answer: Awaited<ReturnType<MachineRenew['chats']>>): EffectResult {
+    return answer === 'taken' ? { ok: true, value: { taken: true } } : refused(answer === 'nothing' ? 'changed' : answer);
+  }
+}

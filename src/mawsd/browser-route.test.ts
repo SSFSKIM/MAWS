@@ -278,10 +278,12 @@ describe('the inventory cache (§G, read by M6)', () => {
     expect(t.route.state(ENGINE, { appSessionId: S, inventory: INVENTORY })).toBe(true);
     expect(t.route.inventory(S)).toEqual({ epoch: t.route.reading(S).epoch, ...INVENTORY });
     expect(t.route.counts()).toEqual({ browserSessions: 1, browserTabs: 1 });
+    expect(t.route.openHere()).toEqual([S]);
     t.served.delete(S);
     t.route.engineEnded(S);
     expect(t.route.inventory(S)).toEqual({ epoch: t.route.reading(S).epoch, tabs: [], selected: null, state: 'ready' });
     expect(t.route.counts()).toEqual({ browserSessions: 0, browserTabs: 0 });
+    expect(t.route.openHere()).toEqual([]);
     expect(t.route.state(ENGINE, { appSessionId: S, inventory: INVENTORY }), 'a retired period’s late state').toBe(false);
   });
 
@@ -361,6 +363,7 @@ describe('the app as the engine in `relay` (M9b)', () => {
     expect(t.asked, 'once per period').toHaveLength(1);
     expect(answer(t, 0, INVENTORY)).toBe(true);
     expect(seen.at(-1)).toEqual({ epoch, ...INVENTORY });
+    expect(t.route.openHere(), 'the app’s tabs go on without mawsd').toEqual([]);
     expect(answer(t, 0, INVENTORY), 'answered already').toBe(false);
     const pushed: EngineInventory = { tabs: [], selected: null, state: 'ready' };
     expect(t.route.state(APP, { appSessionId: S, inventory: pushed })).toBe(true);

@@ -22,7 +22,7 @@ const file = () => join(dir, 'supervisor', 'ops.jsonl');
 const none = { transport: 'detached', reason: null, refused: null, waitingLiveSessions: null, lastExit: null } as HostFacts;
 function renew(fields: { host?: Partial<MachineRenewDeps['hosts']>; free?: () => number } = {}) {
   const hosts = { snapshot: () => ({ state: 'ready', pid: 7, restarts: 0, revision: 4 }), parked: () => false, facts: () => none, welcome: () => null, renewing: () => false, ...fields.host } as unknown as MachineRenewDeps['hosts'];
-  return createMachineRenew({ profileDir: dir, ptyDir: join(dir, 'pty'), hosts, builds: { 'engine-host': () => 'now', 'pty-host': () => 'now' }, ...(fields.free && { free: fields.free }) });
+  return createMachineRenew({ profileDir: dir, ptyDir: join(dir, 'pty'), hosts, builds: { 'engine-host': () => 'now', 'pty-host': () => 'now' }, pages: () => [], settleMs: 60, ...(fields.free && { free: fields.free }) });
 }
 
 describe('room for the chats’ part that would come', () => {
@@ -114,9 +114,19 @@ it('a list asks a terminals’ part that runs, and wakes none that rests or went
   await expect(renew({ host }).terminals()).resolves.toEqual([{ ptyId: 'p1', appSessionId: 'app-1', chat: null, cwd: '/w' }]);
   expect(asked).toEqual(['pty.all', 'pty.list']);
   runs = false;
-  await expect(renew({ host }).terminals()).resolves.toBeNull();
+  await expect(renew({ host }).terminals()).resolves.toEqual([]);
   runs = true;
   const goes = { dispatch: async (_: string, name: string) => ((runs = false), dispatch(_, name)), parked: () => !runs } as never;
   await expect(renew({ host: goes }).terminals()).resolves.toBeNull();
   expect(asked).toEqual(['pty.all', 'pty.list', 'pty.all']);
+
+  // one that wakes just now is waited for, so that nobody learns that it does; one that doesn't come isn't said to hold none
+  let state = 'restarting';
+  const wakes = { dispatch, parked: () => false, snapshot: () => ({ state, pid: 7, restarts: 0, revision: 1 }) } as never;
+  setTimeout(() => (state = 'ready'), 30);
+  await expect(renew({ host: wakes }).terminals()).resolves.toHaveLength(1);
+  state = 'restarting';
+  await expect(renew({ host: wakes }).terminals()).resolves.toBeNull();
+  state = 'crashed'; // its shells ended with it
+  await expect(renew({ host: wakes }).terminals()).resolves.toEqual([]);
 });

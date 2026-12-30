@@ -17,6 +17,8 @@ import type { EndpointServices } from './services';
 
 export const LEDGER_NAMES = 'rl2.ledger-names';
 
+const ASK_AGAIN_MS = 5_000;
+
 const QUERY = { 'engine-host': 'host.opQuery', machine: 'machine.opQuery' } as const;
 
 /** A ledger's name as an executing side says it, or null for anything else. */
@@ -26,7 +28,10 @@ export class LedgerNames {
   readonly #names = new Map<Executor, string | null>();
   readonly #channels = new Set<RemoteChannel>();
 
-  constructor(private readonly ctx: { dispatch: EndpointServices['dispatch']; engineHostLedger?(closed: string | null): void; log(line: string): void }) {}
+  #retry: ReturnType<typeof setTimeout> | null = null;
+
+  /** `engineHostDoubted`: the last engine host said that its ledger is closed, and the one that is linked now hasn't said that its own isn't. */
+  constructor(private readonly ctx: { dispatch: EndpointServices['dispatch']; engineHostLedger?(closed: string | null): void; engineHostDoubted?(): boolean; retryMs?: number; log(line: string): void }) {}
 
   /** A channel whose device and endpoint both list the capability: told what is known, and what changes while it is open. */
   admit(channel: RemoteChannel): void {
@@ -38,7 +43,11 @@ export class LedgerNames {
 
   /** The engine host's link came up. */
   relinked(): void {
-    if (this.#channels.size > 0 || this.#names.has('engine-host')) this.#ask('engine-host');
+    if (this.#channels.size > 0 || this.#names.has('engine-host') || this.ctx.engineHostDoubted?.() === true) this.#ask('engine-host');
+  }
+
+  stop(): void {
+    if (this.#retry !== null) clearTimeout(this.#retry);
   }
 
   /** What an executing side called its ledger now (null: it names none). */
@@ -53,13 +62,23 @@ export class LedgerNames {
     const nobodys = { opId: randomBytes(16).toString('base64url'), opCreated: new Date().toISOString(), tombstoneIfAbsent: false };
     void this.ctx.dispatch(owner, QUERY[owner], nobodys).then(
       (answer) => {
-        if (!answer.ok) return;
+        if (!answer.ok) return this.#again(owner);
         // RW11 H1: whether the ledger is closed is the machine's to say, and it shouldn't take a session's act to learn it
         if (owner === 'engine-host') this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
         this.heard(owner, ledgerName((answer.value as { ledgerName?: unknown } | null)?.ledgerName));
       },
       (error: unknown) => this.ctx.log(`endpoint: the ${owner}'s ledger was not asked its name: ${(error as Error).message}`),
     );
+  }
+
+  /** RW11 H5: a machine says that its chats' part can't write until the part says that it can, so a word that didn't come is asked for again. */
+  #again(owner: keyof typeof QUERY): void {
+    if (owner !== 'engine-host' || this.#retry !== null || this.ctx.engineHostDoubted?.() !== true) return;
+    this.#retry = setTimeout(() => {
+      this.#retry = null;
+      if (this.ctx.engineHostDoubted?.() === true) this.#ask(owner); // only one that is linked: a question wakes one that rests
+    }, this.ctx.retryMs ?? ASK_AGAIN_MS);
+    this.#retry.unref?.();
   }
 
   #message(names: Iterable<[Executor, string | null]>): LedgersMessage {
