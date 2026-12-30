@@ -10,6 +10,7 @@
 // P5 O7 M2 (e2e:remote's scene, e2e/support/remote-scene.ts): the admin's side also lists a device of its own member in
 // the state (an app profile's keys, as the admin's app approves a pairing) and reads the chain from genesis with the
 // genesis's root as pins, which is what an app's MAWS_DEV_ORG directory holds.
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
@@ -45,6 +46,8 @@ export interface LocalOrg {
   revokeClient(): Promise<void>;
   /** A change to the org's state, signed by the admin (who owns what, who is a member). */
   amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
+  /** RW11 H4: a fresh profile already signed in as a co-root, for the production org session, not MAWS_DEV_ORG. */
+  signIn(profile: string, keys: { device: string; channelPub: string; stepUpPub: string }): Promise<void>;
   listDevice(device: { id: string; channelPub: string; stepUpPub: string }): Promise<void>;
   /** The org's chain from its genesis as the hub serves it now (its transitions and certificates beside it), and the
    * genesis's root as an app pins it. */
@@ -69,6 +72,7 @@ type Member = {
 };
 type LocalHubModule = {
   LOCAL_ADMIN: string;
+  stateHash(state: OrgStateLike): Promise<string>;
   keyId(pub: string): Promise<string>;
   endorseDevice(org: string, member: string, device: Record<string, unknown>, key: CryptoKey, pub: string): Promise<unknown>; startLocalHub(options?: { heartbeatMs?: number; port?: number }): Promise<{ url: string; admin(): Promise<Member>; stop(): Promise<void> }> };
 
@@ -77,7 +81,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
   const outfile = join(scratch, 'local-hub.cjs');
   await build({
     // local-hub.ts, and org-protocol's device endorsement for listDevice (the admin's device signs the new one in)
-    stdin: { contents: `export * from ${JSON.stringify(LOCAL_HUB)};\nexport { endorseDevice, keyId } from 'org-protocol';`, resolveDir: REPO_ROOT, sourcefile: 'local-org-entry.ts', loader: 'ts' },
+    stdin: { contents: `export * from ${JSON.stringify(LOCAL_HUB)};\nexport { endorseDevice, keyId, stateHash } from 'org-protocol';`, resolveDir: REPO_ROOT, sourcefile: 'local-org-entry.ts', loader: 'ts' },
     outfile,
     bundle: true,
     format: 'cjs',
@@ -87,7 +91,7 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
     define: { 'import.meta.dirname': JSON.stringify(join(REPO_ROOT, 'test/endpoint')) },
     alias: { '@shared': join(REPO_ROOT, 'src/shared') },
   });
-  const { startLocalHub, LOCAL_ADMIN, endorseDevice, keyId } = createRequire(__filename)(outfile) as LocalHubModule;
+  const { startLocalHub, LOCAL_ADMIN, endorseDevice, keyId, stateHash } = createRequire(__filename)(outfile) as LocalHubModule;
   const hub = await startLocalHub(options);
   try {
     const member = await hub.admin(); // the org's genesis, signed by the admin's device
@@ -149,6 +153,20 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
         });
       },
       admin: { member: member.id, email: LOCAL_ADMIN },
+      async signIn(this: LocalOrg, profile, keys) {
+        await this.listDevice({ id: keys.device, channelPub: keys.channelPub, stepUpPub: keys.stepUpPub });
+        const root = await keyId(keys.stepUpPub);
+        await member.amend('second root', (state) => { state.root.keys.push(root); });
+        const { org, chain, pins, transitions, certificates } = await this.chain();
+        const head = chain.at(-1)!.state;
+        const anchor = { genesis: await stateHash(chain[0]!.state), version: head.version, head: await stateHash(head) };
+        const dir = join(profile, 'org');
+        mkdirSync(dir, { mode: 0o700 });
+        const save = (name: string, data: object) => writeFileSync(join(dir, name), JSON.stringify({ version: 1, ...data }), { mode: 0o600 });
+        save('chain.json', { chain, transitions, certificates, accepted: [], superseded: [], highWater: chain.length });
+        save('access.json', { hub: hub.url, kind: 'standin', user: LOCAL_ADMIN });
+        save('registration.json', { org, hub: hub.url, member: { id: member.id, email: LOCAL_ADMIN }, device: keys.device, pins, anchor, registered: new Date().toISOString(), signedOut: false });
+      },
       async listDevice(device) {
         client ??= device.id;
         // A device new to a member who has devices carries an endorsement by one of theirs (org-state.ts, `endorsed`)

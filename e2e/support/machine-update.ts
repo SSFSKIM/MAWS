@@ -313,6 +313,7 @@ export class Machine {
   speaks(): void {
     this.ctl('set-environment', 'MAWS_E2E_ENDPOINT_WITHOUT='); // its manager was started with it, which it can't be made to forget
   }
+  get shellEnv(): Record<string, string> { return { ...this.#env }; }
   /** A line somebody runs in a shell there. */
   async types(line: string): Promise<{ code: number | null; said: string }> {
     const child = spawn('/bin/bash', ['-c', line], { env: this.#env, cwd: this.home, stdio: ['ignore', 'pipe', 'pipe'], detached: true });

@@ -47,7 +47,11 @@ head=$(git rev-parse HEAD)
 if [ ! -f "$stage/ready" ] || { [ -z "${MAWS_MACHINE_UPDATE_STAGE:-}" ] && [ "$(cat "$stage/ready")" != "$head" ]; }; then
   rm -rf "$stage"
   mkdir -p "$stage"
-  build older "$head^" 1.21.3
+  older="$head^"
+  if [ "${MAWS_MACHINE_JOURNEY:-}" = 1 ]; then
+    older=719452d339a74170194c09192e9a095efa5d5ab1 # RW11's baseline, before a machine could state its parts
+  fi
+  build older "$older" 1.21.3
   build newer "$head" 1.24.0
   pack=$(cat "$stage/newer.pack")
   tar -czf "$stage/newer.tar.gz" -C "$(dirname "$pack")" "$(basename "$pack")"
@@ -115,7 +119,12 @@ command -v openbox >/dev/null && [ -n "${DISPLAY:-}" ] && { openbox & sleep 1; }
 # not exec'd: this shell is the system's first process, and takes in those whose parent went, as node wouldn't. An ended
 # supervisor nobody took in would count as one that holds its lock.
 code=0
-node_modules/.bin/playwright test e2e/machine-update.spec.ts "$@" || code=$?
+if [ "${MAWS_MACHINE_JOURNEY:-}" = 1 ]; then
+  set -- e2e/machine-journey.spec.ts "$@"
+else
+  set -- e2e/machine-update.spec.ts "$@"
+fi
+node_modules/.bin/playwright test "$@" || code=$?
 exit "$code"
 PLAY
 export MAWS_MACHINE_UPDATE_E2E=1 MAWS_MACHINE_UPDATE_STAGE=$stage MAWS_MACHINE_UPDATE_RUN=$run MAWS_MACHINE_UPDATE_CGROUP=$cgroup
