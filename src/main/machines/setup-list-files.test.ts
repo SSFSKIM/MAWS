@@ -36,7 +36,7 @@ const looked = async (side: Side) => {
   await mkdir(join(home(side), '.claude'), { recursive: true });
   return { look: await lookAt({ key: KEY, programs: [] }, { captureEnv: async () => ({ HOME: home(side) }), plugins: async () => [], marketplaces: async () => [], manifests: async () => [], platform: 'linux' }), maws: { read: true, rows: [], connectors: [] } };
 };
-const shown = async () => { const [here, there] = await Promise.all([looked('here'), looked('there')]); return { key: KEY, here: here.look, there: there.look, beside: beside(here, there), markets: [], files: {} }; };
+const shown = async () => { const [here, there] = await Promise.all([looked('here'), looked('there')]); return { key: KEY, here: here.look, there: there.look, beside: beside(here, there), markets: [], home: home('here'), files: {} }; };
 const plan = async (of?: Thing, amounts = {}) => {
   const planned = planOf({ ...(await shown()), files: amounts }, of);
   for (const { item, listed } of planned) {
