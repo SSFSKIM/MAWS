@@ -1,0 +1,259 @@
+// What a machine's condition is and what is said of it, from what this Mac has of it: the one place of these words
+// (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, "One place for the words"). Every surface that says
+// something of a machine asks here, so one condition is told the same wherever it is met. Pure: main and the window both
+// read it, and what a press does is the window's.
+//
+// Three rules hold for all of it. A sentence rests on what its own part said, and what nobody said is not known, never
+// well and never broken. What isn't live is told with its time and closes nothing. Of what is in the way, the first by
+// what it blocks is the one a surface leads with.
+import { formatAgo } from '../app/date-format';
+import type { LinkPhase } from '../ipc/remote-unavailable';
+import type { MachineState } from '../ipc/schema/machines';
+import type { OrgStatus } from '../ipc/schema/org';
+import { phaseOf } from './link-phase';
+import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type Activity, type Part, type PartSays } from './says';
+
+export type HubAccess = Extract<OrgStatus, { hubAccess: unknown }>['hubAccess'];
+/** What this side knows to keep a machine's link down. */
+export interface LinkWhy {
+  here: boolean; // this Mac has no network
+  incompatible: boolean; // the machine last answered in a protocol this build doesn't speak (MachineState's `incompatible`)
+  hub: HubAccess | null; // the hub's word to this Mac, whose relay is the machine's other route; null for a machine it doesn't carry
+}
+export const NOTHING_KNOWN: LinkWhy = { here: false, incompatible: false, hub: null };
+
+/** Where the way ends, where the app isn't allowed, what doesn't work there, what sminos lacks, and what only the picture of it lacks. */
+export type FaultKind = 'route' | 'permission' | 'service' | 'bridge' | 'view';
+/** What a press may be, by name; the window says what each does, and a name with nothing behind it draws no button. */
+export type Press = 'try' | 'check' | 'hub-sign-in' | 'org-settings' | 'update-maws' | 'restart-chats' | 'restart-terminals' | 'install-claude' | 'sign-in-claude' | 'install-sminos' | 'start-sminos';
+export type FaultName =
+  | 'silent' | 'here' | 'unreadable' | 'removed' | 'no-right' | 'read-only' | 'org-old'
+  | 'chats' | 'terminals' | 'claude-missing' | 'claude-signed-out' | 'sminos-missing' | 'sminos-stopped' | 'sminos-apart'
+  | 'older' | 'unchecked';
+export interface Fault {
+  name: FaultName;
+  kind: FaultKind;
+  blocks: readonly Activity[];
+  words: string;
+  /** For a row that holds the machine's name already; null: a row says nothing of it. */
+  short: string | null;
+  /** What mends it, in the order to offer it. */
+  presses: readonly Press[];
+  /** What to do on the machine itself, and the line to run there. */
+  there: { words: string; line: string | null } | null;
+  /** When it was so, where that isn't now; null: it is so now. Only one that is so now closes anything. */
+  asOf: string | null;
+}
+/** `why`: what is in the way, also where that is as it should be (a right this person doesn't have). */
+export interface Doing { is: 'yes' | 'no' | 'unknown'; why: Fault | null }
+export interface Condition {
+  phase: LinkPhase;
+  /** The words of a link on its way, which is no fault. */
+  linking: string | null;
+  does: { readonly [K in Activity]: Doing };
+  faults: readonly Fault[];
+  /** The first thing in the way; null: nothing is, as far as anyone said. */
+  first: Fault | null;
+  /** When what is known of its parts was heard, where that isn't now. */
+  asOf: string | null;
+  /** The machine says nothing of its parts: its MAWS is older than that. */
+  older: boolean;
+}
+
+/** A look's finding is said as of then once it is this old: what it found may have been mended by hand since. */
+export const LOOK_STANDS_MS = 60_000;
+
+const START: readonly Activity[] = ['chat', 'session', 'terminal'];
+const DOING: Record<Activity, { one: string; many: boolean }> = {
+  chat: { one: 'Starting chats', many: false },
+  session: { one: 'Controlling sessions in a terminal', many: false },
+  terminal: { one: 'Opening terminals', many: false },
+  folder: { one: 'Opening folders', many: false },
+  page: { one: 'Showing its pages', many: false },
+};
+/** What each needs of the machine's endpoint, which an older one doesn't list. Chats and sessions every one has. */
+const OFFERED: Partial<Record<Activity, readonly string[]>> = { terminal: ['rl2.executor.pty-host', 'rl2.streams'], folder: ['rl2.folders'], page: ['rl2.read-open'] };
+
+const LINES = {
+  chats: 'mawsd restart --engine-host',
+  terminals: 'mawsd restart',
+  claude: 'curl -fsSL https://claude.ai/install.sh | bash',
+  signIn: 'claude auth login',
+  sminos: { darwin: 'launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.doperpowers.sminos-daemon.plist', linux: 'systemctl --user enable --now sminos-daemon.service' },
+} as const;
+
+const fault = (name: FaultName, kind: FaultKind, blocks: readonly Activity[], words: string, short: string | null, more: Partial<Pick<Fault, 'presses' | 'there' | 'asOf'>> = {}): Fault => ({ name, kind, blocks, words, short, presses: [], there: null, asOf: null, ...more });
+
+export const removedWords = (machine: string): string => `This Mac is no longer allowed on ${machine}`;
+export const HERE_OFFLINE = 'This Mac is offline';
+export const silentWords = (machine: string): string => `${machine} doesn’t answer`; // what was tried: whether the machine is on, nobody here knows
+
+/** What is in the way of the link; null while there is none, or while it is on its way. */
+export function linkFault(phase: LinkPhase, machine: string, why: LinkWhy = NOTHING_KNOWN): Fault | null {
+  if (phase === 'up') return null;
+  if (phase === 'removed') return fault('removed', 'permission', ACTIVITIES, removedWords(machine), 'not allowed', { presses: ['org-settings'] });
+  if (why.here) return fault('here', 'route', ACTIVITIES, HERE_OFFLINE, null);
+  if (why.incompatible) return fault('unreadable', 'service', ACTIVITIES, `Connecting to ${machine} got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs`, 'can’t be read', { presses: ['try'] });
+  if (phase !== 'offline') return null;
+  const [words, press]: [string, Press] =
+    why.hub === 'expired' ? [`${machine} doesn’t answer directly, and this Mac’s hub sign-in has expired`, 'hub-sign-in']
+    : why.hub === 'denied' ? [`${machine} doesn’t answer directly, and the hub no longer admits this account`, 'try']
+    : why.hub === 'unreachable' ? [`Neither ${machine} nor the hub answers`, 'try']
+    : [silentWords(machine), 'try'];
+  return fault('silent', 'route', ACTIVITIES, words, 'doesn’t answer', { presses: [press] });
+}
+/** What is said while a link is on its way; null for any other phase. */
+export const linkingWords = (phase: LinkPhase, machine: string): string | null => (phase === 'connecting' ? `Connecting to ${machine}…` : phase === 'reconnecting' ? `Reconnecting to ${machine}…` : null);
+
+type There = Fault['there'];
+const HOSTS = {
+  chats: { runs: 'runs chats', short: 'chats', press: 'restart-chats', line: LINES.chats },
+  terminals: { runs: 'runs terminals', short: 'terminals', press: 'restart-terminals', line: LINES.terminals },
+} as const;
+
+function hostFault(part: 'chats' | 'terminals', { is, why }: PartSays, machine: string, blocks: readonly Activity[]): Fault | null {
+  if (is === 'ok' || is === 'unknown') return null;
+  const { runs, short, press, line } = HOSTS[part];
+  const it = `The part of MAWS that ${runs} on ${machine}`;
+  if (is === 'restarting') return fault(part, 'service', blocks, `${it} is restarting`, 'restarting');
+  if (why === 'other-build') {
+    return fault(part, 'service', blocks, `Another version of MAWS on ${machine} still ${runs}, and this one waits for it`, 'waits for another MAWS', {
+      presses: [press, 'check'], there: { words: 'It goes on by itself once the other version has nothing left to run.', line: null },
+    });
+  }
+  const [words, row] =
+    why === 'stopped' ? [`${it} has stopped`, `${short} have stopped`]
+    : why === 'record' ? [`${it} takes nothing from here until it is restarted`, `${short} need a restart`]
+    : why === 'no-answer' ? [`${it} doesn’t answer it`, `${short} don’t answer`]
+    : [`${it} doesn’t work`, `${short} don’t work`];
+  return fault(part, 'service', blocks, words, row, { presses: [press, 'check'], there: { words: `To start it again, run this on ${machine}:`, line } });
+}
+
+function claudeFault({ is, settings }: PartSays, machine: string, blocks: readonly Activity[]): Fault | null {
+  if (is === 'missing') return fault('claude-missing', 'service', blocks, `Claude Code isn’t installed on ${machine}`, 'no Claude Code', { presses: ['install-claude', 'check'], there: { words: `To install it, run this on ${machine}:`, line: LINES.claude } });
+  if (is !== 'signed-out') return null;
+  return fault('claude-signed-out', 'service', blocks, `Claude Code on ${machine} isn’t signed in`, 'needs a sign-in', { presses: ['sign-in-claude', 'check'], there: { words: `To sign in, run this on ${machine}${settings === 'other' ? ', with the settings folder that MAWS uses there, which isn’t the usual one' : ''}:`, line: LINES.signIn } });
+}
+
+function sminosFault({ is, why }: PartSays, machine: string, blocks: readonly Activity[], platform: 'darwin' | 'linux' | undefined): Fault | null {
+  if (is === 'missing') return fault('sminos-missing', 'bridge', blocks, `sminos isn’t installed on ${machine}`, 'no sminos', { presses: ['install-sminos', 'check'] });
+  if (is !== 'down') return null;
+  const there: There = platform === undefined ? null : { words: `To start it, run this on ${machine}:`, line: LINES.sminos[platform] };
+  if (why === 'not-running') return fault('sminos-stopped', 'bridge', blocks, `sminos isn’t running on ${machine}`, 'sminos isn’t running', { presses: ['start-sminos', 'check'], there });
+  return fault('sminos-apart', 'bridge', blocks, `sminos on ${machine} isn’t connected to MAWS there`, 'sminos isn’t connected', { presses: ['start-sminos', 'check'], there });
+}
+
+const list = (words: readonly string[]): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)!}`);
+const lower = (words: string): string => words.charAt(0).toLowerCase() + words.slice(1);
+
+/** What a person without the right is told, each activity by its name. */
+function noRight(activity: Activity, machine: string): Fault {
+  const words = activity === 'chat' ? `You can’t start chats on ${machine}` : activity === 'terminal' ? `You can’t open terminals on ${machine}` : `Only the owners of ${machine} can open its folders`;
+  return fault('no-right', 'permission', [activity], words, null);
+}
+
+const RANK: Record<FaultKind, number> = { route: 0, permission: 1, service: 2, bridge: 3, view: 4 };
+const weight = ({ blocks, asOf, kind }: Fault): number =>
+  (asOf === null ? 0 : 1_000) + (blocks.length === ACTIVITIES.length ? 0 : blocks.length === 0 ? 900 : 100 * (1 + Math.min(...blocks.map((each) => ACTIVITIES.indexOf(each))))) + RANK[kind];
+
+/**
+ * The condition of one other machine. `entry`: as main lists it (MachineState), whose `said` holds what the machine said
+ * of itself, whether that is live, and what became of the last check.
+ */
+export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWhy, 'incompatible'> = NOTHING_KNOWN): Condition {
+  const { name: machine, said, capabilities, rights, owner } = entry;
+  const phase = phaseOf(entry, now);
+  const heard = said?.heard;
+  const live = phase === 'up' && heard?.live === true;
+  const asOf = heard === undefined || live ? null : heard.at;
+  const older = phase === 'up' && capabilities !== undefined && !capabilities.includes(MACHINE_SAYS_CAPABILITY);
+  const base = { phase, linking: linkingWords(phase, machine), asOf, older };
+  const route = linkFault(phase, machine, { ...given, incompatible: entry.incompatible === true });
+  if (route !== null) return { ...base, linking: null, does: Object.fromEntries(ACTIVITIES.map((each) => [each, { is: 'no', why: route }])) as Condition['does'], faults: [route], first: route };
+
+  // ---- What this person may do there: the statement's word while it is live, else the rights the channel gave ----
+  const faults: Fault[] = [];
+  const barred = new Map<Activity, Fault>();
+  const may = live ? heard.may : undefined;
+  const allowed = may ?? (phase === 'up' && rights !== undefined ? { chat: rights.includes('spawn'), terminal: rights.includes('shell'), folder: owner === undefined ? null : owner, closed: undefined } : null);
+  if (allowed !== null) {
+    const { closed } = allowed;
+    if (closed !== undefined) {
+      const stop =
+        closed === 'read-only'
+          ? fault('read-only', 'permission', START, `${machine} is set read-only, so nothing can be started or changed there from here`, 'read-only', { there: { words: `To change that, run this on ${machine}:`, line: 'mawsd endpoint policy --read-only off' } })
+          : fault('org-old', 'permission', START, `${machine} hasn’t had the org’s state for a month, so it takes nothing from here`, 'org state too old', { presses: ['org-settings'] });
+      faults.push(stop);
+      for (const each of START) barred.set(each, stop);
+    } else if (!allowed.chat && !allowed.terminal && allowed.folder !== true) {
+      const none = fault('no-right', 'permission', ['chat', 'terminal', 'folder'], `You can’t start work on ${machine}`, null);
+      faults.push(none);
+      for (const each of none.blocks) barred.set(each, none);
+    } else {
+      for (const each of ['chat', 'terminal', 'folder'] as const) if (allowed[each] === false) barred.set(each, noRight(each, machine));
+    }
+  }
+
+  // ---- What its MAWS doesn't give, by its own list ----
+  const lacks = capabilities === undefined ? [] : ACTIVITIES.filter((each) => !barred.has(each) && (OFFERED[each] ?? []).some((name) => !capabilities.includes(name)));
+  if (lacks.length > 0) {
+    const older = fault('older', 'service', lacks, `${list(lacks.map((each, i) => (i === 0 ? DOING[each].one : lower(DOING[each].one))))} ${lacks.length > 1 ? 'need' : 'needs'} a newer MAWS than the one on ${machine}`, 'older MAWS', { presses: ['update-maws'] });
+    faults.push(older);
+    for (const each of lacks) barred.set(each, older);
+  }
+
+  // ---- Its parts ----
+  const facts = heard?.facts;
+  const parts = facts?.parts ?? {};
+  const needs = (each: Activity): readonly string[] => facts?.needs[each] ?? NEEDS[each];
+  const blocks = (part: Part): Activity[] => ACTIVITIES.filter((each) => !barred.has(each) && needs(each).includes(part));
+  // a chat this person sees tells more than an older look: it was refused for the sign-in, or answered in spite of one
+  const met = parts.claude?.why === 'gateway' ? undefined : said?.signIn;
+  const claude: PartSays | undefined =
+    met?.is === 'refused' ? { ...parts.claude, is: 'signed-out', looked: met.at }
+    : met?.is === 'answered' && parts.claude !== undefined && parts.claude.is !== 'ok' ? { ...parts.claude, is: 'ok' }
+    : parts.claude;
+  const found = new Map<string, Fault>();
+  const tell = (part: Part, says: PartSays | undefined, of: (says: PartSays, blocks: readonly Activity[]) => Fault | null): void => {
+    const seen = says === undefined ? null : of(says, blocks(part));
+    if (seen === null || says === undefined || seen.blocks.length === 0) return;
+    const old = says.looked !== undefined && now - Date.parse(says.looked) > LOOK_STANDS_MS ? says.looked : null;
+    const told = { ...seen, asOf: old ?? (met !== undefined && says === claude ? null : asOf) };
+    found.set(part, told);
+    faults.push(told);
+  };
+  tell('chats', parts.chats, (says, on) => hostFault('chats', says, machine, on));
+  tell('terminals', parts.terminals, (says, on) => hostFault('terminals', says, machine, on));
+  tell('claude', claude, (says, on) => claudeFault(says, machine, on));
+  tell('sminos', parts.sminos, (says, on) => sminosFault(says, machine, on, facts?.platform));
+
+  if (phase === 'up' && said?.check === 'failed') {
+    faults.push(fault('unchecked', 'view', [], heard === undefined ? `${machine} answers, but not the last check` : `What is below is from ${formatAgo(Math.max(0, now - Date.parse(heard.at)))}; ${machine} answers, but not the last check`, null, { presses: ['check'] }));
+  }
+
+  const does = Object.fromEntries(
+    ACTIVITIES.map((each): [Activity, Doing] => {
+      const bar = barred.get(each);
+      if (bar !== undefined) return [each, { is: 'no', why: bar }];
+      const inWay = needs(each).map((part) => found.get(part)).filter((it) => it !== undefined).sort((a, b) => weight(a) - weight(b))[0];
+      if (inWay !== undefined) return [each, { is: inWay.asOf === null ? 'no' : 'unknown', why: inWay }];
+      const well = live && needs(each).every((part) => (PARTS as readonly string[]).includes(part) && (part === 'claude' ? claude : parts[part as Part])?.is === 'ok');
+      return [each, { is: well ? 'yes' : 'unknown', why: null }];
+    }),
+  ) as Condition['does'];
+  faults.sort((a, b) => weight(a) - weight(b));
+  return { ...base, does, faults, first: faults[0] ?? null };
+}
+
+/** Why the activity can't be begun there now, or null: only what is so now closes it, never what was found a while ago. */
+export function closedNow({ does }: Condition, activity: Activity): Fault | null {
+  const { is, why } = does[activity];
+  // what a look found is told and closes nothing: the start itself says the truth
+  return is === 'no' && why !== null && why.name !== 'claude-missing' && why.name !== 'claude-signed-out' ? why : null;
+}
+
+/** What a row says of it beside its name, or null: this Mac's own faults and what is as it should be are said by no row. */
+export const rowWords = ({ faults }: Condition): string | null => faults.find(({ short }) => short !== null)?.short ?? null;
+
+/** A fault's words with their time, where it isn't of now. */
+export const faultWords = ({ words, asOf }: Fault, now: number): string => (asOf === null ? words : `${words}, as of ${formatAgo(Math.max(0, now - Date.parse(asOf)))}`);

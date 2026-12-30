@@ -74,16 +74,18 @@ const PartSchema = z.object({
   why: z.enum(WHY).optional().catch(undefined),
   looked: isoTime.optional(),
   settings: z.enum(['standard', 'other']).optional().catch(undefined),
-  can: z.array(z.string().max(64)).max(32).optional().catch(undefined),
+  can: z.array(z.string().max(64)).max(32).readonly().optional().catch(undefined),
 });
-const FactsSchema = z.object({
+/** The facts as they cross from main to the window, which this build made. */
+export const FactsSchema = z.object({
   platform: z.enum(['darwin', 'linux']).optional().catch(undefined),
   parts: z.partialRecord(z.enum(PARTS), PartSchema.optional().catch(undefined)),
-  needs: z.partialRecord(z.enum(ACTIVITIES), z.array(z.string().max(64)).max(16)),
+  needs: z.partialRecord(z.enum(ACTIVITIES), z.array(z.string().max(64)).max(16).readonly()),
 });
+export const MaySchema = z.object({ chat: z.boolean(), terminal: z.boolean(), folder: z.boolean(), manage: z.boolean(), closed: z.enum(['read-only', 'org-old']).optional().catch(undefined) });
 const SaysSchema = z.object({
   mark: z.object({ start: z.string().min(1).max(64), at: z.number().nonnegative() }),
-  may: z.object({ chat: z.boolean(), terminal: z.boolean(), folder: z.boolean(), manage: z.boolean(), closed: z.enum(['read-only', 'org-old']).optional().catch(undefined) }),
+  may: MaySchema,
   facts: z.unknown().optional(),
 });
 

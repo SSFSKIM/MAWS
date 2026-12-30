@@ -1,0 +1,311 @@
+// What the machines said of themselves, as this app holds and keeps it (RW11 H1): which statement stands as live, whose it
+// must be to be shown or kept, and what takes it away.
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MachineRef } from '@shared/machine/ref';
+import { MACHINE_CHECK_CALL, MACHINE_SAYS_CAPABILITY, NEEDS, type MachineFacts, type MachineSays } from '@shared/machine/says';
+import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
+import type { Bound } from '../keep/binding';
+import type { CallResult } from './remote/link';
+import { createMachinesSaid, MACHINE_SAID_FILE } from './said';
+
+const T0 = Date.parse('2026-12-30T10:00:00.000Z');
+const PEERS = ['rl2.feeds', MACHINE_SAYS_CAPABILITY];
+const MAY = { chat: true, terminal: true, folder: true, manage: true };
+const factsOf = (claude: MachineFacts['parts']['claude'] = { is: 'ok', looked: new Date(T0 - 60_000).toISOString() }): MachineFacts => ({ platform: 'darwin', parts: { maws: { is: 'ok', version: '1.2.0' }, chats: { is: 'ok' }, claude }, needs: NEEDS });
+let dir: string;
+beforeEach(() => {
+  vi.useFakeTimers({ now: T0 });
+  dir = mkdtempSync(join(tmpdir(), 'machines-said-'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function lab({ link = new FakeLink(), peers = PEERS }: { link?: FakeLink | null; peers?: string[] } = {}) {
+  const file = join(dir, MACHINE_SAID_FILE);
+  if (link !== null) link.peers = [...peers];
+  const roster = new Set<(machines: readonly MachineRef[]) => void>();
+  const bounds = new Set<() => void>();
+  const s = { link, bound: { is: 'bound', binding: 'me.keys-1' } as Bound, at: 'me.keys-1' as string | null | Promise<string | null>, changes: 0, probed: 0, logs: [] as string[] };
+  const watch = (one: FakeLink) => void (one.probe = () => void (s.probed += 1));
+  if (link !== null) watch(link);
+  const said = createMachinesSaid({
+    file, remote: () => s.link, onRemote: (listener) => (roster.add(listener), () => void roster.delete(listener)),
+    bound: () => s.bound, boundAt: () => s.at, onBound: (listener) => (bounds.add(listener), () => void bounds.delete(listener)),
+    changed: () => void (s.changes += 1), now: () => Date.now(), log: (line) => void s.logs.push(line), feedRetryMs: [1000, 30_000],
+  });
+  const lists = () => [...roster].forEach((listener) => listener(s.link === null ? [] : [MINI]));
+  lists();
+  let seq = 0;
+  let at = T0;
+  const says = (given: Partial<MachineSays> = {}, start = 'start-1'): MachineSays => ({ mark: { start, at: (at += 1) }, may: MAY, facts: factsOf(), ...given });
+  const feed = () => s.link!.open().find((sub) => sub.request.feed === 'machine');
+  const tell = (value: unknown) => feed()!.sink.event({ epoch: 'machine:start-1', seq: ++seq }, value);
+  const rebind = (bound: Bound, now: string | null = bound.is === 'bound' ? bound.binding : null) => {
+    s.bound = bound;
+    s.at = now;
+    bounds.forEach((listener) => listener());
+  };
+  const kept = () => (existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { machines: Array<{ under: string; at: string; facts: MachineFacts }> }).machines : null);
+  return { s, said, lists, says, feed, tell, rebind, kept, file, heard: () => said.of(MINI)?.heard, watch };
+}
+type Lab = ReturnType<typeof lab>;
+/** The next start of the app: what one left is what the next reads. */
+const restarted = (l: Lab, options: Parameters<typeof lab>[0] = { link: null }) => (l.said.stop(), lab(options));
+
+describe('what a machine said of itself', () => {
+  it('is followed where the machine lists it, live as it comes, and kept with its time over a restart: never what somebody may do', () => {
+    const l = lab();
+    expect(l.said.of(MINI), 'nothing came yet, which is not that there is nothing').toBeUndefined();
+    l.tell(l.says());
+    expect(l.said.of(MINI)).toEqual({ heard: { at: new Date(T0).toISOString(), live: true, may: MAY, facts: factsOf() } });
+    expect(l.kept()).toMatchObject([{ under: 'me.keys-1', facts: factsOf() }]);
+    expect(JSON.stringify(l.kept())).not.toContain('"may"');
+    expect(statSync(l.file).mode & 0o777).toBe(0o600);
+    vi.setSystemTime(T0 + 3_600_000);
+    (l.s.link as { heardAt?: () => number }).heardAt = () => T0 + 1_800_000;
+    const next = restarted(l);
+    expect(next.said.of(MINI)).toEqual({ heard: { at: new Date(T0 + 1_800_000).toISOString(), live: false, facts: factsOf() } });
+  });
+
+  it('is asked of no machine that doesn’t list it, and of the next channel’s that does', () => {
+    const l = lab({ peers: ['rl2.feeds'] });
+    expect(l.feed()).toBeUndefined();
+    l.s.link!.lose();
+    l.s.link!.relink(PEERS);
+    expect(l.feed()).toBeDefined();
+  });
+
+  it('is not live through a short loss, though the link shows up; a new channel’s own statement makes it live again', () => {
+    const l = lab();
+    l.tell(l.says());
+    l.s.link!.lose();
+    expect(l.s.link!.state()).toBe('up');
+    expect(l.heard()).toMatchObject({ live: false, facts: factsOf() });
+    l.s.link!.relink();
+    expect(l.heard()).toMatchObject({ live: false });
+    l.tell(l.says());
+    expect(l.heard()).toMatchObject({ live: true });
+  });
+
+  it('an older one of the same start never replaces a newer; a new start’s does', async () => {
+    const l = lab();
+    const old = l.says({ facts: factsOf({ is: 'missing' }) });
+    l.tell(l.says({ facts: factsOf({ is: 'signed-out' }) }));
+    l.tell(old);
+    expect(l.heard()!.facts!.parts.claude!.is).toBe('signed-out');
+    l.tell({ ...old, mark: { start: 'start-2', at: 5 } });
+    expect(l.heard()!.facts!.parts.claude!.is).toBe('missing');
+  });
+
+  it('a feed that ends alone leaves nothing live, and is asked again unless this channel refuses it', () => {
+    const l = lab();
+    l.tell(l.says());
+    l.feed()!.sink.ended('unavailable');
+    expect(l.heard()).toMatchObject({ live: false });
+    expect(l.feed()).toBeUndefined();
+    vi.advanceTimersByTime(1_000);
+    l.tell(l.says());
+    expect(l.heard()).toMatchObject({ live: true });
+    l.feed()!.sink.ended('not-offered');
+    vi.advanceTimersByTime(120_000);
+    expect(l.feed()).toBeUndefined();
+    expect(l.heard()).toMatchObject({ live: false });
+  });
+
+  it('what doesn’t read is left out and takes nothing away', () => {
+    const l = lab();
+    l.tell(l.says());
+    l.tell({ omitted: 'too-large' });
+    l.tell({ ...l.says(), facts: 7 });
+    expect(l.heard()).toMatchObject({ live: true, facts: factsOf() });
+  });
+
+  it('a look’s time is by this Mac’s clock, however wrong the machine’s is', () => {
+    const l = lab();
+    const ahead = 3 * 3_600_000;
+    l.tell({ ...l.says(), mark: { start: 'start-1', at: T0 + ahead }, facts: factsOf({ is: 'missing', looked: new Date(T0 + ahead - 5_000).toISOString() }) });
+    expect(l.heard()!.facts!.parts.claude!.looked).toBe(new Date(T0 - 5_000).toISOString());
+  });
+});
+
+describe('whose it is', () => {
+  it.each([
+    ['another key for the machine', { is: 'bound', binding: 'me.keys-2' }],
+    ['another person', { is: 'bound', binding: 'you.keys-1' }],
+    ['nobody signed in, or a machine that left the org', { is: 'none' }],
+  ] as const)('%s: nothing of it is shown, nor kept', (_name, bound) => {
+    const l = lab();
+    l.tell(l.says());
+    l.rebind(bound);
+    expect(l.said.of(MINI)).toBeUndefined();
+    expect(l.kept()).toEqual([]);
+    const next = lab({ link: null });
+    expect(next.said.of(MINI)).toBeUndefined();
+  });
+
+  it('while it can’t be told whose it is, it is neither shown nor deleted, and shown once it can', () => {
+    const first = lab();
+    first.tell(first.says());
+    const l = restarted(first);
+    l.rebind({ is: 'unread' });
+    expect(l.said.of(MINI)).toBeUndefined();
+    expect(l.kept()).toHaveLength(1);
+    const before = l.s.changes;
+    l.rebind({ is: 'bound', binding: 'me.keys-1' });
+    expect(l.heard()).toMatchObject({ live: false, facts: factsOf() });
+    expect(l.s.changes).toBe(before + 1);
+  });
+
+  it('a statement under keys that changed while it was out is dropped, and never kept under the new ones', async () => {
+    const l = lab();
+    let answered = (_: CallResult) => {};
+    l.s.link!.answers.set(MACHINE_CHECK_CALL, () => new Promise<CallResult>((resolve) => (answered = resolve)));
+    const checking = l.said.check(MINI);
+    await vi.advanceTimersByTimeAsync(0);
+    l.rebind({ is: 'bound', binding: 'me.keys-2' });
+    l.tell(l.says());
+    answered({ ok: true, output: { says: l.says() } });
+    expect(await checking).toBe(false);
+    expect(l.heard()).toBeUndefined();
+    expect(l.kept() ?? []).toEqual([]);
+  });
+
+  it('keys that are still being checked when a channel opens are waited for', async () => {
+    const l = lab({ link: null });
+    let found = (_: string | null) => {};
+    l.s.at = new Promise((resolve) => (found = resolve));
+    l.s.link = new FakeLink();
+    l.s.link.peers = [...PEERS];
+    l.lists();
+    l.tell(l.says());
+    expect(l.heard()).toBeUndefined();
+    found('me.keys-1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.heard()).toMatchObject({ live: true });
+  });
+
+  it('a damaged file is no answer, and the next one is kept', () => {
+    writeFileSync(join(dir, MACHINE_SAID_FILE), '{"version":1,"machines":[{"ref":"x"}, 3,');
+    const l = lab();
+    expect(l.said.of(MINI)).toBeUndefined();
+    expect(l.s.logs.join()).toContain('could not be read');
+    l.tell(l.says());
+    expect(l.kept()).toHaveLength(1);
+  });
+});
+
+describe('a right that was lost', () => {
+  it('a statement without facts takes them from here and from the disk before the window hears of it', () => {
+    const l = lab();
+    l.tell(l.says());
+    const none = { chat: false, terminal: false, folder: false, manage: false };
+    let keptThen: unknown = 'not told';
+    const was = l.s.changes;
+    l.tell({ mark: l.says().mark, may: none });
+    keptThen = l.kept();
+    expect(l.s.changes).toBe(was + 1);
+    expect(keptThen).toEqual([]);
+    expect(l.said.of(MINI)).toEqual({ heard: { at: new Date(T0).toISOString(), live: true, may: none } });
+    l.s.link!.set('down');
+    expect(restarted(l).said.of(MINI), 'the network cut and the app started again').toBeUndefined();
+  });
+
+  it('a machine that says this Mac was removed takes all of it', () => {
+    const l = lab();
+    l.tell(l.says());
+    l.s.link!.lose();
+    l.s.link!.end('removed');
+    expect(l.said.of(MINI)).toBeUndefined();
+    expect(l.kept()).toEqual([]);
+  });
+});
+
+describe('a person asks', () => {
+  const answers = (l: Lab, answer: () => CallResult | Promise<CallResult>) => l.s.link!.answers.set(MACHINE_CHECK_CALL, answer);
+
+  it('one call on the channel there is; its answer is taken, and one that doesn’t come is told', async () => {
+    const l = lab();
+    l.tell(l.says({ facts: factsOf({ is: 'missing' }) }));
+    answers(l, () => ({ ok: true, output: { says: l.says() } }));
+    const checking = l.said.check(MINI);
+    expect(l.said.of(MINI)!.check).toBe('asking');
+    expect(await checking).toBe(true);
+    expect(l.said.of(MINI)).toMatchObject({ heard: { live: true, facts: factsOf() } });
+    expect(l.said.of(MINI)!.check).toBeUndefined();
+    expect(l.s.link!.calls).toEqual([{ name: MACHINE_CHECK_CALL, input: null }]);
+    answers(l, () => ({ ok: false, error: { code: 'unavailable' } }));
+    expect(await l.said.check(MINI)).toBe(false);
+    expect(l.said.of(MINI)).toMatchObject({ check: 'failed', heard: { facts: factsOf() } });
+  });
+
+  it('an answer that a lost channel took is not asked for again by itself', async () => {
+    const l = lab();
+    answers(l, () => new Promise<CallResult>(() => {}));
+    const checking = l.said.check(MINI);
+    await vi.advanceTimersByTimeAsync(0);
+    l.s.link!.lose();
+    expect(await checking).toBe(false);
+    l.s.link!.relink();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.s.link!.calls).toHaveLength(1);
+  });
+
+  it('with no channel the link is asked to try, and the look follows if it answers soon', async () => {
+    const l = lab();
+    answers(l, () => ({ ok: true, output: { says: l.says() } }));
+    l.s.link!.lose();
+    expect(await l.said.check(MINI)).toBe(false);
+    expect([l.s.probed, l.s.link!.calls.length]).toEqual([1, 0]);
+    l.s.link!.relink();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.s.link!.calls).toHaveLength(1);
+    l.s.link!.lose();
+    await l.said.check(MINI);
+    vi.advanceTimersByTime(3_600_000);
+    l.s.link!.relink();
+    expect(l.s.link!.calls, 'an hour later nobody waits for it').toHaveLength(1);
+  });
+
+  it('a machine that says nothing of itself is only asked whether it is there', async () => {
+    const l = lab({ peers: ['rl2.feeds'] });
+    expect(await l.said.check(MINI)).toBe(false);
+    expect([l.s.probed, l.s.link!.calls.length, l.said.of(MINI)]).toEqual([1, 0, undefined]);
+  });
+});
+
+describe('its sign-in, as the chats this person has open there met it', () => {
+  const record = (observed: 'login' | 'claudeusage') => ({ record: { appSessionId: 'app-1', gateway: { routed: observed === 'claudeusage', baseUrl: null, observed: { kind: observed, baseUrl: null } } } });
+  const block = (at: number, more: Record<string, unknown> = {}) => ({ kind: 'assistant.block.complete', at: new Date(at).toISOString(), parentToolUseId: null, aborted: false, block: { type: 'text', text: '' }, ...more });
+  const REFUSED = { isApiErrorMessage: true, error: 'authentication_failed' };
+  const chat = (l: Lab, ...events: unknown[]) => l.said.heard(MINI, 'session.eventBatch', { appSessionId: 'app-1', events } as never);
+
+  it('a refused request is told until an answer or a look says otherwise', async () => {
+    const l = lab();
+    l.tell(l.says());
+    l.said.heard(MINI, 'session.changed', record('login') as never);
+    chat(l, block(T0 + 1_000, REFUSED));
+    expect(l.said.of(MINI)!.signIn).toEqual({ is: 'refused', at: new Date(T0 + 1_000).toISOString() });
+    chat(l, block(T0 + 2_000));
+    expect(l.said.of(MINI)!.signIn).toEqual({ is: 'answered', at: new Date(T0 + 2_000).toISOString() });
+    chat(l, block(T0 + 3_000, REFUSED));
+    l.tell(l.says({ facts: factsOf({ is: 'ok', looked: new Date(T0 + 4_000).toISOString() }) }));
+    expect(l.said.of(MINI)!.signIn).toBeUndefined();
+    expect(JSON.stringify(l.kept()), 'it is of this run alone').not.toContain('refused');
+  });
+
+  it('nothing is told from a chat that goes another way, another fault, a subagent’s, words, or one of before this run', () => {
+    const l = lab();
+    l.tell(l.says());
+    chat(l, block(T0 + 1_000, REFUSED)); // where it goes isn't known
+    l.said.heard(MINI, 'session.changed', record('claudeusage') as never);
+    chat(l, block(T0 + 1_000, REFUSED));
+    l.said.heard(MINI, 'session.changed', record('login') as never);
+    chat(l, block(T0 + 1_000, { isApiErrorMessage: true, error: 'rate_limit' }), block(T0 + 1_000, { ...REFUSED, parentToolUseId: 'toolu_1' }), block(T0 - 60_000, REFUSED));
+    expect(l.said.of(MINI)!.signIn).toBeUndefined();
+  });
+});

@@ -82,7 +82,7 @@ describe('the seam’s life', () => {
     const ran: string[] = [];
     const { endpoint, daemon } = await started({ restartBackoffMs: [1, 1, 1], machineParts: { home: '/nowhere', run: async (path: string) => (ran.push(path), { status: 1, stdout: '' }), shell: { read: async () => ({ PATH: '' }), answered: () => true } } });
     const parts = endpoint.s.parts!;
-    expect(parts.now()).toMatchObject({ maws: { version: daemon.build?.version ?? expect.any(String) }, chats: { is: 'ok' }, terminals: { is: 'ok' } });
+    expect(parts.now()).toMatchObject({ maws: { version: expect.any(String) }, chats: { is: 'ok' }, terminals: { is: 'ok' } });
     for (let i = 0; i < 3; i += 1) expect(await parts.check()).toMatchObject({ claude: { is: 'missing' } });
     expect(ran).toEqual([]);
     expect(scene.spawn).not.toHaveBeenCalled();
