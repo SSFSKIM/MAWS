@@ -12,8 +12,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import { ipc } from '../ipc/client';
 import { renderSessionRequest } from '../request-card'; // UX wave U1b
 import { useTranscriptStore } from '../stores/transcript';
+import { WithFar } from '../transcript/far/FarLayer'; // RW10
+import { goToPlace } from '../transcript/far/go';
 import { rowId } from '../transcript/model/keys';
 import type { Row, SubagentRef } from '../transcript/model/rows';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -26,6 +29,7 @@ import { FIXTURES, loadFixture } from './fixtures';
 import { FrameMetrics, percentile } from './metrics';
 import { HarnessSession } from './player';
 import { textOfTurn } from './paged';
+import { HarnessPlaces, olderPeer } from './places'; // RW10
 import { questionCalls, raiseQuestion } from './questions'; // UX wave U1b
 
 // `window.__maws_harness` is declared once for every harness page, this one's members included (`./env.d.ts`).
@@ -57,6 +61,8 @@ export function Harness() {
   const [cards, setCards] = useState(false);
   const [realCards, setRealCards] = useState(false); // UX wave U1b: the real card's renderer, from the first `raise`
   const [keys, setKeys] = useState(false); // UX wave U3b, landing 2 (M11): the transcript keys, once a scene opts in
+  const [inTab, setInTab] = useState(false); // RW10: the transcript in what a session's tab wraps it in, once a scene asks for `places`
+  const places = useRef<HarnessPlaces | null>(null);
   const sessionRef = useRef<HarnessSession | null>(null);
   const listRef = useRef<TranscriptListHandle>(null);
   const frames = useRef(new FrameMetrics());
@@ -69,6 +75,9 @@ export function Harness() {
       const started = performance.now();
       const loaded = await loadFixture(name);
       sessionRef.current?.dispose();
+      places.current?.dispose();
+      places.current = null;
+      setInTab(false);
       frames.current.stop();
       const next = new HarnessSession(loaded, speedRef.current, paged);
       sessionRef.current = next;
@@ -138,8 +147,17 @@ export function Harness() {
       },
       reach: (n) => {
         const session = current();
-        const anchor = n === 'missing' ? { messageUuid: 'harness-missing-message' as MessageUuid, blockIndex: 0 } : textOfTurn(session.events, n);
-        void useTranscriptStore.getState().reachMessage(session.key, anchor);
+        const { messageUuid, blockIndex } = n === 'missing' ? { messageUuid: 'harness-missing-message' as MessageUuid, blockIndex: 0 } : textOfTurn(session.events, n);
+        void goToPlace({ tab: session.key as AppSessionId, machine: ipc.localMachine, place: { message: messageUuid, block: blockIndex } });
+      },
+      places: async (state = {}) => {
+        const session = current();
+        if (places.current === null) {
+          places.current = new HarnessPlaces(session);
+          flushSync(() => setInTab(true));
+        }
+        places.current.change(state);
+        await painted();
       },
       rowOfText: (n) => {
         const session = current();
@@ -170,6 +188,7 @@ export function Harness() {
       },
     };
     const frameMetrics = frames.current;
+    const servesNoPlaces = olderPeer();
     window.__maws_harness = api;
     const initial = params.get('fixture');
     if (initial) {
@@ -180,6 +199,8 @@ export function Harness() {
     return () => {
       delete window.__maws_harness;
       sessionRef.current?.dispose();
+      places.current?.dispose();
+      servesNoPlaces();
       frameMetrics.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the API is assigned once per mounted page
@@ -207,6 +228,9 @@ export function Harness() {
 
   // Every callback the transcript makes shows as a toast naming it (stable, so the transcript's context never changes).
   const [{ actions, rewind }] = useState(() => toastCallbacks((text) => setToast((previous) => ({ text, n: (previous?.n ?? 0) + 1 })), setOpened));
+  const transcriptOf = (session: HarnessSession, className: string) => (
+    <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className={className} navigationKeys={keys} />
+  );
 
   return (
     <div className="relative flex h-full flex-col bg-bg text-fg">
@@ -242,7 +266,7 @@ export function Harness() {
       </div>
       {session ? (
         <div className="flex min-h-0 flex-1">
-          <Transcript key={session.id} source={session.source} variant="session" actions={actions} rewind={rewind} renderRequest={cards ? exampleRequestCard : realCards ? renderSessionRequest : undefined} handle={listRef} className="min-w-0 flex-1" navigationKeys={keys} />
+          {inTab ? <div className="min-w-0 flex-1"><WithFar tab={session.key as AppSessionId}>{transcriptOf(session, 'h-full')}</WithFar></div> : transcriptOf(session, 'min-w-0 flex-1')}
           {child && (
             <section className="flex w-[44%] min-w-0 flex-col border-l border-border" aria-label="Child transcript" data-harness-child="">
               <div className="flex items-center justify-between border-b border-border bg-bg-raised px-3 py-1 text-ui-sm text-fg-muted">

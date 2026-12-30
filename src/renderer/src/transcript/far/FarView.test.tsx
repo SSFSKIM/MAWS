@@ -2,6 +2,7 @@
 // it says, and the handover where both stand alike. happy-dom lays nothing out, so rows get heights here and stand where
 // the list puts them.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
@@ -118,7 +119,7 @@ afterEach(() => {
 
 async function shown(present: SessionEvent[]) {
   const source = { key: APP, subscribe: (listener: typeof hear) => { hear = listener; return () => {}; }, snapshot: () => Promise.resolve(present) };
-  render(<WithFar tab={APP}><Transcript source={source} variant="session" /></WithFar>);
+  render(<StrictMode><WithFar tab={APP}><Transcript source={source} variant="session" /></WithFar></StrictMode>); // as the app mounts it
   await waitFor(() => expect(useTranscriptStore.getState().entries[APP]?.phase).toBe('live'));
 }
 const go = (message: string, more: object = {}) => act(() => goToPlace({ tab: APP, machine: TEST_MACHINE, place: { conversation: C, message: message as MessageUuid, ...more } }));

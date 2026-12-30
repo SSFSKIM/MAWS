@@ -61,7 +61,7 @@ export function goToCall(tab: AppSessionId, link: { messageUuid: MessageUuid | n
 /** Another machine that lists the conversation's session. */
 function listedElsewhere(conversation: SessionId, than: string): string | null {
   const { records, listed } = useSessions.getState();
-  const sessions = [...[...records.values()].filter((record) => record.engineSessionId === conversation).map((record) => record.appId), ...[...listed.keys()].filter((address) => bareOf(address) === conversation)];
+  const sessions = [...[...records.values()].filter((record) => record.engineSessionId === conversation).map((record) => record.appId), ...[...listed.keys()].filter((address) => (bareOf(address) as string) === conversation)];
   return sessions.map((address) => (isAddress(address) ? machineOf(address) : ipc.localMachine)).find((machine) => machine !== than) ?? null;
 }
 

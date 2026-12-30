@@ -67,10 +67,11 @@ export const ipcHistory: HistoryHost = {
 
 let host: HistoryHost = ipcHistory;
 export const historyHost = (): HistoryHost => host;
-/** Another host in its place, for a test or the harness; the returned function puts the app's back. */
+/** Another host in its place, for a test or the harness; the returned function puts back the one before it. */
 export function setHistoryHost(next: HistoryHost): () => void {
+  const before = host;
   host = next;
   return () => {
-    if (host === next) host = ipcHistory;
+    if (host === next) host = before;
   };
 }
