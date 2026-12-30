@@ -4,7 +4,7 @@
 import { connect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forwardRefusal } from '@shared/browser/forward-refusal';
-import type { CommandResult, CommandName } from '@shared/ipc/schema';
+import type { CommandResult, CommandName, IpcError } from '@shared/ipc/schema';
 import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
 import { joinedEnds } from '../browser/machine-proxy';
 import { listenLoopback, type LocalListener } from '../forwards';
