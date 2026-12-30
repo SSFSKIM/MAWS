@@ -48,7 +48,7 @@ Where the small file can't be written the act is refused before anything is touc
 - It gives `stops` and `goesOn`: chats and sessions this reader may see in the machine's listing, terminals of sessions this reader may view, and pages open in the machine's own browser for such sessions. Each has a kind, an address and, for a terminal, its folder. Titles are the window's to add, from what it has already.
 - What the reader may not see is left out of the lists, and the answer is byte for byte the one of a host without it. The sentence that other people's work there may be interrupted is the window's and always stands.
 - What it can't find out is `known: false`, never an empty list.
-- It gives `start`, a word for the part as it stands now. It is random and new whenever the part's process or its fault is another, and says nothing else.
+- It gives `start`, a random word for the part as it stands now, new whenever the part's process or its fault is another. It gives one only where there is something to press: a part with a fault of the table, or an older terminal service with a terminal in it that this reader may view. Otherwise it says `nothing`, the same for a resting part, a well one, and an older terminal service that holds only what this reader may not see. So the word tells nobody that a part rested or woke, and nobody ends terminals none of which they were shown.
 
 An older terminal service is told in the same way: `machine.check` answers, beside the statement and not in it, `older: true` where the reader may manage and may view a session with a terminal in it. X12's statement stays free of anything that comes from a session.
 
@@ -56,7 +56,7 @@ An older terminal service is told in the same way: `machine.check` answers, besi
 
 **[binding]** `machine.restart {part, start}`, an act of the endpoint, `machine-admin`, with the step-up every such act takes, under the endpoint's own ledger.
 
-- *What was shown.* `start` is what `machine.stops` gave. Another one there, or a part that is well again: refused `changed`, nothing done, and the page reads the machine again.
+- *What was shown.* `start` is what `machine.stops` gave. Another one there, a part that is well again, or one for which this reader would now be told `nothing`: refused `changed`, nothing done, and the page reads the machine again.
 - *Bound.* The act names the machine's ref and travels on a channel opened under its key. Main keeps the binding (person, ref, keys) the question was asked under and sends nothing under another.
 - *One at a time.* A second press while one is out on that part is refused `busy`: "It is being restarted already."
 - *Its end.* `done` says `started`, or `waits` where the handover is put off. It says no count and no reason, since either would tell that somebody's tool runs. The page then says that it restarts once what is being done there is at a point where it can.
