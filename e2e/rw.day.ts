@@ -6,7 +6,8 @@ import { expect, test } from '@playwright/test';
 import { prepareApp } from '../test/support/rw/app-host';
 import { startProducer } from '../test/support/rw/x2';
 import { invoke, machineOf } from './support/remote-page';
-import { create, main, message } from './support/rw/app-session';
+import { sidebarOf, waitingRow } from './support/sidebar';
+import { approve, create, main, message, primary } from './support/rw/app-session';
 import { atRest } from './support/rw/rest';
 import { isolated } from './support/rw/source';
 import { target } from './support/rw/terminal';
@@ -32,9 +33,9 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
     if ((client || machine) && !input.oldRoot) throw new Error('missing prior build');
     const producer = machine ? (binding: Parameters<typeof input.attach>[0]) =>
       startProducer(process.env.RW_FATE_OLD_ROOT!, process.env.RW_SMINOS_OLD_PIN!, binding) : input.attach;
-    const stage = await TwoMachines.start(scratch, { name: carrier, path: `macos/${carrier}/quick`, oldMachine: machine, clientEnv }, {
-      ...input, attach: producer, buildRoot: client && !machine ? input.buildRoot : client ? input.oldRoot! : input.buildRoot,
-    });
+    const stage = await TwoMachines.start(scratch, {
+      name: carrier, path: `macos/${carrier}/quick`, oldMachine: machine, oldClient: client, clientEnv,
+    }, { ...input, attach: producer });
     const { b } = stage;
     const shoot = async (step: string) => {
       console.log('RW_DAY', arm, carrier, step);
@@ -99,6 +100,134 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
           console.log('RW_REST', arm, carrier, JSON.stringify(result));
           writeFileSync(join(out, 'cost.json'), JSON.stringify(result));
         }
+        if (prior) return;
+        const app = remote[6]!;
+        const terminal = remote[7]!;
+        const open = async (s: Session) => {
+          const row = await stage.row(s);
+          const from = Date.now();
+          await row.click();
+          await stage.rest();
+          await expect(main(stage.page).locator('[data-composer]:visible')).toHaveAttribute('data-composer', s.address, budget);
+          await expect(main(stage.page).getByText(stage.lastRow(s)).last()).toBeVisible(budget);
+          await expect(message(stage.page)).toBeEditable();
+          console.log('RW_DAY open', s.lane, Date.now() - from);
+          await stage.tidy();
+        };
+        if (machine || client) {
+          await open(terminal);
+          await open(app);
+          const text = 'Can you start again?';
+          if (client) {
+            await b.request('session.stop', { appSessionId: app.id, reason: 'stop' });
+            await message(page).click();
+            await page.keyboard.insertText(text);
+            await page.keyboard.press('Enter');
+            const line = main(page).locator('[data-intent]:visible');
+            await expect(line).toContainText('Update MAWS on this Mac', budget);
+            await expect(line).toContainText(text);
+            expect(stage.entered(app, text)).toBe(0);
+            expect(stage.reached(app, 'launch')).toBe(1);
+          } else {
+            await main(page).getByRole('button', { name: /^Model / }).click();
+            const fast = page.getByRole('switch', { name: 'Fast mode' });
+            await expect(fast).toHaveAttribute('aria-disabled', 'true');
+            await expect(fast).toHaveAccessibleDescription(/Update MAWS on B/);
+            await fast.hover();
+          }
+          await shoot('02-older');
+          return;
+        }
+
+        const draft = 'I am still writing here.';
+        await message(page).click();
+        await page.keyboard.insertText(draft);
+        const unchanged = async () => {
+          await expect(main(page).locator('[data-composer]:visible')).toHaveAttribute('data-composer', focused);
+          await expect(message(page)).toHaveText(draft);
+          await expect(message(page)).toBeFocused();
+          await expect(main(page).getByRole('group', { name: 'Approval needed' })).toHaveCount(0);
+        };
+        const asks = (s: Session) => waitingRow(stage.page, s.address, 'Needs approval');
+        for (const s of [app, terminal]) {
+          expect(await stage.openInA(s)).toBe(false);
+          const from = Date.now();
+          await stage.ask(s);
+          await expect.poll(() => asks(s).count(), { ...budget, intervals: [16, 25] }).toBe(1);
+          console.log('RW_DAY request', s.lane, Date.now() - from);
+          await unchanged();
+        }
+        await shoot('02-both-ask');
+        await b.request('session.answer', { appSessionId: app.id, requestId: 'rw-permission-' + app.ordinal, answer: { kind: 'permission', decision: 'allow', scope: 'once' } });
+        await expect(asks(app)).toHaveCount(0, budget);
+        expect(stage.reached(app, 'settled')).toBe(1);
+        await unchanged();
+        await expect(asks(terminal)).toHaveCount(1);
+        const other = await stage.second();
+        await (await stage.row(terminal, other.page)).click();
+        await approve(other.page).click();
+        await expect(asks(terminal)).toHaveCount(0, budget);
+        expect(await stage.waits(terminal)).toBe(0);
+        expect(await stage.openInA(terminal)).toBe(false);
+        await shoot('03-answered-elsewhere');
+
+        const next = remote[8]!;
+        const { route } = stage;
+        route.cut();
+        await expect.poll(async () => (await machineOf(page, b.ref))?.state, budget).not.toBe('up');
+        await expect(sidebarOf(page)).not.toContainText('Nothing needs you right now.');
+        await stage.ask(next);
+        await stage.a.app.evaluate(() => {
+          (globalThis as { __maws_wake?: { inject(ms: number): void } }).__maws_wake!.inject(3_600_000);
+        });
+        await shoot('04-sleep');
+        route.restore();
+        await up();
+        await expect(asks(next)).toHaveCount(1, budget);
+        await expect(sidebarOf(page)).toContainText(stage.silentName, budget);
+        await shoot('05-wake');
+        const previous = b.pid;
+        process.kill(previous, 'SIGKILL');
+        await b.restart();
+        expect(b.pid).not.toBe(previous);
+        await up();
+        await expect(asks(next)).toHaveCount(1, budget);
+        await asks(next).click();
+        await stage.rest();
+        await approve(page).click();
+        await expect.poll(() => stage.waits(next), budget).toBe(0);
+        await expect(asks(next)).toHaveCount(0);
+        expect(stage.reached(next, 'settled')).toBe(1);
+        await shoot('06-mawsd-back');
+
+        await open(app);
+        await stage.work(app);
+        await expect(primary(page)).toHaveText('Stop');
+        const status = () => b.request<{ hosts: { 'engine-host': { pid: number; state: string } } }>('daemon.status').then(r => r.hosts['engine-host']);
+        const old = await status();
+        expect(old.state).toBe('ready');
+        expect(old.pid).toBeGreaterThan(1);
+        process.kill(old.pid, 'SIGKILL');
+        await expect.poll(async () => { const s = await status(); return s.pid !== old.pid && s.state === 'ready'; }, budget).toBe(true);
+        await expect(primary(page)).toHaveText('Stop', budget);
+        await primary(page).click();
+        await expect.poll(() => stage.running(app), budget).toBe(false);
+        expect(stage.reached(app, 'stop')).toBe(1);
+        expect(stage.reached(app, 'launch')).toBe(1);
+        await shoot('07-engine-back');
+
+        await open(terminal);
+        const pending = 'Not ready to send.';
+        await message(page).click();
+        await page.keyboard.insertText(pending);
+        await expect.poll(async () => JSON.stringify(await invoke(page, 'session.drafts.get', { appSessionId: terminal.engine }, b.ref)), budget).toContain(pending);
+        await stage.endApp('quit');
+        await stage.launch();
+        await up();
+        await expect(message(stage.page)).toHaveText(pending, budget);
+        expect(stage.entered(terminal, pending)).toBe(0);
+        await shoot('08-reopened');
+        expect(stage.a.consoleErrors()).toEqual([]);
       } catch (error) {
         if (stage.a) {
           await shoot('failure').catch(() => undefined);

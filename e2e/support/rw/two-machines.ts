@@ -27,6 +27,7 @@ export interface Setting {
   name: string;
   path: 'macos/direct/quick' | 'macos/relay/quick' | 'macos/direct/impaired' | 'macos/relay/impaired';
   clientEnv?: Record<string, string>;
+  oldClient?: boolean;
   oldMachine?: boolean; // B runs the build at RW_OLD_ROOT
   load?: number; // this many busy processes beside everything
 }
@@ -96,7 +97,7 @@ export class TwoMachines {
   async launch(which: 'first' | 'second' = 'first', hostReady = true): Promise<MawsLaunch> {
     const second = which === 'second';
     const launch = await launchMaws({
-      root: this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
+      root: this.setting.oldClient ? this.input.oldRoot! : this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
       requireFirst: join(__dirname, '../../../test/support/rw/watch-main.cjs'),
       env: {
         ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
@@ -119,9 +120,15 @@ export class TwoMachines {
   /** The window closed as a person closes the app, or the process killed. */
   async endApp(how: 'quit' | 'kill'): Promise<void> {
     const { app } = this.a;
-    if (how === 'quit') return app.close();
     const child = app.process();
     const gone = new Promise<void>((done) => child.once('exit', () => done()));
+    if (how === 'quit') {
+      // A detached mawsd can keep Playwright's output pipe open on Linux, as in launch.ts.
+      if (process.platform !== 'linux') return app.close();
+      await Promise.all([gone, Promise.race([app.close(), gone])]);
+      expect(child.exitCode).toBe(0);
+      return;
+    }
     child.kill('SIGKILL');
     await gone;
   }
