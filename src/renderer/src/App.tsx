@@ -191,6 +191,7 @@ import { registerDashboardEditor } from './tools/dashboard';
 // P4-B5 start
 import { connectDelivery } from './delivery/store';
 import { connectIntents } from './intents/connect'; // RW6
+import { connectStarts } from './sessions/start-chat';
 import { connectRemoteSurfaces } from './artifacts/remote-surfaces'; // P5 O7 M5c
 import { SendToHost } from './delivery/SendToSheet';
 import { ProjectActSheet } from './sidebar/ProjectActSheet'; // the project registry's M12: maws aimed at another machine
@@ -215,6 +216,7 @@ export function App() {
   useEffect(() => useSettings.getState().connect(), []);
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectIntents(ipc), []); // RW6: the messages on their way, their lines and their ends
+  useEffect(() => connectStarts(ipc), []); // RW9 F6: the chats that are starting on other machines, brought in as they are there
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
   useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Inbox and its board

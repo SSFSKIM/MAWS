@@ -101,6 +101,7 @@ export interface LaunchInput {
   sminosHome?: string;
   // Observation set 4's review: the ceiling a launch started or asked from another machine is held to; null or absent, none
   ceiling?: CeilingCheck | null;
+  enter?: string[]; // RW9 F6: the start is in one certain folder (start-folder.ts)
 }
 
 // The question sheet's C5 (F4): the settings' env key under which a launch whose question tool is the engine's names the
@@ -130,6 +131,7 @@ export function toLaunchSpec(input: LaunchInput, settings: C10Settings = readSet
     inheritGrantsFrom: input.inheritGrantsFrom,
     ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}), // P5 O12 M11
     ...mawsToolsOf(input.mawsTools ?? FULL_MAWS_TOOL_SET), // board ticket 421
+    ...(input.enter !== undefined && { enter: input.enter }),
   };
 }
 
@@ -230,7 +232,7 @@ export function trustMapping(
 // older host: served-set.ts), never read from the intent here, so the record, the supplement and the line share it.
 // The question sheet's C5 (F4): `ctx.sminosHome`, the home MAWS's reader reads, named only where the set's question tool is
 // `engine`; the prestart and Send pass the same, so their specs are equal under the prestart's comparison.
-export function intentLaunchSpec(intent: SetupIntent, ctx: { cwd: string; trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null; ceiling?: CeilingCheck | null }, settings: C10Settings = readSettings()): LaunchSpec {
+export function intentLaunchSpec(intent: SetupIntent, ctx: { cwd: string; trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null; ceiling?: CeilingCheck | null; enter?: string[] }, settings: C10Settings = readSettings()): LaunchSpec {
   const fork = intent.kind === 'fork' ? intent.source : null;
   return toLaunchSpec(
     {
@@ -252,6 +254,7 @@ export function intentLaunchSpec(intent: SetupIntent, ctx: { cwd: string; trust:
       ...(ctx.mawsTools !== undefined && { mawsTools: ctx.mawsTools }), // board ticket 421
       ceiling: ctx.ceiling ?? null,
       ...(ctx.sminosHome ? { sminosHome: ctx.sminosHome } : {}), // the question sheet's C5 (F4)
+      ...(ctx.enter !== undefined && { enter: ctx.enter }), // RW9 F6
     },
     settings,
   );
@@ -278,7 +281,7 @@ export function resumeRouteOf(record: Pick<SessionRecord, 'gateway'>, options: P
 // the attempt serves, which is the record's own (D1; served-set.ts refuses rather than serve another), or the record's
 // with the engine's question tool where it holds a sheet (the question sheet's C5, F5; served-set.ts's `sheetOverride`).
 // The question sheet's C5 (F4): `ctx.sminosHome`, as at an intent's launch.
-export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, ctx: { trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null; ceiling?: CeilingCheck | null }, settings: C10Settings = readSettings()): LaunchSpec {
+export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, ctx: { trust: Attestation | null; replay: string | null; browserBackend?: string | null; proofFile?: string | null; mawsTools?: MawsToolSet; sminosHome?: string | null; ceiling?: CeilingCheck | null; blank?: boolean; enter?: string[] }, settings: C10Settings = readSettings()): LaunchSpec {
   const route = resumeRouteOf(record, options, settings); // P5 O7 M9
   const recordEffort = EffortSchema.safeParse(record.effort);
   return toLaunchSpec(
@@ -291,8 +294,8 @@ export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, 
       permissionMode: record.permissionMode.requested,
       ...route,
       trust: ctx.trust,
-      resume: record.engineSessionId ? { sessionId: record.engineSessionId, fork: false } : null,
-      sessionId: null,
+      resume: record.engineSessionId && ctx.blank !== true ? { sessionId: record.engineSessionId, fork: false } : null,
+      sessionId: ctx.blank === true ? record.engineSessionId : null, // RW9 F6: no conversation yet (resume.ts)
       inheritGrantsFrom: null,
       replay: ctx.replay,
       browserBackend: ctx.browserBackend ?? null,
@@ -301,6 +304,7 @@ export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, 
       ...(ctx.mawsTools !== undefined && { mawsTools: ctx.mawsTools }), // board ticket 421
       ceiling: ctx.ceiling ?? null,
       ...(ctx.sminosHome ? { sminosHome: ctx.sminosHome } : {}), // the question sheet's C5 (F4)
+      ...(ctx.enter !== undefined && { enter: ctx.enter }), // RW9 F6
     },
     settings,
   );
@@ -311,7 +315,7 @@ export function resumeLaunchSpec(record: SessionRecord, options: ResumeOptions, 
 // P4-R8: it serves no turn, so it connects none of the app's MCP servers. P5 O12 M11: nor does it name a spawner, whatever
 // its conversation's record carries: it is no session of anyone's.
 export function bootstrapSpec(
-  input: { bootstrapId: AppSessionId; cwd: string; additionalDirectories: readonly string[]; gateway: Gateway; route?: Route /* P5 O7 M9 */; trustKey: string; replay: string | null },
+  input: { bootstrapId: AppSessionId; cwd: string; additionalDirectories: readonly string[]; gateway: Gateway; route?: Route /* P5 O7 M9 */; trustKey: string; replay: string | null; enter?: string[] },
   settings: C10Settings = readSettings(),
 ): LaunchSpec {
   return toLaunchSpec(
@@ -329,6 +333,7 @@ export function bootstrapSpec(
       sessionId: null,
       inheritGrantsFrom: null,
       replay: input.replay,
+      ...(input.enter !== undefined && { enter: input.enter }),
     },
     { ...settings, engine: { ...settings.engine, mcpServers: [] } },
   );

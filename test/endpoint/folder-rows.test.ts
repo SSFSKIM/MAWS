@@ -227,6 +227,40 @@ describe('a save in a folder', () => {
   });
 });
 
+describe('a chat’s start in a folder (RW9 F6)', () => {
+  const spawn = async (f: Fixture, r: Remote, args: Record<string, unknown>) => r.device.stepUp(r.device.action({ machine: f.ref, action: 'session.spawn', args: { permission_mode: 'default', until: 'ready', ...args } }));
+
+  it('is an owner’s in any folder the machine finds, handed on with who asks, its proof saying nothing of the folder but its path', async () => {
+    const { f, site } = await machine();
+    f.spine.handle('session.spawn', () => ({ status: 'ok', appSessionId: 'app-new' }));
+    const a = await openRemote(f, org.a1, org.A);
+    const { binding } = await output(a, 'folder.open', { path: site });
+    const { word } = await output(a, 'folder.entry', { binding });
+    const action = await spawn(f, a, { checkout: site, folder: word });
+    expect(await act(a, action)).toBe('ok');
+    expect(await done(a, action)).toEqual({ state: 'done', result: { status: 'ok', appSessionId: 'app-new' } });
+    const op = f.host.calls.filter((c) => c.name === 'machine.op').map((c) => c.input as Record<string, unknown>).at(-1)!;
+    expect(op).toMatchObject({ name: 'session.spawn', input: { checkout: site, folder: word, until: 'ready', by: { enrollment: expect.any(String), opened: [] } }, action });
+    expect(Object.keys((op.action as typeof action).args as object).sort()).toEqual(['checkout', 'folder', 'permission_mode', 'until']);
+    // a folder nobody named by the machine's word is still no known checkout
+    expect(await act(a, await spawn(f, a, { checkout: site }))).toBe('unknown-checkout');
+  });
+
+  it('is no right to spawn’s, no caller says who asks, and the machine’s policy holds it as any spawn', async () => {
+    const { f, site } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    const b = await openRemote(f, org.b1, org.B);
+    const { word } = await output(a, 'folder.entry', { binding: (await output(a, 'folder.open', { path: site })).binding });
+    await grant(f, org.B, ['spawn', 'shell', 'machine-admin']);
+    expect(await act(b, await spawn(f, b, { checkout: site, folder: word }))).toBe('owners-only');
+    expect(await act(a, await spawn(f, a, { checkout: site, folder: word, by: { enrollment: 'x', opened: ['/'] } }))).toBe('spec-field');
+    expect(await act(a, await spawn(f, a, { checkout: site, folder: word, permission_mode: 'bypassPermissions' }))).toBe('ceiling');
+    f.endpoint.policy.set({ read_only: true });
+    expect(await act(a, await spawn(f, a, { checkout: site, folder: word }))).toBe('read-only');
+    expect(f.host.calls.filter((c) => c.name === 'machine.op')).toEqual([]);
+  });
+});
+
 async function waitForNone(read: () => readonly unknown[]): Promise<void> {
   for (let i = 0; i < 100 && read().length > 0; i += 1) await sleep(20);
   expect(read()).toEqual([]);

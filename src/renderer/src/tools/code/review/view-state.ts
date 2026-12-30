@@ -121,6 +121,12 @@ export function selectLastTurn(ui: ReviewUi, latest: TurnId | null): Partial<Rev
 export const placeKey = (directory: string, scope: ReviewScope, turnId: TurnId | null, commit: string | null): string =>
   `${directory}\0${scope}${scope === 'turn' ? `\0${turnId ?? ''}` : ''}${scope === 'commit' ? `\0${commit ?? ''}` : ''}`;
 
+/** RW9 F6: the chat has started in the folder Review showed: its scope, marks and places are the session's. */
+export function handedOver(ui: ReviewUi, session: AppSessionId, from: string, to: string): Partial<ReviewUi> {
+  const over = <V>(map: ReadonlyMap<string, V>) => new Map([...map].map(([key, value]) => [key.startsWith(`${from}\0`) ? to + key.slice(from.length) : key, value]));
+  return { session, directory: to, viewed: over(ui.viewed), folds: over(ui.folds), places: over(ui.places) };
+}
+
 // UX wave U5b-2: the listed commit's subject, once its read answered (the chip's title); another commit's answer is not it.
 export function commitSubject(ui: ReviewUi, sha: string, subject: string): Partial<ReviewUi> {
   return ui.commit?.sha === sha && ui.commit.subject !== subject ? { commit: { sha, subject } } : {};

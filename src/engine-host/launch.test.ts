@@ -20,6 +20,7 @@ import {
   sheetBelowFloor, // board ticket 1114
   spawnMeta,
   tellModDir,
+  argvOf,
 } from './launch';
 import { MOD_FLOOR_ENGINE_VERSION, TESTED_ENGINE_VERSION } from './engine-compat'; // board ticket 1114: the sheet's floor
 
@@ -398,6 +399,10 @@ describe('the set of MAWS’s tools on the launch line and the spawn row (board 
   it('the spawn row records the set every launch serves, the full set included', () => {
     const chosen: MawsToolSet = { ...withArtifacts(FULL_MAWS_TOOL_SET, false), question: 'engine' };
     expect(spawnMeta(buildLaunch(spec(), CAPTURED, OPTS), { appVersion: 'x' }).mawsTools).toEqual(FULL_MAWS_TOOL_SET);
+    // RW9 F6: the words before the engine's are how its process starts, and no part of what the row says it was run as
+    const entered = buildLaunch(spec({ ...PINNED, enter: ['/bin/sh', '-c', 'x'] }), CAPTURED, OPTS);
+    expect(argvOf(entered)).toEqual(['/bin/sh', '-c', 'x', entered.bin, ...entered.args]);
+    expect(spawnMeta(entered, { appVersion: 'x' })).toMatchObject({ bin: OPTS.bin, args: buildLaunch(spec(PINNED), CAPTURED, OPTS).args });
     const frame = spawnMeta(buildLaunch(spec({ mawsTools: chosen }), CAPTURED, OPTS), { appVersion: 'x' });
     expect(frame.mawsTools).toEqual(chosen);
     expect(() => parseJournalRow({ seq: 1, direction: 'meta', at: new Date().toISOString(), frame })).not.toThrow();

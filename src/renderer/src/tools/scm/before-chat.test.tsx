@@ -4,14 +4,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FOLDER_GIT_CAPABILITY, FOLDERS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { GitStatus } from '@shared/ipc/schema/git';
+import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SetupIntent } from '@shared/sessions/intent';
+import { record } from '../../../../../test/support/builders';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { connectCodeEvents, connectPanelEvents } from '../../ipc/events';
 import { panelHost, registerPanelTool } from '../../panel/host';
 import { SESSION_STANDING } from '../../panel/session-standing';
 import { BEFORE_CHAT, folderNotice } from '../../sessions/folder-words';
+import { moveToSession } from '../../sessions/move-to-session';
 import { PlaceLine } from '../../sessions/PlaceLine';
 import { resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../sessions/spawn-target';
 import { useSetup } from '../../sessions/store';
@@ -321,5 +325,60 @@ describe('a chat on this Mac before it starts', () => {
     show(SCM_TOOL_ID);
     await waitFor(() => expect(standing()).toContain(SESSION_STANDING.notStarted));
     expect(ofThisMac()).toEqual([]);
+  });
+});
+
+describe('RW9 F6: the chat starts in the folder', () => {
+  const CHAT = addressOf(OTHER_MACHINE, 'app-9' as AppSessionId);
+  let answer: () => void;
+  /** Until `answer`, its machine says nothing of the session's own checkout. */
+  const starts = (path = '/r/app') => {
+    const waiting = new Promise<void>((resolve) => (answer = resolve));
+    ofHere = ((name: string) =>
+      waiting.then(() => {
+        if (name === 'git.watch') return ok({ ...there.status, checkedAt: new Date().toISOString() });
+        if (name === 'git.branchCommits') return ok(there.branch);
+        if (name === 'git.changesSince') return ok({ patch: patchOf(there.line), files: [DIFF], untracked: [] });
+        return name === 'git.unwatch' ? ok() : fail(`unexpected ${name}`);
+      })) as never;
+    act(() => {
+      useSessions.setState((s) => ({ records: new Map(s.records).set(CHAT, record(CHAT, { directory: path })) }));
+      moveToSession(A, CHAT);
+    });
+  };
+
+  it('keeps Source control as it was drawn until the session’s own answers', async () => {
+    open(SCM_TOOL_ID);
+    await waitFor(() => expect(commits()).toBe(3));
+    starts();
+    expect([commits(), document.querySelector('[data-scm-where-branch]')?.textContent]).toEqual([3, '⎇ studio-branch']);
+    expect(main.callsOf('git.watch')).toEqual([{ directory: '/r/app' }]);
+    there.status = { ...there.status, branch: 'moved-on' };
+    act(answer);
+    await waitFor(() => expect(document.querySelector('[data-scm-where-branch]')?.textContent).toBe('⎇ moved-on'));
+    await waitFor(() => expect(main.callsOf('folder.git.unwatch')).toEqual([{ binding: 'f1.one' }]));
+  });
+
+  it('keeps Review’s changes and the scope that was chosen', async () => {
+    open('review');
+    await waitFor(() => expect(document.querySelector('[data-review-file="app/a.txt"]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: REVIEW_COPY.scopes.branch }));
+    await waitFor(() => expect(main.callsOf('folder.git.changesSince').at(-1)?.against).toBe(there.branch.base!.mergeBase));
+    await waitFor(() => expect(document.querySelector('[data-review-file="app/a.txt"]')).not.toBeNull());
+    const chosen = () => document.querySelector('[data-chip="branch"]')?.getAttribute('aria-pressed');
+    starts();
+    expect([document.querySelector('[data-review-file="app/a.txt"]') !== null, chosen()]).toEqual([true, 'true']);
+    act(answer);
+    await waitFor(() => expect(main.callsOf('git.changesSince')).toEqual([{ directory: '/r/app', against: there.branch.base!.mergeBase }]));
+    expect(chosen()).toBe('true');
+  });
+
+  it('shows nothing of the folder for a chat that works in another checkout', async () => {
+    open(SCM_TOOL_ID);
+    await waitFor(() => expect(commits()).toBe(3));
+    starts('/r-worktrees/one');
+    expect(commits()).toBe(0);
+    act(answer);
+    await waitFor(() => expect(commits()).toBe(3));
   });
 });

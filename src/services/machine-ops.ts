@@ -110,7 +110,8 @@ export function machineOps(deps: MachineOpsDeps): { op(input: OpInput, context: 
  * P5 O7 M4: the outcome of an act the last process claimed and never kept (the ledger's orphans, `orphanAtOpen`), read
  * back where the act left it, or null when nothing says. A spawn that reached `launching` left its record, under its
  * `launchedBy.opId`, whatever became of the process that ran it (the engine host it launched on may have been adopted
- * across the restart); another act leaves nothing to read back, and stays unknown.
+ * across the restart), and one that left none started nothing (RW9 F6); another act leaves nothing to read back, and
+ * stays unknown.
  */
 export type LateOutcome = (name: string, opId: string) => { ok: true; value: unknown } | null;
 

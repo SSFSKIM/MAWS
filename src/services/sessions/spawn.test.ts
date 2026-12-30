@@ -10,8 +10,8 @@
 // session's launches name its spawner, the proof file of its genuine sealed action written 0600 before each, at its start
 // and its resume (a lost proof written again); its fork, the trust bootstrap and a session nobody spawned name nobody;
 // the delete takes the proof with the record.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,12 +26,13 @@ import type { MachineRef } from '@shared/machine/ref';
 import { status } from '../../../test/support/builders';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
 import { FakeSpineHost } from '../../../test/support/fake-spine-host';
-import { tempDir } from '../../../test/support/index-fixture';
+import { summary, tempDir } from '../../../test/support/index-fixture';
 import { OpLedger } from '@shared/host/op-ledger';
 import { Index } from '../index/index';
 import { openSpineData, startSpine, type SpineData, type SpineRoot } from '../spine-root';
 import { buildEnvironment } from '../../engine-host/launch';
 import { transcriptPathOf } from './context';
+import { registerSpawn } from './spawn';
 import type { AutoFallback } from '@shared/ipc/schema/settings';
 import { knownShell } from '../../../test/support/known-shell';
 
@@ -74,7 +75,7 @@ describe('session.spawn on the spine', () => {
   // launch with the session ready, and a first message as sent. `parked`: the host is not up until a command's need
   // wakes it (mawsd's parked engine host; #411), and `need` counts those wakes.
   // Observation set 4's review: `autoFallback`, the machine's "When auto mode is unavailable"
-  const composed = async ({ parked = false, seed, aboveCeiling, autoFallback }: { parked?: boolean; seed?: (index: Index) => void; aboveCeiling?: (mode: string) => boolean; autoFallback?: AutoFallback } = {}) => {
+  const composed = async ({ parked = false, seed, aboveCeiling, autoFallback, capabilities }: { capabilities?: string[]; parked?: boolean; seed?: (index: Index) => void; aboveCeiling?: (mode: string) => boolean; autoFallback?: AutoFallback } = {}) => {
     const seeded = new Index(join(profile, 'index.sqlite'));
     seeded.projects.add(checkout);
     seed?.(seeded);
@@ -115,6 +116,7 @@ describe('session.spawn on the spine', () => {
       void host.ready();
     });
     if (parked) Object.assign(host, { need });
+    if (capabilities !== undefined) Object.assign(host, { peer: () => ({ capabilities }) });
     const bus = fakeBus();
     const spine = startSpine({
       profile, machine: MACHINE, data, hosts: host, bus, clientPort: noClientPort, interest: () => new Set(), browserSocket: () => null,
@@ -193,7 +195,7 @@ describe('session.spawn on the spine', () => {
   // The milestone review's finding (orphaned claims), as the spine composes it: a spawn the last process claimed and
   // never kept answers the session it launched, read back by its launchedBy.opId; one that left no record answers
   // `expired` (its outcome unknown). Neither runs again.
-  it('reads back an orphaned spawn claim from the record it launched, and answers one that left none expired', async () => {
+  it('reads back an orphaned spawn claim from the record it launched, and says of one that left none that nothing was started', async () => {
     const opCreated = new Date().toISOString();
     const claim = (opId: string) => OpLedger.open(profile, 'spine-ops.jsonl').begin(opId, opCreated, { member: 'mem-a', device: 'dev-1', fingerprint: 'fp-1', target: null, name: 'session.spawn' }, () => null);
     expect(claim('9b8f3a52-0000-4000-8000-0000000000c1')).toEqual({ kind: 'claimed' });
@@ -207,9 +209,11 @@ describe('session.spawn on the spine', () => {
     });
     const query = (opId: string) => bus.main('machine.opQuery', { opId, opCreated, tombstoneIfAbsent: true });
     expect(await query('9b8f3a52-0000-4000-8000-0000000000c1')).toMatchObject({ ok: true, value: { state: 'done', outcome: { ok: true, value: { status: 'ok', appSessionId: launchedId } } } });
-    expect(await query('9b8f3a52-0000-4000-8000-0000000000c2')).toEqual({ ok: true, value: { state: 'expired' } });
+    // RW9 F6: the record is written before an engine is started, so a start that left none is known not to have been
+    const cutOff = { state: 'done', outcome: { ok: true, value: { status: 'refused', reason: 'the start was cut off as the machine’s MAWS ended' } } };
+    expect(await query('9b8f3a52-0000-4000-8000-0000000000c2')).toMatchObject({ ok: true, value: cutOff });
     const replay = { opId: '9b8f3a52-0000-4000-8000-0000000000c2', opCreated, claim: { member: 'mem-a', device: 'dev-1', fingerprint: 'fp-1' }, name: 'session.spawn', input: { checkout, permission_mode: 'default' } };
-    expect(await bus.main('machine.op', replay)).toEqual({ ok: true, value: { state: 'in-progress' } });
+    expect(await bus.main('machine.op', replay)).toMatchObject({ ok: true, value: { state: 'done', result: cutOff.outcome } });
     expect(launched).toEqual([]);
   });
 
@@ -507,5 +511,256 @@ describe('session.spawn on the spine', () => {
     expect(bootstrap).toMatchObject({ cwd: checkout, trust: { accepted: true } });
     expect(bootstrap!.appSessionId).not.toBe(appSessionId);
     expect(session).toMatchObject({ appSessionId, cwd: checkout });
+  });
+
+  // RW9 F6 (docs/protocol/folder-binding.md, "A chat's start"): the folder the person opened, by the word the host gave it.
+  describe('in a folder opened from another machine', () => {
+    const ME = { enrollment: 'word-1', opened: [] };
+    const OPENED = { capabilities: ['engine.enter'] };
+    const folderIn = (name: string) => {
+      const path = join(realpathSync(join(dir.path, 'home')), name);
+      mkdirSync(path);
+      return path;
+    };
+    const wordOf = async (bus: FakeBus, path: string, by = ME) => {
+      const ask = async (command: string, input: unknown) => {
+        const answer = await bus.main('folder.asked', { command, input, by });
+        if (!answer.ok) throw new Error(answer.error.message);
+        return answer.value as Record<string, string>;
+      };
+      const { binding } = await ask('folder.open', { path });
+      return (await ask('folder.entry', { binding })).word!;
+    };
+    const spawnIn = async (bus: FakeBus, path: string, folder: string, more = {}) => {
+      const answer = await bus.invoke('session.spawn', { checkout: path, folder, by: ME, permission_mode: 'default', until: 'ready', ...more });
+      if (!answer.ok) throw new Error(answer.error.message);
+      return answer.value as { status: 'ok'; appSessionId: AppSessionId } | { status: 'refused'; reason: string; folder?: true };
+    };
+    const swap = (path: string) => {
+      renameSync(path, `${path}.was`);
+      mkdirSync(path);
+    };
+    /** Where the launch's own words run the program that follows them, and its exit. */
+    const runs = (spec: LaunchSpec) => {
+      const [file, ...args] = [...(spec.enter ?? []), '/bin/pwd', '-P'];
+      const { status: exit, stdout } = spawnSync(file!, args, { cwd: spec.cwd, encoding: 'utf8' });
+      return { exit, at: stdout.trim() };
+    };
+    const projects = async (bus: FakeBus) => {
+      const listed = await bus.invoke('session.projects.list', undefined);
+      if (!listed.ok) throw new Error(listed.error.message);
+      return (listed.value as unknown as { projects: { directory: string }[] }).projects.map((row) => row.directory);
+    };
+
+    it('starts in that folder, one no project knows and a linked worktree alike, and registers nothing', async () => {
+      const { bus, launched, sent } = await composed(OPENED);
+      const linked = join(realpathSync(join(dir.path, 'home')), 'linked');
+      execFileSync('git', ['-C', checkout, 'worktree', 'add', '-q', '-b', 'other', linked], { stdio: 'ignore' });
+      const before = await projects(bus);
+      for (const path of [folderIn('plain'), linked]) {
+        trust(path === linked ? checkout : path);
+        const answer = await spawnIn(bus, path, await wordOf(bus, path));
+        expect(answer).toEqual({ status: 'ok', appSessionId: expect.any(String) });
+        const spec = launched.at(-1)!;
+        expect(spec.cwd).toBe(path);
+        expect(runs(spec)).toEqual({ exit: 0, at: path });
+        const { appSessionId } = answer as { appSessionId: AppSessionId };
+        expect((await record(bus, appSessionId))!.directory).toBe(path);
+        // answered once the engine is ready
+        expect(await bus.invoke('session.intent.list', undefined)).toEqual({ ok: true, value: { intents: [] } });
+      }
+      expect(await projects(bus)).toEqual(before);
+      expect(sent).toEqual([]); // the first message comes by itself
+    });
+
+    // what a member who isn't the owner reads of a machine: its projects, which are its known checkouts too, and its sessions
+    it('leaves others what a chat started in the folder by hand leaves them, before its first message and after', async () => {
+      const { bus } = await composed(OPENED);
+      const index = new Index(join(profile, 'index.sqlite')); // the engine's transcripts, as the spine's own index takes them in
+      const read = async (path: string, id: AppSessionId) => {
+        const listed = await bus.invoke('session.projects.list', undefined);
+        const { projects: rows } = (listed as unknown as { value: { projects: Record<string, unknown>[] } }).value;
+        const its = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(path, '<folder>').replaceAll(path.split('/').at(-1)!, '<name>').replaceAll(id, '<id>')) as Record<string, unknown>;
+        const project = rows.find((row) => row.directory === path);
+        const row = its((await record(bus, id))!);
+        for (const at of [row, project === undefined ? {} : its(project)]) for (const key of Object.keys(at)) if (/At$/.test(key)) delete at[key];
+        const { projectId, engineSessionId: _engine, ...rest } = row;
+        void _engine;
+        return { rows: rows.length, project: project === undefined ? null : Object.keys(its(project)).sort(), known: project !== undefined, filed: projectId !== null, row: rest };
+      };
+      const seen: Record<string, unknown[]> = {};
+      for (const how of ['by-hand', 'from-elsewhere']) {
+        const path = folderIn(how);
+        trust(path);
+        let id: AppSessionId;
+        if (how === 'by-hand') {
+          const created = await bus.invoke('session.create', { projectId: null, location: { kind: 'directory', path } });
+          id = (created as unknown as { value: { appSessionId: AppSessionId } }).value.appSessionId;
+          await bus.invoke('session.intent.patch', { appSessionId: id, patch: { permissionMode: 'default' } });
+          expect(await bus.invoke('session.start', { appSessionId: id, message: null, options: {} })).toMatchObject({ value: { status: 'starting' } });
+          await expect.poll(async () => (await bus.invoke('session.intent.list', undefined)) as unknown).toEqual({ ok: true, value: { intents: [] } });
+        } else id = (await spawnIn(bus, path, await wordOf(bus, path)) as { appSessionId: AppSessionId }).appSessionId;
+        const before = await read(path, id);
+        // the first message: the engine writes the transcript
+        const sessionId = `0000000${how.length}-0000-4000-8000-000000000001` as SessionId;
+        index.sessions.bindEngineId(id, sessionId);
+        index.sessions.upsertFromSummary(summary({ sessionId, directory: path, transcriptPath: join(config, 'projects', `${how}.jsonl`) }));
+        seen[how] = [before, await read(path, id)];
+      }
+      index.close();
+      const [before, after] = seen['by-hand'] as { known: boolean; rows: number }[];
+      expect([before!.known, after!.known]).toEqual([false, true]); // its first message's transcript makes the folder one, as ever
+      expect(seen['from-elsewhere']!.map((at) => ({ ...(at as object), rows: 0 }))).toEqual(seen['by-hand']!.map((at) => ({ ...(at as object), rows: 0 })));
+    });
+
+    it('starts nothing in another folder put in its place before the start, or as the engine starts', async () => {
+      const { bus, host, launched } = await composed(OPENED);
+      const path = folderIn('site');
+      trust(path);
+      const word = await wordOf(bus, path);
+      swap(path);
+      expect(await spawnIn(bus, path, word)).toEqual({ status: 'refused', reason: 'replaced', folder: true });
+      expect(launched).toEqual([]);
+
+      const again = await wordOf(bus, path);
+      host.answer('session.launch', (({ spec }: { spec: LaunchSpec }) => {
+        launched.push(spec);
+        renameSync(path, `${path}.second`);
+        mkdirSync(path);
+        expect(runs(spec).exit).toBe(111);
+        setTimeout(() => host.emit('session.status', { appSessionId: spec.appSessionId, status: status(spec.appSessionId, { process: 'exited' }) }), 5);
+        return { status: 'launching', session: status(spec.appSessionId, { process: 'starting' }) };
+      }) as never);
+      expect(await spawnIn(bus, path, again)).toEqual({ status: 'refused', reason: 'replaced', folder: true });
+      expect(launched).toHaveLength(1);
+      // and nothing is left of it
+      expect(await bus.invoke('session.intent.list', undefined)).toEqual({ ok: true, value: { intents: [] } });
+      expect(await bus.invoke('session.get', { appSessionId: launched[0]!.appSessionId })).toEqual({ ok: true, value: null });
+    });
+
+    it('with an engine host that has no `enter`, takes the start back where the folder is another once the engine is ready', async () => {
+      const { bus, host, launched } = await composed({ capabilities: [] });
+      const path = folderIn('site');
+      trust(path);
+      expect(await spawnIn(bus, path, await wordOf(bus, path))).toMatchObject({ status: 'ok' });
+      expect(launched[0]!.enter).toBeUndefined();
+      const word = await wordOf(bus, path);
+      host.answer('engine.sessions', () => launched.map((spec) => status(spec.appSessionId)));
+      const answer = host['answers' as never]['session.launch' as never] as (input: { spec: LaunchSpec }) => unknown;
+      host.answer('session.launch', ((input: { spec: LaunchSpec }) => (swap(path), answer(input))) as never);
+      expect(await spawnIn(bus, path, word)).toEqual({ status: 'refused', reason: 'replaced', folder: true });
+      expect(host.calls.filter((call) => call.name === 'session.stop')).toHaveLength(1);
+    });
+
+    it('asks for trust before anything starts, and the bootstrap runs in that folder too', async () => {
+      const { bus, launched } = await composed(OPENED);
+      const path = folderIn('site');
+      const word = await wordOf(bus, path);
+      expect(await spawnIn(bus, path, word)).toEqual({ status: 'refused', reason: 'untrusted' });
+      expect(launched).toEqual([]);
+      expect(await spawnIn(bus, path, word, { trust: 'accepted' })).toMatchObject({ status: 'ok' });
+      expect(launched).toHaveLength(2);
+      for (const spec of launched) expect(runs(spec)).toEqual({ exit: 0, at: path });
+    });
+
+    // its engine ended before the first message: until the conversation has a transcript, it is still that start
+    it('starts a chat that never got a message again in that folder, and not in another put in its place', async () => {
+      const { bus, launched, sent } = await composed(OPENED);
+      const path = folderIn('site');
+      trust(path);
+      const word = await wordOf(bus, path);
+      const args = { checkout: path, folder: word, permission_mode: 'default', until: 'ready' };
+      const answer = await bus.main('machine.op', { opId: '9b8f3a52-0000-4000-8000-0000000000e1', opCreated: new Date().toISOString(), claim: { member: 'mem-a', device: 'dev-1', fingerprint: 'fp-1' }, action: { action: 'session.spawn', args, signature: 'sig-1' }, name: 'session.spawn', input: { ...args, by: ME } });
+      const { appSessionId } = (answer as { value: { result: { value: { appSessionId: AppSessionId } } } }).value.result.value;
+      await expect.poll(async () => (await record(bus, appSessionId))?.engineSessionId ?? null).not.toBeNull();
+      const start = () => bus.invoke('session.start', { appSessionId, message: { content: 'hello', display: 'hello' }, options: {} } as never);
+      expect(await start()).toMatchObject({ ok: true, value: { status: 'starting' } });
+      await expect.poll(() => launched.length).toBe(2);
+      expect(runs(launched[1]!)).toEqual({ exit: 0, at: path });
+      await expect.poll(() => sent.length).toBe(1);
+
+      swap(path);
+      await expect.poll(async () => (await start()) as unknown).toMatchObject({ ok: true, value: { status: 'starting' } });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(launched).toHaveLength(2);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('is refused without the member the endpoint judged, and for another’s word', async () => {
+      const { bus } = await composed(OPENED);
+      const path = folderIn('site');
+      trust(path);
+      const word = await wordOf(bus, path);
+      expect(await spawnIn(bus, path, word, { by: undefined })).toMatchObject({ status: 'refused', folder: true });
+      expect(await spawnIn(bus, path, word, { by: { ...ME, enrollment: 'word-2' } })).toEqual({ status: 'refused', reason: 'enrollment', folder: true });
+    });
+  });
+
+  it('answers a start `until: ready` with what stopped it, and leaves nothing of it', async () => {
+    const { bus, host } = await composed();
+    trust(checkout);
+    host.answer('session.launch', () => ({ status: 'refused', reason: 'settings_conflict', message: 'no' }) as never);
+    expect(await bus.invoke('session.spawn', { checkout, permission_mode: 'default', until: 'ready' })).toEqual({ ok: true, value: { status: 'refused', reason: 'settings_conflict: no' } });
+    expect(await bus.invoke('session.intent.list', undefined)).toEqual({ ok: true, value: { intents: [] } });
+  });
+
+  // RW9 F6: the rollback's own failure says `kept` of a session nobody has looked for
+  it('says a start is there only where its session is, when its rollback failed', async () => {
+    const id = 'app-x' as AppSessionId;
+    for (const there of [true, false]) {
+      let handler!: (input: unknown, context: unknown) => Promise<unknown>;
+      const ended = { status: 'failed', appSessionId: id, message: 'rollback failed', resources: { worktree: null, record: 'kept', transcript: 'none' } };
+      registerSpawn({ register: ((_: string, run: typeof handler) => void (handler = run)) as never, onEmitted: (() => () => {}) as never }, {
+        recorded: () => there,
+        projects: () => [{ id: 'p', directory: checkout }],
+        sessions: { create: async () => ({ appSessionId: id }), patch: async () => ({}), startSession: async () => ({ status: 'starting' }), startEnd: () => Promise.resolve(ended), discard: async () => ({ leftover: null }) } as never,
+      });
+      expect(await handler({ checkout, permission_mode: 'default', until: 'ready' }, {})).toEqual(there ? { status: 'ok', appSessionId: id } : { status: 'refused', reason: 'rollback failed' });
+    }
+  });
+
+  // RW9 F6: started, its engine gone before the first message came: there is no conversation for the engine to resume.
+  it('starts a chat that never got a message anew under its own id, and one that did by resuming it', async () => {
+    const { bus, launched } = await composed();
+    trust(checkout);
+    const spawned = await bus.invoke('session.spawn', { checkout, permission_mode: 'default', until: 'ready' });
+    const { appSessionId } = (spawned as { value: { appSessionId: AppSessionId } }).value;
+    await expect.poll(async () => (await record(bus, appSessionId))?.engineSessionId ?? null).not.toBeNull();
+    const { engineSessionId } = (await record(bus, appSessionId))!;
+    const start = () => bus.invoke('session.start', { appSessionId, message: { content: 'hello', display: 'hello' }, options: {} } as never);
+    expect(await start()).toMatchObject({ ok: true, value: { status: 'starting' } });
+    await expect.poll(() => launched.length).toBe(2);
+    expect(launched[1]).toMatchObject({ appSessionId, resume: null, sessionId: engineSessionId });
+
+    const transcript = await transcriptPathOf({ CLAUDE_CONFIG_DIR: config, HOME: join(dir.path, 'home') }, checkout, engineSessionId as SessionId);
+    mkdirSync(dirname(transcript), { recursive: true });
+    writeFileSync(transcript, '');
+    await expect.poll(async () => (await start()) as unknown).toMatchObject({ ok: true, value: { status: 'starting' } });
+    await expect.poll(() => launched.length).toBe(3);
+    expect(launched[2]).toMatchObject({ resume: { sessionId: engineSessionId, fork: false }, sessionId: null });
+  });
+
+  it('keeps a chat whose start was answered by the ledger alone, its engine gone with the host', async () => {
+    const launchedBy = { member: 'mem-a', device: 'dev-1', opId: '9b8f3a52-0000-4000-8000-0000000000d1', action: ACTION };
+    let appSessionId = '' as AppSessionId;
+    let kept = () => true;
+    const { bus } = await composed({
+      seed: (index) => {
+        appSessionId = index.sessions.createForLaunch({ directory: checkout, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null }, launchedBy }).record.appId;
+        const intent = (id: string) => ({
+          appSessionId: id, projectId: null, createdAt: '2026-12-30T00:00:00.000Z', updatedAt: '2026-12-30T00:00:00.000Z', kind: 'create', source: null, location: { kind: 'directory', path: checkout },
+          additionalDirectories: [], model: null, effort: null, permissionMode: 'default', gateway: 'direct', trust: 'unanswered', trustKey: null, message: null, draft: null, launchedBy,
+          progress: { engineSessionId: null, bootstrap: null, trustRecorded: false, worktree: null, launch: null, send: null, lastFailure: null },
+        });
+        const never = '9b8f3a52-0000-4000-8000-0000000000d2'; // another start, cut off before it had a record
+        mkdirSync(join(profile, 'sessions', 'intents'), { recursive: true });
+        for (const id of [appSessionId, never]) writeFileSync(join(profile, 'sessions', 'intents', `${id}.json`), JSON.stringify(intent(id)));
+        kept = () => existsSync(join(profile, 'sessions', 'intents', `${appSessionId}.json`)) || existsSync(join(profile, 'sessions', 'intents', `${never}.json`));
+      },
+    });
+    await expect.poll(async () => await bus.invoke('session.intent.list', undefined)).toEqual({ ok: true, value: { intents: [] } });
+    expect(kept()).toBe(false);
+    // with an engine session, by which another machine's request for it is placed (src/endpoint/targets.ts)
+    expect(await record(bus, appSessionId)).toMatchObject({ appId: appSessionId, directory: checkout, engineSessionId: expect.any(String) });
   });
 });

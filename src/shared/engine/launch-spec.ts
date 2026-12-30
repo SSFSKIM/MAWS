@@ -67,5 +67,10 @@ export const LaunchSpecSchema = z.strictObject({
   // what it was. The spine sends it only when it is not the full set, and only to a host whose hello lists
   // `engine.mawsTools`. Not saved with the host's stored spec, as `route` is not: an adopter takes it from the spawn row.
   mawsTools: MawsToolSetSchema.optional(),
+  // RW9 F6: the words the engine's own follow where it must start in one certain folder: a short program that compares
+  // where it stands and becomes the engine (src/services/folders/enter.ts), or ends with ENTER_MOVED. The spine sends
+  // them only to a host whose hello lists `engine.enter`. Of this launch alone: not saved with the stored spec, and left
+  // out of the argument list the journal records.
+  enter: z.array(z.string()).min(1).optional(),
 });
 export type LaunchSpec = z.infer<typeof LaunchSpecSchema>;

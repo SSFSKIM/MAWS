@@ -76,6 +76,8 @@ export interface BookDeps {
   way(to: string): Way;
   /** Where the words of a message that waits are kept, and what its machine says of its session; absent, none may wait. */
   waits?: Waits;
+  /** RW9 F6: whether a chat's start goes by this message's record: it stays, on the disk too, however soon it is settled. */
+  pinned?(id: string): boolean;
   changed(intent: Intent): void;
   gone(id: string): void;
   now(): number;
@@ -494,8 +496,20 @@ export class IntentBook {
 
   /** Whether nothing is left of it to show or to wait for: then it goes, else it is said. */
   #settled(rec: Rec): void {
-    if (rec.draft === null && (rec.hidden ? !this.#awaited(rec) : rec.stands === 'landed' && rec.seen)) this.#drop(rec);
+    if (rec.draft === null && this.deps.pinned?.(rec.id) !== true && (rec.hidden ? !this.#awaited(rec) : rec.stands === 'landed' && rec.seen)) this.#drop(rec);
     else this.#say(rec);
+  }
+
+  /** No start goes by it any more. */
+  unpinned(id: string): void {
+    const rec = this.#recs.get(id);
+    if (rec === undefined) return;
+    this.#settled(rec);
+    this.#saveSoon(false);
+  }
+
+  #onDisk(rec: Rec): boolean {
+    return onDisk(rec) || ((rec.stands === 'landed' || rec.hidden) && this.deps.pinned?.(rec.id) === true);
   }
 
   /** Whether a terminal may still say what became of it. */
@@ -507,13 +521,13 @@ export class IntentBook {
     const rec = this.#recs.get(id);
     if (rec === undefined || (is.of !== undefined && is.of !== rec.draft)) return;
     const { draft } = rec;
-    const was = onDisk(rec);
+    const was = this.#onDisk(rec);
     if (is.draft !== undefined) Object.assign(rec, { draft: is.draft, stored: is.draft !== null && is.draft === rec.draft && rec.stored });
     if (is.stored !== undefined) rec.stored = is.stored;
     if (is.text !== undefined) Object.assign(rec, { text: is.text, doc: is.doc ?? null });
     const { less } = rec;
     if (is.less) Object.assign(rec, { less: true, files: false });
-    if ((draft !== rec.draft || less !== rec.less) && (was || onDisk(rec))) this.#saveSoon(false);
+    if ((draft !== rec.draft || less !== rec.less) && (was || this.#onDisk(rec))) this.#saveSoon(false);
     this.#settled(rec);
   }
 
@@ -1096,7 +1110,7 @@ export class IntentBook {
 
   #save(sync: boolean): Promise<void> {
     return this.deps.store
-      .save(() => [...this.#recs.values()].filter(onDisk).map(kept), sync)
+      .save(() => [...this.#recs.values()].filter((rec) => this.#onDisk(rec)).map(kept), sync)
       .then(() => void (this.#unsaved = false), (error: unknown) => {
         this.#unsaved = true;
         throw error;
@@ -1120,7 +1134,7 @@ export class IntentBook {
 
   /** `landed` ones no window looks for (a reply to a session never opened) are let go, oldest first. */
   #thin(): void {
-    const landed = [...this.#recs.values()].filter((rec) => rec.stands === 'landed' && rec.draft === null);
+    const landed = [...this.#recs.values()].filter((rec) => rec.stands === 'landed' && rec.draft === null && this.deps.pinned?.(rec.id) !== true);
     for (const rec of landed.slice(0, Math.max(0, landed.length - LANDED_KEPT))) this.#drop(rec);
   }
 

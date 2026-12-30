@@ -104,12 +104,13 @@ export class FileSessionStateStore implements SessionStateStore {
   // Board ticket 421: and the set of MAWS's tools, which an adopter takes from the spawn row likewise.
   saveLaunchSpec(id: AppSessionId, spec: LaunchSpec): Promise<void> {
     return this.update(id, (file) => {
-      const { appendSystemPrompt: _append, systemPromptSnapshot: _snapshot, launchedBy: _launchedBy, route: _route, mawsTools: _mawsTools, ...stored } = LaunchSpecSchema.parse(spec); // P2-C; P5 O12 M11; P5 O7 M9; board ticket 421
+      const { appendSystemPrompt: _append, systemPromptSnapshot: _snapshot, launchedBy: _launchedBy, route: _route, mawsTools: _mawsTools, enter: _enter, ...stored } = LaunchSpecSchema.parse(spec); // P2-C; P5 O12 M11; P5 O7 M9; board ticket 421
       void _append;
       void _snapshot;
       void _launchedBy;
       void _route;
       void _mawsTools;
+      void _enter; // RW9 F6: the one launch's
       return { ...file, launchSpec: stored };
     });
   }

@@ -18,7 +18,7 @@ import type { ReviewParams } from './review-model';
 import { useReview } from './review-store';
 import { ReviewShell } from './ReviewShell';
 import { ReviewSummary } from './ReviewSummary';
-import { applyRequest, createReviewUi, forSession, type ReviewUi } from './view-state';
+import { applyRequest, createReviewUi, forSession, handedOver, type ReviewUi } from './view-state';
 import { goneNow, useShownFolder } from '../../../sessions/gone-folder';
 import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
 import { workingFolder } from '@shared/sessions/working-folder';
@@ -85,6 +85,7 @@ export const reviewTool: PanelTool<ReviewState, ReviewParams> = {
   multiInstance: false,
   createState,
   open,
+  handOver: ({ ui }, { chat, session, was, now }) => void (ui.getState().session === chat && ui.getState().directory === was && ui.setState(handedOver(ui.getState(), session, was, now))), // RW9 F6
   beforeClose: async () => true, // read-only: nothing to lose
   dispose: (state) => useReview.getState().releaseTab(state.ui), // the listed commit's read; the watch and the scopes' diffs go with the mounted body
   render: ReviewBody,

@@ -38,7 +38,7 @@ const RESTARTING_WORDS = notSentWords('the session was restarting');
 const SWAP_MS = 100;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
-const horizonOf = (op: { opCreated: string }) => Date.parse(op.opCreated) + OP_HORIZON_S * 1000;
+export const horizonOf = (op: { opCreated: string }) => Date.parse(op.opCreated) + OP_HORIZON_S * 1000;
 const notSent = (why: string, code: string): { result: CommandResult<CommandName>; fate: Fate } => ({ result: { ok: false, error: ipcError('internal', why, { refusal: code }) }, fate: { is: 'not-sent', why, code } });
 /** It was taken back, or could not be written down: the book said so already. */
 const withdrawn = () => notSent(UNRECORDED_WORDS, 'unrecorded');
@@ -129,40 +129,45 @@ function followLink(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: M
   };
 }
 
+/** Whether `machine` can be reached now, and each change of that. */
+export function reachOf(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote'>, machine: MachineRef): Reach {
+  return { channel: () => (deps.remote(machine)?.peerCapabilities() ?? null) !== null, up: () => deps.remote(machine)?.state() === 'up', onChange: (listener) => followLink(deps, machine, listener) };
+}
+
+/** The machine's link, or null at `until` with none that is alive (not `spent`, a closed one) by then. */
+export function linkBy(deps: Pick<RemoteWayDeps, 'remote' | 'onRemote' | 'now'>, machine: MachineRef, until: number, spent: RemoteLink | null): Promise<RemoteLink | null> {
+  return new Promise((resolve) => {
+    const usable = () => {
+      const link = deps.remote(machine);
+      return link !== null && link !== spent ? link : null;
+    };
+    const found = usable();
+    if (found !== null) return resolve(found);
+    const done = (link: RemoteLink | null) => {
+      clearTimeout(timer);
+      off();
+      resolve(link);
+    };
+    const timer = setTimeout(() => done(null), Math.max(0, Math.min(until - deps.now(), 2 ** 31 - 1)));
+    timer.unref?.();
+    const off = deps.onRemote(() => {
+      const link = usable();
+      if (link !== null) done(link);
+    });
+  });
+}
+
 export function remoteWay(deps: RemoteWayDeps, to: string): Way {
   const machine = machineOf(to);
   const app = bareOf(to);
   const name = deps.remote(machine)?.name ?? deps.nameOf(machine);
   const plain = deps.remote(machine) === null && deps.linked(machine);
-  const reach: Reach = { channel: () => (deps.remote(machine)?.peerCapabilities() ?? null) !== null, up: () => deps.remote(machine)?.state() === 'up', onChange: (listener) => followLink(deps, machine, listener) };
-
-  /** The machine's link, or null at `until` with none that is alive (not `spent`, a closed one) by then. */
-  function linkBy(until: number, spent: RemoteLink | null): Promise<RemoteLink | null> {
-    return new Promise((resolve) => {
-      const usable = () => {
-        const link = deps.remote(machine);
-        return link !== null && link !== spent ? link : null;
-      };
-      const found = usable();
-      if (found !== null) return resolve(found);
-      const done = (link: RemoteLink | null) => {
-        clearTimeout(timer);
-        off();
-        resolve(link);
-      };
-      const timer = setTimeout(() => done(null), Math.max(0, Math.min(until - deps.now(), 2 ** 31 - 1)));
-      timer.unref?.();
-      const off = deps.onRemote(() => {
-        const link = usable();
-        if (link !== null) done(link);
-      });
-    });
-  }
+  const reach = reachOf(deps, machine);
 
   async function ask(op: KeptOp, asking: (is: boolean) => void): Promise<Fate> {
     asking(true);
     for (let spent: RemoteLink | null = null; ; ) {
-      const link = await linkBy(horizonOf(op), spent);
+      const link = await linkBy(deps, machine, horizonOf(op), spent);
       if (link === null || op.executor === 'machine') return { is: 'unknown', why: unknownWords(name) };
       const fate = fateOfAct(op.name, await link.requery({ opId: op.opId, opCreated: op.opCreated, executor: op.executor, ledger: op.ledger }).outcome, link.name);
       if (fate.is !== 'later') return fate;

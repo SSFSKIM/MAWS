@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import type { StdinFrame } from '@shared/wire/frames';
-import type { LaunchPlan } from './launch';
+import { argvOf, type LaunchPlan } from './launch';
 
 export const MAX_LINE_CHARS = 64 * 1024 * 1024; // the engine's own budget is 256 Mi; ours protects the host's memory
 const PARSE_ERROR_PREVIEW_CHARS = 4_096;
@@ -217,7 +217,8 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
 // The process
 
 export function spawnEngine(plan: LaunchPlan, opts: { maxLineChars: number }): EngineTransport {
-  const child = spawn(plan.bin, plan.args, { cwd: plan.cwd, env: plan.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const [file, ...args] = argvOf(plan);
+  const child = spawn(file!, args, { cwd: plan.cwd, env: plan.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const frames = new AsyncQueue<TransportItem>();
   const stderr = new AsyncQueue<StderrItem>();
   const stdoutLines = new LineSplitter(opts.maxLineChars);

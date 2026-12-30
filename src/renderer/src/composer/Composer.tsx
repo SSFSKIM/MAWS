@@ -74,6 +74,9 @@ import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'
 import { isProjectThere } from '../sessions/remote-setup';
 import { startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
+import { startChat, startsInFolders } from '../sessions/start-chat'; // RW9 F6
+import { START_WORDS, StartLine, UnsentLine } from '../sessions/StartLine';
+import { holdsWords, startOf, useChatStart } from '../stores/starts';
 import { openDialog } from '../sessions/dialogs'; // P5 O7 M9: the machine's trust card
 import { startNoticeId } from '../sessions/store'; // P2-A
 import { leftThisMachine, notePrestartEdit } from '../sessions/prestart'; // ticket 851, M3
@@ -153,6 +156,8 @@ function useDraftPort(appSessionId: AppSessionId, hook: SetupIntentHook | null, 
       save: async (draft: Draft | null, replaces?: string | null) => {
         const intent = current.current;
         if (!intent) return drafts.save(draft, replaces);
+        const start = startOf(appSessionId);
+        if (holdsWords(start) && !start!.cut) return true; // RW9 F6: the start stored them, files and all, and nobody has changed them since
         const result = await intent.patch({ draft });
         if (!result.ok) console.warn('[composer] the unstarted session kept no draft', result.error);
         return result.ok;
@@ -329,6 +334,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const remoteB = useIsRemoteLaneB(appSessionId);
   const spawnAt = setup ? spawnTarget : null;
   const spawning = useSpawning(appSessionId);
+  const start = useChatStart(appSessionId);
+  const asksAfter = start?.stands === 'going'; // RW9 F6: also once the box is the person's again (its machine is away)
   // RW9 F2: nothing is sent into a folder there that isn't the one shown, or can't be told: the chat's middle says why
   const placed = usePlaceState(appSessionId);
   const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : null;
@@ -348,14 +355,15 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const decision = submitState({
     status,
     // C10: the setup phase; 2026-11-06: on another machine, its place there (none chosen yet: Send waits)
-    intent: unstarted ? { starting, messageHeld, phase: setup.phase ?? null, noProject: spawnAt !== null ? spawnAt.checkout === null : setup.intent.location === null } : null,
+    intent: unstarted ? { starting: starting || asksAfter, messageHeld, phase: setup.phase ?? null, noProject: spawnAt !== null ? spawnAt.checkout === null : setup.intent.location === null } : null,
     queue,
     empty: draft.empty,
     mode: draft.mode,
     availability, // P2-A
     heldBy, // P2-A
     driven, // P5 O9 M5
-    closed: readerClosed ?? placeClosed, // board 525; RW9 F2
+    // board 525; RW9 F2; F6: the line above the box has the press that starts another all the same
+    closed: readerClosed ?? (start?.stands === 'unknown' ? START_WORDS.unknown(start.name) : placeClosed),
     stopping, // the UX wave, U9 (S-01)
     offline: linkOffline, // the UX wave, U9 (the ticket on a pane kept through a link's loss)
     waits, // RW6
@@ -472,6 +480,13 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
           const fresh = startAnew.current; // the person's "Start a new session"
           startAnew.current = false;
+          // RW9 F6: a machine that starts a chat in the folder that is open there; one from before that goes on below
+          if (startsInFolders(at.machine) && !startIsOut(appSessionId, at)) {
+            const last = startOf(appSessionId)?.stands;
+            if (last === 'going' || last === 'started' || (last === 'unknown' && !fresh)) return false;
+            await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', keep: (draft) => setup.patch({ draft }) }, client);
+            return false; // the words stay where they are until the chat has them
+          }
           // RW9 F1: a new start in a folder opened there goes only while it is still that folder, asked last. One that is no
           // project of that machine is added as one first, the person told, and this Send comes again
           if (at.folder !== undefined && (fresh || !startIsOut(appSessionId, at))) {
@@ -514,7 +529,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           } else warn(spawned.words, spawned.again === null ? undefined : retry, undefined, spawned.again === 'check' ? SPAWN_WORDS.checkAgain : 'Retry');
           return false;
         } finally {
-          setStarting(appSessionId, false);
+          setStarting(appSessionId, holdsWords(startOf(appSessionId)));
         }
       }
       // P5 O7 M4: a file held for another machine has no path here: say so rather than start without it
@@ -703,6 +718,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           {spawning}
         </p>
       )}
+      {unstarted ? <StartLine appSessionId={appSessionId} retry={() => handle.current?.submit()} anew={() => ((startAnew.current = true), handle.current?.submit())} /> : <UnsentLine appSessionId={appSessionId} />}
       {/* board 525: why the member's words don't go to another member's session, and whom to ask */}
       {readerClosed !== null && (
         <p role="status" aria-label="Your access" className="m-0 text-ui-sm text-fg-muted">

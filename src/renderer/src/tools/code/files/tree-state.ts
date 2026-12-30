@@ -78,6 +78,7 @@ export interface TreeStateStore {
   revealIn(appSessionId: AppSessionId, path: string, ancestors: readonly string[]): void;
   revealed(appSessionId: AppSessionId): void;
   foldChanged(appSessionId: AppSessionId, folded: boolean): void; // this run's: never written
+  handOver(from: AppSessionId, to: AppSessionId): void; // RW9 F6: the chat goes on as `to`, with its tree as it is
   // UX wave U6b-3b: this run's, never written
   setFilter(appSessionId: AppSessionId, text: string): void;
   setFinding(appSessionId: AppSessionId, tabId: string | null): void; // null: the search ended
@@ -219,6 +220,13 @@ export function createTreeStateStore(
       },
       foldChanged(id, folded) {
         change(id, () => ({ changedFolded: folded }));
+      },
+      handOver(from, to) {
+        const tree = get().trees.get(from);
+        if (tree === undefined || get().trees.has(to)) return;
+        const { width, folded, expanded } = tree;
+        change(to, () => tree);
+        act(to, () => ({ width, folded, expanded }));
       },
       setFilter(id, text) {
         if (treeOf(get(), id).filter !== text) change(id, () => ({ filter: text }));

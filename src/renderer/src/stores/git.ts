@@ -64,6 +64,7 @@ export interface GitStore {
   applyChanged(event: EventPayload<'git.changed'>, machine: MachineRef): void; // every watched directory of the root on that machine takes the status and re-runs git.diff
   applyFolder(machine: MachineRef, directory: string, status: GitStatus | null): void; // RW9 F4: the same for the checkout of a folder with no session, which `git.changed` never reaches; null: its machine watches it no more, so every hold asks again
   retryUnanswered(machine: MachineRef): void; // that machine's host was heard again (host.status): its watches it could not answer are asked again
+  handOver(machine: MachineRef, from: string, to: string): void; // RW9 F6: the chat has started in the folder `from` stands for: what was read of it is drawn for `to`, kept, until its own watch answers
   reset(): void; // tests: forget every entry, hold and release still finishing, without unwatching
 }
 
@@ -78,6 +79,12 @@ const watchedAgain = new Set<(machine: MachineRef, directory: string) => void>()
 export function onWatchedAgain(tell: (machine: MachineRef, directory: string) => void): () => void {
   watchedAgain.add(tell);
   return () => void watchedAgain.delete(tell);
+}
+
+const handedOver = new Set<(machine: MachineRef, from: string, to: string) => void>();
+/** RW9 F6: told of each hand-over (`handOver`), for a store that keeps more of a checkout than this one. */
+export function onHandedOver(tell: (machine: MachineRef, from: string, to: string) => void): void {
+  handedOver.add(tell);
 }
 
 const CHECKED_AT: ReadonlySet<string> = new Set(['checkedAt']);
@@ -345,6 +352,15 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
 
       retryUnanswered(machine) {
         for (const [key, w] of watched) if (w.machine === machine) for (const hold of w.holds.values()) if (hold.unanswered) install(key, w, hold);
+      },
+
+      handOver(machine, from, to) {
+        for (const tell of handedOver) tell(machine, from, to);
+        const now = checkoutKey(machine, to);
+        const entry = get().entries.get(checkoutKey(machine, from));
+        if (!entry?.status || get().entries.has(now)) return;
+        kept.add(now);
+        set((s) => ({ entries: new Map(s.entries).set(now, entry) }));
       },
 
       reset() {

@@ -90,6 +90,16 @@ describe('transport frames and journals', () => {
       expect(await stderr).toEqual([{ text: 'engine says hi' }]);
     });
 
+    // RW9 F6: the words before the engine's become it, so its process, its parent and its exit are those of a launch without
+    it('starts the engine behind the plan’s `enter`, the same process its child, and reports the exit of one that starts nothing', async () => {
+      const script = `process.stdout.write(JSON.stringify({ pid: process.pid, ppid: process.ppid, at: process.cwd() }) + '\\n');`;
+      const entered = spawnEngine({ ...fakeEngine(script), enter: ['/bin/sh', '-c', 'exec "$@"', 'enter'] }, { maxLineChars: MAX_LINE_CHARS });
+      expect(await firstFrame(entered)).toMatchObject({ frame: { pid: entered.pid, ppid: process.pid, at: process.cwd() } });
+      const refused = spawnEngine({ ...fakeEngine(script), enter: ['/bin/sh', '-c', 'exit 111', 'enter'] }, { maxLineChars: MAX_LINE_CHARS });
+      expect(await withTimeout(refused.exited, 10_000, 'exit')).toEqual({ code: 111, signal: null });
+      expect(await collect(refused.frames)).toEqual([]);
+    });
+
     it('reports a malformed stdout line as a parse error item and keeps going', async () => {
       const script = `process.stdout.write('not json\\n{"ok":1}\\n'); setTimeout(() => process.exit(0), 50);`;
       const transport = spawnEngine(fakeEngine(script), { maxLineChars: MAX_LINE_CHARS });

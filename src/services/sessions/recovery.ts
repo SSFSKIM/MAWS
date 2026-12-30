@@ -7,6 +7,10 @@
 // (a) any fact: the message is delivered or C3's. The record is bound to the pin when its transcript exists, unbound
 //     when it does not (so the next launch is a fresh pinned session rather than `--resume` against nothing), and left
 //     as it is when a `/clear` rebound it to another id; the intent goes.
+//     RW9 F6: so is a start asked from another machine that carried no message (`launchedBy`): its asker hears from the
+//     operation's ledger that the session is there (spine-root.ts), so it is, its engine started again by its first message.
+//     It is bound to its pin, transcript or none: a session with no engine id can't be placed for that machine's requests
+//     (src/endpoint/targets.ts), and one with no transcript starts anew under its id (resume.ts).
 // (b) none: the message never reached C3. The provisional record is removed as rollback removes it (the tab survives
 //     through C5's retention, whose predicate is the retained intent), and the intent stays failed with its message,
 //     its pin and any worktree, for the failure card's Retry.
@@ -34,7 +38,8 @@
 // setup would have: the thread renamed through the engine (or in the index when the engine refuses, as for a thread
 // whose process is gone) and its `opened` row recorded and shown in the parent's transcript. A bind the quit
 // interrupted after its rename runs again harmlessly: the rename repeats and the row is inserted or ignored.
-import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import { randomUUID } from 'node:crypto';
+import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SetupIntent } from '@shared/sessions/intent';
 import type { SetupResources } from '@shared/sessions/setup';
@@ -64,7 +69,12 @@ export function awaitsReady(intent: SetupIntent, live: LiveRows): boolean {
 export async function reconcileIntent(s: Setup, intent: SetupIntent, live: LiveRows): Promise<Reconciled> {
   const appSessionId = intent.appSessionId;
   const record = s.sessions.get(appSessionId);
-  if (record === null) return 'none'; // nothing reached `launching`
+  if (record === null) {
+    // nothing reached `launching`. RW9 F6: of a start from another machine that holds nothing, nothing is left to resolve
+    // here: its asker is told that it didn't start
+    if (intent.launchedBy !== undefined && intent.message === null && intent.progress.worktree === null && intent.progress.bootstrap === null) await handOff(s, intent);
+    return 'none';
+  }
   const row = awaitsReady(intent, live) ? await readyRow(s, appSessionId) : live.get(appSessionId); // W2-A
   if (row) {
     await sendUnsent(s, intent, record.directory, row); // E11
@@ -73,12 +83,13 @@ export async function reconcileIntent(s: Setup, intent: SetupIntent, live: LiveR
   const pin = intent.progress.engineSessionId;
   const sent = intent.progress.send !== null;
   const transcript = pin !== null && (await pathExists(await transcriptPathOf(s.env, record.directory, pin)));
-  const queued = sent || transcript ? false : await queueHolds(s, appSessionId);
+  const promised = intent.launchedBy !== undefined && intent.message === null; // RW9 F6
+  const queued = sent || transcript || promised ? false : await queueHolds(s, appSessionId);
 
-  if (sent || transcript || queued) {
+  if (sent || transcript || queued || promised) {
     const rebound = record.engineSessionId !== null && pin !== null && record.engineSessionId !== pin; // a `/clear` in the first message
     if (!rebound) {
-      if (transcript) s.sessions.bindEngineId(appSessionId, pin!);
+      if (transcript || promised) s.sessions.bindEngineId(appSessionId, pin ?? (randomUUID() as SessionId));
       else if (record.engineSessionId !== null) s.sessions.unbindEngineId(appSessionId);
     }
     return handOff(s, intent);

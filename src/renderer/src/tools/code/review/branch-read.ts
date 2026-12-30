@@ -38,6 +38,7 @@ export interface BranchReadsStore {
   hold(target: BranchReadTarget): () => void; // a holder in view: asks; the release ends its hold, the answer stays
   changed(machine: MachineRef, repoRoot: string): void; // the checkout's `head` or `refs` moved: asks, if held
   retry(machine: MachineRef, repoRoot: string): void; // Retry where the read failed before it ever answered: asks, if held
+  handOver(machine: MachineRef, from: string, to: string): void; // RW9 F6: the answer kept for `from` is `to`'s, which has none, until it is asked
   reset(): void; // tests
 }
 
@@ -128,6 +129,11 @@ export function createBranchReads(client: MawsBridge): UseBoundStore<StoreApi<Br
 
       retry(machine, repoRoot) {
         void ask(branchReadKey(machine, repoRoot));
+      },
+
+      handOver(machine, from, to) {
+        const [was, now] = [get().reads.get(branchReadKey(machine, from)), branchReadKey(machine, to)];
+        if (was?.answer != null && !get().reads.has(now)) set((s) => ({ reads: mapWith(s.reads, now, { answer: was.answer, failure: null }) }));
       },
 
       reset() {
