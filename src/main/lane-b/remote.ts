@@ -1471,6 +1471,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (needs !== undefined) {
       const peers = link.peerCapabilities();
       if (peers !== null && !peers.includes(needs)) return refusalResult(name, link.name, 'not-offered');
+      if (name === 'history.window') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
       if (SESSION_CALLS.has(name)) return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(link, name, fields, { oneChannel: true });
       if (GIT_READ_CALLS.has(name)) {
         if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
@@ -1565,7 +1566,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
+    handles: (name) => name === 'history.window' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);

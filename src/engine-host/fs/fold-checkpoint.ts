@@ -50,6 +50,7 @@ export class CheckpointPass {
 
 export interface ResolverState {
   chain: MessageUuid[];
+  prior: Map<number, Int32Array>;
   onChain: Set<MessageUuid>;
   leaf: MessageUuid | null;
   emitted: Set<MessageUuid>;
@@ -125,6 +126,11 @@ function writeResolver(w: CheckpointWriter, fold: FoldCheckpoint): void {
   for (const uuid of core.chain) w.varint(keys.find(uuid));
   w.varint(core.emitted.size);
   for (const uuid of core.emitted) w.varint(keys.find(uuid));
+  w.varint(core.prior.size);
+  for (const [root, segment] of core.prior) {
+    w.varint(root);
+    w.i32s(segment);
+  }
   w.json({
     leaf: core.leaf, rewind: core.rewind, groups: core.groups, facts: core.facts, continued: core.continued,
     diverged: [...core.diverged], skippedLines: core.skippedLines, gap: core.gap, unrootedAt: core.unrootedAt,
@@ -151,8 +157,15 @@ function readResolver(r: CheckpointReader, rows: RowTable): Pick<FoldCheckpoint,
   for (let left = r.varint(); left > 0; left--) chain.push(uuid());
   const emitted = new Set<MessageUuid>();
   for (let left = r.varint(); left > 0; left--) emitted.add(uuid());
-  const state = r.json<Omit<ResolverState, 'chain' | 'onChain' | 'emitted' | 'diverged'> & { diverged: SessionId[] }>();
-  const core = { ...state, chain, onChain: new Set(chain), emitted, diverged: new Set(state.diverged) };
+  const prior = new Map<number, Int32Array>();
+  for (let left = r.varint(); left > 0; left--) {
+    const root = r.varint();
+    const segment = r.i32s();
+    if (!rows.has(root) || prior.has(root) || !segment.length || segment.some(id => !rows.has(id))) throw new CheckpointFormatError('unknown compacted row');
+    prior.set(root, segment);
+  }
+  const state = r.json<Omit<ResolverState, 'prior' | 'chain' | 'onChain' | 'emitted' | 'diverged'> & { diverged: SessionId[] }>();
+  const core = { ...state, chain, prior, onChain: new Set(chain), emitted, diverged: new Set(state.diverged) };
   const context = readContext(r);
   const delivery = {
     deliveryCounts: r.bytes(),
