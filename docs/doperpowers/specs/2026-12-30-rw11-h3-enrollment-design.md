@@ -116,26 +116,29 @@ A person adds a machine, replaces its key or removes it, and any of these can br
 - **[binding]** This Mac's own machine is never told of: its ref names local work.
 - **[binding]** Each store has its own mark (the last state it was told of, by version and hash) and moves it in the same write as the clearing it belongs to. So a store that couldn't answer is told again and no other is, and nothing made since is cleared twice. After a recovery that rewound the chain, the walk begins at the last state both lines share.
 - A missing mark (the first run of this build, a lost file) begins at the head held then and tells nothing.
-- A certified machine isn't in the chain's `machines`. It leaves when no certificate and no delegation the head lists stands for it any more, and then counts as removed.
+- A certified machine isn't in the chain's `machines`, so the mark also carries those as last seen, with their delegations. One leaves when no certificate and no delegation the head lists stands for it any more, and then counts as removed.
+- A mark moves only when there is something to clear, or other certified machines to remember: walking the same quiet states again tells nothing. Where an older build reads the store's file strictly, the mark is kept in a place it passes over, so a version put back loses nothing.
+- What a window holds (the layout, the terminal ends) asks the same walk through main (`machines.departures`), each with its own mark.
 - Signed out, or a certificate that lapsed, is not a removal, and nothing is told.
 
-I chose clearing over binding: eight stores hold a ref, most in shapes of their own, and one walk is smaller and can be tested whole. The sealed store stays bound as it is. X12's kept answer joins this list, from whichever of H1 and H3 lands second.
+I chose clearing over binding: eight stores hold a ref, most in shapes of their own, and one walk is smaller and can be tested whole. The sealed store stays bound as it is. X12's kept answer joins this list, from whichever of H1 and H3 lands second: with `machines.departures.add` in main, or `followDepartures` in a window.
 
 | Store | Re-enrolled | Removed |
 |---|---|---|
 | kept conversations, waiting words | go (the sealed store, as today), with a word where a waiting message of the person's goes | the same |
 | unsaved edits, drafts held here | stay as text here | stay as text here |
 | remembered questions | go | go |
-| layout and browser tabs, folder rows | stay | go |
+| layout and browser tabs, folder rows | stay | go, said once. A session whose unsent words are only here keeps its chat, which shows them |
 | page storage | goes (as F5 built it) | goes |
-| SSH link | stays; its next use compares the key there with the listed one | goes |
-| New chat's place | stays, must be opened again (X7) | goes |
-| terminal ends owed, sidebar removals owed, sent-words records | go | go |
-| grants this Mac gave | stay | go: never offered again |
+| SSH link | stays; its next use compares the key there with the listed one | goes, judged by the head at each reading, with no mark: one that outlived a removal nobody saw is checked at its next use like a re-enrolled machine's |
+| New chat's place | stays, must be opened again (X7) | stays, named as no longer one of the person's machines, with Discard; added again, it must be opened again. Cleared, the chat would be one of this Mac without a word |
+| terminal ends owed, sidebar removals owed | go; the person is told which folder was not removed | go |
+| sent-words records | stay: the machine's ledger still says what became of a message, and a waiting one's line says why it wasn't sent | go; how many messages were not sent is said |
+| grants this Mac gave, and the one this member has there | stay | go: never offered again |
 
 Words a person typed are theirs, not the old enrollment's. Unsaved edits and drafts are never sent or saved by themselves; a save or a send to the machine's new enrollment is checked as after any reopening (X7), and they end as they do today.
 
-The review of a removal says what goes, on every Mac, before it is signed.
+The review of a removal says what goes, on every Mac, before it is signed, and what becomes of the others' rights: a machine of this build says that it ends them (`rl2.removal`), of one that can't be asked the review says "unless it runs an older MAWS".
 
 ## Mixed versions
 
@@ -143,7 +146,7 @@ The review of a removal says what goes, on every Mac, before it is signed.
 |---|---|
 | older hub | takes no mark. Everything as today; the app says before the code that a replacement interrupts, ends nothing, and still names what was left |
 | older app | its attempts carry no mark: the hub and the host treat them as today. It can end nothing. Its state for a row ended by someone else stays "refused by the hub" with Discard |
-| older host | throws its old key away when it posts, as today. The hub still keeps both, so a cancelled one can be enrolled again under its name. It asks for `--replace` after a removal and keeps its grants: the app says so when it signs the removal, if the machine is known to be older |
+| older host | throws its old key away when it posts, as today. The hub still keeps both, so a cancelled one can be enrolled again under its name. It asks for `--replace` after a removal and keeps its grants, also if it is updated after the removal, since it then holds the state that dropped it: the app says so when it signs the removal, if the machine is known to be older, and that updating it first ends them |
 
 **Order of a deploy: the hub first.** Then hosts and apps in any order. The hub may be rolled back: attempts then stand still, and rows already made are ordinary rows. A signed state that waits then is still accepted by the older hub, which doesn't know the attempt's credential: that machine is dark until the hub is rolled forward (which completes it) or is enrolled again.
 
