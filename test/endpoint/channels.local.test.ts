@@ -19,8 +19,12 @@ import { ADMIN, credentials, ORG, startMiniflareHub, type LocalHub } from './min
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 
 /** What the endpoint lists of itself and whose handshake it runs; the suite's `lists` sets both. */
-const says = vi.hoisted(() => ({ names: [] as string[], older: false }));
-vi.mock('../../src/endpoint/capabilities', () => ({ ENDPOINT_CAPABILITIES: says.names }));
+const says = vi.hoisted(() => ({ names: [] as string[], own: [] as string[], older: false }));
+vi.mock('../../src/endpoint/capabilities', async (original) => {
+  says.own = [...(await original<typeof import('../../src/endpoint/capabilities')>()).ENDPOINT_CAPABILITIES];
+  says.names.push(...says.own);
+  return { ENDPOINT_CAPABILITIES: says.names };
+});
 vi.mock('org-protocol', async (original) => {
   const today = await original<typeof import('org-protocol')>();
   const older = await import('../../apps/org-protocol/test-support/older/channel-1.47.js');
@@ -137,7 +141,7 @@ const base = (): Omit<SuiteContext, 'carrier' | 'dial'> => ({
   next,
   publish,
   lists(names, build = 'today') {
-    says.names.splice(0, Infinity, ...names);
+    says.names.splice(0, Infinity, ...(names ?? says.own));
     says.older = build === 'older';
   },
 });

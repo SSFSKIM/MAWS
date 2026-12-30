@@ -37,8 +37,8 @@ export type SuiteContext = {
   next(edit: (s: OrgState) => void | Promise<void>, after?: SignedOrgState): Promise<SignedOrgState>;
   /** Publishes the next state to the hub (whose notice brings it to the endpoint). */
   publish(state: SignedOrgState): Promise<void>;
-  /** From the next channel on, the endpoint lists these capabilities, by the handshake of today's build or of RL2 1.47's. */
-  lists(names: readonly string[], build?: 'today' | 'older'): void;
+  /** From the next channel on, the endpoint lists these capabilities (null: its own), by the handshake of today's build or of RL2 1.47's. */
+  lists(names: readonly string[] | null, build?: 'today' | 'older'): void;
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -133,7 +133,7 @@ export function channelSuite(name: string, context: () => SuiteContext): void {
         ctx.lists(['m.0'], 'older');
         expect(await reads(today, eighty('d'))).toEqual(['m.0']);
       } finally {
-        ctx.lists([]);
+        ctx.lists(null);
       }
     });
 
