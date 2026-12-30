@@ -115,6 +115,7 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
     following = false;
     queueMicrotask(() => terminal.scrollToBottom()); // after the scroll area has the new size too, which this frame gives it next
   });
+  for (const type of ['wheel', 'keydown'] as const) element.addEventListener(type, () => (following = false), { capture: true, passive: true }); // unless the person scrolled first
 
   let acceleration: Acceleration = 'dom';
   const accelerationListeners = new Set<(a: Acceleration) => void>();

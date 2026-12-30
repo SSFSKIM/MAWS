@@ -233,8 +233,13 @@ describe('xterm adapter', () => {
     await output(80);
     expect(above(), 'as more comes').toBe(0);
 
-    // who has scrolled up to read stays there
+    // a person who scrolls before the new size is drawn is not taken back
+    renderer.resize(80, 9);
+    renderer.element.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
     terminal.scrollLines(-5);
+    await frames();
+    expect(above()).toBe(5);
+    // and who had scrolled up to read stays there
     service._handleIntersectionChange({ isIntersecting: false });
     renderer.resize(80, 8);
     await output(120);
