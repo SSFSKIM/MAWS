@@ -94,7 +94,7 @@ function valueWords(key: string, value: Plain): string {
 const ends = (machine: string, is: State): string => (is === 'absent' ? `not on ${machine}` : is === 'extra' ? `only on ${machine}` : is === 'different' ? 'differs' : '');
 const placed = (is: State): Row['is'] => (is === 'same' ? 'same' : is === 'extra' ? 'more' : is === 'unknown' ? 'unknown' : 'counted');
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
-const day = (at: number, now: number): string => (now - at < 86_400_000 ? formatAgo(Math.max(0, now - at)) : formatShortDate(at, now));
+const day = (at: number, now: number): string => (now - at < 60_000 ? 'just now' : now - at < 86_400_000 ? formatAgo(now - at) : formatShortDate(at, now));
 const newerWords = (newer: { side: 'here' | 'there'; at: number } | null, machine: string, now: number): string => (newer === null ? 'differs' : `newer ${newer.side === 'here' ? 'here' : `on ${machine}`}, ${day(newer.at, now)}`);
 function whyWords(why: { side: 'here' | 'there'; of: string }, machine: string): string {
   const where = why.side === 'here' ? 'here' : `on ${machine}`;

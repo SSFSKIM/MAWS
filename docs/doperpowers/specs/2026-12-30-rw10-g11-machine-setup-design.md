@@ -145,7 +145,7 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
-| P1 | — | — | not begun |
+| P1 | `97bffafe23` | PR_HERE | built; IPC 149, RL2 1.61 |
 | P2 | — | — | not begun |
 | P3 | — | — | not begun |
 | P4 | — | — | not begun |
@@ -154,4 +154,9 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 
 ## Outcomes & Retrospective
 
-Pending.
+**P1, what building it settled.**
+- *One reader for both ends.* The engine host answers `customization.look` with the whole statement, on X as here, and main asks its own in the same moment. A mark is an HMAC under the look's key, over the kind and the name as well, so two equal values under two names don't look alike. `machine.customized` (capability `rl2.machine-customized`) carries X's; the window gets the comparison alone, from `customization.beside`.
+- *What is counted* is the lines a person sees that aren't the same: rules that allow, those that ask and those that deny are a line each, a marketplace that comes with a plugin of the list is none of its own, and what only X has is said beside the number.
+- *A script* that a hook or a status line runs, if it lies under Claude's folder, is compared by its bytes too: the same entry over another script is a difference, and says "its file differs".
+- *The right is asked twice* on X, before the look and in the step its answer leaves: `owners: 'member'` on the offer's row, a stricter form of G4's owners-only row.
+- *Cost.* On the pool, app to app, a look of both sides with 14 differences: 0.9 s and 3.7 kB both ways, over the relay and straight. A kind that isn't read within 7 s is "not known", and the others stand.
