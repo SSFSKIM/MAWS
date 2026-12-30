@@ -3406,6 +3406,17 @@ for (const carrier of ['relay', 'direct'] as const) {
         await s.page.waitForTimeout(3_000);
         expect(await s.written(app), 'not sent by itself').toHaveLength(0);
         await s.shot(`7-unsent-${names[i]}`);
+        if (i === 1) {
+          // The old upload request names only the session. After the cut, B must still know where it started.
+          const folder = join(s.bHome, names[i]!);
+          renameSync(folder, `${folder}.original`);
+          mkdirSync(folder);
+          const answer = await invoke(s.page, 'files.upload', { appSessionId: app, files: [{ name: 'loose.txt', bytes: 'YQ==' }] }, b.ref);
+          expect(answer).toMatchObject({ status: 'refused', reason: expect.stringContaining('folder') });
+          expect(existsSync(join(folder, '.claude'))).toBe(false);
+          renameSync(folder, `${folder}.replacement`);
+          renameSync(`${folder}.original`, folder);
+        }
         await composerOf(s.page).click();
         await s.page.keyboard.press('Enter');
         await inTheChat(i, app);

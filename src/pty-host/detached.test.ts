@@ -128,7 +128,7 @@ describe('the pty host in socket mode', () => {
     await start();
     const path = realpathSync.native(root);
     const opening = started.spawnIn({ chat: 'chat-before', label: 't1', cols: 80, rows: 24, folder: { path, anchor: anchorOf(lstatSync(path, { bigint: true })) } });
-    await until(() => started.starting() === 1);
+    while (started.starting() === 0) await new Promise((resolve) => setImmediate(resolve)); // every turn of the loop, so before anything the shell writes is read
     expect(started.all().ptys).toEqual([]);
     expect((await connect()).welcome).toMatchObject({ liveSessions: 1 });
     await opening;

@@ -105,6 +105,7 @@ const NAMESPACE_GRADES = {
   pulls, // pull requests
   messages, // the Inbox
   fleet, // the Fleet page
+  history: 'view', // RW10 X9
   folder, // RW9 F1
 } as const satisfies { readonly [N in Namespace]: NamespaceGrades<CommandsOf<N>> };
 

@@ -7,14 +7,26 @@
 import type { SessionEvent } from '@shared/graph/events';
 import { cronHistoryOf, eventBytes, historyWindowStart, soughtIn, type WindowBudget } from '@shared/graph/history-window';
 import type { AppSessionId, EventId, MessageUuid } from '@shared/graph/ids';
-import type { CommandName, MawsBridge } from '@shared/ipc/schema';
+import type { CommandName, EventPayload, MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { ipcSourceOver } from '../transcript/source/ipc';
 import type { TranscriptSource } from '../transcript/source/types';
 
 const BUDGET: WindowBudget = { soft: 384 * 1024, hard: 4 * 1024 * 1024 }; // about ten of synthetic/N's turns a page
 
-export function pagedSource(key: string, fixture: readonly SessionEvent[], delayMs: number, budget: WindowBudget = BUDGET, machine = ipc.localMachine): TranscriptSource {
+/** What a paged session hears once it is asked to: nothing streams in it otherwise. */
+export class Hearing {
+  private readonly heard = new Set<(events: SessionEvent[]) => void>();
+  add = (listener: (events: SessionEvent[]) => void): (() => void) => {
+    this.heard.add(listener);
+    return () => void this.heard.delete(listener);
+  };
+  tell(events: SessionEvent[]): void {
+    for (const listener of this.heard) listener(events);
+  }
+}
+
+export function pagedSource(key: string, fixture: readonly SessionEvent[], delayMs: number, budget: WindowBudget = BUDGET, machine = ipc.localMachine, hearing = new Hearing()): TranscriptSource {
   const events = fixture.map((event) => ({ ...event, seq: null }) as SessionEvent); // the disk form: no live seq
   const sizes: number[] = [];
   const sizeOf = (i: number) => (sizes[i] ??= eventBytes(events[i]!));
@@ -41,7 +53,7 @@ export function pagedSource(key: string, fixture: readonly SessionEvent[], delay
       return page(input);
     }) as never as MawsBridge['invoke'],
     on: (() => () => {}) as MawsBridge['on'],
-    onSessionEvents: () => () => {}, // perf-under-load M3: no live events
+    onSessionEvents: (_, listener) => hearing.add((heard) => listener({ appSessionId: key, events: heard } as never as EventPayload<'session.eventBatch'>, { machine })), // perf-under-load M3
     pathForFile: () => '',
   };
   return ipcSourceOver(client, key as AppSessionId);

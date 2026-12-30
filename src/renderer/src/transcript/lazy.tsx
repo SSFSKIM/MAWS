@@ -9,6 +9,7 @@
 // table), and a suite's module runner would hand that load the store half made (the cycle the note at the end tells of)
 import '../stores/layout';
 import { lazy, Suspense, useState, type ComponentType } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { MarkdownProps } from './view/markdown/Markdown';
 import type { TranscriptProps } from './view/Transcript';
 import type { TranscriptSlotProps } from './view/TranscriptSlot';
@@ -41,6 +42,7 @@ function fromChunk<P extends object>(chunk: Promise<ComponentType<P>>): Componen
 const view = import('./view/transcript-view');
 export const Transcript = fromChunk<TranscriptProps>(view.then((module) => module.Transcript));
 export const TranscriptSlot = fromChunk<TranscriptSlotProps>(view.then((module) => module.TranscriptSlot));
+export const FarView = fromChunk<{ tab: AppSessionId }>(view.then((module) => module.FarView)); // RW10
 export const Markdown = fromChunk<MarkdownProps>(import('./view/markdown/Markdown').then((module) => module.Markdown));
 // Settles once every chunk above has loaded (or failed): each component then draws in its first commit. A suite that
 // renders them waits on this, never on an import of a chunk's modules: the view's graph imports this module back (its

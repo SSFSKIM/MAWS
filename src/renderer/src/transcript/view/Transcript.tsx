@@ -9,11 +9,12 @@
 // only returning to the bottom or Jump to latest resumes it. While following, structural changes and measurements
 // keep the end pinned.
 import { elementScroll, measureElement, useVirtualizer } from '@tanstack/react-virtual';
+import { flushSync } from 'react-dom';
 import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import type { AgentId } from '@shared/graph/ids';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptStore, type JumpRequest } from '../../stores/transcript';
 import { HYDRATION, OLDER, REACH } from '../model/copy';
 import { QuietSpinner } from '../../ui/spinner'; // the word cut (T111)
 import { Mark } from '../../ui/Mark';
@@ -83,6 +84,7 @@ function placeRows(element: HTMLElement, startOf: (index: number) => number | un
 export const OVERSCAN = 6;
 // UX wave U3b, landing 2 (Mac shake-out 1): how long a jump to a row's start holds the row at its gap
 const JUMP_HOLD_MS = 1000;
+const STAND_STEPS = 12; // RW10 P4: how often a row brought to a place may be moved on by what is measured around it
 // Native key/scrollbar motion can finish after its input event; read that tail before retiring its short witness.
 const INPUT_SCROLL_SETTLE_MS = 250;
 
@@ -169,6 +171,10 @@ export interface TranscriptListProps {
   // RW5, additive: the carried place's row is not among the first rows; it is gone back to when it comes, for `RETURN_MS`
   // or until the reader or a command moves the list. Told again once that is over
   onReturning?: (returning: boolean) => void;
+  // RW10 P3, additive: false for a list that ends where its reader's window of history does, and not at anything's
+  // present: it follows no end and is pinned to none
+  follows?: boolean;
+  foot?: ReactNode; // RW10 P4: under the last row, inside the scroller
 }
 
 // A nested tool/group scroller owns input it can consume. Containment blocks chaining even when its contents fit.
@@ -182,9 +188,9 @@ function nestedScrollerOwns(target: EventTarget | null, scroller: HTMLElement, u
   return false;
 }
 
-export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, asMounted, sizes, estimate = estimateRow, onMounted, onMoved, onReturning }: TranscriptListProps) {
+export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, asMounted, sizes, estimate = estimateRow, onMounted, onMoved, onReturning, follows = true, foot = null }: TranscriptListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const followingRef = useRef(true);
+  const followingRef = useRef(follows);
   const scrollbarPointer = useRef<number | null>(null);
   const movementWitness = useRef(false);
   // board ticket 789: the stop of the row kept in place while a turn's work opens or folds above it, until it ends; an
@@ -230,10 +236,10 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   const placedByReader = useRef(false); // RW5: the reader, or a command, has said where the list stands
   const changeFollow = useCallback((next: boolean) => {
     if (!next) placedByReader.current = true;
-    if (followingRef.current === next) return;
+    if (followingRef.current === next || !follows) return;
     followingRef.current = next;
     onFollowChange?.(next);
-  }, [onFollowChange]);
+  }, [onFollowChange, follows]);
   const movedBy = useRef(onMoved); // UX wave U3b, landing 2 (M7's review): told from listeners bound once
   useLayoutEffect(() => {
     movedBy.current = onMoved;
@@ -615,8 +621,60 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       now: () => whereNow.current(),
       opened: () => !placedByReader.current && goal.current === null && (rowsRef.current.length === 0 || performance.now() - since < RETURN_MS),
       bring(place) {
+        if (place.following) {
+          dropAnchor();
+          changeFollow(true);
+          return pinEnd();
+        }
         goal.current = { at: asAbove(place), there: false, until: null };
         lookForGoal();
+      },
+      stand: (id, y) => {
+        const element = scrollRef.current;
+        if (element === null || !rowsRef.current.some((row) => row.id === id)) return null;
+        dropAnchor();
+        commanded();
+        changeFollow(false);
+        const drawn = () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
+        const tell = () => {
+          virtualizer.scrollOffset = element.scrollTop; // before the browser's scroll event tells it
+          flushSync(lookForGoal);
+          // The virtualiser leaves a row that comes while it scrolls to its observer, which reports once this is over
+          for (const row of element.querySelectorAll<HTMLElement>('[data-index]')) virtualizer.resizeItem(Number(row.dataset.index), measureElement(row, undefined, virtualizer));
+          flushSync(lookForGoal);
+        };
+        // its rows are measured as they are drawn, and each measurement can move it
+        for (let step = 0; step < STAND_STEPS; step += 1) {
+          const row = drawn();
+          if (row === null) {
+            const start = virtualizer.measurementsCache[rowsRef.current.findIndex((each) => each.id === id)]?.start;
+            if (start === undefined) return null;
+            element.scrollTop = start - (y - element.getBoundingClientRect().top);
+            tell();
+            continue;
+          }
+          const off = row.getBoundingClientRect().top - y;
+          if (Math.abs(off) < 0.5) break;
+          const before = element.scrollTop;
+          element.scrollTop = before + off;
+          tell();
+          if (element.scrollTop === before) break; // at an end: no nearer
+        }
+        const row = drawn();
+        remember();
+        if (row === null) return null;
+        holdRow(id as RowId, y - element.getBoundingClientRect().top - topInset.current);
+        return row.getBoundingClientRect().top - y;
+      },
+      settle: () => {
+        const element = scrollRef.current;
+        if (element !== null && domEndGap(element) <= DOM_END_SLACK) {
+          dropAnchor();
+          changeFollow(true);
+        }
+      },
+      get element() {
+        return scrollRef.current;
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the list mounts
@@ -885,6 +943,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
             );
           })}
         </div>
+        {foot}
       </div>
     </div>
   );
@@ -954,6 +1013,9 @@ export interface TranscriptProps {
   // UX wave U3b, landing 2 (M10; decision 33), additive: the pager find walks for earlier messages where the mount pages
   // its history itself (lane A's plane transcript); absent, the source's own pager, if it has one
   findPages?: FindPages;
+  // RW10 P3, additive: the source is a far window's, a stretch of history that ends where nothing is happening: the list
+  // follows no end and offers no jump to the latest; `foot`, what stands under its last row
+  history?: { foot: ReactNode };
 }
 
 const NO_ROWS: Row[] = [];
@@ -1033,7 +1095,7 @@ function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptAc
   return null;
 }
 
-export function Transcript({ source, place, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages, acts: withheld }: TranscriptProps) {
+export function Transcript({ source, place, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages, history, acts: withheld }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
   const stored = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.rows ?? NO_ROWS);
   const asOf = place !== undefined; // RW5: a saved copy, in its session's place
@@ -1260,6 +1322,9 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
   // earlier focus of the same target) does not count as shown.
   const readerMoved = useRef(false);
   const handledFocus = useRef<string | null>(null);
+  // RW10 P2: the last jump, whose row is marked where it was to a place, while its reveal lasts
+  const [landing, setLanding] = useState<JumpRequest | null>(null);
+  if (jump !== null && jump.nonce !== landing?.nonce) setLanding(jump);
   const rootRef = useRef<HTMLDivElement>(null);
   const moved = useCallback(() => {
     readerMoved.current = true;
@@ -1385,6 +1450,7 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
         useTranscriptStore.getState().jumpHandled(storeKey, jump.nonce);
         return;
       }
+      if (jump.place && element && !reducedMotion()) tint(element); // RW10 P2
       // A cell, standalone (its id is also the row id) or inside a group, takes focus itself when it is focusable
       // (M4's denied cell), else through its own disclosure button; any other row focuses its wrapper.
       const cell = element?.querySelector<HTMLElement>(`[data-cell-id="${CSS.escape(jump.focus)}"]`);
@@ -1399,6 +1465,7 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
     return () => cancelAnimationFrame(frame);
   }, [jump, rows, storeKey, idPrefix, motion]);
 
+  const landed = useMemo(() => (landing?.place !== undefined && revealed === landing.focus ? { row: landing.rowId, words: landing.place.words ?? null } : null), [landing, revealed]);
   const followChange = useCallback(
     (next: boolean) => {
       setFollowing(next);
@@ -1426,8 +1493,8 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
     // a mount that opens no file keeps the no-op itself, which tells the rows (an image's chip) that nothing opens here
     const acts: TranscriptActions =
       childAgent === null || merged.openFile === NO_ACTIONS.openFile ? merged : { ...merged, openFile: (path, line, appSessionId, options) => merged.openFile(path, line, appSessionId, { ...options, agent: childAgent, ...(childConversation !== null && { conversation: childConversation }) }) };
-    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, editAbove, findMarks, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }), ...(withheld && { acts: withheld }) };
-  }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, editAbove, findMarks, presentation, promptAuthor, keepRow, sheetSession, withheld]);
+    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, editAbove, findMarks, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }), ...(withheld && { acts: withheld }), landed };
+  }, [landed, storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, editAbove, findMarks, presentation, promptAuthor, keepRow, sheetSession, withheld]);
   const launchSession = sessionOfStoreKey(storeKey);
 
   return (
@@ -1436,7 +1503,7 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
       <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
-        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} asMounted={asMounted} sizes={rowSizesOf(placeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} />
+        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} asMounted={asMounted} sizes={rowSizesOf(placeKey)} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} onReturning={setReturning} follows={history === undefined} foot={history?.foot} />
         <TranscriptMenu root={rootRef} rows={drawn} />
         {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
             bar at its right, under that line when one shows; what it does not cover takes no press */}
@@ -1487,7 +1554,7 @@ export function Transcript({ source, place, variant, actions, rewind, renderRequ
             </button>
           </div>
         )}
-        {!following && (
+        {!following && history === undefined && (
           // W2 (B3): Codex's round scroll-to-bottom button, right of the column; its dots while the turn works
           <NamedGlyph label="Jump to latest" className="transcript-jump" onClick={() => listRef.current?.scrollToEnd()}>
             {working ? (

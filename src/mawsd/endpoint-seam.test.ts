@@ -40,6 +40,7 @@ function services(enrolled = false): DaemonServices & { lines: string[] } {
     browser: { inventory: () => ({ epoch: 'e', tabs: [], selected: null, state: 'ready' }), watchInventory: () => () => {}, open: async () => Promise.reject(new Error('no browser here')) }, // P5 O17 M6
     clientPort: { serve: () => ({ answer: () => {}, close: () => {} }) }, // P5 O7 M5c
     engineHostLists: () => false, // P5 O7 M8
+    engineHostOffers: () => false,
     channel: { record: () => {} }, // P5 O8 M7b
     log: (line) => void lines.push(line),
     lines,
