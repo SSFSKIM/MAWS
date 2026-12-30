@@ -70,7 +70,7 @@ wants() { [[ $part == all || $part == "$1" ]]; }
 
 if [[ $build == 1 ]]; then scripts/e2e-build.sh plain; fi
 if [[ $part != supervision && $part != work ]]; then
-  python3 -I -c 'import sys; sys.exit(None if sys.version_info[:2] == (3, 12) else "Python 3.12 needed, found " + sys.version)'
+  python3 -I -c 'import sys; sys.exit(None if sys.version_info[:2] >= (3, 10) else "Python 3.10+ needed, found " + sys.version)'
   source_at day "$RW_SMINOS_ROOT" "$RW_SMINOS_PIN"
   if [[ $part != current && $part != life ]]; then source_at old "$RW_FATE_OLD_ROOT" "$RW_SMINOS_OLD_PIN"; fi
 fi

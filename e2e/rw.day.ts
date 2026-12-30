@@ -268,7 +268,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         const custody = await page.evaluateHandle(() => {
           const reading = { start: 0, end: 0, disabled: false, captured: false };
           const watch = new MutationObserver(() => {
-            const button = [...document.querySelectorAll('button')].find(el => el.textContent === 'Take over here' && el.getClientRects().length > 0);
+            const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent === 'Take over here' && el.getClientRects().length > 0);
             if (button && !reading.start) {
               reading.start = performance.now();
               reading.disabled = button.getAttribute('aria-disabled') === 'true';
