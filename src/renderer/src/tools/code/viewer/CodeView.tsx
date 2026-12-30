@@ -195,12 +195,10 @@ export default function CodeView({ entry, wrap, onEditor }: { entry: ViewerEntry
       themes.disconnect();
       if (flashTimer.current !== null) clearTimeout(flashTimer.current);
       flashTimer.current = null;
-      const saved = existingViewState(tabId);
-      if (saved) {
-        const state = view.state.update({ effects: flash.of(null) }).state; // a flash does not outlive its view
-        Object.assign(saved, { editor: state, editorAt: applied.current, codeScroll: view.scrollDOM.scrollTop, ratio: ratioOf(view.scrollDOM) });
-        saved.docOf = () => documentText(state, baselineText(tabId));
-      }
+      // Save to this editor's own state: by unmount its chat may already be withheld, or another view own its key.
+      const state = view.state.update({ effects: flash.of(null) }).state; // a flash does not outlive its view
+      Object.assign(saved, { editor: state, editorAt: applied.current, codeScroll: view.scrollDOM.scrollTop, ratio: ratioOf(view.scrollDOM) });
+      saved.docOf = () => documentText(state, baselineText(tabId));
       view.destroy();
       editor.current = null;
     };
