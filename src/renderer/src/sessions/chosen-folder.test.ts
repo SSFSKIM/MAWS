@@ -14,7 +14,7 @@ import { useMachines } from '../stores/machines';
 import { installFakeMain, ok } from '../test-support/code';
 import { STUDIO } from '../test-support/code-disk';
 import { resetShellStores } from '../test-support/shell-stores';
-import { connectChosenFolders, openChosenFolder } from './chosen-folder';
+import { connectChosenFolders, LOOK_AGAIN_MS, openChosenFolder } from './chosen-folder';
 import { resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from './spawn-target';
 
 const CHAT = at('draft-1' as AppSessionId);
@@ -141,6 +141,29 @@ describe('a folder that wasn’t there', () => {
     act(() => void window.dispatchEvent(new Event('focus')));
     await settle();
     expect(asked(), 'one that is open is not asked after').toHaveLength(2);
+  });
+
+  it('is looked for while the person stays before the chat, which is where they put it back from', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await gone();
+      const passes = async () => (act(() => void vi.advanceTimersByTime(LOOK_AGAIN_MS)), await settle());
+      await passes();
+      expect(asked(), 'nobody looks at the chat').toEqual([]);
+      act(() => useLayout.getState().goTo(CHAT));
+      await settle();
+      main.calls.length = 0;
+      await passes();
+      expect(folderStandingOf(CHAT), 'what was said stands').toMatchObject({ reason: 'gone' });
+      there.is = 'one';
+      await passes();
+      expect(folderStandingOf(CHAT)).toBeNull();
+      expect(hooks.returned).toHaveBeenLastCalledWith(CHAT);
+      await passes();
+      expect(asked(), 'one that is open is not asked after').toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('isn’t the other one put there', async () => {

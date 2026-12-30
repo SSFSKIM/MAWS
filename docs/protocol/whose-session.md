@@ -79,6 +79,12 @@ Ask only a machine whose endpoint lists `rl2.whose-session`. A device that doesn
 { "query": "needle", "terminal": true }
 // → one hit per session, `appSessionId` its address. `lane` is there for a terminal's alone.
 { "hits": [ { "appSessionId": "E1", "snippet": "… the needle …", "lane": "A" }, { "appSessionId": "P9", "snippet": null } ], "indexing": false, "incomplete": false }
+
+// attention.request, where the endpoint lists `rl2.terminal-requests`: one of those requests, by the group it is of
+{ "appSessionId": "P1", "requestId": "toolu_7" }
+// → what a card draws, and what an answer to it is held against. `{ "event": null }` for one that waits no more, one of
+//   another launch than the one there now, and one the member may not view.
+{ "event": { "kind": "permission.requested", "sessionId": "E1", … }, "asked": { "tool": "Bash", "launch": "L1", "appearance": "…", "inputSha256": "…" } }
 ```
 
 To ask *about* a terminal session (its files, its Git, its tasks) there is `session.terminalRecord { "session": "E1" }`, which answers its record with the app session, and the commands that take that ([the design](../doperpowers/specs/2026-12-23-remote-terminal-records-design.md)). They place it by the same rule.
