@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { startedAtKey } from '@shared/host/completion-routes';
 import { HOLDER_CAPABILITY } from '@shared/host/socket-protocol';
 import type { HostSupervisor, Renewed, RenewLook } from '@shared/host/host-supervisor';
-import { tryLedger } from '@shared/host/op-ledger';
+import { tryLedger } from '@shared/host/ledger-file';
 import type { RestartPart } from '@shared/machine/restart';
 import { everyPty } from '@shared/terminal/every-pty';
 import { readLock, SUPERVISOR_FILES } from '../engine-host/supervisor-files';

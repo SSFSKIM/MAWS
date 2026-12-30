@@ -369,6 +369,8 @@ function sentenceOf(action: string): string | null {
     case 'session.answer':
     case 'sminos.decide':
       return 'Approve a request on';
+    case 'sminos.dismiss':
+      return 'Dismiss a question on';
     case 'record.access':
     case 'record.shares':
     case 'record.owners':

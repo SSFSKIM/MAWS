@@ -417,6 +417,31 @@ describe('the press', () => {
     expect(await press(f, a, { part: 'chats', start })).toBe('busy');
   });
 
+  it('says that a press is out while it hasn’t happened, and no more once it was given up; of a part with no fault it says nothing', async () => {
+    const { f, renew } = await machine();
+    await sessions(f, { 'app-seen': SEEN, 'app-private': PRIVATE });
+    await grant(f, org.B, ['machine-admin', 'shell']);
+    const b = await openRemote(f, org.b1, org.B);
+    renew.chatsStand = STOPPED;
+    expect(await stops(b, 'chats')).not.toHaveProperty('asked');
+    renew.under = 'chats';
+    expect(await stops(b, 'chats')).toMatchObject({ can: 'yes', asked: true });
+    renew.full = 'no-room';
+    expect(await stops(b, 'chats')).toMatchObject({ can: 'no-room', asked: true });
+    renew.under = null;
+    expect(await stops(b, 'chats')).not.toHaveProperty('asked');
+    renew.under = 'chats';
+    renew.chatsStand = WELL;
+    expect(await stops(b, 'chats')).toEqual(NOTHING);
+    renew.under = 'terminals';
+    renew.terminalsStand = OLDER;
+    renew.held = [shell('p1', { appSessionId: 'app-private' })];
+    expect(await stops(b, 'terminals')).toEqual(NOTHING);
+    renew.held = [shell('p2', { appSessionId: 'app-seen' })];
+    expect(await stops(b, 'terminals')).toMatchObject({ can: 'yes', asked: true });
+    expect(await stops(b, 'update')).not.toHaveProperty('asked');
+  });
+
   it.each(['no-room', 'no-write'] as const)('without room nothing is started: %s, looked at again as the press comes', async (why) => {
     const { f, renew, a, start } = await chats();
     renew.full = why;

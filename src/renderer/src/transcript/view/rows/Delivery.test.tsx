@@ -2,7 +2,7 @@
 // recorded it (the file has a deliverable id, the artifact's); a file still pending, or a refused call's, stays text. Open externally and
 // Reveal in Finder stay as E1 built them (maws.test.tsx).
 import type { AppSessionId } from '@shared/graph/ids';
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { addressOf } from '@shared/machine/address';
 import { loadJournal } from '../../../../../../test/support/fixtures';
@@ -14,12 +14,12 @@ import { useTranscriptStore } from '../../../stores/transcript';
 import { journalToEvents } from '../../dev/journal';
 import type { Row } from '../../model/rows';
 import { renderRow, rowOf, storeWith } from './test-support';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import { leaveRl2, overRl2 } from '../../../test-support/code-disk'; // ticket 627
 import { accessibleDescription } from '../../../test-support/accessible-text'; // ticket 815
 
 afterEach(() => {
   cleanup();
+  leaveRl2();
   resetRemoteLaneBStore();
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
 });
@@ -54,39 +54,17 @@ describe('the delivery row’s file names', () => {
   });
 });
 
-// P5 O7 M4: on a lane B session on another machine, Open externally and Reveal in Finder would act on that machine's
+// P5 O7 M4: on a session on another machine, Open externally and Reveal in Finder would act on that machine's
 // desktop. P5 O7 M5a (A10): Open externally opens a copy here; Reveal stays greyed, saying where the file is.
 describe('a delivery on another machine’s session', () => {
-  // Ticket 627: a terminal (lane A) session over RL2 takes neither command and has no copy route here: both buttons are
-  // greyed with the declared sentences. The word cut (T101; task 2 fix round 1): each greyed button keeps the keyboard,
-  // its sentence its description and its tooltip on focus, never a system title
-  it('greys Open externally and Reveal in Finder for a terminal session over RL2, each with its sentence', () => {
-    const TERMINAL = addressOf(OTHER_MACHINE, 'app-a' as AppSessionId);
-    overRl2(TERMINAL, {}, 'A');
-    const { actions } = renderRow({ ...ROW, files: [{ path: '/repo/report.pdf', name: 'report.pdf', id: 'd-1' }] }, { storeKey: TERMINAL });
-    const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Open externally: report.pdf', description: REMOTE_UNAVAILABLE['files.openExternal'] });
-    const reveal = screen.getByRole<HTMLButtonElement>('button', { name: 'Reveal in Finder: report.pdf', description: REMOTE_UNAVAILABLE['files.reveal'] });
-    for (const [button, sentence] of [[open, REMOTE_UNAVAILABLE['files.openExternal']], [reveal, REMOTE_UNAVAILABLE['files.reveal']]] as const) {
-      expect([button.disabled, button.getAttribute('aria-disabled'), button.hasAttribute('title')]).toEqual([false, 'true', false]);
-      act(() => button.focus());
-      expect(document.activeElement).toBe(button);
-      expect(screen.getByRole('tooltip').textContent).toBe(sentence);
-      act(() => button.blur());
-    }
-    fireEvent.click(open);
-    fireEvent.click(reveal);
-    expect(actions.openDelivered).not.toHaveBeenCalled();
-    expect(actions.revealDelivered).not.toHaveBeenCalled();
-    leaveRl2();
-  });
-
-  it('opens a copy through Open externally, and greys Reveal in Finder with “on <machine>”', () => {
+  it.each(['A', 'B'] as const)('lane %s opens a copy through Open externally, and greys Reveal in Finder with “on <machine>”', (lane) => {
     const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
     useMachines.getState().applyRoster([
       { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-10-31T10:00:00Z', generation: 0 },
       { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00Z', generation: 0 },
     ]);
-    applyRemoteSession(remoteSessionState(REMOTE));
+    if (lane === 'A') overRl2(REMOTE, { name: 'mini' }, 'A');
+    else applyRemoteSession(remoteSessionState(REMOTE));
     const { actions } = renderRow({ ...ROW, files: [{ path: '/repo/report.pdf', name: 'report.pdf', id: 'd-1' }] }, { storeKey: REMOTE });
     const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Open externally: report.pdf', description: 'Opens a copy of this file from mini on this Mac' });
     const reveal = screen.getByRole<HTMLButtonElement>('button', { name: 'Reveal in Finder: report.pdf', description: 'This file is on mini, not on this Mac' });

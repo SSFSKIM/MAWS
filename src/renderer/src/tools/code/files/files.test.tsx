@@ -1471,13 +1471,13 @@ describe('the Files list’s menu for a session on another machine (U6f)', () =>
     expect(document.querySelector('[data-standing="away"]')).toBeNull();
   });
 
-  it('for a terminal session there the row is greyed, names the machine, and asks nothing', async () => {
+  it('opens the machine chooser for a terminal session too', async () => {
     overRl2(TERMINAL, {}, 'A');
     const row = await menuRow(TERMINAL);
-    expect(row.getAttribute('title')).toBe('Open File… (this session runs on studio)');
-    expect(row.getAttribute('aria-disabled')).toBe('true');
+    expect(row.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(row);
-    await act(flush);
+    await waitFor(() => expect(document.querySelector('[data-remote-chooser]')).not.toBeNull());
+    expect(main.callsOf('files.listOutside')).toEqual([{ appSessionId: bareOf(TERMINAL) }]);
     expect(main.callsOf('layout.openFile')).toEqual([]);
   });
 });

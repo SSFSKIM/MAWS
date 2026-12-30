@@ -73,6 +73,7 @@ import { Composer, FILES_FOR_ANOTHER_MACHINE } from './Composer';
 import { ComposerAppKeys } from './ComposerAppKeys';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (M7)
 import { resetStops } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
+import { applyRemoteTerminal, resetTerminalRecords } from '../lane-a/terminal-records';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // the UX wave, U9 (S-01): a terminal session's Stop; UX wave U4a
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // the UX wave, U9; UX wave U4a
 import { DockedCardFrame } from './docked/DockedCardFrame';
@@ -1921,6 +1922,35 @@ describe('a lane B session on another machine', () => {
     await key(editorOf(), { key: 'Enter' });
     expect(remote.invoked('intent.begin')).toEqual([]);
     expect(noticesOf(), 'a press never does nothing without a word').toEqual([['Catching up with mini…', []]]);
+  });
+
+  it('drains text-only insertions into a remote terminal without a file upload', async () => {
+    useSessions.setState({ records: new Map(), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]) });
+    applyLaneAState(R, laneAState(R));
+    mount([{ index: 0, id: R }]);
+    await type('here');
+    act(() => queueComposerAttachment(R, { files: [], text: 'adopt this' }));
+    await waitFor(() => expect(editorOf().editor.getText()).toContain('adopt this'));
+    expect(noticesOf()).toEqual([]);
+    resetLaneAStore();
+  });
+
+  it('follows a remote terminal’s late folder for mentions and the branch without making it an app session', async () => {
+    useSessions.setState({ records: new Map(), engine: new Map(), listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r', { lane: 'A' }), appId: R }]]) });
+    applyLaneAState(R, laneAState(R));
+    mount([{ index: 0, id: R }]);
+    await type('@notes');
+    expect(remote.invoked('git.lsFiles')).toEqual([]);
+    const folder = (branch: string) => act(() => applyRemoteTerminal({ appSessionId: R, standing: 'held', record: record(R, { agentFolder: { checkout: '/srv/site', cwd: '/srv/site/src', branch, linked: true } }) }));
+    folder('terminal-work');
+    await waitFor(() => expect(remote.invoked('git.lsFiles')).toContainEqual({ directory: '/srv/site/src', query: 'notes', limit: 30 }));
+    expect(composerOf(0).textContent).toContain('terminal-work');
+    folder('next-checkout');
+    await waitFor(() => expect(composerOf(0).textContent).toContain('next-checkout'));
+    expect(useSessions.getState().records.has(R)).toBe(false);
+    expect(remote.invoked('session.acquire')).toEqual([]);
+    resetTerminalRecords();
+    resetLaneAStore();
   });
 
   // the defect: a terminal's Send stays closed by its own port, which can't act while the link is down

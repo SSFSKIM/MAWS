@@ -107,8 +107,8 @@ describe('Open externally on another machine, a protected folder opened there (U
     return invoke;
   };
 
-  it('sends open on the copy of a path under a folder the person opened on that machine this run', () => {
-    overRl2(T);
+  it.each(['A', 'B'] as const)('lane %s sends open on the copy of a path under a folder the person opened on that machine this run', (lane) => {
+    overRl2(T, {}, lane);
     openedThere(OTHER_MACHINE).add(DOCS);
     expect(opensWith(`${DOCS}/minutes.pdf`)).toHaveBeenCalledExactlyOnceWith('remote.openCopy', { machine: OTHER_MACHINE, source: { appSessionId: T, path: `${DOCS}/minutes.pdf` }, open: true });
   });
