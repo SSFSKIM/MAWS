@@ -9,6 +9,7 @@ import { addressOf } from '../src/shared/machine/address';
 import { NativeRoute } from '../test/support/rw/route';
 import { startBrowserServer } from './support/browser-server';
 import { launchMaws, type MawsLaunch } from './support/launch';
+import { menu } from './support/menu';
 import { chatText, composerOf, keepMainLines, main, mainSaid, quoting } from './support/remote-page';
 import { cleanupAll, linkOf, trust } from './support/remote-latency-page';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
@@ -159,8 +160,7 @@ for (const carrier of ['direct', 'relay'] as const) {
         const tab = mainTabById(page, `session:${addressOf(b.ref, thread)}`);
         await expect(tab).toBeVisible();
         await page.waitForTimeout(LINGER_MS + 2_000); // the pane draws it no more
-        await tab.hover();
-        await page.keyboard.press('ControlOrMeta+w');
+        await menu(client!.app, 'tab.close');
         await expect(tab).toHaveCount(0);
         await expect(threadIn(thread).getByText(COMMENTED_REPLY)).toBeVisible();
         await page.waitForTimeout(LINGER_MS + 2_000); // no tab holds it any more
