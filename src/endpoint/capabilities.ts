@@ -177,6 +177,9 @@ export const ENDPOINT_CAPABILITIES = [
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW10 G1: and one of those requests is read on its own, for a card of a session no window has open: `attention.request`.
   'rl2.terminal-requests', // TERMINAL_REQUESTS_CAPABILITY
+  // RW10 G3 (docs/protocol/session-summaries.md): the machine's `summaries` feed: what each session the member views says of
+  // itself, for a Mac that shows it in a list. A device opens it only where the endpoint's `h2` listed it.
+  'rl2.summaries', // SUMMARIES_CAPABILITY
   // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md, X12): this endpoint says what the machine's
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.

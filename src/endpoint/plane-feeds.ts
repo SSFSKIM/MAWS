@@ -54,6 +54,8 @@
 // `conversation`, where it stands as its transcript shows it, for a reader with no stream of it (a session nothing runs).
 // One that has a stream takes the stream's, which comes in order with the rows; the two flows have no order between them.
 //
+// RW10 G3: so is the machine's `summaries` feed, run by summary-feed.ts (what each session the member views says of itself).
+//
 // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6): so is the machine's
 // `sheet` feed, run by sheet-feed.ts (the sheets the member views, cut by the sheet's resolver), served only where both
 // sides listed `rl2.sheet`; and the `attention` feed's sheet items are admitted by the same resolver (§P7).
@@ -73,6 +75,7 @@ import { readerOf, withReading } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
 import type { MachineSaysFeeds } from './machine-says';
 import { SheetFeeds } from './sheet-feed';
+import { SummaryFeeds, type SummaryFeedsContext } from './summary-feed';
 import { NO_RECORDS, type RecordSource } from './sources';
 import { namesSession, type Plane, type SessionSubscription, type Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, withinBounds, type Bounds, type CheckoutBounds, type SheetBindingSource } from './targets';
@@ -108,6 +111,9 @@ export type PlaneFeedsContext = {
   /** RW9 F1: who may ask for a folder, and this machine's ref (the `folder` feed); absent, nobody. */
   folderAsker?: FolderFeedsContext['folderAsker'];
   machine?: FolderFeedsContext['machine'];
+  /** RW10 G3: the engine sessions sminos holds here, for the `summaries` feed. */
+  sessions?: SummaryFeedsContext['sessions'];
+  summariesPaceMs?: SummaryFeedsContext['paceMs'];
   /** RW11 H1: the `machine` feed's keeper; absent, none is served. */
   says?: MachineSaysFeeds;
   bindings?: SheetBindingSource;
@@ -181,6 +187,7 @@ export class PlaneFeeds implements Plane {
   readonly #channel: ChannelFeeds;
   readonly #sheet: SheetFeeds;
   readonly #folder: FolderFeeds;
+  readonly #summaries: SummaryFeeds;
   readonly #says: MachineSaysFeeds | undefined;
   /** P5 O8 M6a: the index's revision the latest `session.changed` carried, which a member's own update doesn't move. */
   #revision = 0;
@@ -195,6 +202,7 @@ export class PlaneFeeds implements Plane {
     this.#inventory = new InventoryFeeds({ browser: ctx.browser, backlogBytes: ctx.backlogBytes });
     this.#says = ctx.says;
     this.#folder = new FolderFeeds({ folderAsker: ctx.folderAsker, machine: ctx.machine, backlogBytes: ctx.backlogBytes });
+    this.#summaries = new SummaryFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, sessions: ctx.sessions, log: ctx.log, paceMs: ctx.summariesPaceMs });
     this.#channel = new ChannelFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, cursors: ctx.cursors, log: ctx.log, backlogBytes: ctx.backlogBytes });
   }
 
@@ -204,6 +212,7 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'browser.inventory' && namesSession(sub)) return this.#inventory.open(sub);
     if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'folder') return this.#folder.open(sub);
+    if (sub.message.feed === 'summaries') return this.#summaries.open(sub);
     if (sub.message.feed === 'machine') return this.#says === undefined ? sub.end('unavailable') : this.#says.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
     const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { said: {}, last: '', standing: { working: false, again: false }, point: { working: false, again: false }, tries: 0 } };
@@ -221,6 +230,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.close(sub);
     this.#sheet.close(sub);
     this.#folder.close(sub);
+    this.#summaries.close(sub);
     this.#says?.close(sub);
   }
 
@@ -232,6 +242,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.stop();
     this.#sheet.stop();
     this.#folder.stop();
+    this.#summaries.stop();
   }
 
   /** P5 O7 M5c: the members' rights were read again (a `caps` refresh): the `artifacts` feeds' ranks read again. */
@@ -247,6 +258,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.accessChanged();
     this.#sheet.accessChanged();
     this.#folder.accessChanged();
+    this.#summaries.accessChanged();
     this.#says?.recordOrHeadMoved();
     this.standingsMoved();
   }
@@ -347,6 +359,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.event(owner, message);
     this.#sheet.event(owner, message);
     this.#folder.event(owner, message);
+    this.#summaries.event(owner, message);
     if (this.#open.size === 0) return;
     const { name, payload } = message;
     if (!isObject(payload)) return;
@@ -399,6 +412,7 @@ export class PlaneFeeds implements Plane {
    * to nobody): each of their feeds on the session is told the record as they read it now.
    */
   readerMoved(member: string, appSessionId: string): void {
+    this.#summaries.readerMoved(member, appSessionId);
     for (const open of this.#open.values()) if (open.sub.session.id === appSessionId && open.sub.channel.member === member) this.#tell(open, null, null);
   }
 

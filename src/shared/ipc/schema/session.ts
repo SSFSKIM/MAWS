@@ -987,6 +987,14 @@ const o3dCommands = {
   'session.engineStatuses': { input: z.void(), output: z.strictObject({ statuses: z.array(EngineSessionStatusSchema) }), owner: 'machine' },
   // RW6 (X4): where an app session's conversation stands as its transcript shows it (src/services/sessions/point.ts)
   'session.point': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ name: z.string().nullable(), mark: z.string().nullable() }), owner: 'machine' },
+  // RW10 G3 (docs/protocol/session-summaries.md): the records, as the reader reads them, and the digests of the sessions
+  // named by the engine session a record names now or by the app's own id; one the index has no record of is left out. It
+  // is made from what the services hold, and wakes no engine host (src/mawsd/discovery-wake.ts).
+  'session.summaries': {
+    input: z.strictObject({ engines: z.array(z.string()).max(10_000).optional(), sessions: z.array(AppSessionIdSchema).max(10_000).optional() }),
+    output: z.strictObject({ sessions: z.array(z.strictObject({ record: SessionRecordSchema, digest: SessionDigestSchema.nullable() })) }),
+    owner: 'machine',
+  },
 } as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const o3dEvents = {
   'session.visibleChanged': z.strictObject({ appSessionId: AppSessionIdSchema, visible: z.boolean() }), // one session's change of the union
