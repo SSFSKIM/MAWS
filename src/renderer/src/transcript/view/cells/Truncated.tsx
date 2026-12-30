@@ -5,7 +5,7 @@
 import { TRUNCATE_OVER, truncationOf } from '../../model/cells';
 import { DETAIL } from '../../model/copy';
 import type { Cell } from '../../model/rows';
-import { useActions } from '../context';
+import { useGiven } from '../context';
 import { Markdown } from '../markdown/Markdown';
 
 export function Truncated({ text }: { text: string }) {
@@ -31,13 +31,15 @@ export function Output({ text, className }: { text: string; className?: string }
 
 // Where a detail stopped rendering a result made of parts (blocks, diff lines): what was left out, and the route to it.
 export function Omitted({ cell, text }: { cell: Cell; text: string }) {
-  const actions = useActions();
+  const openFullLog = useGiven('openFullLog');
   return (
     <div className="transcript-omitted-row" data-omitted="">
       <span className="transcript-omitted">{text}</span>
-      <button type="button" onClick={() => actions.openFullLog(cell)}>
-        {DETAIL.openFullLog}
-      </button>
+      {openFullLog !== null && (
+        <button type="button" onClick={() => openFullLog(cell)}>
+          {DETAIL.openFullLog}
+        </button>
+      )}
     </div>
   );
 }

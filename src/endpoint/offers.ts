@@ -10,6 +10,7 @@
 import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
+import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import type { GradeSpec } from '@shared/ipc/grades';
 import { FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
@@ -264,6 +265,8 @@ export const OFFERS: Offers = {
     'session.queue.promote': laneB('act'),
     'session.queue.setPaused': laneB('act'),
     'session.status': laneB('call'),
+    // Admitted like search; the endpoint judges view on the conversation before reading anything and again at send.
+    'history.window': { ...eachSession, executor: 'endpoint' },
     'session.events': laneB('call'),
     'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
     'session.recentContent': laneB('call'), // and, with the opening, for the newest
@@ -286,6 +289,8 @@ export const OFFERS: Offers = {
     'session.get': laneBMachine('call'),
     // 2026-12-23: the record the machine's index keeps of a terminal session, by the engine session id sminos lists it
     // under, for a caller who views it; a device asks it only of an endpoint that lists `rl2.terminal-records`.
+    'session.terminalDraft.get': { kind: 'call', executor: 'machine', target: 'session' },
+    'session.terminalDraft.set': { kind: 'act', executor: 'machine', target: 'session' },
     'session.terminalRecord': { kind: 'call', executor: 'machine', target: 'session' },
     // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): the caller's own reading and
     // draft, kept per member on the machine (readers.ts): pinned, last seen and unread (`list`, answered as `ReaderState`,
@@ -413,6 +418,7 @@ export const OFFERS: Offers = {
     'sminos.media': laneA('act', 'converse'),
     'sminos.stop-agent': laneA('act', 'converse'),
     'sminos.decide': laneA('act', 'approve'),
+    'sminos.dismiss': laneA('act', 'approve'),
     'sminos.compact': laneA('act', 'manage'),
     'sminos.command': laneA('act', { floor: 'converse', byEffect: true }),
     // A person's message, in either turn state (O9 M1; its Interfaces §E): graded by its text, as `session.send`'s.
@@ -431,7 +437,7 @@ export const OFFERS: Offers = {
     'record.shares': recordAct({ member: isRecordId, grade: (value) => SHARE_GRADES.includes(value) }),
     'record.owners': recordAct({ add: (value) => value === true, member: isRecordId }),
     'record.policy': { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: isPolicyInput },
-    // The endpoint's own, and mawsd's content-free reads (O2 grades `daemon.status` `list`; O6's is `ungraded` until it lands).
+    // The endpoint's own, and mawsd's content-free read.
     'endpoint.grant': { kind: 'act', executor: 'endpoint', target: 'machine', grade: null },
     'endpoint.state': { kind: 'act', executor: 'endpoint', target: 'machine', grade: null },
     [STATED_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: (input) => StatedCallSchema.safeParse(input).success },
@@ -440,7 +446,9 @@ export const OFFERS: Offers = {
     // answer cut as it goes to the caller's own entry, or every member's for an owner of the machine (grants.ts); no
     // sminos gate, as `record.policy` has none.
     'endpoint.grants': { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: isGrantsInput },
-    'daemon.status': { kind: 'call', executor: 'machine', target: 'machine' },
+    // RW11 H1: what the machine says of its parts, cut for who asks as it goes (machine-says.ts). `daemon.status` isn't
+    // offered: its process ids, resting hosts and load times tell that somebody works here.
+    [MACHINE_CHECK_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', accepts: (input) => input === null || input === undefined },
     'machine.identity': { kind: 'call', executor: 'machine', target: 'machine' },
     // P5 O7 M6: the machine's attention items and conversation search, each answering for every session. `list` admits any
     // member (as `endpoint.listings`); the answer keeps only the sessions the caller holds the registry's grade (`view`) on.
@@ -603,7 +611,7 @@ export const OFFERS: Offers = {
   // a project's `channel` (channel-feed.ts). The question sheet's C6.1: the machine's `sheet` (sheet-feed.ts), served only
   // on a channel where both sides listed `rl2.sheet`.
   // RW9 F1: a folder's, for a member owner (folder-feed.ts)
-  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet', 'folder'],
+  feeds: ['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet', 'folder', 'machine'],
 };
 
 /**

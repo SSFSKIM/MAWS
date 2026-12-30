@@ -107,9 +107,11 @@ import { locationPath, useSetupIntent, type SetupIntentHook } from './setup-inte
 import { useMachineMawsTools } from '../settings-tab/maws-tools-default'; // board ticket 421
 import { awaitedMessage, isBusy, PLACEHOLDER_BOTH, PLACEHOLDER_ENTER, submitState } from './submit/submit-state';
 import { SubmitControl } from './submit/SubmitControl';
+import { useTerminalRecords } from '../lane-a/terminal-records';
 import { ViewSwitch } from '../owner/view/Switch'; // UX wave U2b
 import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const terminalStore = readable(useTerminalRecords);
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // P5 O7 M4: a New chat tab back on this Mac with files dropped for another machine, which have no path here.
@@ -271,7 +273,10 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   // 2026-12-22: a chat in no project has no folder yet either, so a mention of a file keeps its whole path
   // 2026-12-23: once the session's checkout is gone, the folder its next message runs in, where its files are found and
   // saved; the foot goes on naming the checkout that is gone, with nothing of this one's git
-  const here = record ? workingFolder(record) : null;
+  // A remote terminal’s index record supplies its folder, never its lifecycle.
+  const terminal = useWhileShown(terminalStore, (s) => s.sessions.get(appSessionId)?.record ?? null);
+  const folder = record ?? terminal;
+  const here = folder ? workingFolder(folder) : null;
   const known = useGone(setup ? null : record);
   const cwd = setup ? (location === null || setup.project?.ownFolder === true ? '' : locationPath(location)) : (known?.runsIn ?? here?.cwd ?? status?.cwd ?? '');
   const repo = useGitWatch(appSessionId, setup ? null : cwd || null, client);

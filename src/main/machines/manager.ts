@@ -25,7 +25,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
-import type { MachineState } from '@shared/ipc/schema/machines';
+import type { MachineSaid, MachineState } from '@shared/ipc/schema/machines';
 import { MACHINE_RIGHTS } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
 import type { MainContext } from '../ipc/router';
@@ -51,6 +51,7 @@ export interface ConnectionManager {
   dispatch(machine: MachineRef, name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>; // host_unavailable when not up
   linked(machine: MachineRef): boolean; // whether it is a profile this app links to by its socket, up or not
   list(): MachineState[];
+  moved(): void; // what `said` answers is another (RW11 H1)
   onChanged(listener: (machines: MachineState[]) => void): () => void;
   close(): void; // every link stops; no far side is stopped
 }
@@ -67,6 +68,7 @@ export interface ConnectionManagerDeps {
   // panel scalpel-3#2: this machine's capabilities as main reads them (the project acts' as its daemon's welcome says,
   // ./project-acts-peer.ts), null while not known, and when they change; absent, the local state lists none
   localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void };
+  said?(machine: MachineRef): MachineSaid | undefined; // RW11 H1: what an RL2 machine said of itself (./said.ts)
   localHome?: string; // this machine's home, the local state's `home`; absent, none is said
   log(line: string): void;
 }
@@ -139,6 +141,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
       const grades = rl2Up ? (entry.link.caps?.()?.machine.grades ?? null) : null;
       const capabilities = rl2Up ? (entry.link.peerCapabilities?.() ?? null) : null;
       const build = rl2Up ? (entry.link.peerBuild?.() ?? null) : null; // board ticket 934: the build its handshake named
+      const said = entry.dir === null ? deps.said?.(entry.ref!) : undefined;
       machines.push({
         ref: entry.ref!,
         name: entry.name,
@@ -153,6 +156,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
         ...(capabilities === null ? {} : { capabilities: [...capabilities] }),
         ...(build === null ? {} : { build }),
         ...(entry.dir === null && entry.owner !== undefined ? { owner: entry.owner } : {}), // U9: an RL2 machine's alone
+        ...(said === undefined ? {} : { said }),
       });
     }
     return machines;
@@ -296,6 +300,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
     },
     linked: (machine) => entries.some((entry) => entry.ref === machine && entry.dir !== null),
     list,
+    moved: () => !closed && changed(),
     onChanged(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

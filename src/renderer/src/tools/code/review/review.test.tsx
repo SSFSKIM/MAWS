@@ -28,7 +28,8 @@ import { useLayout } from '../../../stores/layout';
 import { useSessions } from '../../../stores/sessions';
 import { useMachines } from '../../../stores/machines'; // UX wave U5b-2: a machine that serves the reads
 import { deferred, fail, answeredAt, installFakeMain, ok } from '../../../test-support/code';
-import { fakeHash } from '../../../test-support/code-disk';
+import { remoteTranscriptOf, resetRemoteTranscripts } from '../../../lane-a/remote-source';
+import { fakeHash, leaveRl2, overRl2 } from '../../../test-support/code-disk';
 import { fakeStackLayout } from '../../../test-support/review-layout';
 import { A, B, panelOf, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { ipcSource, useTranscriptStore, type Row, type TranscriptSource, type TurnActivity, type TurnId } from '../../../transcript';
@@ -827,6 +828,32 @@ describe('review tool', () => {
     view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
     await waitFor(() => expect(header()).toBe('2 files · +2 −0'));
     tab();
+  });
+
+  it('asks the remote terminal’s page, not the app’s history, for a Last turn outside the window', async () => {
+    const id = addressOf(OTHER_MACHINE, 'eng-review' as AppSessionId);
+    overRl2(id, {}, 'A');
+    const plane = remoteTranscriptOf(id);
+    const load = vi.spyOn(plane, 'loadOlder').mockImplementation(() => {});
+    try {
+      useSessions.setState((s) => ({ records: new Map(s.records).set(id, record(id, { directory: '/repo' })) }));
+      await act(() => useTranscriptStore.getState().attach(id, { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) }));
+      act(() => useLayout.getState().goTo(id));
+      act(() => void panelHost.addTool('review', { appSessionId: id }));
+      render(<TestHost />);
+      act(() => plane.state.setState({ phase: 'live', more: true }));
+      const earlier = await screen.findByRole('button', { name: 'Load earlier messages' });
+      expect(load).not.toHaveBeenCalled();
+      fireEvent.click(earlier);
+      expect(load).toHaveBeenCalledOnce();
+      act(() => plane.state.setState({ more: false }));
+      expect(screen.queryByRole('button', { name: 'Load earlier messages' })).toBeNull();
+      expect(chips().find(([key]) => key === 'turn')?.[3]).toBe('No turn has changed files yet');
+    } finally {
+      cleanup();
+      leaveRl2();
+      resetRemoteTranscripts();
+    }
   });
 
   // The right sidebar's design (2026-12-23): Last turn looks in what is loaded, so it offers the page before it, by a press

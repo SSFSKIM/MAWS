@@ -15,11 +15,11 @@ describe('every command of the registry', () => {
 
 describe('the routing classes', () => {
   // P5 O2 M5 (an O1 rubric line, settled with O10): a main-only command a remote caller reaches through the endpoint takes
-  // its effect's grade, not `internal`, so the daemon's status and restart leave the set
+  // its effect's grade, not `internal`, so the daemon's restart leaves the set
   it('give internal to exactly the main-only commands, less those the endpoint grades by effect', () => {
-    const byEffectOfMainOnly = ['daemon.status', 'daemon.restart', 'daemon.restartEngineHost' /* P5 O16 M3b: Interfaces §D, as daemon.restart */, 'connectors.callback' /* P5 O7 M5c: a remote asker's relayed consent redirect, at `list` */, 'channel.history' /* P5 O8 M7b: the endpoint's view-filtered offer, at `view` */, 'files.writePart', 'files.writeOutsidePart', 'folder.writePart', 'folder.acted' /* RW9 F3: `machine.op` claims acts alone */];
+    const byEffectOfMainOnly = ['daemon.restart', 'daemon.restartEngineHost' /* P5 O16 M3b: Interfaces §D, as daemon.restart */, 'connectors.callback' /* P5 O7 M5c: a remote asker's relayed consent redirect, at `list` */, 'channel.history' /* P5 O8 M7b: the endpoint's view-filtered offer, at `view` */, 'files.writePart', 'files.writeOutsidePart', 'folder.writePart', 'folder.acted' /* RW9 F3: `machine.op` claims acts alone */];
     expect(Object.keys(commands).filter((name) => gradeOf(name) === 'internal').sort()).toEqual(MAIN_ONLY_COMMANDS.filter((name) => !byEffectOfMainOnly.includes(name)).sort());
-    expect(gradeOf('daemon.status')).toBe('list');
+    expect(gradeOf('daemon.status')).toBe('internal'); // RW11 H1
     expect(gradeOf('daemon.restart')).toBe('machine-admin');
     expect(gradeOf('daemon.restartEngineHost')).toBe('machine-admin');
   });

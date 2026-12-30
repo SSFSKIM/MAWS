@@ -10,6 +10,7 @@ import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
 import type { RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from '../mawsd/client-port';
+import type { MachineParts } from '../mawsd/machine-parts';
 
 export interface EndpointServices {
   /** stateDir: <profile>/mawsd/endpoint, 0700; only `unit` binds the tailnet listener by default. */
@@ -81,12 +82,20 @@ export interface EndpointServices {
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
   engineHostLists(capability: string): boolean;
   /**
+   * RW10 X9: whether a request for `capability` finds an engine host that lists it: the one on the link, else (parked,
+   * starting) the next one, which starts as `mawsd`'s own build. For what may wake it; one already running of an older
+   * build can still be met there, so what it answers is judged again.
+   */
+  engineHostOffers(capability: string): boolean;
+  /**
    * P5 O8 M7b (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §O): the project channel's journal in
    * the spine, which lane A's to-human entries are handed to as sminos's sub-less RL10 host messages arrive (rl10/link.ts),
    * the spine loaded for one if it is cold. Its history and its changes reach the endpoint as every spine read and event
    * does: `dispatch('machine', 'channel.history', …)` and `onEvent`'s `channel.changed`.
    */
   channel: { record(entry: NewHostEntry): void };
+  /** RW11 H1: what this machine's parts are, `mawsd`'s to know (machine-parts.ts); absent, nothing is known of them. */
+  parts?: MachineParts;
   log(line: string): void;
 }
 

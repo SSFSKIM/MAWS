@@ -5,7 +5,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { binaryDeclares, createBinaryProbe, INSTALLED_LINK, SYSTEM_PROMPT_SNAPSHOT_FLAG } from './binary-info';
+import { INSTALLED_LINK } from '@shared/engine/binary';
+import { binaryDeclares, createBinaryProbe, SYSTEM_PROMPT_SNAPSHOT_FLAG } from './binary-info';
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 import { setBinaryConfig } from './launch';
 

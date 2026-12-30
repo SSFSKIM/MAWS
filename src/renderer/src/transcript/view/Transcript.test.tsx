@@ -519,7 +519,7 @@ describe('a jump to a message older than what is loaded', () => {
     expect(walks.map((walk) => walk.target)).toEqual([anchor.messageUuid]);
     act(() => walks[0]!.progress?.(0.4));
     expect(screen.getByTestId('reach').textContent).toContain('40%');
-    fireEvent.click(within(screen.getByTestId('reach')).getByRole('button', { name: 'Stop' }));
+    fireEvent.click(within(screen.getByTestId('reach')).getByRole('button', { name: 'Cancel' }));
     expect(stopSeek).toHaveBeenCalled();
     await act(() => reaching);
     expect(screen.queryByTestId('reach')).toBeNull();

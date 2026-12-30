@@ -2,7 +2,8 @@
 // endpoint.md): `out/main/mawsd.js` under plain Node on scratch profiles (a scratch HOME and SMINOS_HOME each), against
 // desk-hub's Worker in Miniflare on loopback (test/endpoint/miniflare-hub.ts). A daemon enrolls with its code on stdin,
 // `keys --json` shows it listed, a test device opens a channel over the hub's multiplex and over the direct listener,
-// `mawsd restart` closes both with `restart`, and the device resumes by cursor on the daemon that comes back. Each
+// `mawsd restart` closes both with `restart`, and the device resumes by cursor on the daemon that comes back. A
+// channel after the first of a machine's life starts no engine host. Each
 // endpoint command by itself is test/endpoint/cli.test.ts's.
 //
 // The direct listener binds only tailnet addresses, which a test host may not have and must never offer: each daemon
@@ -85,7 +86,7 @@ net.Server.prototype.listen = function (...args) {
   await publish(await genesis(ORG, A, a1, await generateSigningKey()));
 });
 
-// Each daemon, and a host something woke (nothing here should wake one), is ended and its exit waited for: one still
+// Each daemon, and a host something woke (the last scene's first channel does), is ended and its exit waited for: one still
 // writing under its profile when afterAll removes the scratch fails the removal ENOTEMPTY.
 afterEach(async () => {
   const left = daemons.splice(0);
@@ -199,8 +200,8 @@ async function sminosOn(profile: string, sessions: string[]): Promise<FakeSminos
 
 type Remote = { channel: Channel; inbox: Array<ChannelMessage & Record<string, unknown>>; closed: Promise<string> };
 
-async function openRemote(ref: string, dial: () => Promise<ByteDuplex>): Promise<Remote> {
-  const device = new Device({ identity: { org: ORG, member: A, device: a1.device.id, clientClass: a1.device.class, channelKey: a1.channel, build: 'm10', capabilities: [] }, org: memoryOrgView({ chain: [...chain] }) });
+async function openRemote(ref: string, dial: () => Promise<ByteDuplex>, capabilities: string[] = []): Promise<Remote> {
+  const device = new Device({ identity: { org: ORG, member: A, device: a1.device.id, clientClass: a1.device.class, channelKey: a1.channel, build: 'm10', capabilities }, org: memoryOrgView({ chain: [...chain] }) });
   const channel = await device.open(dial, ref);
   const inbox: Remote['inbox'] = [];
   channel.onMessage((m) => void inbox.push(m as Remote['inbox'][number]));
@@ -341,5 +342,32 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
     backDirect.channel.close('done');
     s.close();
     relay.close();
+  });
+
+  it('starts no engine host for a device’s channel, once the machine has heard its ledger’s name', async () => {
+    const { profile, env: base } = newProfile('resting');
+    const env = { ...base, MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: '47831' };
+    const host = () => readLock(join(profile, 'supervisor'))?.pid ?? null;
+    const told = async (daemon: Daemon, ref: string) => {
+      await until(async () => (await endpointStatus(env)).listener.bound, () => `listener:\n${log(profile)}`);
+      const remote = await openRemote(ref, () => dialDirect(`ws://127.0.0.1:${readFileSync(join(scratch, `port-${daemon.child.pid}`), 'utf8')}`), ['rl2.ledger-names']);
+      const name = await until(() => remote.inbox.map((m) => (m.names as Record<string, string | null> | undefined)?.['engine-host']).find((n) => n), 'the engine host’s ledger’s name');
+      return { remote, name };
+    };
+    const first = await runDaemon(profile, env);
+    const { ref } = await enroll(profile, env, 'resting');
+    const heard = await told(first, ref); // the machine's first: its host is started and asked
+    const pid = host();
+    expect(pid).not.toBeNull();
+
+    first.child.kill('SIGTERM');
+    await first.exited;
+    await endHostProcess(pid!);
+    const second = await runDaemon(profile, env, 2);
+    const { remote, name } = await told(second, ref);
+    expect(name).toBe(heard.name);
+    await sleep(2_000); // a start would show its lock within one
+    expect([null, pid]).toContain(host());
+    remote.channel.close('done');
   });
 });

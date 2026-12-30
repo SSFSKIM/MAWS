@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, open, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { engineCandidate } from '@shared/engine/binary';
 import type { BinaryInfo } from '@shared/ipc/schema/engine';
 import { SHELL_CAPTURE_GRACE_MS, SHELL_CAPTURE_TIMEOUT_MS } from '@shared/host/shell-env';
 import { TESTED_ENGINE_VERSION } from './engine-compat';
@@ -23,7 +23,6 @@ export const VERSION_TIMEOUT_MS = 5_000;
 // The probe's whole bound: the login-shell capture comes first (cached per host start), and `--version` then gets what
 // is left (at least 2.5 s), so `session.launch`'s checks stay inside the bridge's deadline.
 export const PROBE_BOUND_MS = SHELL_CAPTURE_TIMEOUT_MS + SHELL_CAPTURE_GRACE_MS + 2_500;
-export const INSTALLED_LINK = '.local/bin/claude'; // under the home directory: the native installer's link
 
 // P5 O16 M2: `declaresAwaitInitialize`, host-internal (the launch line's, D48), stripped from engine.binaryInfo's answer
 export type BinaryCheck = BinaryInfo & { declaresAwaitInitialize?: boolean };
@@ -47,39 +46,6 @@ const runVersion = (path: string, timeoutMs: number, env: Record<string, string>
     execFile(path, ['--version'], { timeout: timeoutMs, encoding: 'utf8', env }, (error, stdout) => (error ? reject(error) : resolve(stdout))),
   );
 
-const executable = async (path: string): Promise<boolean> => {
-  try {
-    await access(path, constants.X_OK);
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
-};
-
-// The candidate before `realpath`, or why there is none.
-async function candidateOf(deps: {
-  home: string;
-  env: Record<string, string | undefined>;
-  shellEnv: () => Promise<Record<string, string> | undefined>;
-  shellAnswered: () => boolean;
-}): Promise<{ path: string } | { path: string; error: string }> {
-  const { binaryPath } = getBinaryConfig();
-  if (binaryPath !== null) return { path: binaryPath };
-  if (deps.env.MAWS_E2E === '1') {
-    const pinned = deps.env.MAWS_E2E_ENGINE_BIN;
-    return pinned && isAbsolute(pinned) ? { path: pinned } : { path: '', error: 'MAWS_E2E runs name their engine in MAWS_E2E_ENGINE_BIN (an absolute path); the installed Claude Code is never used' };
-  }
-  const installed = join(deps.home, INSTALLED_LINK);
-  if (await executable(installed)) return { path: installed };
-  for (const dir of ((await deps.shellEnv())?.PATH ?? '').split(':')) {
-    if (!isAbsolute(dir)) continue;
-    const onPath = join(dir, 'claude');
-    if (await executable(onPath)) return { path: onPath };
-  }
-  if (!deps.shellAnswered()) return { path: installed, error: 'MAWS is still reading your shell’s settings, which say where Claude Code is. Try again in a moment.' };
-  return { path: installed, error: `Claude Code is not installed: nothing at ${installed} and no claude on your login shell's PATH. Install it, or choose a binary in Settings › Engine.` };
-}
-
 export function createBinaryProbe(deps: BinaryProbeDeps = {}): () => Promise<BinaryCheck> {
   const run = deps.run ?? runVersion;
   const now = deps.now ?? Date.now;
@@ -93,7 +59,7 @@ export function createBinaryProbe(deps: BinaryProbeDeps = {}): () => Promise<Bin
     const fail = (path: string, error: string): BinaryCheck => ({ path, testedVersion: TESTED_ENGINE_VERSION, version: null, ok: false, error, declaresSystemPromptSnapshot: false /* P2-C */, declaresAwaitInitialize: false /* P5 O16 */ });
     let captured: Promise<Record<string, string> | undefined> | undefined; // read at most once a call, only when needed
     const shellEnv = () => (captured ??= deps.captureEnv ? deps.captureEnv() : Promise.resolve(undefined));
-    const candidate = await candidateOf({ home, env, shellEnv, shellAnswered: deps.shellAnswered ?? (() => true) });
+    const candidate = await engineCandidate({ binaryPath: getBinaryConfig().binaryPath, home, env, shellEnv, shellAnswered: deps.shellAnswered ?? (() => true) });
     if ('error' in candidate) return fail(candidate.path, candidate.error);
     let path: string;
     let key: string;

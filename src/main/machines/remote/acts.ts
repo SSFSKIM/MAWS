@@ -208,7 +208,7 @@ const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY,
 /** RW6: every Stop and every answer, which go again only when a person makes them again; and a message that waited, whose record says when it goes again. */
 const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
   ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],
-  ...['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide'],
+  ...['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide', 'sminos.dismiss'],
   'session.send.waited',
 ]);
 /**

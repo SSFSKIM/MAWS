@@ -2,12 +2,13 @@
 // no Keychain: its rules of who may have something kept, for suites that run on a fake clock. `disk` outlives a run.
 import type { KeptHeader, KeptStore, KeptStoreDeps } from '../../src/main/keep/sealed-store';
 
-export type KeptDisk = { files: Map<string, { header: KeptHeader; value: Buffer }>; keychain: 'open' | 'locked'; refuses: boolean; /** Nothing can be deleted. */ stuck: boolean; /** What a read and a deletion wait for: the Keychain asks. */ gate: Promise<void> | null; /** What each write waits for. */ writes: Promise<void> | null };
+export type KeptDisk = { files: Map<string, { header: KeptHeader; value: Buffer }>; keychain: 'open' | 'locked'; refuses: boolean; /** Nothing can be deleted. */ stuck: boolean; /** The first inventory is still being read. */ inventory?: Promise<void>; /** What a read and a deletion wait for: the Keychain asks. */ gate: Promise<void> | null; /** What each write waits for. */ writes: Promise<void> | null };
 export const keptDisk = (): KeptDisk => ({ files: new Map(), keychain: 'open', refuses: false, stuck: false, gate: null, writes: null });
 
 export const memoryStore =
   (disk: KeptDisk) =>
   (deps: KeptStoreDeps): KeptStore => {
+    let reading = disk.inventory;
     const remove = (which: (header: KeptHeader) => boolean, told: boolean) => {
       if (disk.stuck) return false;
       for (const [name, { header }] of [...disk.files]) {
@@ -34,10 +35,14 @@ export const memoryStore =
         return file === undefined ? { is: 'gone' } : disk.keychain !== 'open' ? { is: 'locked' } : { is: 'held', ...file };
       },
       async headers() {
+        if (reading !== undefined) {
+          await reading;
+          reading = undefined;
+        }
         look();
         return [...disk.files.values()].map(({ header }) => header);
       },
-      there: () => [...disk.files.values()].map(({ header }) => header),
+      there: () => reading === undefined ? [...disk.files.values()].map(({ header }) => header) : [],
       drop: async (which) => (await disk.gate, remove(which, false)),
       look,
       clear: async () => void remove(() => true, true),

@@ -21,7 +21,7 @@ A part carries `{ id, sha256, bytes, offset, data }`: a fresh transfer id, the d
 
 **On a cut.** A read can continue when the link returns. The app may continue sending a save from the confirmed offset only after at most five seconds away. Past that it abandons the prefix, says it was not saved and leaves the edit in the editor for another press. If the final operation might already have gone, it asks what happened instead; an unknown save must never be reported as not made.
 
-For example, `rl2.save-parts` (IPC 125, RL2 1.34) offers `files.writePart`, `files.writeOutsidePart` and `folder.writePart`. Each takes the corresponding save's fields with `part` **instead of** `content`. Never send an empty save to a machine that might ignore a new field.
+For example, `rl2.save-parts` (IPC 127, RL2 1.37) offers `files.writePart`, `files.writeOutsidePart` and `folder.writePart`. Each takes the corresponding save's fields with `part` **instead of** `content`. Never send an empty save to a machine that might ignore a new field.
 
 ```jsonc
 // folder.writePart

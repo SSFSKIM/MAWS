@@ -48,8 +48,8 @@ export class DraftStore {
   // refused, in the same transaction as its write. UX wave U4a (decision 13): while the kept draft is a stage, only the
   // save naming `settles(<its revision>)` is taken; a claim (`DRAFT_CLAIM`) is taken where no document is kept, a
   // tombstone or no row; a settle form naming no kept stage is stale.
-  set(appId: AppSessionId, draft: Draft | null, reader: Reader = 'owner', replaces?: string | null): void {
-    this.db.transaction(() => {
+  set(appId: AppSessionId, draft: Draft | null, reader: Reader = 'owner', replaces?: string | null): string {
+    return this.db.transaction(() => {
       this.requireSession(appId);
       if (draft !== null && unnameable(draft.updatedAt)) throw new Error(UNNAMEABLE_WORDS);
       const kept = this.row(appId, reader);
@@ -69,7 +69,7 @@ export class DraftStore {
           attachments,
           updatedAt,
         );
-        return;
+        return updatedAt;
       }
       this.db.run(
         'INSERT INTO member_drafts (app_session_id, member, doc, attachments, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (app_session_id, member) DO UPDATE SET doc = excluded.doc, attachments = excluded.attachments, updated_at = excluded.updated_at',
@@ -79,6 +79,7 @@ export class DraftStore {
         attachments,
         updatedAt,
       );
+      return updatedAt;
     });
   }
 
