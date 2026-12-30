@@ -61,7 +61,7 @@ export class EnrollError extends Error {
   }
 }
 
-function redemptionReason(error: string): LocalRefusal {
+function hubReason(error: string, fallback: LocalRefusal): LocalRefusal {
   switch (error) {
     case 'expired': return 'expired';
     case 'confirmed':
@@ -74,7 +74,8 @@ function redemptionReason(error: string): LocalRefusal {
     case 'not-active': return 'inactive';
     case 'busy':
     case 'mint-failed': return 'busy';
-    default: return 'denied';
+    case 'attempt-ended': return 'ended';
+    default: return fallback;
   }
 }
 
@@ -231,7 +232,10 @@ async function enrollWithHub(ctx: EnrollContext, input: { code: string; name?: s
     return postAttempt(ctx);
   }
   const posted = await admittedRequest(deps, code.hub, MACHINE_KEY_PATH, credentials, { pub: key.pub, ref: ctx.ref, mac });
-  if (posted.status !== 200 && posted.status !== 201) throw new EnrollError(`the hub refused the machine's key: ${posted.status} ${await refusalOf(posted)}`, 'key');
+  if (posted.status !== 200 && posted.status !== 201) {
+    const error = await refusalOf(posted);
+    throw new EnrollError(`the hub refused the machine's key: ${posted.status} ${error}`, hubReason(error, 'key'));
+  }
   await posted.body?.cancel();
 
   await writeEnrollment(ctx, key, input.replace && held !== null, {
@@ -255,7 +259,7 @@ async function postAttempt(ctx: EnrollContext): Promise<EnrollmentState & { id: 
   try {
     await ctx.attempt.post();
   } catch (error) {
-    throw error instanceof KeyRefused ? new EnrollError(error.message, 'key') : error;
+    throw error instanceof KeyRefused ? new EnrollError(error.message, hubReason(error.refusal, 'key')) : error;
   }
   ctx.log(`endpoint: the hub holds the key of an attempt to enroll as ${a.name} in ${a.org}: it waits to be approved${ctx.state.enrolled ? ', and the machine goes on under the key it has' : ''}`);
   return { id: a.id, state: 'hub-confirmed', name: a.name, org: a.org, ref: a.ref };
@@ -341,7 +345,7 @@ export async function redeem(deps: HubDeps, hub: string, token: string, name: st
     if (response.status === 200) return (await response.json()) as Redeemed;
     const error = await refusalOf(response);
     const transient = (response.status === 409 && error === 'busy') || (response.status === 502 && error === 'mint-failed');
-    if (!transient || deps.now() + delay - started > REDEEM_BUDGET_MS) throw new EnrollError(`the hub refused the enrollment: ${response.status} ${error}`, redemptionReason(error));
+    if (!transient || deps.now() + delay - started > REDEEM_BUDGET_MS) throw new EnrollError(`the hub refused the enrollment: ${response.status} ${error}`, hubReason(error, 'denied'));
     await deps.sleep(delay);
     delay *= 2;
   }

@@ -43,7 +43,11 @@ type Seams = {
 };
 
 /** The hub refused the attempt's key. */
-export class KeyRefused extends Error {}
+export class KeyRefused extends Error {
+  constructor(status: number, readonly refusal: string) {
+    super(`the hub refused the machine's key: ${status} ${refusal}`);
+  }
+}
 
 const MINUTE = 60_000;
 /** Past this after its beginning an attempt is over whoever answers: its life, and an hour for the clocks. */
@@ -144,7 +148,7 @@ export class HeldAttempt {
     const error = await refusalOf(response);
     // For good: the key or the ref can't be this name's, or the attempt ended. Anything else is asked again.
     if ((response.status === 409 && error !== 'busy') || response.status === 400 || error === 'attempt-ended') this.#destroy(a);
-    throw new KeyRefused(`the hub refused the machine's key: ${response.status} ${error}`);
+    throw new KeyRefused(response.status, error);
   }
 
   /**

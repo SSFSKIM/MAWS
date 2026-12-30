@@ -249,6 +249,15 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     expect(await ask(['start'], 'other-code')).toEqual({ state: 'refused', reason: 'already' });
   });
 
+  it('the local window distinguishes a copied identity from a bad code or a taken name', async () => {
+    const original = await host();
+    await enrollWhole(original, { name: named() });
+    const copy = await host(original.ref);
+    const result = await copy.endpoint.cli('local-enrollment', ['start'], await start({ name: named() }));
+    expect(JSON.parse(result.out)).toEqual({ state: 'refused', reason: 'copied' });
+    expect(copy.endpoint.parts!.state.attempt).toBeNull();
+  });
+
   // Acceptance 1
   describe.each<[string, (h: Host, code: string) => Promise<unknown>]>([
     ['before its code is used', async () => {}],
