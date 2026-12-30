@@ -165,4 +165,6 @@ export const ENDPOINT_CAPABILITIES = [
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
+  // RW9 F4: and reads the checkout it is in: `folder.git.*`, whose changes come on the same feed.
+  'rl2.folders.git', // FOLDER_GIT_CAPABILITY
 ] as const;

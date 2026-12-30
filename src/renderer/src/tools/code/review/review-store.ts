@@ -31,9 +31,12 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { type MawsBridge } from '@shared/ipc/schema';
 import type { GitCommit, GitDiffInput, GitStatus } from '@shared/ipc/schema/git';
 import type { MachineRef } from '@shared/machine/ref';
-import { useMachineMark } from '../../../app/machine-mark';
 import { ipc } from '../../../ipc/client';
+import { folderCheckout, gitAt, isFolderCheckout, repositoryOf } from '../../../ipc/git-at'; // RW9 F4
 import { checkoutKey, machineFor, pathTarget } from '../../../ipc/machine';
+import { placeOf } from '../../../ipc/place';
+import { usePlaceMark } from '../../../panel/folder-checkout';
+import { unstartedFolder } from '../../../panel/unstarted-folder';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { heldRecord, useTerminalRecords } from '../../../lane-a/terminal-records';
@@ -107,13 +110,20 @@ function readOf(t: DiffTarget, path?: string): DiffRead {
   return { name: 'git.diff', input: diffInput(t, path) };
 }
 
+/** RW9 F4: whether the chat, not started, is still set to the folder the target is read in: it has no record. */
+function inFolder(t: DiffTarget, tab: AppSessionId): boolean {
+  if (!isFolderCheckout(t.directory)) return unstartedFolder(tab) === t.directory;
+  const place = placeOf(tab);
+  return place.at === 'folder' && folderCheckout(place.folder) === t.directory;
+}
+
 export function createReviewStore(
   client: MawsBridge,
   options: { git?: typeof useGit; machines?: typeof useMachines; sessions?: typeof useSessions } = {},
 ): UseBoundStore<StoreApi<ReviewStore>> {
   const { machines, sessions } = options;
   // Decision Log 54: a target's session is there while the sessions store holds its record (always, without that store)
-  const present = (t: DiffTarget): boolean => sessions === undefined || t.session === undefined || sessions.getState().records.has(t.session) || heldRecord(t.session) !== null;
+  const present = (t: DiffTarget): boolean => sessions === undefined || t.session === undefined || sessions.getState().records.has(t.session) || heldRecord(t.session) !== null || inFolder(t, t.session);
   // Decision Log 49: the three reads are asked only of a machine that serves them now (`git.diff` always); without the
   // machines store (a test's own store) every read may be asked
   const may = (t: DiffTarget): boolean => machines === undefined || t.read === 'git.diff' || servesReads(t.machine, machines.getState().machines) === true;
@@ -144,7 +154,7 @@ export function createReviewStore(
       }
       const mine = { again: false };
       checking.set(key, mine);
-      const result = await settled(client.invoke('git.commitDiff', { directory: holder.directory, commit: holder.against, patch: false }, pathTarget(holder.machine, holder.session)));
+      const result = await settled(gitAt(client, 'git.commitDiff', { directory: holder.directory, commit: holder.against, patch: false }, pathTarget(holder.machine, holder.session)));
       if (checking.get(key) !== mine) return; // reset, or the commit let go, meanwhile
       checking.delete(key);
       if (result.ok) set((s) => ({ onHead: mapWith(s.onHead, key, result.value.onHead) }));
@@ -351,10 +361,11 @@ function branchOf(status: GitStatus | null, serves: boolean | null, read: Return
 
 // Holds C8a's git watch on the directory, the branch read while in view, and the scope's read while mounted; a listed
 // commit's read is the tab's (`tab`, kept until it closes: Decision Log 49). Last turn reads the transcript store.
-export function useReviewData(input: { appSessionId: AppSessionId; directory: string; scope: ReviewScope | null; turnId: TurnId | null; commit?: string | null; visible?: boolean; tab: object }): ReviewData {
-  const { appSessionId, directory, scope, turnId, commit = null, visible = true, tab } = input;
+// `folder`: the path of the folder of a chat that hasn't started (RW9 F4); on another machine `directory` stands for its binding.
+export function useReviewData(input: { appSessionId: AppSessionId; directory: string; scope: ReviewScope | null; turnId: TurnId | null; commit?: string | null; visible?: boolean; tab: object; folder?: string | null }): ReviewData {
+  const { appSessionId, directory, scope, turnId, commit = null, visible = true, tab, folder = null } = input;
   const machine = machineFor(appSessionId);
-  const mark = useMachineMark(appSessionId);
+  const mark = usePlaceMark(appSessionId);
   const machineWords = mark.local ? null : mark.name;
   const serves = useServesReads(machine);
   // Decision Log 49: a disconnect (whether the machine serves the reads no longer known) leaves this surface's scopes on
@@ -367,7 +378,8 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   const status = entry?.status ?? null;
   const gitError = entry?.error ?? null;
   const repoRoot = status?.repoRoot ?? null;
-  const read = useBranchReads((s) => (repoRoot !== null ? branchReadOf(s, machine, repoRoot) : undefined));
+  const repository = repositoryOf(directory, repoRoot); // what the branch read is kept by (RW9 F4)
+  const read = useBranchReads((s) => (repository !== null ? branchReadOf(s, machine, repository) : undefined));
   const branch = useMemo(() => branchOf(status, reads, read, machineWords), [status, reads, read, machineWords]);
 
   // P5 O7 M4: made from the session. perf-under-load M7 (board 951): held while Review is shown; hidden, it neither reads
@@ -376,7 +388,7 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   // UX wave U5b-2 (§E): the branch read is held while the surface is in view, and only where the machine serves it
   useEffect(() => {
     if (serves !== true || repoRoot === null || !visible) return;
-    return useBranchReads.getState().hold({ machine, repoRoot, directory, session: appSessionId });
+    return useBranchReads.getState().hold({ machine, repoRoot: repositoryOf(directory, repoRoot)!, directory, session: appSessionId });
   }, [serves, repoRoot, visible, machine, directory, appSessionId]);
 
   const known = status !== null;
@@ -453,7 +465,7 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
     if (scope === 'branch' && branch.settled && branch.base === null) {
       if (branch.failure === null) return { phase: 'unavailable', message: branch.reason };
       const failed = commitFailure(branch.failure, offline, machineWords, mark.name);
-      return { phase: 'unavailable', message: failed.message, ...(failed.retry && repoRoot !== null && { retry: () => useBranchReads.getState().retry(machine, repoRoot) }) };
+      return { phase: 'unavailable', message: failed.message, ...(failed.retry && repository !== null && { retry: () => useBranchReads.getState().retry(machine, repository) }) };
     }
     // a commit where the machine does not serve the reads (§E's last column; S20): nothing is asked; one the tab has
     // loaded stays drawn (Decision Log 49)
@@ -464,8 +476,11 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
       const failed = commitFailure(diff, offline, machineWords, mark.name);
       return { phase: 'unavailable', message: failed.message, ...(failed.retry && target !== null && { retry: () => useReview.getState().retryFailed(target) }) };
     }
-    return { phase: 'ready', files: gitScopeFiles({ scope, repoRoot: status.repoRoot, files: diff.files, patch: diff.patch, status, untracked: diff.untracked ?? null }) };
-  }, [scope, turn, partial, bringing, bringAgain, status, gitError, branch, serves, diff, offline, machineWords, mark.name, machine, repoRoot, target]);
+    const files = gitScopeFiles({ scope, repoRoot: status.repoRoot, files: diff.files, patch: diff.patch, status, untracked: diff.untracked ?? null });
+    // RW9 F4: before a chat its machine gives the files of the folder alone, and Git speaks for the whole repository
+    const opens = (path: string | null) => folder === null || path === null || path.startsWith(`${folder.replace(/\/+$/, '')}/`);
+    return { phase: 'ready', files: files.map((file) => (opens(file.openPath) ? file : { ...file, openPath: null })) };
+  }, [scope, turn, partial, bringing, bringAgain, status, gitError, branch, serves, diff, offline, machineWords, mark.name, machine, repository, target, folder]);
 
   const pastCap = diff?.status === 'ok' && diff.patch === null;
   return { status, gitFailed: status === null && gitError !== null, servesReads: reads, machine: machineWords, branch, staged: indexDiffers(status), target, commit: commitInfo, pastCap, list };

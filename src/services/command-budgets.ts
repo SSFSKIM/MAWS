@@ -121,8 +121,18 @@ const CATALOG_BUDGETS_MS = {
 const RENDER_START_MS = 55_000;
 const RENDER_EXPORT_MS = 55_000;
 
+// RW9 F4: a read of a folder's checkout is the session's read between two checks of the folder, which the margin covers.
+const FOLDER_GIT_BUDGETS_MS = {
+  'folder.git.watch': CHECKOUTS_BUDGETS_MS['git.watch'],
+  'folder.git.diff': CHECKOUTS_BUDGETS_MS['git.diff'],
+  'folder.git.changesSince': CHECKOUTS_BUDGETS_MS['git.changesSince'],
+  'folder.git.commitDiff': CHECKOUTS_BUDGETS_MS['git.commitDiff'],
+  'folder.git.branchCommits': CHECKOUTS_BUDGETS_MS['git.branchCommits'],
+} as const satisfies Partial<Record<CommandName, number>>;
+
 export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> = {
   ...CHECKOUTS_BUDGETS_MS,
+  ...FOLDER_GIT_BUDGETS_MS,
   ...CONNECTORS_BUDGETS_MS,
   ...CATALOG_BUDGETS_MS,
   'artifacts.export': RENDER_START_MS + RENDER_EXPORT_MS + MARGIN_MS, // P5 O5 M4

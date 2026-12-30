@@ -5,6 +5,7 @@
 // Interfaces §D; D4): the spine's root composes them as its last parts, over its in-process view and its counting bus,
 // so they load, settle, stop and re-execute with the spine wherever it runs (`mawsd`, the one product shape; the
 // embedded binding is the suites'); a release or a yield also waits for scm's runs in flight (D14).
+import { homedir } from 'node:os';
 import type { ShellSource } from '@shared/host/shell-env';
 import type { ClientPort } from '@shared/client/port';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -23,6 +24,7 @@ import { createNamedPaths, type NamedTextProvider } from './files/named';
 import { registerFilesHandlers } from './files/register';
 import { FolderBindings } from './folders/bindings';
 import { registerFolderHandlers } from './folders/register';
+import { trustedBy } from './machine/trusted';
 import type { FilesService } from './files/service';
 import { createUpload, createUploadReader, scheduleUploadSweep } from './files/upload';
 import { FileLister, followSpineRoots, spineAdmitted, spineRoots } from './git/ls-files';
@@ -87,7 +89,10 @@ export interface CheckoutsRoot extends Settling {
 export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, transcript, chain, grants, links, journal = null, saveEnded, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
   const engineEnv = () => shell.read();
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
-  const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line), ...(gitMisses !== undefined && { misses: gitMisses }) }); // P5 O3-E: [git] lines in mawsd's log
+  // RW9 F4: where the engine hasn't been told to trust the folder, a read runs nothing its repository names. Until the
+  // login shell has said where the engine's store is, the default one is asked: a read at the start doesn't wait for it
+  const trusted = trustedBy({ env: () => (shell.answered() ? shell.read() : env), where: where ?? { home: homedir(), platform: process.platform } });
+  const git = new GitService({ trusted, emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line), ...(gitMisses !== undefined && { misses: gitMisses }) }); // P5 O3-E: [git] lines in mawsd's log
   registerGitHandlers(git, bus);
   const unfollowTurns = followTurnEnds(view, git);
   // C7: the `@` menu's listing. Listable roots: the directories of every unarchived session, every setup intent and every
@@ -137,7 +142,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
   // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder before any chat runs in it, for the
   // members the endpoint judged; its files through the same service, over the folder the one check gave
   const folders = machine === undefined || where === undefined ? null : new FolderBindings({ machine, where, homes: machineHomes, projects: () => view.projectRows().filter((row) => row.discovered !== true && row.hidden !== true).map((row) => row.directory) /* registered, and not only seen in a past session */, own });
-  if (folders !== null) registerFolderHandlers({ bus, bindings: folders, files });
+  if (folders !== null) registerFolderHandlers({ bus, bindings: folders, files, git });
   const stopUploadSweep = uploadRoots ? scheduleUploadSweep(uploadRoots, { log: filesLog }) : () => {};
   // E6: source control over the session's checkout (reader R15); mutations through the mutating runner under the
   // login-shell capture, which is also the environment its trust gate reads (the engine's); after each mutation git's

@@ -14,7 +14,8 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipcError } from '@shared/ipc/errors';
 import { FOLDERS_CAPABILITY, FOLDER_WRITES_CAPABILITY } from '@shared/ipc/remote-unavailable';
-import type { CommandInput, CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandInput, CommandName, CommandOutput, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
+import type { FolderRefused } from '@shared/ipc/schema/folder';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { isFolderReason, type ChosenFolder, type FolderReason } from '@shared/machine/folder-binding';
@@ -172,11 +173,12 @@ export function tabsOfFolder(machine: MachineRef, id: string): AppSessionId[] {
 
 type ReadInput = Omit<CommandInput<'files.read'>, 'appSessionId'>;
 type WriteInput = Omit<CommandInput<'files.write'>, 'appSessionId'>;
+type Listing = CommandOutput<'files.list'> & { ignoredUnknown?: true /* its machine didn't ask Git which entries it ignores */ };
 /** The files of one place: the calls of a session's files, asked where the place is. */
 export interface PlaceFiles {
   readonly place: Place;
   /** null: the roots, a folder's being the folder itself. */
-  list(path: string | null): Promise<CommandResult<'files.list'>>;
+  list(path: string | null): Promise<{ ok: true; value: Listing } | { ok: false; error: IpcError }>;
   read(input: ReadInput): Promise<CommandResult<'files.read'>>;
   /** RW9 F3: its answer may name the save main is still asking about, as a session's does (../lane-b/late-outcome.ts); `saveEnd` reads that end. */
   write(input: WriteInput): Promise<CommandResult<'files.write'>>;
@@ -186,7 +188,23 @@ export interface PlaceFiles {
 }
 
 /** What a tool says of a refusal of its folder, or of a chat with none, in `issues.folder`; the words are ../sessions/folder-words.ts's. */
-const refusal = (folder: FolderReason | NoFolder) => ({ ok: false as const, error: { ...ipcError('internal', `the chat's folder: ${folder}`), issues: { folder } } });
+export const refusal = (folder: FolderReason | NoFolder) => ({ ok: false as const, error: { ...ipcError('internal', `the chat's folder: ${folder}`), issues: { folder } } });
+
+/**
+ * A machine's answer about the folder a chat is set to: a refusal of the folder is the folder's and not this file's, so
+ * every tool of the chat hears of it. One for a folder the chat is no longer set to is nobody's.
+ */
+export function hearFolder(tab: AppSessionId, binding: string, answer: { status: string } | FolderRefused): boolean {
+  const place = placeOf(tab);
+  const current = place.at === 'folder' && place.folder.binding === binding;
+  if (answer.status !== 'refused') {
+    if (current) sayFolder(tab, elsewhereFor(tab)!, null);
+    return true;
+  }
+  const { reason, path } = answer as FolderRefused;
+  if (current) sayFolder(tab, elsewhereFor(tab)!, { at: 'refused', reason: reasonOf(reason), ...(path !== undefined && { path }) });
+  return false;
+}
 
 export function filesAt(appSessionId: AppSessionId, client: MawsBridge = ipc): PlaceFiles {
   const place = placeOf(appSessionId);
@@ -213,19 +231,7 @@ export function filesAt(appSessionId: AppSessionId, client: MawsBridge = ipc): P
     const none = () => Promise.resolve(refusedHere());
     return { place, list: none, read: none, write: none, saveEnd: refusedHere, watch: none, unwatch: none };
   }
-  const target = elsewhereFor(appSessionId)!;
-  // a refusal of the folder is the folder's and not this file's: every tool of the chat hears of it
-  const heard = <T extends { status: string }>(answer: T | { status: 'refused'; reason: string; path?: string }): answer is T => {
-    const now = placeOf(appSessionId);
-    const current = now.at === 'folder' && now.folder.binding === binding;
-    if (answer.status !== 'refused') {
-      if (current) sayFolder(appSessionId, target, null);
-      return true;
-    }
-    const { reason, path } = answer as { reason: string; path?: string };
-    if (current) sayFolder(appSessionId, target, { at: 'refused', reason: reasonOf(reason), ...(path !== undefined && { path }) });
-    return false;
-  };
+  const heard = <T extends { status: string }>(answer: T | FolderRefused): answer is T => hearFolder(appSessionId, binding, answer);
   const reason = (answer: unknown) => refusal(reasonOf((answer as { reason: string }).reason));
   const saveEnd = (result: CommandResult<CommandName>): CommandResult<'files.write'> => {
     const said = result as CommandResult<'folder.write'>;
@@ -240,8 +246,8 @@ export function filesAt(appSessionId: AppSessionId, client: MawsBridge = ipc): P
       if (!result.ok) return result;
       const { value } = result;
       if (!heard<Extract<typeof value, { status: 'listed' }>>(value)) return reason(value);
-      const { status: _status, ignoredUnknown: _unknown, ...listing } = value;
-      void [_status, _unknown];
+      const { status: _status, ...listing } = value;
+      void _status;
       return { ok: true, value: listing };
     },
     async read({ path, offset, length, hash }) {

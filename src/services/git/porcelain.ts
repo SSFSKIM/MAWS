@@ -2,6 +2,7 @@
 // format is pinned without a repository: `status --porcelain=v2 --branch -z`, `rev-parse`, `for-each-ref` with NUL
 // separated fields, `diff --numstat -z` and `log -z` with NUL separated fields.
 import type { GitBranches, GitCommit, GitDiffFile, GitFileStatus } from '@shared/ipc/schema/git';
+import { GitTooOldError } from './oldest';
 
 export interface ParsedStatus {
   branch: string | null;
@@ -82,6 +83,7 @@ function readHeader(status: ParsedStatus, header: string): void {
 // `rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir`: one path per line.
 export function parseRevParse(out: string): { repoRoot: string; gitDir: string; commonDir: string } {
   const [repoRoot, gitDir, commonDir] = out.replace(/\n$/, '').split('\n');
+  if (repoRoot!.startsWith('--path-format')) throw new GitTooOldError(); // printed back by a git that doesn't know it
   return { repoRoot, gitDir, commonDir };
 }
 

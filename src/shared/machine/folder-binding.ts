@@ -40,6 +40,8 @@ export const FOLDER_REASONS = [
   'outside-home', 'symlink-escape', 'no-folder', // no folder that can be opened there
   'out-of-reach', // open, and a chat can start there; its files and Git aren't given
   'repository-replaced', // still that folder, but no longer that checkout
+  'repository-new', // still that folder, which was in no repository when it was opened and is in one now
+  'no-repository', // the folder is in none, and wasn't
 ] as const;
 export type FolderReason = (typeof FOLDER_REASONS)[number];
 export const isFolderReason = (value: string): value is FolderReason => (FOLDER_REASONS as readonly string[]).includes(value);
