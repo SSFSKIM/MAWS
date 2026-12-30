@@ -25,8 +25,10 @@ const Source = z.string().min(1).max(2048).refine((source) => /^[\w.-]+\/[\w.-]+
 const Accept = z.string().regex(/^[0-9a-f]{64}$/).optional();
 
 export const ItemSchema = z.discriminatedUnion('do', [
-  z.strictObject({ do: z.literal('plugin-add'), id: Plugin, was: z.literal('absent'), from: Source, accept: Accept }),
-  z.strictObject({ do: z.literal('plugin-update'), id: Plugin, was: Word, accept: Accept }),
+  // `from`: where its marketplace is, which wasn't there; else `market`, that one's own word as it was there
+  z.strictObject({ do: z.literal('plugin-add'), id: Plugin, was: z.literal('absent'), from: Source.optional(), market: Word.optional(), accept: Accept }).refine(({ from, market }) => (from === undefined) !== (market === undefined)),
+  z.strictObject({ do: z.literal('plugin-update'), id: Plugin, was: Word, on: z.literal(true).optional() /* and turned on */, accept: Accept }),
+  z.strictObject({ do: z.literal('marketplace-add'), id: Name, was: z.literal('absent'), from: Source }),
   z.strictObject({ do: z.enum(['plugin-on', 'plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
 ]);

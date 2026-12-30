@@ -1022,6 +1022,9 @@ jobs:
       # prestart's acceptance on the pinned engine.
       - if: matrix.group == 'discover' || matrix.group == 'prestart-engine'
         run: scripts/provision-engine.sh 2.1.309
+      # the custom connector's case: a Claude Code that takes its entry on standard input (e2e/support/real-engine.ts)
+      - if: matrix.group == 'discover'
+        run: scripts/provision-engine.sh 2.1.337 MAWS_E2E_ENTRY_ENGINE_BIN
       # Decision Log 60(2): beside other e2e groups, `default` runs only the specs none of them collects, derived at this
       # tree from their package scripts through `playwright test --list`; the groups of a `DefaultBeside:` trailer count
       # as beside it (Decision Log 66). Alone, or when the derivation cannot read a script, a named group has no script

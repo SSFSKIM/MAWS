@@ -10,7 +10,8 @@
 //            scratch configuration as given and named by the engine's `mcp list`, no value on the page; on the scratch
 //            project's page a remote connector with a header shared in its .mcp.json, the warning, the secrets sentence
 //            and the masked command seen before Add, then the file as given and the row. A name taken while the sheet is
-//            open (G3) is src/engine-host/ipc-e8.test.ts's.
+//            open (G3) is src/engine-host/ipc-e8.test.ts's. It runs a later Claude Code than the others, one that takes the
+//            entry on standard input (support/real-engine.ts).
 //   sign-in: acceptance 9, on the Mac lane alone (Decision Log 13), under the runner's HOME (its login keychain) and a
 //            scratch CLAUDE_CONFIG_DIR, against the engine-mode fixture: (a) S1 running, a server added, signed in from
 //            S1 (its line as S1's own status reads it), then S2 reads it connected; (b) in S2, started after the add:
@@ -42,6 +43,7 @@ import { launchMaws, type MawsLaunch } from './support/launch';
 import { mainTabById, openAppDestination, pageRegion } from './support/shell';
 import { addressed } from './support/address';
 import { engineKeychainCustody, readOAuthLog, startOAuthFixture, summarizeOAuthLog, type OAuthFixture } from './support/connector-oauth';
+import { ENTRY_ENGINE_VERSION } from './support/real-engine';
 import { assertEngineProcessKeychainEnv, guardKeychain, killTree } from './support/keychain-guard';
 import { showProjectList } from './support/sidebar';
 
@@ -167,7 +169,7 @@ test('add: Linear from Discover through the connector sheet and the real CLI, th
 // Invented names and values; no sign-in, no Keychain item.
 test('custom: a local command for all projects and a remote one shared in the project, added from My items through the real CLI', async () => {
   test.setTimeout(480_000);
-  maws = await launchMaws({ realEngine: { projects: 1 } });
+  maws = await launchMaws({ realEngine: { projects: 1, version: ENTRY_ENGINE_VERSION } });
   const { page } = maws;
   const engine = maws.realEngine!;
   const [directory] = engine.scratch.projects;

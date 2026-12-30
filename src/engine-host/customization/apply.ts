@@ -81,12 +81,15 @@ export class Applying {
     const plugin = ({ plugins }: Looked) => plugins.find(({ id }) => id === item.id);
     const market = item.id.slice(item.id.lastIndexOf('@') + 1);
     const marketplace = ({ marketplaces }: Looked, name = market) => marketplaces.find((row) => row.name === name);
+    const ours = (now: Looked, name: string, from: string): boolean => marksOfSource(mark, name, from).includes(marketplace(now, name)!.mark);
     const word = (now: Looked): string => (item.do.startsWith('plugin') ? pluginWord(mark, plugin(now)) : marketplaceWord(mark, marketplace(now, item.id)));
     /** Whether it is as it was asked to be; null: only the run itself can say, as of an update. */
     const there = (now: Looked): boolean | null => {
       switch (item.do) {
         case 'plugin-add': return plugin(now)?.on === true;
+        case 'marketplace-add': return marketplace(now, item.id) !== undefined && ours(now, item.id, item.from);
         case 'plugin-on': return plugin(now)?.on === true;
+        case 'plugin-update': return plugin(now) === undefined ? false : null;
         case 'plugin-off': return plugin(now)?.on === false;
         case 'plugin-remove': return plugin(now) === undefined;
         case 'marketplace-remove': return marketplace(now, item.id) === undefined;
@@ -96,8 +99,12 @@ export class Applying {
     /** What keeps it from being begun, with everything as it stands now. */
     const halts = (now: Looked): End | null => {
       if (there(now) === true) return { is: 'already' };
+      if (item.do === 'marketplace-add' && marketplace(now, item.id) !== undefined) return refused('other-marketplace');
       if (word(now) !== item.was) return { is: 'changed' };
-      if (item.do === 'plugin-add' && marketplace(now) !== undefined && !marksOfSource(mark, market, item.from).includes(marketplace(now)!.mark)) return refused('other-marketplace');
+      if (item.do === 'plugin-add') {
+        if (item.market !== undefined && marketplaceWord(mark, marketplace(now)) !== item.market) return { is: 'changed' };
+        if (item.from !== undefined && marketplace(now) !== undefined && !ours(now, market, item.from)) return refused('other-marketplace');
+      }
       if (item.do === 'marketplace-remove' && now.used.has(item.id)) return refused('needed'); // Claude Code would take its plugins with it, a project's too
       return null;
     };
@@ -121,16 +128,23 @@ export class Applying {
       return halted ?? (outcome.ok ? null : endOf(outcome));
     };
 
-    if (item.do === 'plugin-add') {
+    /** Null: it is there under its name. A repository can call its marketplace otherwise than it was shown here: what came is taken away again. */
+    const brought = async (name: string, from: string): Promise<End | null> => {
+      const added = await run('marketplace-add', { source: from, scope: 'user' });
+      if (added !== null) return added;
+      const named = result.marketplace;
+      if (typeof named !== 'string' || named === name) return null;
+      if (marketplace(first, named) === undefined) await this.deps.one('marketplace-remove', { name: named, scope: 'user' }, cwd, binary, () => Promise.resolve(null), () => {});
+      return refused('other-marketplace');
+    };
+
+    if (item.do === 'marketplace-add') {
+      const end = await brought(item.id, item.from);
+      if (end !== null) return end;
+    } else if (item.do === 'plugin-add') {
       if (marketplace(first) === undefined) {
-        const added = await run('marketplace-add', { source: item.from, scope: 'user' });
-        if (added !== null) return added;
-        // a repository can name its marketplace otherwise than it was shown here: what came is taken away again
-        const named = result.marketplace;
-        if (typeof named === 'string' && named !== market) {
-          if (marketplace(first, named) === undefined) await this.deps.one('marketplace-remove', { name: named, scope: 'user' }, cwd, binary, () => Promise.resolve(null), () => {});
-          return refused('other-marketplace');
-        }
+        const end = await brought(market, item.from!);
+        if (end !== null) return end;
       }
       const end = await run('install', { plugin: item.id, scope: 'user', acceptCommand: item.accept }, (now) => (marketplace(now) === undefined ? { is: 'changed' } : null));
       if (end !== null) return end;
@@ -142,6 +156,13 @@ export class Applying {
               : item.do === 'marketplace-update' ? run('marketplace-update', { name: item.id })
                 : run('marketplace-remove', { name: item.id, scope: 'user' }));
       if (end !== null) return end;
+      if (item.do === 'plugin-update' && item.on === true) {
+        if (this.#stopped) return { is: 'stopped' };
+        const outcome = await this.deps.one('enable', { plugin: item.id, scope: 'user' }, cwd, binary, () => Promise.resolve(null), (opId) => { this.#opId = opId; });
+        this.#opId = null;
+        const on = outcome.ok ? null : endOf(outcome);
+        if (on !== null && on.is !== 'already') return on;
+      }
     }
     return there(await look()) === false ? refused('claude') : { is: 'done' };
   }

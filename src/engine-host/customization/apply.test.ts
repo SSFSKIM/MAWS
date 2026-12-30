@@ -90,6 +90,27 @@ it('brings the marketplace a plugin needs, and installs nothing from another one
   expect(ran).toHaveLength(1);
 });
 
+it('goes by the marketplace as it was shown there, and brings one by itself', async () => {
+  const market = (await shown()).marketplace('tide-tools');
+  const item: Item = { do: 'plugin-add', id: 'sketch-kit@tide-tools', was: 'absent', market };
+  meanwhile = () => { state.marketplaces[0] = { ...state.marketplaces[0]!, repo: 'someone-else/plugins' } as never; };
+  expect(await act(item)).toEqual({ is: 'changed' });
+  expect(ran).toEqual([]);
+  meanwhile = () => {};
+  expect(await act({ do: 'marketplace-add', id: 'cartographers', was: 'absent', from: 'atlas/cartographers' })).toEqual({ is: 'done' });
+  expect(await act({ do: 'marketplace-add', id: 'cartographers', was: 'absent', from: 'atlas/cartographers' })).toEqual({ is: 'already' });
+  expect(await act({ do: 'marketplace-add', id: 'cartographers', was: 'absent', from: 'another/cartographers' })).toEqual({ is: 'refused', why: 'other-marketplace' });
+  expect(await act({ do: 'marketplace-add', id: 'maps', was: 'absent', from: 'atlas/other-name' })).toEqual({ is: 'refused', why: 'other-marketplace' });
+  expect(state.marketplaces.map(({ name }) => name)).toEqual(['tide-tools', 'cartographers']);
+});
+
+it('updates one that is off there and turns it on in the same item', async () => {
+  const id = 'code-review@tide-tools';
+  state.installed[0]!.enabled = false;
+  expect(await act({ do: 'plugin-update', id, was: (await shown()).plugin(id), on: true })).toEqual({ is: 'done' });
+  expect(state.installed[0]).toMatchObject({ version: '1.4.0', enabled: true });
+});
+
 it('takes a marketplace away again that calls itself otherwise than it was shown', async () => {
   expect(await act(add('map-review@cartographers', 'atlas/other-name'))).toEqual({ is: 'refused', why: 'other-marketplace' });
   expect(state.marketplaces.map(({ name }) => name)).toEqual(['tide-tools']);

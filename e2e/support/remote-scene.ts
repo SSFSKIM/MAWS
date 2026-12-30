@@ -58,7 +58,7 @@ import { startFakeSminos, type FakeSminos, type LaneAPlane, type LaneASession } 
 import { startLocalOrg, type LocalOrg } from './local-org';
 import { currentBuildIdOf } from '../../src/engine-host/supervisor-files';
 import { own } from '../../test/support/rw/leftovers';
-import { endpointOf, type Binding, type Producer } from '../../test/support/rw/x2';
+import { endpointOf, rl10Pin, type Binding, type Producer } from '../../test/support/rw/x2';
 import { startProfileDaemon, type ProfileDaemon } from './profile-daemon';
 
 const REPO_ROOT = resolve(__dirname, '../..');
@@ -251,10 +251,13 @@ export async function startRemoteScene(opts: {
     await endpointUp();
 
     const rl10Path = join(daemon.userData, 'mawsd', 'endpoint', 'rl10.json');
-    const launch = () => endpointOf(daemon.pid,
-      currentBuildIdOf(join(opts.b?.buildRoot ?? REPO_ROOT,'out/main/mawsd.js')),daemon.welcome);
+    const launch = async () => {
+      const endpoint = endpointOf(daemon.pid, currentBuildIdOf(join(opts.b?.buildRoot ?? REPO_ROOT, 'out/main/mawsd.js')), daemon.welcome);
+      // On a second computer only its helper can read the descriptor and attest the label.
+      return elsewhere ? endpoint : rl10Pin(endpoint, rl10Path, daemon.request);
+    };
     const producer = await opts.attach?.({
-      endpoint:launch(),
+      endpoint: await launch(),
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
       claudeConfigDir: daemon.claudeConfigDir, machine: name, member: org.admin.member,
     });
@@ -330,7 +333,7 @@ export async function startRemoteScene(opts: {
       return async () => {
         await expect.poll(() => { const now = read(rl10Path); return now !== null && now !== before; }, { timeout: ENDPOINT_WITHIN_MS, message: `the new B's rl10.json\n${daemon.log().slice(-4000)}` }).toBe(true);
         if (producer) {
-          await producer.reconnected(launch());
+          await producer.reconnected(await launch());
           // A byte-identical report need not be re-signed. Check authority here;
           // the restart journey additionally requires a new post-restart marker on RL2.
           await expect.poll(() => {

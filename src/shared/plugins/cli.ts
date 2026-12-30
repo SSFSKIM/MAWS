@@ -3,6 +3,8 @@
 // the two cannot drift), the three reads, and the write manifest (`writesOf`) the sheet announces and the live run's
 // file-delta check reads. Pure and zod-free: the renderer and the engine host both import it. `-y` is never built (D-5):
 // a marketplace-declared command is accepted only through `--accept-command <sha256>` after a person saw it.
+// One line differs from what its sheet shows: a custom connector's entry is run from standard input (`mcpStdinOf`) and
+// shown, its values masked, in the place of the `-`.
 
 export const PLUGINS_ACTIONS = ['install', 'update', 'uninstall', 'enable', 'disable', 'marketplace-add', 'marketplace-update', 'marketplace-remove'] as const;
 export type PluginsAction = (typeof PLUGINS_ACTIONS)[number];
@@ -96,7 +98,7 @@ export function mcpCommandLine<A extends McpAction>(action: A, input: McpActionI
   if (!isMcpName(input.name)) throw new Error(`"${input.name}" is not a server name the engine accepts (letters, digits, hyphens and underscores)`);
   if (action === 'mcp-add') {
     const add = input as McpActionInputs['mcp-add'];
-    if (isMcpEntryAdd(add)) return addJsonLine(add, checkedEntry(add.entry));
+    if (isMcpEntryAdd(add)) return checkedEntry(add.entry) && addJsonLine(add, '-'); // the entry goes on standard input (`mcpStdinOf`): another process can read a command line
     const { url, transport, scope } = add;
     if (!isMcpUrl(url)) throw new Error(`"${url}" is not an http or https URL`);
     return ['mcp', 'add', '--transport', transport, input.name, url, '--scope', scope];
@@ -181,7 +183,13 @@ function checkedEntry(entry: McpEntry): McpEntry {
   return entry;
 }
 
-const addJsonLine = ({ name, scope }: McpEntryAdd, entry: McpEntry): string[] => ['mcp', 'add-json', name, mcpEntryJson(entry), '--scope', scope];
+const addJsonLine = ({ name, scope }: McpEntryAdd, json: string): string[] => ['mcp', 'add-json', name, json, '--scope', scope];
+
+/** The first Claude Code whose `add-json <name> -` reads the entry from standard input (its changelog). */
+export const ADD_JSON_STDIN_VERSION = '2.1.327';
+
+/** What a verb's CLI reads on standard input: a custom add's entry, which holds its values; null for every other. */
+export const mcpStdinOf = (input: McpActionInputs[McpAction]): string | null => (isMcpEntryAdd(input) ? mcpEntryJson(checkedEntry(input.entry)) : null);
 
 // ── the value slots, and what is built from the structure (§A) ──
 
@@ -208,18 +216,22 @@ export function mcpShown<I extends McpActionInputs[McpAction]>(input: I): I {
 }
 
 /** The line a sheet shows: the real input validated once, as `mcpCommandLine` does, then the masked structure serialised
- * with no rule applied to the substituted text (R5). For every input but a custom add, `mcpCommandLine`'s line. */
+ * with no rule applied to the substituted text (R5), in the place where the run has `-`. For every input but a custom add, `mcpCommandLine`'s line. */
 export function mcpShownLine<A extends McpAction>(action: A, input: McpActionInputs[A]): string[] {
   const real = mcpCommandLine(action, input);
   const add = input as McpActionInputs['mcp-add'];
   if (action !== 'mcp-add' || !isMcpEntryAdd(add)) return real;
-  return addJsonLine(add, mcpShown(add).entry);
+  return addJsonLine(add, mcpEntryJson(mcpShown(add).entry));
 }
 
 const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
 
-/** The shown line as a terminal takes it: `claude mcp add-json <name> '<json>' --scope <scope>`. */
-export const mcpShownCommand = (input: McpActionInputs['mcp-add']): string => ['claude', ...mcpShownLine('mcp-add', input).map(shellWord)].join(' ');
+/** A custom add as a person runs it by hand, the values in a file and not on the command line, where other programs and
+ * the shell's history would have them: the masked entry to write there, and the command that reads it. */
+export const mcpByHand = (input: McpEntryAdd): { entry: string; command: string } => ({
+  entry: mcpEntryJson(mcpShown(input).entry),
+  command: `${['claude', ...addJsonLine(input, '-')].map(shellWord).join(' ')} < entry.json`,
+});
 
 // Every verb the runner runs: the plugin CLI's and the MCP CLI's.
 export const RUNNER_ACTIONS = [...PLUGINS_ACTIONS, ...MCP_ACTIONS] as const;
