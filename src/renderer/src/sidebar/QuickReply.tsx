@@ -32,9 +32,9 @@ export function QuickReply({ id, title, reply }: { id: AppSessionId; title: stri
   const follow = useFollowWhileTyping(id);
   const end = useSaidOf(reply.intent);
   const message = reply.intent === null ? reply.message : end === 'landed' ? { text: 'Sent', failed: false } : end === 'gone' ? null : { text: end.said, failed: false };
-  return <form onSubmit={(event) => { event.preventDefault(); reply.submit(); }} onClick={(e) => e.stopPropagation()}>
+  return <form {...follow} onSubmit={(event) => { event.preventDefault(); reply.submit(); }} onClick={(e) => e.stopPropagation()}>
     <div className="flex items-center gap-1 rounded-sm bg-bg-hover px-2 py-1">
-      <input aria-label={`Reply to ${title}`} placeholder="Reply…" value={value} readOnly={sending} {...follow}
+      <input aria-label={`Reply to ${title}`} placeholder="Reply…" value={value} readOnly={sending}
         onChange={(event) => reply.setValue(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault(); }}
         className="min-w-0 flex-1 bg-transparent py-1 text-ui text-fg outline-accent focus-visible:outline-2" />

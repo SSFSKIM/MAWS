@@ -33,6 +33,7 @@ function Field({ id, title, waits }: { id: AppSessionId; title: string; waits: b
   if (why !== null && !writing) return <p className="m-0 text-ui-sm text-fg-muted">{why}</p>;
   return (
     <form
+      {...follow}
       onSubmit={(event) => {
         event.preventDefault();
         void sendReply(id);
@@ -43,7 +44,6 @@ function Field({ id, title, waits }: { id: AppSessionId; title: string; waits: b
           rows={1}
           value={value}
           readOnly={sending}
-          {...follow}
           aria-label={STATUS.replyTo(title)}
           placeholder={STATUS.reply}
           onChange={(event) => writeReply(id, event.target.value)}

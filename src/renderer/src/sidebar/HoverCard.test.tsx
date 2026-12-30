@@ -330,6 +330,24 @@ describe('a session row’s hover card', () => {
       await waitFor(() => expect(needsRow('Studio build').getAttribute('data-kind')).toBe('session'));
     });
 
+    it('sends by its button as by Enter: the card stays from the field to Send', async () => {
+      stand();
+      tell({ lastTurnEndedAt: ago(12), lastAssistantLine: 'Shall I go on?' });
+      render(<Sidebar />);
+      const card = await open('Studio build');
+      const user = userEvent.setup();
+      await user.type(within(card).getByRole('textbox'), 'Yes');
+      act(() => {
+        applyRemoteSession(remoteSessionState(b1, { stream: 'live' }));
+        useSessions.getState().holdUnlisted([record(b1, { title: { text: 'Studio build', source: 'user' } })], OTHER_MACHINE);
+      });
+      const button = within(card).getByRole('button', { name: 'Send reply' });
+      await user.pointer({ keys: '[MouseLeft>]', target: button });
+      expect(fake.invoked('remote.replying'), 'let go for no moment').toEqual([{ to: [b1] }]);
+      await user.pointer({ keys: '[/MouseLeft]', target: button });
+      await waitFor(() => expect(fake.invoked('session.send')).toMatchObject([{ content: 'Yes' }]));
+    });
+
     it('has no reply while its machine is offline', async () => {
       stand();
       tell({ lastTurnEndedAt: ago(12) });

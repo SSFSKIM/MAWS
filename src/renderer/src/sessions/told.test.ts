@@ -128,6 +128,14 @@ describe('a record kept after its tab closed', () => {
     expect(useSessions.getState().records.get(FAR)!.person!.words).toBeUndefined();
     expect(placed(FAR)).toMatchObject({ activeAt: NOW - 5 * MIN, placed: { place: 'attention', why: 'addressed' } });
   });
+  it('lets the words go once some of them were read, and has its last line though its turn can’t be read here', () => {
+    list({ state: 'idle' });
+    const words = [{ id: 'm1', at: ago(30) }, { id: 'm2', at: ago(9) }];
+    useSessions.setState({ records: new Map([[FAR, record(FAR, { person: facts({ addressed: word(9), words }), readAhead: ['m0'] as never })]]) });
+    tell({ person: facts({ addressed: { ...word(9), at: ago(30) } }), turn: null, says: { activity: null, line: 'The last of it.' } }, {});
+    expect(useSessions.getState().records.get(FAR)!.person!.words).toBeUndefined();
+    expect(lastLineOf(useSessions.getState(), FAR)).toBe('The last of it.');
+  });
   it('says no more what was told of it once its machine tells of it no more, but where its tab is open', () => {
     list({ state: 'idle' });
     useSessions.setState({ records: new Map([[FAR, record(FAR, { directory: '/srv/far' })]]) });

@@ -66,7 +66,10 @@ export function toldOf({ told, listed }: Pick<Maps, 'told' | 'listed'>, id: AppS
 export const digestOf = (state: Maps, id: AppSessionId): SessionDigest | undefined => state.digests.get(id) ?? toldOf(state, id)?.digest ?? undefined;
 
 /** The last thing it said, for a list; null where that isn't known. */
-export const lastLineOf = (state: Maps, id: AppSessionId): string | null => (state.digests.get(id) ?? state.told?.get(id)?.digest)?.lastAssistantLine ?? null;
+export const lastLineOf = (state: Maps, id: AppSessionId): string | null => {
+  const own = state.digests.get(id);
+  return (own === undefined ? state.told?.get(id)?.parts.says?.line : own.lastAssistantLine) ?? null; // also where the turn is one this app can't read
+};
 
 /**
  * How many agents of its own run, those that wait on work of theirs among them; null where nobody said: a session whose
@@ -126,7 +129,7 @@ export function recordAsTold(record: SessionRecord, told: Partial<SummaryParts>)
   const next = { ...record };
   if (told.person != null) {
     const { words } = record.person ?? {};
-    const same = words !== undefined && told.person.addressed?.uuid === record.person?.addressed?.uuid;
+    const same = words !== undefined && told.person.addressed?.uuid === record.person?.addressed?.uuid && told.person.addressed?.at === record.person?.addressed?.at; // an earlier `at`: some of them were read since
     next.person = { ...told.person, ...(same && { words }) };
   }
   if ('held' in told) {

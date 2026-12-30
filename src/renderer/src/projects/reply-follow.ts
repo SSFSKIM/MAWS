@@ -3,7 +3,7 @@
 // screen: one MAWS runs there by main (`remote.replying`, src/main/lane-b/replying.ts), a terminal's by this window's own
 // watch. Before that nothing here says what it takes, so the field is open wherever its machine can be reached, and what
 // the machine then says closes it, in its words.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type FocusEvent } from 'react';
 import { create } from 'zustand';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -114,13 +114,13 @@ export function useOpenToReply(id: AppSessionId): boolean {
   return !gone && ((lane && !known(state)) || (terminal && !heard(bridge)));
 }
 
-/** What a reply's field does as the keyboard comes and goes. */
-export function useFollowWhileTyping(id: AppSessionId): { onFocus(): void; onBlur(): void } {
+/** What a reply's form does as the keyboard comes and goes; from its field to its Send it hasn't gone. */
+export function useFollowWhileTyping(id: AppSessionId): { onFocus(): void; onBlur(event: FocusEvent): void } {
   const release = useRef<(() => void) | null>(null);
   const end = () => {
     release.current?.();
     release.current = null;
   };
   useEffect(() => end, [id]);
-  return { onFocus: () => (release.current ??= followToReply(id)), onBlur: end };
+  return { onFocus: () => (release.current ??= followToReply(id)), onBlur: (event) => void (event.currentTarget.contains(event.relatedTarget) || end()) };
 }
