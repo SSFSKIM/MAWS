@@ -6,8 +6,8 @@
 // nothing. An app from before this says nothing of its press; the machine then starts a session only where no act on
 // something that ended can be behind the request (src/services/sessions/waking.ts).
 //
-// The tab and Peers read one answer. A terminal session's is its own sminos's to give (G8); until then its press is refused
-// `no-wake`. The words are RW10's X11's (./fate.ts): `undelivered`, and why.
+// The tab and Peers read one answer. A stopped terminal's is its own sminos's to give (G8), under the engine session
+// alone. The words are RW10's X11's (./fate.ts): `undelivered`, and why.
 import * as z from 'zod';
 import type { AcquireOutcome } from './setup';
 import { ConversationPointSchema } from './conversation';
@@ -16,6 +16,8 @@ import { fateWords, type FateWhy } from './fate';
 /** An endpoint lists it that takes `session.send.waking`, and `pressed` on `session.acquire`. */
 export const PRESSED_WAKES_CAPABILITY = 'rl2.pressed-wakes';
 export const WAKING_SEND = 'session.send.waking';
+export const TERMINAL_WAKES_CAPABILITY = 'rl2.terminal-wakes';
+export const TERMINAL_WAKING_SEND = 'sminos.send.waking';
 /** The sends a machine starts the session for before any ledger of its claims them: from its receipt on, one asked about is in progress. */
 export const WAKES_FIRST: ReadonlySet<string> = new Set(['session.send.waited', WAKING_SEND]);
 
@@ -27,9 +29,10 @@ export const WAKES_FIRST: ReadonlySet<string> = new Set(['session.send.waited', 
  *   `relay`, its model's relay doesn't answer; `start-failed`, it was tried (`said`: the machine's own sentence);
  * - `busy`: nothing was decided and nothing was done;
  * - `older`: the app that asked is from before `pressed`, and what it asked for can't be told from an act on what has ended;
- * - `no-wake`: that session is not this app's to start.
+ * - `no-wake`: that session is not this app's to start;
+ * - a terminal: `ended-unexplained` asks like `stopped`. Its settings, history, protected folder or mode may prevent a start.
  */
-export const WAKING_WHY = ['stopped', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake'] as const satisfies readonly FateWhy[];
+export const WAKING_WHY = ['stopped', 'ended-unexplained', 'config', 'transcript', 'protected', 'mode', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake'] as const satisfies readonly FateWhy[];
 export type WakingWhy = (typeof WAKING_WHY)[number];
 export const isWakingWhy = (value: unknown): value is WakingWhy => (WAKING_WHY as readonly unknown[]).includes(value);
 

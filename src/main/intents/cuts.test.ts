@@ -34,6 +34,7 @@ const pass = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 class Machine {
   ran: string[] = [];
   names = true;
+  wakeResult: unknown = { submitted: true, entered: true, uuid: 'terminal-row' };
   ledger = 'L1';
   /** How a claimed act ends: run and answered, run and its result not kept, or claimed and still at it. */
   how: 'done' | 'unwritten' | 'working' = 'done';
@@ -45,7 +46,7 @@ class Machine {
       const { opId } = message.action;
       if (this.ops.has(opId)) throw new Error('a second copy of an operation reached the machine');
       this.ran.push(String((message.action.args as { content?: unknown }).content ?? message.action.action));
-      const outcome = message.action.action === 'endpoint.mediaPart' ? { state: 'done', result: { status: 'more', offset: 2 * 1024 ** 2 } } : message.action.action === 'sminos.mediaCommit' ? { state: 'done', result: { upload: 'u' } } : this.how === 'unwritten' ? { state: 'unknown', reason: 'unwritten' } : { state: 'done', result: { messageUuid: '11111111-1111-4111-8111-111111111111', disposition: 'sent', queueId: 'q' } };
+      const outcome = message.action.action === 'sminos.send.waking' ? { state: 'done', result: this.wakeResult } : message.action.action === 'endpoint.mediaPart' ? { state: 'done', result: { status: 'more', offset: 2 * 1024 ** 2 } } : message.action.action === 'sminos.mediaCommit' ? { state: 'done', result: { upload: 'u' } } : this.how === 'unwritten' ? { state: 'unknown', reason: 'unwritten' } : { state: 'done', result: { messageUuid: '11111111-1111-4111-8111-111111111111', disposition: 'sent', queueId: 'q' } };
       this.ops.set(opId, this.how === 'done' ? { state: 'done', outcome } : { state: 'in-progress' });
       return [{ t: 'ack', opId, state: 'accepted' }, ...(this.how === 'working' ? [] : [{ t: 'done', opId, outcome }])];
     }
@@ -209,6 +210,115 @@ const running = async (up = true) => {
 };
 const NO_ANSWER = 'Not sent: mini doesn’t answer';
 const CANT_SAY = 'mini can’t say whether this arrived';
+
+describe('a stopped terminal on another machine', () => {
+  const id = '00000000-0000-4000-8000-000000000005';
+  const text = 'bring it back';
+  const input = { appSessionId: TO, text };
+
+  async function terminal(capable = true, record: unknown = null) {
+    const { app, machine, disk, reopen } = await running();
+    app.engineSession = APP; // A terminal's address is its conversation.
+    if (capable) app.link.peers.push('rl2.terminal-wakes');
+    app.link.table.told({ sminos: machine.ledger });
+    const ctx = { client: app.page, target: MINI };
+    await app.lane.dispatch(app.link, 'laneA.watch', { appSessionId: APP }, ctx);
+    const { sink } = app.link.open().at(-1)!;
+    const at = { epoch: 'L', seq: 0 };
+    sink.subbed('snapshot', at);
+    sink.snapshot(at, {
+      kind: 'snapshot', project: 'p', machine: 'mini', session: APP, sub: 'up-1', n: 0,
+      body: { rows: [], more: false, subagents: [], streaming: [], presence: { record, bridge: false, launch: null } },
+    });
+    const state = await app.lane.dispatch(app.link, 'laneA.state', { appSessionId: APP }, ctx);
+    const heard = vi.spyOn(machine, 'hear');
+    const acts = () => heard.mock.calls.flatMap(([message]) => message.t === 'act' ? [message.action] : []);
+    const press = (key = id, words = text, shown?: string) => {
+      app.book.begin({ id: key, to: TO, pressedAt: Date.now(), conversation: null, draft: null, stored: false, after: false, files: false, text: words, doc: { text: words } }, app.page);
+      void app.book.send(key, 1, 'laneA.send', { appSessionId: TO, text: words, shown }, app.page);
+    };
+    return { app, machine, disk, reopen, press, acts, state, ctx };
+  }
+
+  it.each(['stopped', 'ended-unexplained'])('hands over one press, then only an explicit resume for %s', async (why) => {
+    const { app, machine, press, acts, state } = await terminal();
+    expect(state).toMatchObject({ value: { bridge: 'none', wake: true } });
+    machine.wakeResult = { step: 'undelivered', why };
+    press();
+    await pass(100);
+    expect(acts()).toHaveLength(1);
+    expect(acts()[0]).toMatchObject({ action: 'sminos.send.waking', args: { session: APP, text } });
+    expect(acts()[0]).not.toHaveProperty('context');
+    expect(acts()[0]!.args).not.toHaveProperty('resume');
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', code: why, text, why: why === 'stopped' ? 'Not sent: the session was stopped on mini' : 'Not sent: the session has ended on mini' });
+    machine.wakeResult = { submitted: true, entered: true, uuid: 'terminal-row' };
+    expect(app.again(id)).toBe(true);
+    void app.book.send(id, 2, 'laneA.send', input, app.page, { resume: true });
+    await pass(100);
+    expect(acts()).toHaveLength(2);
+    expect(acts()[1]!.args).toEqual({ session: APP, text, resume: true });
+    expect(app.said.get(id)).toMatchObject({ stands: 'landed', messageUuid: 'terminal-row' });
+  });
+
+  it.each([true, false])('recovers the same sminos operation after a quit (entered: %s)', async (entered) => {
+    const { app, machine, disk, reopen, press, acts } = await terminal();
+    if (!entered) machine.wakeResult = { step: 'undelivered', why: 'start-failed', said: 'out of room' };
+    app.loses = 'coming';
+    press();
+    await pass(100);
+    expect(acts()).toHaveLength(1);
+    expect(await disk.load()).toMatchObject([{ id, attempt: { executor: 'sminos', ledger: machine.ledger, opId: acts()[0]!.opId } }]);
+    expect(disk.text).not.toContain(text);
+    app.quit();
+    const next = await reopen();
+    await pass(100);
+    expect(next.said.get(id)).toMatchObject(entered ? { stands: 'landed', messageUuid: 'terminal-row' } : { stands: 'not-sent', code: 'start-failed', why: expect.stringContaining('out of room') });
+    expect(acts()).toHaveLength(1);
+  });
+
+  it.each([true, false])('asks for a lost wake, never remakes it (peer rolled back: %s)', async (rollback) => {
+    const { app, machine, press, acts } = await terminal();
+    app.loses = 'going';
+    press();
+    await pass(100);
+    expect(app.said.get(id)?.stands).toBe('out');
+    app.cut();
+    if (rollback) app.link.peers = [];
+    app.back();
+    await pass(100);
+    expect(acts()).toHaveLength(0);
+    expect([...machine.ops.values()]).toEqual([{ state: 'tombstone' }]);
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text });
+  });
+
+  it('starts nothing when writing down the operation took five seconds', async () => {
+    const { app, disk, press, acts } = await terminal();
+    let finish!: () => void;
+    disk.gate = new Promise((resolve) => (finish = resolve));
+    press();
+    await pass(5000);
+    finish();
+    await pass(100);
+    expect(acts()).toEqual([]);
+    expect(app.said.get(id)).toMatchObject({ stands: 'not-sent', text });
+  });
+
+  it('never wakes for a caption, command or bare IPC send, a missing bridge or an earlier machine', async () => {
+    const { app, ctx, press, acts } = await terminal();
+    press(id, 'caption', 'L');
+    press('00000000-0000-4000-8000-000000000006', ' /compact');
+    await app.lane.dispatch(app.link, 'laneA.send', { appSessionId: APP, text }, ctx);
+    await pass(5500);
+    expect(acts()).toEqual([]);
+    for (const other of [await terminal(false), await terminal(true, { status: 'idle' })]) {
+      expect(other.state).not.toHaveProperty('value.wake');
+      other.press();
+      await pass(5500);
+      expect(other.acts()).toEqual([]);
+      expect(other.app.said.get(id)).toMatchObject({ stands: 'not-sent', text });
+    }
+  });
+});
 
 describe('a remote terminal upload under its press', () => {
   const id = '00000000-0000-4000-8000-000000000004';
