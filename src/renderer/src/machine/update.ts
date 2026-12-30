@@ -1,7 +1,7 @@
 // The presses that change another machine's MAWS over SSH, as the windows send them (RW11 H5; @shared/machine/update says
 // their order): main is asked for the question, a dialog draws it (./UpkeepQuestion.tsx), and what is begun is told on the
 // machine's page (./UpkeepPart.tsx).
-import { linuxInstall } from '@shared/machine/install-line';
+import { linuxUpdate } from '@shared/machine/install-line';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Found, UpdateFacts, UpkeepAct, UpkeepStatus, Way } from '@shared/machine/update';
 import { askRefusal, beginRefusal } from '@shared/machine/update-words';
@@ -13,9 +13,9 @@ import { chatsHeldOn } from './there';
 
 declare const __MAWS_SOURCE__: { sha: string; committedAt: string } | null;
 /** This app's own line for a Linux machine; null: a build that names no commit has none. */
-export const ownLine = (): string | null => (typeof __MAWS_SOURCE__ === 'undefined' || __MAWS_SOURCE__ === null ? null : linuxInstall(__MAWS_SOURCE__));
+export const ownLine = (): string | null => (typeof __MAWS_SOURCE__ === 'undefined' || __MAWS_SOURCE__ === null ? null : linuxUpdate(__MAWS_SOURCE__));
 /** Whether a press helps: over the link from here, or with a line to run there. A Mac, and a machine that hasn't said what it is, are told in words. */
-export const isPressed = (way: Way): boolean => way.by === 'ssh' || (way.by === 'line' && (way.line ?? ownLine()) !== null);
+export const isPressed = (way: Way): boolean => way.by === 'ssh' || (way.by === 'line' && ownLine() !== null);
 
 /** Whether main offers this machine's update, and a press of it helps. */
 export const updateOffered = (status: UpkeepStatus, machine: MachineRef): boolean => {

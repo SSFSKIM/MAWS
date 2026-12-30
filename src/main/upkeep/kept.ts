@@ -16,6 +16,7 @@ import * as fs from 'node:fs';
 import * as z from 'zod';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { UPDATE_LASTS_MS } from '@shared/daemon/confirmed';
+import { sameCommit } from '@shared/machine/build';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { BuildSchema, UPKEEP_ACTS, type Build, type Upkeep } from '@shared/machine/update';
 import type { Bound } from '../keep/binding';
@@ -69,7 +70,6 @@ export interface KeptUpkeep {
 }
 
 const letGo = ({ step }: Pick<Rec, 'step'>): boolean => step === 'let-go' || step === 'in';
-export const sameCommit = (a: string | null | undefined, b: string | null | undefined): boolean => typeof a === 'string' && typeof b === 'string' && a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
 
 const keyOf = (machine: MachineRef, under: string): string => `${machine} ${under}`;
 

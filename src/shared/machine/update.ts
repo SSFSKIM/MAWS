@@ -25,12 +25,11 @@ export type Build = z.infer<typeof BuildSchema>;
 
 /**
  * `ssh`: from here, over the link this Mac has. `line`: a Linux machine without one: its own install line, in a terminal
- * there where `terminal` says that this person may open one now, else to copy; `line` null: this build has none to give.
- * `there`: a Mac, whose newer MAWS is installed and opened at it. `unsaid`: no link, and it hasn't said what it is.
+ * there or to copy, which is the window's. `there`: a Mac, whose newer MAWS is installed and opened at it. `unsaid`: no link, and it hasn't said what it is.
  */
 export const WaySchema = z.discriminatedUnion('by', [
   z.strictObject({ by: z.literal('ssh'), host: z.string() }),
-  z.strictObject({ by: z.literal('line'), line: z.string().nullable(), terminal: z.boolean() }),
+  z.strictObject({ by: z.literal('line') }),
   z.strictObject({ by: z.literal('there') }),
   z.strictObject({ by: z.literal('unsaid') }),
 ]);

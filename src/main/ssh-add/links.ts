@@ -108,9 +108,6 @@ export function listedLinks(links: Links, head: { lists(ref: string): unknown; h
   return head.held() ? links.read(listed) : links.read(null).filter((link) => listed(link.ref));
 }
 
-/** The commit a handshake's build text names (`<version>+<commit>`), or null. */
-export const buildCommit = (build: string | undefined): string | null => (build === undefined ? null : (/\+([0-9a-f]{7,40})$/.exec(build)?.[1] ?? null));
-
 /**
  * How the build `there` (a commit, its handshake's) stood to the app build `app` when a run compared the two; null where
  * none did. A record names its build by the full commit when it has one, and only then by the commit seen running; one that

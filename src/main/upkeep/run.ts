@@ -15,6 +15,7 @@
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { UPDATE_LASTS_MS, UPDATE_ROOM_BYTES } from '@shared/daemon/confirmed';
 import { onlyUnread } from '@shared/daemon/unit-profile';
+import { buildNamed, sameCommit } from '@shared/machine/build';
 import { namedOf } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
 import { MACHINE_RESTART_CAPABILITY, MACHINE_STOPS_CALL, StopsSchema } from '@shared/machine/restart';
@@ -31,9 +32,9 @@ import { hostText, type LinkRecord, type Links } from '../ssh-add/links';
 import type { PackSource } from '../ssh-add/packs';
 import { orderBuilds, refuseMachine, targetOf } from '../ssh-add/probe';
 import { createTalk, failureOf, hostKeyValues, targetOfHost, type Talk } from '../ssh-add/talk';
-import { createKeptUpkeep, sameCommit, UPDATE_MARGIN_MS, type Heard, type KeptUpkeep, type OpenRecord } from './kept';
+import { createKeptUpkeep, UPDATE_MARGIN_MS, type Heard, type KeptUpkeep, type OpenRecord } from './kept';
 import { lookAt, sshFound } from './look';
-import { buildNamed, isOlder, offerOf, wayOf, type AppBuild } from './offers';
+import { isOlder, offerOf, wayOf, type AppBuild } from './offers';
 import { confirmed, keysOf, mayPress } from './right';
 import { ACT_MS, buildOfRelease, readActed, readThere, releaseThere, serviceScript, type MachineThere } from './service';
 
@@ -64,8 +65,6 @@ export interface UpkeepDeps {
   links: Links;
   packs: PackSource;
   open(target: SshTarget, ask: SshAsk, signal: AbortSignal): Promise<SshSession>;
-  /** RW11 H2's: the line that puts `build` on a Linux machine, for a terminal of it. */
-  installLine?: (build: { version: string; sha: string }) => string;
   /** What `of` answers is another. */
   changed(): void;
   /** What `status` answers is another. */
@@ -114,7 +113,6 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
   const { app, log, now } = deps;
   const clock = { now, sleep: deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))) };
   const to: Build = { version: app.version, commit: app.sha };
-  const line = app.sha === null || deps.installLine === undefined ? null : deps.installLine({ version: app.version, sha: app.sha });
   const questions = new Map<MachineRef, Question>();
   const runs = new Map<MachineRef, Live>();
   const taking = new Set<MachineRef>(); // a press on its way: its right and its step-up are being asked for
@@ -145,7 +143,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
 
   function status(): UpkeepStatus {
     const offers = deps.states().flatMap((machine) => {
-      const offer = going(machine.ref) ? null : offerOf(machine, { link: linkOf(machine.ref), app, line, certified: certified(machine.ref) });
+      const offer = going(machine.ref) ? null : offerOf(machine, { link: linkOf(machine.ref), app, certified: certified(machine.ref) });
       return offer === null ? [] : [offer];
     });
     return { offers, runs: seen().map(({ told }) => told) };
@@ -414,7 +412,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       const under = await deps.boundAt(machine);
       if (under === null) return { answered: false, why: 'unread' };
       const from = buildNamed(state);
-      const way = wayOf(state, link, line);
+      const way = wayOf(state, link);
       const ends = await endsOf(machine, chats);
       if ((await deps.boundAt(machine)) !== under) return { answered: false, why: 'unread' };
       return { answered: true, question: way.by === 'ssh' ? hold(machine, { under, act: 'update', from }) : null, facts: { from, to, way, ends, asOf: new Date(now()).toISOString() } };

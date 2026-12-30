@@ -45,7 +45,13 @@
 
   # Unlike a bare master HEAD, the latest successful master push has both archives published and verified.
   # The app supplies the full commit and UTC day itself, so that path needs no API access.
+  # A third word, `update`, is for a machine that is enrolled already: it ends once the new build runs.
   api=https://api.github.com/repos/SSFSKIM/MAWS
+  update=
+  if [ $# = 3 ] && [ "$3" = update ]; then
+    update=yes
+    set -- "$1" "$2"
+  fi
   case $# in
     0)
       get "$api/actions/workflows/mawsd-packs.yml/runs?branch=master&event=push&status=success&per_page=1" "$tmp/run"
@@ -118,9 +124,10 @@
     if ! setsid -w "$node" "$cli" install --json --unprivileged --if-newer </dev/null >"$tmp/answer" 2>"$tmp/diagnostic"; then
       case $(cat "$tmp/answer") in
         *'"reason":"newer"'*)
-          # Joining an org needs no build in common: a newer one that runs goes on to the code as it is.
+          # Joining an org needs no build in common: a newer one that runs goes on to the code as it is. An update has
+          # nothing to go on to.
           commit=any
-          running || fail 'This machine has a newer MAWS; update the other Mac and try again.'
+          [ -z "$update" ] && running || fail 'This machine has a newer MAWS; update the other Mac and try again.'
           ;;
         *'"reason":"incomparable"'*|*'"reason":"unknown-release"'*) fail "MAWS can’t compare these builds; use the same build on both machines." ;;
         *'"reason":"no-user-manager"'*) fail "$manager" ;;
@@ -150,6 +157,10 @@
   fi
   rm -rf -- "$tmp"
   trap - EXIT HUP INT TERM
+  if [ -n "$update" ]; then
+    printf 'This machine runs the new MAWS now.\n'
+    exit 0
+  fi
   if ( : </dev/tty ) 2>/dev/null; then
     exec "$wrapper" enroll </dev/tty
   fi

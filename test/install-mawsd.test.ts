@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const sha = '0123456789abcdef0123456789abcdef01234567';
 const day = '2026-12-30';
@@ -122,4 +122,34 @@ it.each([['newer', /newer/], ['incomparable', /compare/], ['linger', /enable-lin
   const ran = await run(undefined, why);
   expect(ran.status).toBe(1);
   expect(ran.text).toMatch(words);
+});
+
+// RW11 H5: the line of an update, for a machine that is enrolled already
+describe('as an update', () => {
+  const update = [sha, day, 'update'];
+  const older = () => {
+    mkdirSync(join(home, '.config/MAWS/mawsd/bin'), { recursive: true });
+    stub('.config/MAWS/mawsd/bin/mawsd', `case "$1" in status) echo '{"running":true,"build":{"commit":"fedcba98"}}';; *) echo "unexpected prompt" >&2; exit 9;; esac`);
+  };
+  it('installs as ever and ends there: no code is asked for, nor told how to', async () => {
+    older();
+    const ran = await run(update);
+    expect(readFileSync(join(home, 'ran'), 'utf8')).toMatch(/install .*--unprivileged --if-newer/);
+    expect(ran.text.trim().split('\n').at(-1)).toBe('This machine runs the new MAWS now.');
+    expect(ran.text).not.toMatch(/enroll|unexpected/);
+    expect(ran.status).toBe(0);
+  });
+  it('refuses where a newer one runs, rather than passing over it', async () => {
+    older();
+    const ran = await run(update, 'newer');
+    expect(ran.text).toContain('This machine has a newer MAWS; update the other Mac and try again.');
+    expect(ran.text).not.toContain('runs the new MAWS now');
+    expect(ran.status).toBe(1);
+  });
+  it('says why it failed as ever', async () => expect((await run(update, 'busy')).text).toContain('Another installation is in progress'));
+  it('takes no other word', async () => {
+    const other = await run([sha, day, 'enroll']);
+    expect([other.status, other.executed]).toEqual([1, false]);
+    expect(other.text).toContain('exactly as shown');
+  });
 });

@@ -1,6 +1,7 @@
 // What is asked before another machine's MAWS is updated or restarted over SSH (drawing 07): from what to what and which way,
 // what stops, by name where the machine told it, and what goes on. Where it is done at the machine, the same with the line to
-// run there. Confirming asks for the device's own confirmation, which is main's; what is begun is told on the machine's page.
+// run there, or, where this Mac may open a terminal on it, a press that types the line there (./setup/UpdateThere.tsx).
+// Confirming asks for the device's own confirmation, which is main's; what is begun is told on the machine's page.
 import { useEffect, useId, useState } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
 import { FRESH_MS, restartQuestion, updateQuestion, wayWords } from '@shared/machine/update-words';
@@ -8,8 +9,12 @@ import { CHANGED } from '@shared/machine/restart-words';
 import { closeDialog } from '../sessions/dialogs';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { PRIMARY } from '../sessions/ui';
+import { useMachines } from '../stores/machines';
 import { MACHINE } from './copy';
 import { openMachine } from './open';
+import { canTypeOn } from './setup/may';
+import { useSetupRuns } from './setup/run';
+import { UpdateThere } from './setup/UpdateThere';
 import { StopsRow } from './StopsRow';
 import { ToDoThere } from './ToDoThere';
 import { askUpdate, begin, ownLine, type UpkeepAsk } from './update';
@@ -27,7 +32,13 @@ export function UpkeepQuestion({ machine, name, ask: first, shows }: { machine: 
     const timer = setTimeout(() => setNow(Date.now()), Math.max(0, read + FRESH_MS - Date.now())); // a sheet that is left open says when it was read
     return () => clearTimeout(timer);
   }, [read]);
-  const { title, lead, stops, goesOn, asOf, act } = update === null ? restartQuestion(name) : updateQuestion(name, update.facts, Math.max(now, Date.parse(update.facts.asOf)), update.found ?? undefined);
+  const line = update?.facts.way.by === 'line' ? ownLine() : null;
+  const types = useMachines((s) => {
+    const entry = s.machines.get(machine);
+    return line !== null && entry !== undefined && canTypeOn(entry);
+  });
+  const [typing, setTyping] = useState(() => useSetupRuns.getState().runs.get(machine)?.press === 'update-maws'); // one that runs already is shown, not asked about again
+  const { title, lead, stops, goesOn, asOf, act } = update === null ? restartQuestion(name) : updateQuestion(name, update.facts, Math.max(now, Date.parse(update.facts.asOf)), update.found ?? undefined, types);
   const confirm = async () => {
     set((was) => ({ ...was, sending: true, note: null }));
     const not = await begin(machine, name, ask.act, ask.question!);
@@ -41,6 +52,7 @@ export function UpkeepQuestion({ machine, name, ask: first, shows }: { machine: 
     const again = await askUpdate(machine, name);
     still('ask' in again ? { ask: again.ask, note: CHANGED } : { refused: again.words });
   };
+  if (typing && update !== null && line !== null) return <UpdateThere machine={machine} name={name} title={updateQuestion(name, update.facts, now).title} lead={updateQuestion(name, update.facts, now).lead} facts={update.facts} line={line} onClose={closeDialog} />;
   if (refused !== null) {
     return (
       <Sheet title={title} describedBy={about} width="w-[min(480px,92vw)]">
@@ -50,14 +62,14 @@ export function UpkeepQuestion({ machine, name, ask: first, shows }: { machine: 
       </Sheet>
     );
   }
-  const there = update === null ? null : wayWords(update.facts.way, name, ownLine());
+  const there = update === null || types ? null : wayWords(update.facts.way, name, ownLine());
   return (
     <Sheet title={title} describedBy={about} width="w-[min(480px,92vw)]" data-machine-upkeep-question={ask.act}>
       <SheetForm
         focusSubmit={act !== null}
         canSubmit={!sending}
-        onSubmit={() => void confirm()}
-        submitLabel={act === null || ask.question === null ? undefined : act}
+        onSubmit={() => (types ? setTyping(true) : void confirm())}
+        submitLabel={act ?? undefined}
         submitWait={sending ? MACHINE.asking : null}
         submitClass={PRIMARY}
         cancelLabel={act === null ? MACHINE.close : undefined}

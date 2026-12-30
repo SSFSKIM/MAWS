@@ -4,7 +4,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { MACHINE_SAYS_CAPABILITY, type MachineFacts } from '@shared/machine/says';
 import type { LinkRecord } from '../ssh-add/links';
-import { buildNamed, isOlder, offerOf, wayOf, type AppBuild } from './offers';
+import { isOlder, offerOf, wayOf, type AppBuild } from './offers';
 
 const M = 'MiniMachineRef00000000' as MachineRef;
 const APP: AppBuild = { version: '0.26.0', sha: 'a'.repeat(40), order: 200, builtAt: '2026-12-30T00:00:00.000Z' };
@@ -33,32 +33,17 @@ describe('older', () => {
   it('nothing is, for an app that has no release to give', () => expect(isOlder(machine(), null, { ...APP, sha: null })).toBe(false));
 });
 
-describe('the build it names', () => {
-  const says = (version?: string, live = true) => ({ heard: { at: '', live, facts: { parts: { maws: { is: 'ok' as const, ...(version && { version }) } }, needs: {} } } });
-  it.each<[string, Partial<MachineState>, object | null]>([
-    ['is its handshake’s, both the version and the commit, whatever it said before that', { build: '0.26.0+aaaaaaaaaaaa', said: says('0.25.0', false) }, { version: '0.26.0', commit: 'aaaaaaaaaaaa' }],
-    ['the same, also while its last word stands', { build: '0.26.0+aaaaaaaaaaaa', said: says('0.25.0') }, { version: '0.26.0', commit: 'aaaaaaaaaaaa' }],
-    ['a commit without a version', { build: 'x+aaaaaaaaaaaa', said: says('0.25.0') }, { version: null, commit: 'aaaaaaaaaaaa' }],
-    ['its own word’s version, where the handshake names no build', { build: undefined, said: says('0.25.0') }, { version: '0.25.0', commit: null }],
-    ['but not a word of an earlier channel', { build: undefined, said: says('0.25.0', false) }, null],
-    ['of one from before it speaks of itself, the version alone', { capabilities: [], build: '0.24.0+aaaaaaaaaaaa', said: undefined }, { version: '0.24.0', commit: null }],
-  ])('%s', (_name, over, build) => expect(buildNamed(machine(over))).toEqual(build));
-});
-
 describe('the way', () => {
-  const shell = { capabilities: [MACHINE_SAYS_CAPABILITY, 'rl2.executor.pty-host', 'rl2.streams'] };
-  it.each<[string, Partial<MachineState>, LinkRecord | null, string | null, object]>([
-    ['over the link', {}, link(), 'line', { by: 'ssh', host: 'mini' }],
-    ['at the Mac, link or not', { said: { heard: { at: '', live: true, facts: facts(undefined, 'darwin') } } }, link({ platform: 'darwin' }), 'line', { by: 'there' }],
-    ['a line in a terminal there', shell, null, 'curl …', { by: 'line', line: 'curl …', terminal: true }],
-    ['a line to copy, without the right to a terminal', { ...shell, said: { heard: { at: '', live: true, may: { chat: true, terminal: false, folder: true, manage: true }, facts: facts() } } }, null, 'curl …', { by: 'line', line: 'curl …', terminal: false }],
-    ['a line to copy, from a machine with no terminals', {}, null, null, { by: 'line', line: null, terminal: false }],
-    ['none that is known', { said: undefined }, null, 'curl …', { by: 'unsaid' }],
-  ])('%s', (_name, over, record, line, way) => expect(wayOf(machine(over), record, line)).toEqual(way));
+  it.each<[string, Partial<MachineState>, LinkRecord | null, object]>([
+    ['over the link', {}, link(), { by: 'ssh', host: 'mini' }],
+    ['at the Mac, link or not', { said: { heard: { at: '', live: true, facts: facts(undefined, 'darwin') } } }, link({ platform: 'darwin' }), { by: 'there' }],
+    ['a line, on a Linux machine without one', {}, null, { by: 'line' }],
+    ['none that is known', { said: undefined }, null, { by: 'unsaid' }],
+  ])('%s', (_name, over, record, way) => expect(wayOf(machine(over), record)).toEqual(way));
 });
 
 describe('an offer', () => {
-  const given = { link: link(), app: APP, line: null, certified: false };
+  const given = { link: link(), app: APP, certified: false };
   it('is an update for an older one, a look for a silent one, and nothing for the rest', () => {
     expect(offerOf(machine(), given)).toEqual({ machine: M, update: { from: { version: '0.25.0', commit: 'b'.repeat(12) }, to: { version: '0.26.0', commit: APP.sha }, way: { by: 'ssh', host: 'mini' } }, look: null });
     expect(offerOf(machine({ state: 'down' }), given)).toEqual({ machine: M, update: null, look: { host: 'mini' } });

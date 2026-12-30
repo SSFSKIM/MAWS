@@ -11,6 +11,7 @@
 //   technical details.
 import type { MachineState } from '../ipc/schema/machines';
 import { atTime } from './at-time';
+import { sameCommit } from './build';
 import { orgOldWords, readOnlyWords, type Fault } from './condition';
 import { BARRED, type ASK_REFUSALS, type Barred, type Begun, type Build, type Finding, type Found, type RunEnd, type UpdateFacts, type UpkeepAct, type UpkeepRefusal, type UpkeepRun, type UpkeepStep, type Way } from './update';
 
@@ -49,41 +50,50 @@ const GO_ON = 'Chats and terminals.';
 /** For this long nobody needs to be told when it was read. */
 export const FRESH_MS = 60_000;
 
-/** `found`: what a look found there, where the question comes from one. */
-export function updateQuestion(machine: string, { from, to, way, ends, asOf }: UpdateFacts, now: number, found?: Found['is']): UpkeepQuestion {
+/** `found`: what a look found there, where the question comes from one. `types`: its line can be typed in a terminal there from here. */
+export function updateQuestion(machine: string, { from, to, way, ends, asOf }: UpdateFacts, now: number, found?: Found['is'], types = false): UpkeepQuestion {
   const names = buildNames(from, to);
   const [stops, goesOn] = [ends?.stops.length ?? 0, ends?.goesOn.length ?? 0];
   return {
-    title: `Update MAWS on ${machine}${way.by === 'ssh' ? '?' : ''}`,
+    title: `Update MAWS on ${machine}${way.by === 'ssh' || types ? '?' : ''}`,
     lead: [
       names.from === null ? `To ${names.to ?? 'this Mac’s version'}, the same as on this Mac. Which version runs there now isn’t known.` : `From ${names.from} to ${names.to ?? 'this Mac’s version'}, the same as on this Mac.`,
-      ...(way.by === 'ssh' ? [`It goes over SSH, to ${way.host}.`] : []),
+      ...(way.by === 'ssh' ? [`It goes over SSH, to ${way.host}.`] : types ? [`It is done in a terminal on ${machine}: MAWS types the line, and you press Return to run it.`] : []),
     ].join(' '),
     stops: [...(ends?.known.stops === true ? [] : [stops > 0 ? 'What else stops isn’t known.' : 'What this stops isn’t known.']), ...(found === 'stopped' ? [] : [drops(machine)]), OTHERS],
     goesOn: [...(goesOn === 0 ? [GO_ON] : ends!.known.goesOn ? [] : ['There may be more that isn’t known here.']), 'Chats take the new version by themselves at a quiet moment. Terminals stay in the older one until they end.'],
     asOf: now - Date.parse(asOf) < FRESH_MS ? null : `As of ${atTime(Date.parse(asOf), now)}.`,
-    act: way.by === 'ssh' ? 'Update MAWS' : null,
+    act: way.by === 'ssh' ? 'Update MAWS' : types ? 'Open a terminal there' : null,
   };
 }
 export const restartQuestion = (machine: string): UpkeepQuestion => ({
   title: `Restart MAWS on ${machine}?`, lead: null, stops: [drops(machine), 'Pages agents have open there close.', OTHERS], goesOn: [GO_ON], asOf: null, act: 'Restart MAWS',
 });
 
-/** What to do at the machine, where nothing here does it. `own`: this app's own line for Linux, for a way that names none; null: it has none. */
+/** What to do at the machine, where nothing here does it. `own`: this app's own line for Linux; null: it has none. */
 export function wayWords(way: Way, machine: string, own: string | null): There {
   const at = `MAWS on ${machine} is updated at ${machine}`;
   switch (way.by) {
     case 'ssh':
       return null;
-    case 'line': {
-      const line = way.line ?? own;
-      return line === null ? { words: `${at}. This build of MAWS has no line for it to run.`, line } : { words: `To update it, run this in a terminal on ${machine}:`, line };
-    }
+    case 'line':
+      return own === null ? { words: `${at}. This build of MAWS has no line for it to run.`, line: null } : { words: `To update it, run this in a terminal on ${machine}:`, line: own };
     case 'there':
       return { words: `${at}: install the newer MAWS there and open it.`, line: null };
     case 'unsaid':
       return { words: `${at}. If it is a Mac, install the newer MAWS there and open it.${own === null ? '' : ' If it runs Linux, run this there:'}`, line: own };
   }
+}
+
+/** While the line runs there and the machine is away for it. */
+export const terminalAway = (machine: string): string => `${machine} isn’t connected just now, as happens while MAWS restarts there. What you started goes on meanwhile.`;
+/** What came of the line that was run there, by the build the machine names; `not`: once what ran has ended. */
+export function ranWords(machine: string, { from, to }: Pick<UpdateFacts, 'from' | 'to'>, now: Build | null): { is: 'done' | 'not'; words: string } {
+  if (sameCommit(now?.commit, to.commit)) return { is: 'done', words: `${machine} runs ${to.version === null ? 'the new MAWS' : `MAWS ${to.version}`} now.` };
+  const name = buildNames(now, to).from;
+  if (now === null || name === null) return { is: 'not', words: `It ended, and ${machine} doesn’t say which MAWS it runs.` };
+  const still = now.commit !== null && from?.commit != null ? sameCommit(now.commit, from.commit) : now.version === from?.version;
+  return { is: 'not', words: `It ended, and ${machine} ${still ? 'still runs' : 'runs'} MAWS ${name}.` };
 }
 
 // ---- A run as it goes ---------------------------------------------------------------------------------------------------

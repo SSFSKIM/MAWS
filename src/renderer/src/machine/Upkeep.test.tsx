@@ -7,6 +7,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, PreloadBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
+import { linuxUpdate } from '@shared/machine/install-line';
 import { MACHINE_SAYS_CAPABILITY, NEEDS } from '@shared/machine/says';
 import type { Finding, UpdateFacts, Upkeep, UpkeepOffer, UpkeepRun, Way } from '@shared/machine/update';
 import { remoteRow } from '../../../../test/support/builders';
@@ -57,6 +58,7 @@ afterEach(() => {
   act(() => closeDialog());
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   useUpkeep.setState({ offers: [], runs: [] });
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set(), left: new Map() });
   useTerminals.setState({ terminals: [] });
@@ -131,11 +133,12 @@ describe('an update of a machine that is older', () => {
 
   it('without a link: Linux gets its line in the question and nothing to confirm; a Mac the words, and no press', async () => {
     page(studio());
-    const way: Way = { by: 'line', line: 'curl -fsSL x | sh', terminal: false };
+    vi.stubGlobal('__MAWS_SOURCE__', { sha: NEW.commit, committedAt: '2026-12-30T00:00:00.000Z' });
+    const way: Way = { by: 'line' };
     status([offer({ update: { from: OLD, to: NEW, way } })]);
     await press('Update MAWS…');
     await reply('ssh.upkeep.ask', { answered: true, question: null, facts: facts({ way }) });
-    expect(dialog()!.querySelector('code')!.textContent).toBe('curl -fsSL x | sh');
+    expect(dialog()!.querySelector('code')!.textContent).toBe(linuxUpdate({ sha: NEW.commit, committedAt: '2026-12-30T00:00:00.000Z' }));
     expect(within(dialog()!).getAllByRole('button').map((b) => b.textContent)).toEqual(['', 'Close']);
     act(() => closeDialog());
     for (const [by, words] of [['there', 'install the newer MAWS there and open it.'], ['unsaid', 'If it is a Mac, install the newer MAWS there and open it.']] as const) {

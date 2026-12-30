@@ -4,8 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MachineState } from '../ipc/schema/machines';
 import type { MachineRef } from './ref';
-import { ASK_REFUSALS, BARRED, BEGIN_REFUSALS, UNTOLD, UPKEEP_REFUSALS, UPKEEP_STANDS, type Finding, type Found, type RunEnd, type UpdateFacts, type Upkeep, type UpkeepRun } from './update';
-import { askRefusal, beginRefusal, buildNames, endWords, foundWords, restartQuestion, standsWords, stepsOf, updateQuestion, wayWords } from './update-words';
+import { ASK_REFUSALS, BARRED, BEGIN_REFUSALS, UNTOLD, UPKEEP_REFUSALS, UPKEEP_STANDS, type Build, type Finding, type Found, type RunEnd, type UpdateFacts, type Upkeep, type UpkeepRun } from './update';
+import { askRefusal, beginRefusal, buildNames, endWords, foundWords, ranWords, restartQuestion, standsWords, stepsOf, updateQuestion, wayWords } from './update-words';
 
 const NOW = new Date(2026, 11, 30, 10, 45).getTime();
 const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -53,7 +53,13 @@ describe('the question before an update', () => {
   });
 
   it('done there, where no press here does it', () => {
-    expect(ask({ way: { by: 'line', line: 'curl x | sh', terminal: false } })).toMatchObject({ title: 'Update MAWS on studio', lead: 'From 1.21.3 to 1.24.0, the same as on this Mac.', act: null });
+    expect(ask({ way: { by: 'line' } })).toMatchObject({ title: 'Update MAWS on studio', lead: 'From 1.21.3 to 1.24.0, the same as on this Mac.', act: null });
+  });
+
+  it('in a terminal there that this Mac may open: a question with a press, and who runs the line', () => {
+    const asked = updateQuestion('studio', facts({ way: { by: 'line' } }), NOW, undefined, true);
+    expect(asked).toMatchObject({ title: 'Update MAWS on studio?', act: 'Open a terminal there' });
+    expect(asked.lead).toBe('From 1.21.3 to 1.24.0, the same as on this Mac. It is done in a terminal on studio: MAWS types the line, and you press Return to run it.');
   });
 
   it('tells two builds of one number apart', () => {
@@ -70,12 +76,23 @@ describe('the question before an update', () => {
 describe('the ways without a link', () => {
   it('Linux: its own line; a Mac: at the Mac; one that hasn’t said what it is: both', () => {
     expect(wayWords({ by: 'ssh', host: 'h' }, 'studio', 'own')).toBeNull();
-    expect(wayWords({ by: 'line', line: 'curl x | sh', terminal: false }, 'studio', 'own')).toEqual({ words: 'To update it, run this in a terminal on studio:', line: 'curl x | sh' });
-    expect(wayWords({ by: 'line', line: null, terminal: false }, 'studio', 'own')!.line).toBe('own');
-    expect(wayWords({ by: 'line', line: null, terminal: false }, 'studio', null)).toEqual({ words: 'MAWS on studio is updated at studio. This build of MAWS has no line for it to run.', line: null });
+    expect(wayWords({ by: 'line' }, 'studio', 'curl x | sh')).toEqual({ words: 'To update it, run this in a terminal on studio:', line: 'curl x | sh' });
+    expect(wayWords({ by: 'line' }, 'studio', null)).toEqual({ words: 'MAWS on studio is updated at studio. This build of MAWS has no line for it to run.', line: null });
     expect(wayWords({ by: 'there' }, 'studio', 'own')).toEqual({ words: 'MAWS on studio is updated at studio: install the newer MAWS there and open it.', line: null });
     expect(wayWords({ by: 'unsaid' }, 'studio', 'own')).toEqual({ words: 'MAWS on studio is updated at studio. If it is a Mac, install the newer MAWS there and open it. If it runs Linux, run this there:', line: 'own' });
     expect(wayWords({ by: 'unsaid' }, 'studio', null)).toEqual({ words: 'MAWS on studio is updated at studio. If it is a Mac, install the newer MAWS there and open it.', line: null });
+  });
+});
+
+describe('what came of the line that was run there', () => {
+  const ran = (now: Build | null, to: Build = NEW) => ranWords('studio', { from: OLD, to }, now);
+  it('is the machine’s own build: the one asked for, the one from before, another, or none it says', () => {
+    expect(ran({ version: '1.24.0', commit: 'a1b2c3d4e' })).toEqual({ is: 'done', words: 'studio runs MAWS 1.24.0 now.' });
+    expect(ran(OLD)).toEqual({ is: 'not', words: 'It ended, and studio still runs MAWS 1.21.3.' });
+    expect(ran({ version: '1.21.3', commit: null })).toEqual({ is: 'not', words: 'It ended, and studio still runs MAWS 1.21.3.' });
+    expect(ran({ version: '1.22.0', commit: 'ffffffffffff' })).toEqual({ is: 'not', words: 'It ended, and studio runs MAWS 1.22.0.' });
+    expect(ran({ version: '1.24.0', commit: 'ffffffffffff' })).toEqual({ is: 'not', words: 'It ended, and studio runs MAWS 1.24.0 (build fffffff).' });
+    expect(ran(null)).toEqual({ is: 'not', words: 'It ended, and studio doesn’t say which MAWS it runs.' });
   });
 });
 

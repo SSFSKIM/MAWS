@@ -30,6 +30,7 @@ import { machineNameKey } from '../../../apps/org-protocol/src/index.ts';
 import type { ClientId } from '@shared/ipc/client';
 import type { SignResult } from '@shared/ipc/schema/org';
 import type { SshAddStartInput, SshAddStartResult, SshAddStatus, SshNameResult, StepId } from '@shared/ipc/schema/ssh';
+import { buildCommit } from '@shared/machine/build';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
 import type { MachineRef } from '@shared/machine/ref';
 import type { EnrollPort } from '../org/enroll-port';
@@ -37,7 +38,7 @@ import { SshTimeout, type SshAsk, type SshSession, type SshTarget } from '../ssh
 import { remoteCommand } from './commands';
 import { enrollTechnical, readEnroll, readKeysReduced, readSync, type EnrollReading, type KeysReading } from './enroll-output';
 import { installMawsd, type Installed as InstallOutcome } from './install';
-import { buildCommit, type LinkHost, type LinkRecord, type Links } from './links';
+import type { LinkHost, LinkRecord, Links } from './links';
 import type { FetchedPack, PackSource } from './packs';
 import { orderBuilds, probeMachine, refuseMachine, targetOf } from './probe';
 import { decideA19, stepMarks, type Decision } from './table';
