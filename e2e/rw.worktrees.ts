@@ -98,7 +98,15 @@ for (const carrier of ['direct', 'relay'] as const) {
         await changed.getByRole('button', { name: 'Cancel' }).click();
         const fresh = await open();
         await fresh.getByRole('checkbox').check();
+        if (carrier === 'relay') route.dropReplies();
         await fresh.getByRole('button', { name: 'Discard and remove' }).click();
+        if (carrier === 'relay') {
+          await expect.poll(() => existsSync(cwd), { timeout: 30_000 }).toBe(false);
+          await expect.poll(() => route.droppedBytes).toBeGreaterThan(0);
+          await expect(fresh).toBeVisible();
+          route.cut();
+          route.restore();
+        }
         await quoting(expect(fresh).toBeHidden({ timeout: 30_000 }), said);
         expect(existsSync(cwd)).toBe(false);
         expect(await repo.hasBranch('worktree-existing')).toBe(true);

@@ -1,9 +1,21 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { summary, sessionIdFor } from '../../../test/support/index-fixture';
 import { ScratchRepo } from '../../../test/support/scratch-repo';
 import { SessionHarness } from '../../../test/support/session-harness';
+
+// Stand in for a filesystem that takes time to open a file. All reads are of the real tree.
+const gate = vi.hoisted(() => ({ opening: null as null | ((path: string) => Promise<void>) }));
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
+    if (gate.opening) await gate.opening(String(args[0]));
+    return fs.open(...args);
+  } };
+});
 
 describe('worktree removal from a session on another machine', () => {
   let h: SessionHarness;
@@ -15,13 +27,14 @@ describe('worktree removal from a session on another machine', () => {
     h = await new SessionHarness().start();
     h.host.ptyHost = async () => ({ ptys: [], elsewhere: [] });
     repo = await ScratchRepo.create({ sentinels: false });
+    h.trustDirectory(repo.root);
     await repo.fixture.addBareRemote();
     path = await repo.addManagedWorktree('notes');
     file = path + '/README.md';
     app = h.index.sessions.upsertFromSummary(summary({ directory: path, sessionId: sessionIdFor(0x1234) })).record.appId;
     h.index.sessions.update(app, { worktree: { path, branch: 'worktree-notes' } });
   });
-  afterEach(() => { h.dispose(); repo.dispose(); });
+  afterEach(() => { gate.opening = null; vi.useRealTimers(); h.dispose(); repo.dispose(); });
 
   it('refuses an edit to the same dirty file at the same count; only an acknowledged discard removes it, leaving branch and session', async () => {
     await repo.commitIn(path, 'another');
@@ -67,14 +80,106 @@ describe('worktree removal from a session on another machine', () => {
     expect(existsSync(file)).toBe(true);
   });
 
-  it('checks the live process table, registry and MAWS terminals again before removing', async () => {
+  it('checks trust on preview and removal before status can run a repository filter', async () => {
+    const marker = h.work + '/filtered';
+    writeFileSync(path + '/.gitattributes', 'README.md filter=marker\n');
+    await repo.git('config', 'filter.marker.clean', `printf ran >> "${marker}"; cat`);
+    utimesSync(file, 1_600_000_000, 1_600_000_000);
     const shown = await h.service.checkWorktree(app);
-    h.host.ptyHost = async () => ({ ptys: [{ ptyId: 'pty1', cwd: path, alive: true, pid: 12345 }], elsewhere: [] });
+    expect(existsSync(marker)).toBe(true);
+    unlinkSync(marker);
+    h.trustDirectory();
+    await expect(h.service.checkWorktree(app)).rejects.toThrow(/trust/);
+    await expect(h.service.removeWorktree(app, shown, true)).rejects.toThrow(/trust/);
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('counts working and launch folders, and notices one archived session replacing another', async () => {
+    h.index.sessions.upsertFromSummary(summary({ directory: repo.root, newestCwd: path }));
+    const launched = { directory: path, relocatedCwd: repo.root, newestCwd: repo.root };
+    const first = h.index.sessions.upsertFromSummary(summary(launched)).record;
+    h.index.sessions.update(first.appId, { archived: true });
+    const shown = await h.service.checkWorktree(app);
+    expect(shown.other).toBe(2);
+    h.index.sessions.upsertFromSummary(summary({ sessionId: first.engineSessionId!, directory: repo.root, newestCwd: repo.root, size: 200 }));
+    const next = h.index.sessions.upsertFromSummary(summary(launched)).record;
+    h.index.sessions.update(next.appId, { archived: true });
+    expect((await h.service.checkWorktree(app)).other).toBe(2);
     await expect(h.service.removeWorktree(app, shown, false)).rejects.toThrow(/changed/);
-    const held = await h.service.checkWorktree(app);
-    expect(held.terminals).toBe(1);
-    await expect(h.service.removeWorktree(app, held, true)).rejects.toThrow(/using/);
-    h.host.ptyHost = async () => ({ ptys: [], elsewhere: [] });
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('follows the same terminal shell into the worktree after preview, not its launch folder', async () => {
+    const shell = spawn('/bin/sh', [], { cwd: h.work, env: { TARGET: path } });
+    try {
+      await once(shell, 'spawn');
+      h.host.ptyHost = async () => ({ ptys: [{ ptyId: 'pty1', cwd: h.work, alive: true, pid: shell.pid }], elsewhere: [] });
+      const shown = await h.service.checkWorktree(app);
+      expect(shown.terminals).toBe(0);
+      const changed = once(shell.stdout, 'data');
+      shell.stdin.write('cd "$TARGET" && pwd\n');
+      expect(String((await changed)[0]).trim()).toBe(path);
+      await expect(h.service.removeWorktree(app, shown, false)).rejects.toThrow(/changed/);
+      const held = await h.service.checkWorktree(app);
+      expect(held.terminals).toBe(1);
+      await expect(h.service.removeWorktree(app, held, true)).rejects.toThrow(/using/);
+    } finally {
+      shell.stdin.end();
+      await once(shell, 'close');
+    }
+  });
+
+  it('fails closed when the terminal is reported alive but its current directory is unknown', async () => {
+    h.host.ptyHost = async () => ({ ptys: [{ ptyId: 'pty1', cwd: h.work, alive: true, pid: 2147483647 }], elsewhere: [] });
+    await expect(h.service.checkWorktree(app)).rejects.toThrow(/terminal/);
+  });
+
+  it('reads ignored build output concurrently in a stable order, including the last file', async () => {
+    writeFileSync(repo.path('.git/info/exclude'), 'build/\n');
+    const out = path + '/build/chunks';
+    mkdirSync(out, { recursive: true });
+    for (let n = 0; n < 100; n++) writeFileSync(out + '/' + n, String(n));
+    const shown = await h.service.checkWorktree(app);
+    expect(shown.ignored).toBe(100);
+    let active = 0;
+    let peak = 0;
+    gate.opening = async (name) => {
+      if (!name.startsWith(out + '/')) return;
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, name.endsWith('/0') ? 30 : 1));
+      active--;
+    };
+    expect(await h.service.checkWorktree(app)).toEqual(shown);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThan(100);
+    gate.opening = null;
+    writeFileSync(out + '/99', 'xx');
+    await expect(h.service.removeWorktree(app, shown, true)).rejects.toThrow(/changed/);
+  });
+
+  it('refuses a scan that exceeds its deadline rather than continuing a discard', async () => {
+    writeFileSync(file, 'changed');
+    const shown = await h.service.checkWorktree(app);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    gate.opening = async (name) => { if (name === file) vi.advanceTimersByTime(300_000); };
+    await expect(h.service.removeWorktree(app, shown, true)).rejects.toThrow(/too long|timed out/);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('notices a further edit while waiting for the terminal check after hashing', async () => {
+    writeFileSync(file, 'first');
+    const shown = await h.service.checkWorktree(app);
+    h.host.ptyHost = async () => {
+      writeFileSync(file, 'later');
+      return { ptys: [], elsewhere: [] };
+    };
+    await expect(h.service.removeWorktree(app, shown, true)).rejects.toThrow(/changed/);
+    expect(readFileSync(file, 'utf8')).toBe('later');
+  });
+
+  it('checks the live process table and registry again before removing', async () => {
+    const shown = await h.service.checkWorktree(app);
     h.host.reserve('other', { cwd: path });
     h.host.hold(sessionIdFor(0x1236), { kind: 'terminal', pid: 444 }, path);
     expect((await h.service.checkWorktree(app)).running).toBe(2);
