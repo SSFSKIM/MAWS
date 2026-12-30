@@ -4,6 +4,7 @@
 // profile serves is `connecting` from launch until its link first answers, then `up` or `down`. `generation` counts a
 // machine's welcomes (+1 each), so the renderer can tell a restarted machine, whose counters start afresh (M4).
 import * as z from 'zod';
+import { DepartureMarkSchema, DepartureSchema } from '../../machine/departures';
 import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
 import { MACHINE_RIGHTS } from './remote';
@@ -50,8 +51,10 @@ export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSch
 
 export const commands = {
   'machines.list': { input: z.void(), output: MachinesSchema, owner: 'main' },
+  'machines.departures': { input: z.strictObject({ mark: z.unknown() }), output: z.strictObject({ told: z.record(z.string(), DepartureSchema), mark: DepartureMarkSchema }).nullable(), owner: 'main' }, // RW11 H3: what a window's store is to be told since its mark; null: nobody is signed in
 } as const satisfies Record<`machines.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
   'machines.changed': MachinesSchema, // on every transition, the whole list
+  'machines.departuresChanged': z.strictObject({}), // RW11 H3: the org's state moved: what a window keeps of other machines asks `machines.departures`
 } as const satisfies Record<`machines.${string}`, z.ZodType>;

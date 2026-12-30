@@ -5,7 +5,7 @@
 // production holds `signedOut()`, a development build may hold dev-session.ts's, and the suites hold `heldOrgSession`.
 //
 // Electron-free: it runs under vitest's node project, and step-up.ts is imported for its types only.
-import type { DeviceIdentity, OrgView } from '../../../apps/org-protocol/src/index.ts';
+import type { DeviceIdentity, OrgView, SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import type { StepUpSigner } from '../device/step-up';
 
 export interface OrgSession {
@@ -18,11 +18,14 @@ export interface OrgSession {
   onChanged(listener: () => void): () => void;
 }
 
+/** The states recoveries rewound away, of a provider that keeps them (held.ts). */
+export type Superseded = { superseded?(): readonly SignedOrgState[] };
+
 export interface SignedIn {
   /** clientClass 'native-mac'; channelKey from loadDeviceKeys; build: main's build string; capabilities DEVICE_CAPABILITIES (P5 O7 M2). */
   identity: DeviceIdentity;
   /** Verified; its provider persists what `advance` adopts, and fires `onChanged` when it adopts a head. */
-  view: OrgView;
+  view: OrgView & Superseded;
   /** createStepUp over the same keys file's step-up key (P5 O8 M6b: with `signActions`, several acts under one confirmation). */
   stepUp: StepUpSigner;
   /** null: no hub; the direct carrier only. */
