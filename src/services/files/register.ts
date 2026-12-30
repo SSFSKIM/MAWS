@@ -93,6 +93,17 @@ export function registerFilesHandlers(records: (appSessionId: AppSessionId) => A
   };
   register('files.list', ({ appSessionId, path }, context?: HandlerContext) => files.list({ appSessionId: session(appSessionId), path }, remote(context)));
   register('files.read', (input, context?: HandlerContext) => files.read({ ...input, appSessionId: session(input.appSessionId) }, callerOf(context), endOf(input.named, context)));
+  // X10: the endpoint judged this part's own right, under the claim of the device sending it.
+  register('files.writePart', async ({ part, ...target }, context) => {
+    if (!context?.remote || !context.op) throw new Error(FILES_REFUSAL);
+    const content = files.saves.take(context.op, target, part);
+    return typeof content === 'string' ? files.write({ ...target, content }, true, context.op.opId) : content;
+  });
+  register('files.writeOutsidePart', async ({ part, ...target }, context) => {
+    if (!context?.remote || !context.op) throw new Error(FILES_REFUSAL);
+    const content = files.saves.take(context.op, target, part);
+    return typeof content === 'string' ? files.writeOutside({ ...target, content }, claimedOf(context)) : content;
+  });
   register('files.write', (input, context?: HandlerContext) => files.write({ ...input, appSessionId: session(input.appSessionId) }, remote(context), context?.op?.opId)); // E5
   // UX wave U6e (§B, Wiring): the save outside the folders asks by name, so it waits for the transcript as long as its
   // client lives; the grant is main's alone (main-only), refused for a caller from another machine. U6f: the save from

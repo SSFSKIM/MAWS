@@ -228,7 +228,7 @@ const WAITS_POLL_MS = 500;
  * is its own flow, and bulk.
  */
 const sendAs = ({ action, opId }: Entry): SendAs => {
-  if (action === null || action.action === 'files.upload') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
+  if (action === null || action.action === 'files.upload' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart' || action.action === 'folder.writePart') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
   return { flow: `act:${action.session ?? ''}`, as: 'live' };
 };
 

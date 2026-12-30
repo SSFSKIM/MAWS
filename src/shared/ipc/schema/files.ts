@@ -296,6 +296,18 @@ const decodedLength = (base64: string) => (base64.length / 4) * 3 - (base64.ends
 // one file's part: every part before the last exactly REMOTE_UPLOAD_PART_BYTES decoded, the last at most that. The
 // service stages the parts in order and moves the whole into place at the last, which alone answers its path.
 export const REMOTE_UPLOAD_PART_BYTES = 2 * MiB;
+// X10: bytes of one version, at an offset. A part replaces content only on the new rows: ignoring a field must never save an empty file.
+export const SavePartSchema = z.strictObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),
+  sha256: HashSchema,
+  bytes: z.number().int().positive().max(FILES_WRITE_MAX_BYTES),
+  offset: z.number().int().nonnegative().max(FILES_WRITE_MAX_BYTES),
+  data: z.base64().min(4).max(encodedLength(REMOTE_UPLOAD_PART_BYTES)),
+});
+export type SavePart = z.infer<typeof SavePartSchema>;
+export const MoreSchema = z.strictObject({ status: z.literal('more'), offset: z.number().int().positive() });
+const SavedPartSchema = z.discriminatedUnion('status', [...FilesWriteOutputSchema.options, MoreSchema]);
+
 export const UploadPartSchema = z.strictObject({ upload: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/), index: z.number().int().nonnegative(), last: z.boolean() });
 export type UploadPart = z.infer<typeof UploadPartSchema>;
 export const FilesUploadInputSchema = z
@@ -373,6 +385,8 @@ export const commands = {
   'files.unwatch': { input: SessionPathSchema, output: z.void(), owner: 'machine' },
   'files.openExternal': { input: FilesOpenExternalInputSchema, output: FilesOpenExternalOutputSchema, owner: 'machine' },
   // E5 start: the hash-checked save. Not a read: never in the renderer's QUERY_COMMANDS.
+  'files.writePart': { input: FilesWriteInputSchema.omit({ content: true }).extend({ part: SavePartSchema }), output: SavedPartSchema, owner: 'machine' },
+  'files.writeOutsidePart': { input: FilesWriteOutsideInputSchema.omit({ content: true }).extend({ part: SavePartSchema }), output: SavedPartSchema, owner: 'machine' },
   'files.write': { input: FilesWriteInputSchema, output: FilesWriteOutputSchema, owner: 'machine' },
   // E5 end
   // UX wave U6e: the save of a file outside the session's directories (bridged), and the grant of a chosen file

@@ -612,6 +612,34 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
 
   // ---- P5 O7 M4 ------------------------------------------------------------------------------------------------------
 
+  it('saves over 4 MiB across a cut, by offset, without changing the file before the last part', async () => {
+    const l = await lab();
+    const repo = await gitRepo();
+    l.place('app-r', 'eng-r', { directory: repo.root });
+    checkoutServices(l, repo);
+    const path = repo.path('notes.txt');
+    writeFileSync(path, 'old');
+    const write = l.f.spine.handlers.get('files.writePart')!;
+    const offsets: number[] = [];
+    l.f.spine.handle('files.writePart', async (input, context) => {
+      offsets.push((input as { part: { offset: number } }).part.offset);
+      expect(readFileSync(path, 'utf8')).toBe('old');
+      const answer = await write(input, context);
+      if (offsets.length === 1) {
+        const { carrier, tap } = l.a.carriers.at(-1)!;
+        tap.mute = true;
+        setTimeout(() => carrier.close('dropped'), 20);
+      }
+      return answer;
+    });
+    const content = 'a'.repeat(2 * MiB - 1) + '한글'.repeat(500_000);
+    const input = { appSessionId: 'app-r', path, content, expectedHash: sha256('old') };
+    expect(await l.a.cmd('files.write', input)).toEqual({ status: 'ok', hash: sha256(content) });
+    expect(offsets).toEqual([0, 2 * MiB, 4 * MiB]);
+    expect(readFileSync(path, 'utf8') === content).toBe(true);
+    expect(l.a.carriers.length).toBeGreaterThan(1);
+  });
+
   it('uploads a 5 MiB file in three parts, each its own act, across a forced drop, writing it once', async () => {
     const l = await lab();
     const repo = await gitRepo();

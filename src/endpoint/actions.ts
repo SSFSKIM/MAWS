@@ -130,7 +130,7 @@ export const STOP_WAIT_MS = 2000;
  * M6a) a composer's draft, written at each pause in the typing, which no handler reads a proof from, or (UX wave U6f,
  * point 3; RW9 F3) a file's save, whose args hold the file's text.
  */
-export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'files.writeOutside', 'files.write', 'folder.write']);
+export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart']);
 /** The setup acts that read in their checked directory, and so take the asking member's opens with it. */
 const OPENED_ACTS: ReadonlySet<string> = new Set(['session.projects.addFolder', 'session.projects.relocate']);
 
@@ -505,6 +505,19 @@ export class Actions {
       }
       return;
     }
+    // A re-enrollment or a handoff to a different engine session cannot complete a prefix already held. Folder
+    // saves have the enrollment in their checked X7 binding. The operation's fingerprint stays the signed one's.
+    let scoped: Record<string, unknown> | undefined;
+    if (action.action === 'files.writePart' || action.action === 'files.writeOutsidePart') {
+      const ctx = this.ctx.standings?.();
+      const held = ctx?.org();
+      if (!ctx || !held) return refuse('unavailable');
+      const word = await ctx.enrollments.word(held.org, channel.member, held.machine);
+      if (channel.closed) return;
+      const part = (action.args as CommandInput<'files.writePart'>).part;
+      const id = createHash('sha256').update(JSON.stringify([word, action.action, decision.target, part.id])).digest('base64url');
+      scoped = { ...action.args, part: { ...part, id } };
+    }
     if (decision.stands?.() === false) return this.#again(m, refuse);
 
     if (row.executor === 'sminos') {
@@ -596,7 +609,7 @@ export class Actions {
         // P5 O7 M9: a setup act runs on the directory the setup policy checked, guarded by the asking member's opens; the
         // sealed action keeps what was signed. The project registry: its other args go as signed (`addFolder`'s `into` and
         // `own`, `relocate`'s row), and the acts that read in the directory take the opens (M9's review 1, F1).
-        const setupInput = decision.setup === undefined ? action.args : { ...action.args, directory: decision.setup.directory, ...(OPENED_ACTS.has(action.action) ? { opened: decision.setup.opened } : {}) };
+        const setupInput = decision.setup === undefined ? (scoped ?? action.args) : { ...action.args, directory: decision.setup.directory, ...(OPENED_ACTS.has(action.action) ? { opened: decision.setup.opened } : {}) };
         const opened = decision.opened === undefined ? setupInput : { ...setupInput, opened: decision.opened }; // a link's (Fix 1c)
         const input = folder !== undefined ? placedInput(action.args as CommandInput<'pty.spawnIn'>, folder) : judged === undefined ? opened : { ...opened, judged };
         // the question sheet's C6.1 (N9): every machine act's claim says the asking device's class; `pty.op`'s takes none

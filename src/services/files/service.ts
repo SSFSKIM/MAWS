@@ -121,6 +121,7 @@ import type { FileLinks, LinkWhy } from './links';
 import { fileMime, isTextMime } from './mime';
 import { NAMED_PATH_MAX, NAMED_WAIT_MS, type AgentOf, type Naming } from './named';
 import { checkoutOf } from './checkout'; // RW9 F3
+import { SaveParts } from './save-parts';
 import { createInPlace, type Ending } from './in-place'; // RW9 F3
 import { listOutsideFolder, refused as refusedListing, walkOutside } from './outside-list';
 import { sameIdentity, WatchTable, type Holder, type Identity, type Installation } from './watch';
@@ -240,6 +241,7 @@ const SAVES: ReadonlySet<Mark> = new Set(['chosen', 'linked', 'sent', 'named']);
 // roots leave out the machine's home and anything above it. U6f: where U6e took `remote`, `read`, `writeOutside` and
 // `grant` take the caller, absent this machine's own client.
 export interface FilesService {
+  readonly saves: SaveParts;
   // RW9 F1: the same boundary over a checked folder (`RootFolder`), for a caller on another machine alone. `readIn`
   // answers the version of the file its bytes are of; a listing asks nothing of Git
   listIn(folder: RootFolder, path?: string): Promise<FilesListOutput>;
@@ -325,6 +327,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
   const at = async (point: BoundaryPoint, path: string) => {
     await hooks?.at?.(point, path);
   };
+  const saves = new SaveParts();
   const place = createInPlace({ dir: journal, log, at, ended: saveEnded });
   const watches = new WatchTable({ emit, emitFolder, beforeBatch: (real) => at('before-batch', real) });
   // Per confirmed file identity (`dev:ino`), the tail of its writes' chain: two writes of one file (two tabs, two
@@ -1253,6 +1256,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
     list,
     read,
     readResolved, // P3-L (M6b fix wave 2)
+    saves,
     write,
     writeOutside, // U6e
     grant, // U6e
@@ -1278,6 +1282,7 @@ export function createFilesService({ records, hooks, emit = () => {}, emitFolder
     },
     watching: () => watches.watching(),
     dispose: () => {
+      saves.dispose();
       place.dispose();
       watches.dispose();
     },

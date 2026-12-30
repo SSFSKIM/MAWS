@@ -631,6 +631,27 @@ describe('sends', () => {
     expect(await l.adapter.outcome('never-named')).toMatchObject({ ok: false, error: { issues: { unknown: 'lost' } } });
   });
 
+  it.each([5000, 5001])('after %i ms away, only a cut of at most five seconds lets the save go on', async (away) => {
+    const l = lab();
+    l.link.peers = [...l.link.peers, 'rl2.paced', 'rl2.save-parts'];
+    const saving = l.cmd('files.write', { appSessionId: APP, path: '/site/a', content: 'x'.repeat(5 * 1024 ** 2), expectedHash: 'a'.repeat(64) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts[0].request.action).toBe('files.writePart');
+    l.link.lose();
+    await vi.advanceTimersByTimeAsync(away);
+    l.link.relink();
+    l.link.acts[0].settle({ state: 'done', result: { status: 'more', offset: 2 * 1024 ** 2 } });
+    await vi.advanceTimersByTimeAsync(0);
+    if (away > 5000) {
+      expect(l.link.acts).toHaveLength(1);
+      expect(await saving).toMatchObject({ ok: false, error: { message: expect.stringMatching(/not saved/i) } });
+    } else {
+      expect(l.link.acts[1].request.args).toMatchObject({ part: { offset: 2 * 1024 ** 2 } });
+      l.link.acts[1].settle({ state: 'refused', reason: 'grade' });
+      expect(await saving).toMatchObject({ ok: false });
+    }
+  });
+
   // RW9 F3: a second save would find the first one's text on the disk and call it someone else's
   it('answers a save still out at the pending bound as asked about, makes no second one, and gives its end by its name', async () => {
     const l = lab();
