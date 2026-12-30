@@ -30,12 +30,13 @@
 // (`rightsMoved`) reads every feed's ranks again, its queued event held meanwhile.
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
-import { holdsArtifact, holdsLinked, type ArtifactRanks, type CachedPlacement } from './artifacts';
+import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import type { SessionRanks } from './authorize';
 import type { Leases } from './leases';
 import { dispatchAs, type EndpointServices } from './services';
 import { withoutVia } from './session-safe';
 import type { Subscription } from './subscriptions';
+import { holdsSession } from './whose-session';
 
 export type ArtifactsFeedsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -242,7 +243,7 @@ export class ArtifactsFeeds {
     }
     const resolved = placed.resolved;
     if (resolved.kind !== 'artifact') return 'withdrawn'; // unknown to the store: nobody's but its owners'
-    return holdsArtifact(resolved, false, (session) => holdsLinked(ranks, session, 'view')) ? 'stands' : 'withdrawn';
+    return holdsArtifact(resolved, false, (session) => holdsSession(ranks, session, 'view')) ? 'stands' : 'withdrawn';
   }
 
   /** Placements no waiting or queued event names are let go. */

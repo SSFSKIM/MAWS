@@ -301,9 +301,12 @@ export interface RemoteLaneB {
   forward: {
     open(input: CommandInput<'remote.forward.open'>): Promise<CommandResult<'remote.forward.open'>>;
     close(input: CommandInput<'remote.forward.close'>): Promise<CommandResult<'remote.forward.close'>>;
-    /** The in-app browser's reads of the listeners (src/main/browser/forwarded.ts). */
-    listening: RemoteForwards['listening'];
-    at: RemoteForwards['at'];
+    /** The in-app browser's own way to a port, with no listener (src/main/browser/forwarded.ts). */
+    grant(input: CommandInput<'remote.forward.open'>): Promise<CommandResult<CommandName>>;
+    granted: RemoteForwards['granted'];
+    connect: RemoteForwards['connect'];
+    release: RemoteForwards['release'];
+    refusal: RemoteForwards['refusal'];
   };
   /** P5 O7 M6: every RL2 machine's attention, from its feed, for the badge and the notifier. */
   attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain' | 'join'>;
@@ -1471,7 +1474,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (needs !== undefined) {
       const peers = link.peerCapabilities();
       if (peers !== null && !peers.includes(needs)) return refusalResult(name, link.name, 'not-offered');
-      if (name === 'history.window') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
+      if (name === 'history.window' || name === 'history.find') return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(inTurn(link, () => true, 'bulk'), name, fields, { oneChannel: true });
       if (SESSION_CALLS.has(name)) return peers === null ? failure('host_unavailable', `${name}: machine ${link.name} is not reachable`) : callOverLink(link, name, fields, { oneChannel: true });
       if (GIT_READ_CALLS.has(name)) {
         if (peers === null) return failure('host_unavailable', `${name}: machine ${link.name} is not reachable`);
@@ -1566,7 +1569,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => name === 'history.window' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
+    handles: (name) => name === 'history.window' || name === 'history.find' || ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || LAUNCH_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name) || folders.handles(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);
@@ -1592,8 +1595,18 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         }
       },
       close: async (input) => (forwards.close(input), { ok: true, value: undefined }),
-      listening: (machine, port) => forwards.listening(machine, port),
-      at: (localPort) => forwards.at(localPort),
+      grant: async (input) => {
+        try {
+          return await forwards.grant(input);
+        } catch (error) {
+          deps.log(`lane B: opening port ${input.port} on ${input.machine} failed: ${(error as Error).message}`);
+          return failure('internal', (error as Error).message);
+        }
+      },
+      granted: (machine, port) => forwards.granted(machine, port),
+      connect: (machine, port, near, opened) => forwards.connect(machine, port, near, opened),
+      release: (machine, port) => forwards.release(machine, port),
+      refusal: (machine, port) => forwards.refusal(machine, port),
     },
     spawnsKept: () => spawns.kept(),
     chooserRead(machine, read, startedAt, answeredAt) {

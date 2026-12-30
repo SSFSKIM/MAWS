@@ -160,7 +160,7 @@ async function screencast(n:Native,url:string) {
 }
 
 // WebContentsView is a sibling of the window renderer, not an iframe. Check the
-// selected tab's machine, port mapping and visible attachment before taking pixels.
+// selected tab's machine, address and visible attachment before taking pixels.
 async function embedded(n:Native,url:string,agent:boolean) {
   const {page,app} = n.app;
   const machine = n.scene?.b.ref;
@@ -170,7 +170,6 @@ async function embedded(n:Native,url:string,agent:boolean) {
   if (machine) await painted(selected.locator('[data-forward-mark]'));
   if (agent) await painted(selected.locator('[data-agent-badge]'));
   const tabId = (await selected.getAttribute('data-browser-chip'))!;
-  const source = new URL(url);
   async function checked() {
     const tab = await page.evaluate(async ({machine,id,tabId})=>{
       const list = await window.maws.invoke('browser.tabs.list',{appSessionId:id} as never,machine);
@@ -178,10 +177,8 @@ async function embedded(n:Native,url:string,agent:boolean) {
     },{machine,id:n.session,tabId});
     if (!tab || tab.covered || tab.suspended || tab.placedIn?.surface !== 'panel') return null;
     if (machine) {
-      const forward = tab.forward;
-      if (!forward || forward.machine !== machine || forward.port !== Number(source.port) ||
-        forward.localPort === forward.port || tab.url !== 'http://127.0.0.1:'+forward.localPort+source.pathname) return null;
-    } else if (tab.url !== url || Boolean(tab.agentBadge) !== agent || tab.forward) return null;
+      if (tab.machine !== machine || tab.url !== url) return null;
+    } else if (tab.url !== url || Boolean(tab.agentBadge) !== agent || tab.machine !== undefined) return null;
     return tab.url;
   }
   return {

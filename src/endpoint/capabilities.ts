@@ -3,9 +3,10 @@
 // `executor`, a new optional field an older endpoint would find malformed, or a stream, only to an endpoint whose `h2`
 // listed it, since an older one would close the channel; each milestone that adds one appends it here and moves
 // `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
-import { PLACES_CAPABILITY } from '@shared/graph/history-place';
+import { PLACES_CAPABILITY, PLACES_FIND_CAPABILITY } from '@shared/graph/history-place';
 
 export const ENDPOINT_CAPABILITIES = [
+  PLACES_FIND_CAPABILITY,
   PLACES_CAPABILITY, // RW10 X9: with an engine host that serves history.window
   // M2: `query.executor` may be `machine`, the services' ledger (`machine.op`, `machine.opQuery`).
   'rl2.executor.machine',
@@ -172,4 +173,7 @@ export const ENDPOINT_CAPABILITIES = [
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
+  // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
+  // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
+  'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
 ] as const;

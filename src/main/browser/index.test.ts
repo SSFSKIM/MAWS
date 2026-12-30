@@ -57,7 +57,9 @@ vi.mock('electron', () => ({
     fromPartition: () => ({
       getUserAgent: () => 'UA Electron/1',
       setUserAgent: () => {},
-      webRequest: { onBeforeRequest: (listener: typeof fakes.request) => void (fakes.request = listener) },
+      webRequest: { onBeforeRequest: (listener: typeof fakes.request) => void (fakes.request = listener), onBeforeSendHeaders: () => {} },
+      setProxy: async () => {}, clearStorageData: async () => {}, clearCache: async () => {}, clearAuthCache: async () => {}, closeAllConnections: async () => {},
+      cookies: {},
       getPreloadScripts: () => [],
       registerPreloadScript: () => {},
       setPermissionRequestHandler: () => {},
@@ -98,7 +100,11 @@ function fakeIndex(known: string[], unavailable: string | null = null) {
 function fakeData() {
   const told: unknown[][] = [];
   const data = {
-    history: { visit: () => {}, setTitle: () => {}, suggest: () => [] },
+    history: {
+      visit: () => {}, setTitle: () => {}, suggest: () => [],
+      removePartition: (partition: string) => void told.push(['history', partition]),
+      removeImportedExcept: (prefix: string, keep: string[]) => void told.push(['history but', prefix, keep]),
+    },
     reattach: (sessions: Iterable<string> | null) => void told.push(['reattach', sessions === null ? null : [...sessions]]),
     sessionChanged: (appSessionId: string, removed: boolean) => void told.push(['changed', appSessionId, removed]),
   };
@@ -320,8 +326,8 @@ describe("startBrowser: cua's primitive server (E13)", () => {
 // E13 end
 
 // P5 O7 M3: the in-app browser for a session on another machine (src/main/browser/machines.ts, forwarded.ts): its tabs
-// are this Mac's, keyed by the session's address, kept across a relaunch, said from its machine with its bare id; a
-// forwarded port's tab opens its forward again lazily.
+// are this Mac's, keyed by the session's address, kept across a relaunch, said from its machine with its bare id; a page
+// of the machine's opens its port again lazily.
 describe('startBrowser: a session on another machine', () => {
   const LOCAL = 'LocalMachineRef0000' as never;
   const OTHER = 'OtherMachineRef0000' as never;
@@ -330,36 +336,44 @@ describe('startBrowser: a session on another machine', () => {
   const R_KEY = `${OTHER}/${R}`; // the store's key of OTHER's session R (machines.ts)
   const FORWARDED = { tabId: 'b_cccccccccccc', appSessionId: R_KEY, partition: DEFAULT_PARTITION, url: 'http://127.0.0.1:49152/app/?q=1', title: 'Dev', favicon: null, zoom: 1, createdAt: 'c', lastShownAt: 'l', forward: { machine: OTHER, port: 5173, localPort: 49152 } };
   type Handler = (input: unknown, context: unknown) => unknown;
-  type Listed = { tabs: { tabId: string; appSessionId: string; forward?: unknown }[]; selected: Record<string, string | null> };
+  const PAGE = 'http://localhost:5173/app/?q=1'; // what that file says, written by a build that loaded it from a listener
+  type Listed = { tabs: { tabId: string; appSessionId: string }[]; selected: Record<string, string | null> };
 
-  function lab(answer: () => Promise<unknown> = async () => ({ ok: true, value: { localPort: 50001 } })) {
+  function lab(answer: () => Promise<unknown> = async () => ({ ok: true, value: undefined }), listen: (n: number) => Promise<unknown> = async () => ({ ok: true, value: { localPort: 50001 } })) {
+    let listens = 0;
     mkdirSync(join(userData, 'browser'));
     const file = join(userData, 'browser', 'tabs.json');
     writeFileSync(file, JSON.stringify({ version: 1, tabs: [tab('b_aaaaaaaaaaaa', A), FORWARDED], selected: { [A]: 'b_aaaaaaaaaaaa', [R_KEY]: FORWARDED.tabId }, machines: { [R_KEY]: OTHER } }));
     const handlers = new Map<string, Handler>();
     const here: Array<[string, unknown]> = [];
     const fromThere: Array<[unknown, string, unknown]> = [];
-    let live: number | null = null;
+    let live = false;
     const opens: Array<[unknown, number]> = [];
     const forwards = {
-      open: vi.fn(async (machine: never, port: number) => {
+      grant: async (machine: never, port: number) => {
         opens.push([machine, port]);
-        const result = (await answer()) as { ok: boolean; value?: { localPort: number } };
-        if (result.ok) live = result.value!.localPort;
+        const result = (await answer()) as { ok: boolean };
+        live = result.ok;
         return result as never;
-      }),
-      listening: () => live,
-      at: () => null,
+      },
+      granted: () => live,
+      release: () => {},
+      refusal: () => null,
+      connect: () => {},
+      open: async () => (await listen(++listens)) as never,
     };
+    let enrolled: (now: Map<never, string>) => void = () => {};
+    const { data, told } = fakeData();
     const browser = start(fakeIndex([A]).index, {
+      data,
       register: ((name: string, handler: Handler) => void handlers.set(name, handler)) as never,
       emit: ((name: string, payload: unknown) => void here.push([name, payload])) as never,
-      remote: { local: LOCAL, emitFrom: ((machine: unknown, name: string, payload: unknown) => void fromThere.push([machine, name, payload])) as never, forwards },
+      remote: { local: LOCAL, emitFrom: ((machine: unknown, name: string, payload: unknown) => void fromThere.push([machine, name, payload])) as never, forwards, onEnrolled: (listener) => ((enrolled = listener as never), () => {}), nameOf: () => 'Other' },
     });
     const call = (name: string, input: unknown, target: unknown) => handlers.get(name)!(input, { ...contextOf(fakes.win.webContents), target });
     let requests = 0;
     const request = (url: string, webContents: unknown) => new Promise((resolve) => fakes.request!({ id: ++requests, url, resourceType: 'mainFrame', webContents }, resolve));
-    return { file, browser, call, here, fromThere, opens, request };
+    return { file, browser, call, here, fromThere, opens, request, told, settled: (...of: [never, string][]) => enrolled(new Map(of)) };
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const changed = (events: Array<[unknown, string, unknown]>) =>
@@ -371,18 +385,18 @@ describe('startBrowser: a session on another machine', () => {
   it('keeps its tabs at boot, lists them only for its machine with its bare id, and says their changes from it', async () => {
     const l = lab();
     expect(l.browser.store.list().tabs.map((t) => t.tabId)).toEqual(['b_aaaaaaaaaaaa', FORWARDED.tabId]); // the spine knows only A
-    expect(l.opens).toEqual([]); // restored suspended, its forward not opened
+    expect(l.opens).toEqual([]); // restored suspended, its port not opened
     const mine = l.call('browser.tabs.list', {}, LOCAL) as Listed;
     expect([mine.tabs.map((t) => t.tabId), mine.selected]).toEqual([['b_aaaaaaaaaaaa'], { [A]: 'b_aaaaaaaaaaaa' }]);
     const theirs = l.call('browser.tabs.list', { appSessionId: R }, OTHER) as Listed;
-    expect(theirs).toMatchObject({ tabs: [{ tabId: FORWARDED.tabId, appSessionId: R, forward: { machine: OTHER, port: 5173, localPort: 49152 } }], selected: { [R]: FORWARDED.tabId } });
+    expect(theirs).toMatchObject({ tabs: [{ tabId: FORWARDED.tabId, appSessionId: R, url: PAGE, machine: OTHER }], selected: { [R]: FORWARDED.tabId } });
     l.browser.store.update(FORWARDED.tabId, { title: 'Dev server' });
     l.browser.store.update('b_aaaaaaaaaaaa', { title: 'Local' });
     await settle();
     expect(changed(l.fromThere)).toEqual([[OTHER, R, [`${FORWARDED.tabId}@${R}`]]]);
     expect(l.here.map(([name, payload]) => [name, (payload as { appSessionId: string }).appSessionId])).toEqual([['browser.tabs.changed', A]]);
     l.browser.stop();
-    expect(JSON.parse(readFileSync(l.file, 'utf8'))).toMatchObject({ machines: { [R_KEY]: OTHER }, tabs: [{ tabId: 'b_aaaaaaaaaaaa' }, { tabId: FORWARDED.tabId, appSessionId: R_KEY, forward: FORWARDED.forward }] });
+    expect(JSON.parse(readFileSync(l.file, 'utf8'))).toMatchObject({ machines: { [R_KEY]: OTHER }, tabs: [{ tabId: 'b_aaaaaaaaaaaa' }, { tabId: FORWARDED.tabId, appSessionId: R_KEY, url: 'http://127.0.0.1:5173/app/?q=1', forward: { machine: OTHER, port: 5173, localPort: 5173 } }] }); // for a build from before
   });
 
   it('keeps two machines’ sessions of one bare id apart: their tabs, selections and events, whichever is listed last', async () => {
@@ -409,25 +423,39 @@ describe('startBrowser: a session on another machine', () => {
     expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toMatchObject({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
   });
 
-  it('loads a restored tab by the partition’s rule, which opens its forward again and takes the page there', async () => {
+  it('forgets what was visited on a machine with what its pages stored: when it goes, and at a start what one before left', async () => {
+    const l = lab();
+    expect(l.told).toContainEqual(['history but', 'persist:maws-machine-', []]);
+    l.settled([OTHER, 'mine']);
+    l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL);
+    const { storage } = l.browser.store.entry(FORWARDED.tabId)!;
+    expect(storage).toMatch(/^persist:maws-machine-/);
+    l.settled([OTHER, 'enrolled anew']);
+    expect(l.told).toContainEqual(['history', storage]);
+    expect(l.browser.store.entry(FORWARDED.tabId)!.view).toBeNull();
+    l.browser.stop();
+  });
+
+  it('loads a restored tab by the partition’s rule, which opens its port again for the page as it is', async () => {
     const l = lab();
     expect(l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL)).toEqual({ accepted: true });
     const { view } = l.browser.store.require(FORWARDED.tabId);
-    expect(await l.request(FORWARDED.url, view!.webContents)).toEqual({ redirectURL: 'http://127.0.0.1:50001/app/?q=1' });
+    expect(await l.request(PAGE, view!.webContents)).toEqual({});
+    expect(l.browser.store.require(FORWARDED.tabId).storage).toMatch(/^persist:maws-machine-/);
     expect(l.opens).toEqual([[OTHER, 5173]]);
     l.browser.stop();
   });
 
-  it('marks the tab failed with why when its forward can’t be opened, and asks again only when asked', async () => {
+  it('marks the tab failed with why when its port can’t be opened, and asks again only when asked', async () => {
     const l = lab(async () => ({ ok: false, error: { code: 'host_unavailable', message: 'machine Other is not connected' } }));
     l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL);
     const wc = l.browser.store.require(FORWARDED.tabId).view!.webContents as unknown as import('node:events').EventEmitter;
-    expect(await l.request(FORWARDED.url, wc)).toEqual({ cancel: true });
-    wc.emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', FORWARDED.url, true);
-    expect(l.browser.store.require(FORWARDED.tabId).tab).toMatchObject({ failed: { forward: { machine: OTHER, port: 5173, why: 'unreachable' } }, loading: false, url: FORWARDED.url });
+    expect(await l.request(PAGE, wc)).toEqual({ cancel: true });
+    wc.emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', PAGE, true);
+    expect(l.browser.store.require(FORWARDED.tabId).tab).toMatchObject({ failed: { forward: { machine: OTHER, port: 5173, why: 'unreachable' } }, loading: false, url: PAGE });
     expect(l.opens).toHaveLength(1);
     l.call('browser.tabs.navigate', { tabId: FORWARDED.tabId, to: 'reload' }, LOCAL); // the error page's Retry
-    await l.request(FORWARDED.url, wc);
+    await l.request(PAGE, wc);
     expect(l.opens).toHaveLength(2);
     expect(l.browser.store.require(FORWARDED.tabId).tab.failed).toBeNull();
     l.browser.stop();
@@ -442,18 +470,20 @@ describe('startBrowser: a session on another machine', () => {
     expect(changed(l.fromThere)).toEqual([[OTHER, 'App-New', [`b_aaaaaaaaaaaa@App-New`, `${made.tabId}@App-New`]]]);
     l.call('browser.tabs.setMachine', { tabId: FORWARDED.tabId, machine: LOCAL }, LOCAL);
     const { tab: moved } = l.browser.store.require(FORWARDED.tabId);
-    expect([moved.machine, moved.url]).toEqual([LOCAL, 'http://127.0.0.1:5173/app/?q=1']);
+    expect([moved.machine, moved.url]).toEqual([LOCAL, PAGE]);
     l.browser.stop();
   });
 
-  it('opens a page of it in the default browser only while its port is open here', () => {
-    const l = lab();
-    const out = () => l.call('browser.tabs.openExternal', { tabId: FORWARDED.tabId }, LOCAL);
-    out();
+  it('opens a page of it in the default browser by a port of this Mac’s, never this Mac’s own of that number, and says when it can’t', async () => {
+    const l = lab(undefined, async (n) => (n === 1 ? { ok: false, error: { code: 'internal', message: 'no' } } : { ok: true, value: { localPort: 50001 } }));
+    const out = async () => (l.call('browser.tabs.openExternal', { tabId: FORWARDED.tabId }, LOCAL), await settle());
+    await out();
     expect(openExternal).not.toHaveBeenCalled();
+    expect(l.fromThere.at(-1)).toEqual([OTHER, 'browser.notice', { appSessionId: R, tabId: FORWARDED.tabId, kind: 'forwardRefused', name: 'Other' }]);
+    await out();
     l.call('browser.tabs.setMachine', { tabId: FORWARDED.tabId, machine: LOCAL }, LOCAL);
-    out();
-    expect(openExternal).toHaveBeenCalledWith('http://127.0.0.1:5173/app/?q=1');
+    await out();
+    expect(openExternal.mock.calls).toEqual([['http://127.0.0.1:50001/app/?q=1'], [PAGE]]);
     l.browser.stop();
   });
 

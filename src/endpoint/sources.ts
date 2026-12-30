@@ -46,6 +46,11 @@ export interface RecordSource {
    * just lost. Nobody's standing on a session can be told, their own included. Over at SETTLING_MS, sminos there or not.
    */
   settling?(): boolean;
+  /**
+   * RW10 X8: whether what this source says of an engine session, its record or none, is sminos's word now. False while the
+   * link's restatement is out, and while a frame of the session is being taken in: then no record is no answer.
+   */
+  knows?(engineSession: string): boolean;
   /** RW8: told as that ends, at each link, and maybe again after. */
   onSettled?(listener: () => void): () => void;
   /** The session's record, or null when this machine holds none for it (then nobody holds a rank on it). */

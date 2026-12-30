@@ -10,6 +10,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, session } from 'electron';
+import type { BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SpineView } from '@shared/spine/view';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -18,15 +19,18 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { BrowserData } from './data';
 import type { registerMainHandler } from '../ipc/router';
 import { PANEL_DROP_DELAY_MS } from '../layout/store';
+import type { NearEnd } from '../lane-b/remote-forward';
+import type { Enrolled } from '../machines/remote/source';
 import { isAppWindow } from '../windows';
 import { attachContextMenu } from './context-menu';
 import { Downloads, e2eSaveDir } from './downloads';
 import { Favicons } from './favicon';
-import { forwardedTabs, withMachines, type BrowserForwards } from './forwarded';
+import { forwardedTabs, withMachines, type BrowserForwards, type ForwardedTabs } from './forwarded';
 import { browserInspector } from './inspect';
 import { attachInputSeams } from './input';
 import { attachKeys, canShowBookmarksBar } from './keys';
 import { SessionMachines, type EmitFrom } from './machines';
+import { MachineStorage, PARTITION_PREFIX } from './machine-storage';
 import { MemorySampler, unseenSuspendMs } from './memory';
 import { Navigator } from './navigation';
 import { Partitions, readProfiles, tabPartition, type BrowserProfile } from './partition';
@@ -85,8 +89,16 @@ export interface BrowserDeps {
   // shapes' supervisor runs engine-host and pty-host alone, and refuses an owner it does not run
   machineHost?: boolean;
   // P5 O7 M3: a session of another machine's tabs (machines.ts: this machine, and its events said from theirs) and the
-  // forwarded ports their loopback links load from (forwarded.ts); without them (E4a's own tests) every session is local
-  remote?: { local: MachineRef; emitFrom: EmitFrom; forwards: BrowserForwards };
+  // ports of its machine their loopback pages are on (forwarded.ts); without them (E4a's own tests) every session is local
+  // RW9 F5: `connect` carries a connection to such a port (machine-proxy.ts); `onEnrolled` says whose each machine is, for
+  // what its pages store (machine-storage.ts)
+  remote?: {
+    local: MachineRef;
+    emitFrom: EmitFrom;
+    forwards: BrowserForwards & { connect(machine: MachineRef, port: number, near: NearEnd, opened?: () => void): void };
+    onEnrolled(listener: (enrolled: Enrolled | null) => void): () => void;
+    nameOf(machine: MachineRef): string;
+  };
   // UX wave U6b-5b: the app window's zoom (main's `zoomOf`), by which the view, the popup, the menus and the pin are placed
   // in window points; without it (E4a's own tests) every window is at 100 %
   zoomOf?(win: BrowserWindow): number;
@@ -123,18 +135,21 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
   // and `downloads`, declared below: a partition is first opened by a tab's open or load (resolvePartition,
   // createTabView), never while startBrowser runs, so both exist by then (startBrowser opens no tab, and a restored tab is
   // suspended until asked).
+  // RW9 F5: another machine's pages live in a storage of their own, reached through a proxy to that machine
+  const storages: MachineStorage | null = remote ? new MachineStorage({ userData, allowed: (machine, port) => forwarded!.inUse(machine, port), connect: remote.forwards.connect, log: (line) => console.warn(line) }) : null;
   const partitions = new Partitions(
     (partition) => session.fromPartition(partition),
-    [(ses) => registerBrowserPreload(ses), (ses, partition) => preparePermissions(store)(ses, partition), (ses, partition) => downloads.prepare()(ses, partition)],
+    [(ses, partition) => storages?.prepare(ses, partition), (ses) => registerBrowserPreload(ses), (ses, partition) => preparePermissions(store)(ses, partition), (ses, partition) => downloads.prepare()(ses, partition)],
   );
   const writer = new TabsFileWriter(tabsFile, () => {
     const snapshot = store.snapshot();
     // the selection's keys too: a remote session whose last tab closed keeps its selection, and so its machine
     return { ...snapshot, ...machines?.kept([...snapshot.tabs.map((tab) => tab.appSessionId), ...Object.keys(snapshot.selected)]) };
-  });
+  }, remote?.local);
   const store: TabStore = new TabStore({
     emit,
     createView: createTabView(partitions),
+    ...(remote && { storageFor: (entry: TabEntry, url: string) => forwarded!.storageFor(entry, url) }), // RW9 F5
     resolvePartition: (appSessionId, tabId) => {
       const { partition, notice } = tabPartition(settings().profile, profiles(), partitions);
       if (notice) emit('browser.notice', { appSessionId, tabId, kind: notice.kind, name: notice.name });
@@ -151,8 +166,47 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     ...(machines && remote && { machineOf: (key: AppSessionId) => (machines.machineOf(key) === remote.local ? undefined : machines.machineOf(key)) }),
     reloadForAgent: (tabId) => navigator.reloadForAgent(tabId), // U12a: show_pane's reload, never the person's input
   });
-  const forwarded = remote ? forwardedTabs({ store, forwards: remote.forwards, local: remote.local, log: (line) => console.warn(line) }) : null;
-  if (forwarded) partitions.registerRequestRule((details) => forwarded.rule(details)); // RW9 F5: every load's `localhost`
+  const forwarded: ForwardedTabs | null = remote && storages
+    ? forwardedTabs({
+        store,
+        forwards: remote.forwards,
+        storages,
+        local: remote.local,
+        log: (line) => console.warn(line),
+      })
+    : null;
+  if (forwarded) {
+    partitions.registerRequestRule((details, partition) => forwarded.rule(details, partition)); // RW9 F5: every load's `localhost`
+    partitions.registerPreparer((ses) =>
+      ses.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'], types: ['mainFrame'] }, (details, callback) => {
+        const sent = forwarded.sent(details, ses.cookies);
+        if (sent === undefined) return callback({});
+        void Promise.resolve(sent).then(callback, () => callback({ cancel: true }));
+      }),
+    );
+  }
+  // what was visited on a machine goes with what its pages stored; a failing index keeps nothing else from going
+  const forgetVisits = (forget: () => unknown) => {
+    try {
+      forget();
+    } catch (error) {
+      console.warn('[browser] visits to a machine’s pages could not be deleted:', error instanceof Error ? error.message : error);
+    }
+  };
+  storages?.onRetired((partition) => {
+    for (const entry of store.all()) if (entry.storage === partition && entry.view) store.suspend(entry.tab.tabId);
+    forgetVisits(() => data.history.removePartition(partition));
+  });
+  if (storages) forgetVisits(() => data.history.removeImportedExcept(PARTITION_PREFIX, storages.partitions()));
+  const stopEnrolled = remote?.onEnrolled((enrolled) => storages!.settle(enrolled));
+  // the machine's proxy asks whoever comes to it for its secret: a page's request, and one with no page behind it
+  const answerProxy = (event: Electron.Event, _contents: unknown, _details: unknown, asked: Electron.AuthInfo, callback: (username?: string, password?: string) => void) => {
+    const answer = storages?.credentials(asked);
+    if (!answer) return;
+    event.preventDefault();
+    callback(answer.username, answer.password);
+  };
+  if (storages) app.on('login', answerProxy);
   if (restored.tabs.length !== file.tabs.length) writer.markDirty();
   const focusEmulation = focusEmulationMode(env);
   const windowOf = (sender: Electron.WebContents) => {
@@ -176,14 +230,23 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     agent: { owns: (entry) => cua.downloads.owns(entry), started: (entry, download) => cua.downloads.started(entry, download) },
   });
   const favicons = new Favicons((partition, url, init) => partitions.session(partition).fetch(url, init));
-  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url), outside: (entry: TabEntry, url: string) => forwarded.outside(entry.tab, url) }) });
+  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url), resend: (entry: TabEntry, url: string) => forwarded.resend(entry, url), mayFetch: (entry: TabEntry, icon: string) => forwarded.mayFetch(entry, icon) }) });
   const childPreferences = tabWebPreferences();
-  const outside = forwarded ? (entry: TabEntry, url: string) => forwarded.outside(entry.tab, url) : undefined; // RW9 F5
+  // RW9 F5: the page of a link, or of a tab, in the system browser: another machine's through a port of this Mac's
+  const openExternal = (tab: BrowserTab, url: string): void => {
+    const machine = forwarded?.elsewhere(tab, url) ?? null;
+    if (forwarded === null || machine === null) return seam.openExternal(url);
+    void forwarded.outside(tab, url).then((reached) => {
+      if ('url' in reached) return seam.openExternal(reached.url);
+      console.warn(`[browser] ${url} is not opened outside: ${reached.refused}`);
+      emit('browser.notice', { appSessionId: tab.appSessionId, tabId: tab.tabId, kind: 'forwardRefused', name: remote!.nameOf(machine) });
+    });
+  };
   store.onViewCreated((entry) => {
     navigator.attach(entry);
-    guardPage(entry);
-    attachWindowOpen(entry, { store, linkTarget: () => settings().linkTarget, seam, childPreferences, outside });
-    attachContextMenu(entry, { store, navigator, openExternal: seam.openExternal, outside });
+    guardPage(entry, (asked) => Boolean(storages?.credentials(asked)));
+    attachWindowOpen(entry, { store, linkTarget: () => settings().linkTarget, seam, childPreferences, inApp: (url) => (forwarded?.elsewhere(entry.tab, url) ?? null) !== null });
+    attachContextMenu(entry, { store, navigator, openExternal: (url) => openExternal(entry.tab, url) });
     attachKeys(entry, { store, navigator, emit, bookmarksBar: (partition) => canShowBookmarksBar(profiles(), partition) /* cua #90 */ });
     attachInputSeams(entry);
     if (focusEmulation === 'on') attachFocusEmulation(entry, (tab) => views.focusEmulationWanted(tab));
@@ -198,8 +261,8 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     store, views, navigator, downloads, history: data.history, profiles, register,
     bookmarks: data.bookmarks, bar, windowOf, favicons, avatars: new ProfileAvatars(userData), // cua #90
     ...(machines && { sessions: machines }), // P5 O7 M3
-    ...(forwarded && { forwarded }),
-    openExternal: seam.openExternal,
+    ...(storages && { storageOf: (machine: MachineRef) => storages.existing(machine) }), // RW9 F5
+    openExternal,
     // U12a: Copy screenshot's write, as a PNG (Electron 44's clipboard is the W3C-modelled one: `write` of items by type)
     writeImage: (image) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]),
   });
@@ -367,6 +430,8 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
       cursor?.dispose(); // E13
       controls?.dispose(); // E13
       app.removeListener('select-client-certificate', refuseUnownedCertificate);
+      app.removeListener('login', answerProxy);
+      stopEnrolled?.();
       stopSessions();
       stopChats();
       for (const timer of discarded) clearTimeout(timer);
@@ -375,6 +440,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
       views.dispose();
       writer.close(); // the pages closed next destroy their webContents, which drops tabs nobody closed
       for (const { view } of store.all()) if (view && !view.webContents.isDestroyed()) view.webContents.close();
+      storages?.stop();
     },
   };
 }

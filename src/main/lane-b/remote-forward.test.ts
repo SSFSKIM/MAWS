@@ -3,8 +3,10 @@
 // (the link's end, a renewal that fails its grade).
 import { connect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CommandResult, CommandName } from '@shared/ipc/schema';
+import { forwardRefusal } from '@shared/browser/forward-refusal';
+import type { CommandResult, CommandName, IpcError } from '@shared/ipc/schema';
 import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
+import { joinedEnds } from '../browser/machine-proxy';
 import { listenLoopback, type LocalListener } from '../forwards';
 import type { ActOutcome } from '../machines/remote/link';
 import { FORWARD_WAITING_MAX, createRemoteForwards, type RemoteForwardsTiming } from './remote-forward';
@@ -33,8 +35,9 @@ function lab(timing: Partial<RemoteForwardsTiming> = {}, answer: (act: FakeAct) 
     const off = onState(listener);
     return () => (watching -= 1, off());
   };
+  let held = link;
   const forwards = createRemoteForwards({
-    remote: () => link,
+    remote: () => held,
     listen: async (onConnection) => {
       const real: LocalListener = await listenLoopback((socket) => (accepted.push(socket), onConnection(socket)));
       const seen = { port: real.port, closed: false };
@@ -49,7 +52,7 @@ function lab(timing: Partial<RemoteForwardsTiming> = {}, answer: (act: FakeAct) 
   });
   stops.push(() => forwards.stop());
   const open = () => forwards.open({ machine: MINI, port: PORT }) as Promise<CommandResult<CommandName>>;
-  return { link, forwards, listeners, accepted, open, watching: () => watching };
+  return { relink: () => void (held = new FakeLink()), link, forwards, listeners, accepted, open, watching: () => watching };
 }
 
 const localPort = (result: CommandResult<CommandName>) => (result as { ok: true; value: { localPort: number } }).value.localPort;
@@ -135,8 +138,7 @@ describe('forwarded ports (P5 O7 M3)', () => {
     const l = lab();
     const port = localPort(await l.open());
     expect(l.watching()).toBe(1);
-    // the in-app browser's reads of the listener (src/main/browser/forwarded.ts)
-    expect([l.forwards.listening(MINI, PORT), l.forwards.at(port), l.forwards.at(port + 1)]).toEqual([port, { machine: MINI, port: PORT }, null]);
+    expect([l.forwards.granted(MINI, PORT), l.forwards.granted(MINI, PORT + 1)]).toEqual([true, false]);
     const { seen } = await client(port);
     await until(() => l.link.streams.length === 1);
     l.link.streams[0].sink.opened({ credit: 1 << 20 });
@@ -145,7 +147,7 @@ describe('forwarded ports (P5 O7 M3)', () => {
     expect(l.link.streams[0].closed).toBe('closed');
     expect(l.watching()).toBe(0);
     expect(await refused(port)).toBe(true);
-    expect([l.forwards.listening(MINI, PORT), l.forwards.at(port)]).toEqual([null, null]);
+    expect(l.forwards.granted(MINI, PORT)).toBe(false);
     await until(() => seen.closed);
     // The ended link opens no forward again.
     expect(await l.open()).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
@@ -159,10 +161,49 @@ describe('forwarded ports (P5 O7 M3)', () => {
     const answers: unknown[] = [];
     const both = Promise.all([l.open(), l.open()].map((answer) => answer.then((result) => (answers.push(result), result))));
     await sleep(50);
-    expect([answers, l.listeners, l.forwards.listening(MINI, PORT), l.link.acts.length]).toEqual([[], [], null, 1]);
+    expect([answers, l.listeners, l.forwards.granted(MINI, PORT), l.link.acts.length]).toEqual([[], [], false, 1]);
     pending[0]!.settle(GRANTED);
     const [first, second] = await both;
     expect([first.ok, second.ok, localPort(first) === localPort(second), l.listeners.length]).toEqual([true, true, true, 1]);
+  });
+
+  // RW9 F5: the in-app browser's own way to a port (src/main/browser/machine-proxy.ts)
+  it('opens a port for the browser without a listener, carries its connections, and resets them alone when it lets go', async () => {
+    const l = lab();
+    const near = () => {
+      const ends = joinedEnds();
+      const seen = { opened: false, closed: false, text: '' };
+      ends.far.on('data', (chunk: Buffer) => (seen.text += chunk.toString())).on('close', () => (seen.closed = true));
+      return { ...ends, seen, connect: () => l.forwards.connect(MINI, PORT, ends.near, () => (seen.opened = true)) };
+    };
+    const early = near();
+    early.connect(); // never granted
+    await until(() => early.seen.closed);
+    expect(l.link.streams).toHaveLength(0);
+    expect(await l.forwards.grant({ machine: MINI, port: PORT })).toEqual({ ok: true, value: undefined });
+    expect([l.listeners, l.link.acts.length, l.forwards.granted(MINI, PORT)]).toEqual([[], 1, true]);
+    const one = near();
+    one.connect();
+    await until(() => l.link.streams.length === 1);
+    expect(one.seen.opened).toBe(false);
+    l.link.streams[0].sink.opened({ credit: 1 << 20 });
+    expect(one.seen.opened).toBe(true);
+    one.far.write('asked');
+    l.link.streams[0].sink.data(0, new TextEncoder().encode('served'));
+    await until(() => one.seen.text === 'served');
+    // a program outside the browser is given a listener, by the same act
+    const port = localPort(await l.open());
+    const outside = await client(port);
+    await until(() => l.link.streams.length === 2);
+    l.link.streams[1].sink.opened({ credit: 1 << 20 });
+    l.forwards.release(MINI, PORT);
+    await until(() => one.seen.closed && l.link.streams[0].closed === 'closed');
+    await sleep(20);
+    expect([outside.seen.closed, l.link.acts.length, l.forwards.granted(MINI, PORT)]).toEqual([false, 1, true]);
+    l.link.end('closed');
+    const late = near();
+    late.connect();
+    await until(() => late.seen.closed);
   });
 
   it('ends the forward when the renewal of a forgotten forward fails its grade: the connection resets, the listener closes, nothing is retried', async () => {
@@ -179,5 +220,58 @@ describe('forwarded ports (P5 O7 M3)', () => {
     await sleep(100);
     expect(l.link.acts).toHaveLength(2);
     expect(l.link.streams).toHaveLength(1);
+  });
+
+  it('keeps the machine’s no past the forward when the whole link is withdrawn, as Chromium tells of the reset later; until it has another link, or grants again', async () => {
+    const l = lab();
+    await l.forwards.grant({ machine: MINI, port: PORT });
+    const { near } = joinedEnds();
+    l.forwards.connect(MINI, PORT, near);
+    await until(() => l.link.streams.length === 1);
+    l.link.streams[0].sink.closed('removed');
+    l.link.end('removed');
+    expect(l.forwards.granted(MINI, PORT)).toBe(false);
+    expect(forwardRefusal(l.forwards.refusal(MINI, PORT)!)).toBe('grade');
+    // enrolled anew
+    l.relink();
+    expect(l.forwards.refusal(MINI, PORT)).toBeNull();
+    l.forwards.linksChanged();
+    const again = lab();
+    await again.forwards.grant({ machine: MINI, port: PORT });
+    again.link.end('removed'); // no connection was open to be told
+    expect(again.forwards.refusal(MINI, PORT)).not.toBeNull();
+    // the act on its way then ends with the link, and says less than the withdrawal
+    const asked: FakeAct[] = [];
+    const late = lab({}, (act) => void asked.push(act));
+    const waiting = late.forwards.grant({ machine: MINI, port: PORT });
+    late.link.end('removed');
+    asked[0]!.settle({ state: 'unknown', reason: 'removed' } as never);
+    expect(forwardRefusal((await waiting as { error: IpcError }).error)).toBe('grade');
+    expect(forwardRefusal(late.forwards.refusal(MINI, PORT)!)).toBe('grade');
+  });
+
+  // the browser says it in the tab in place of the reset (src/main/browser/forwarded.ts)
+  it.each([
+    ['a forward it forgot is not made again', (l: ReturnType<typeof lab>) => l.link.streams[0].sink.closed('unknown')],
+    ['the right is taken away', (l: ReturnType<typeof lab>) => l.link.streams[0].sink.closed('removed')],
+    ['the grade no longer reaches', (l: ReturnType<typeof lab>) => l.link.streams[0].sink.closed('grade')],
+  ])('keeps the machine’s no for whoever asks when %s, before the connection is reset, until the port is opened again', async (_what, end) => {
+    let answer: ActOutcome = GRANTED;
+    const l = lab({}, (act) => act.settle(answer));
+    await l.forwards.grant({ machine: MINI, port: PORT });
+    expect(l.forwards.refusal(MINI, PORT)).toBeNull();
+    const { near, far } = joinedEnds();
+    let atReset: unknown;
+    far.on('close', () => (atReset = l.forwards.refusal(MINI, PORT)));
+    answer = FAILED_GRADE;
+    l.forwards.connect(MINI, PORT, near);
+    await until(() => l.link.streams.length === 1);
+    end(l);
+    await until(() => atReset !== undefined);
+    expect(forwardRefusal(atReset as never)).toBe('grade');
+    expect(l.forwards.granted(MINI, PORT)).toBe(false);
+    answer = GRANTED;
+    await l.forwards.grant({ machine: MINI, port: PORT });
+    expect(l.forwards.refusal(MINI, PORT)).toBeNull();
   });
 });

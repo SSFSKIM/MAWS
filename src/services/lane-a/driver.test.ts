@@ -127,9 +127,11 @@ function harness(home = process.env.SMINOS_HOME!, timing: Record<string, unknown
     },
   });
   drivers.push(driver);
+  const raisers: Array<string | null> = []; // whose list each view shows, view by view
+  driver.onChange((_, view) => view !== null && void raisers.push(view.launch));
   const state = () => driver.state(APP);
   const live = async () => poll(() => state()?.bridge, { timeout: 3000 }).toBe('live');
-  return { driver, changes, planes, state, live, home };
+  return { driver, changes, planes, raisers, state, live, home };
 }
 
 async function bridge(options: Partial<Parameters<typeof startFakeBridge>[0]> = {}) {
@@ -573,6 +575,7 @@ describe('subagents', () => {
     await s.settledStream(); // the state stream is still the last child's
     await readsPast(s.path, 2); // and a whole tick has passed under the new holder
     expect(originOf(s.h.planes, s.watch)).toBe('terminal:4242');
+    expect([s.h.state()?.launch, s.h.raisers.at(-1)], 'what it lists was raised by the child whose stream it is (RW10 X8)').toEqual(['launch-2', 'launch-1']);
     s.b.reset(); // the last child's streams end: the state stream opens on the next child, whose snapshot follows
     await poll(() => originOf(s.h.planes, s.watch), { timeout: 3000 }).toBe('terminal:5151');
     expect(agentsOf(s.h.planes, s.watch)).toEqual(before);
