@@ -1087,7 +1087,7 @@ describe('an enrollment that can be ended (RW11 H3)', () => {
     const run = await ready(h);
     await h.run.install({ run, name: 'build-box' });
     await h.until(() => step(h) === 'failed', 'the card');
-    expect(h.status()).toMatchObject({ failure: { reason: 'start-refused', values: { reason: 'held', as: 'studio' }, canEnd: [id] } });
+    expect(h.status()).toMatchObject({ failure: { reason: 'start-refused', values: { reason: 'held', as: 'studio', by: 'bea@example.com' }, canEnd: [id] } });
     expect(h.hub.mints).toEqual([]);
     const again = await h.run.start({ ...ADD(), end: [id] }, WINDOW);
     if (!again.ok) throw new Error(again.reason);

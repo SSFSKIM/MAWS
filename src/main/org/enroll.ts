@@ -122,8 +122,8 @@ export interface Enrollment {
    * neither, and is asked again at the next sign-in; `unmarked`, an older hub's, which ends none.
    */
   endRun(generation: number, by: EnrollOwner): Promise<'ended' | 'listed' | 'unasked' | 'unmarked'>;
-  /** The enrollments under way under this ref, at the hub now, each with its maker's email; null where it wasn't asked or keeps none (RW11 H3). */
-  attemptsOf(ref: string): Promise<Array<HubAttempt & { email: string | null }> | null>;
+  /** The enrollments under way under this ref, at the hub now, each with its maker's email and whether that is this person; null where it wasn't asked or keeps none (RW11 H3). */
+  attemptsOf(ref: string): Promise<Array<HubAttempt & { email: string | null; mine: boolean }> | null>;
   /** Ends every enrollment this Mac began and left, but the one running and one whose signed state waits (RW11 H3). */
   sweep(): Promise<void>;
   /** `by`: the caller's path; another owner's generation reads `stale`, and an `ssh` one needs its recorded match. */
@@ -289,10 +289,10 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
   }
 
   async function attemptsOf(ref: string): ReturnType<Enrollment['attemptsOf']> {
-    const client = deps.context()?.client ?? null;
-    if (client === null) return null;
-    const read = await client.attempts();
-    return read.ok ? read.value.filter((a) => (a.key?.ref ?? a.ref) === ref).map((a) => ({ ...a, email: emailOf(a.by) })) : null;
+    const at = deps.context();
+    if (at === null) return null;
+    const read = await at.client.attempts();
+    return read.ok ? read.value.filter((a) => (a.key?.ref ?? a.ref) === ref).map((a) => ({ ...a, email: emailOf(a.by), mine: a.by === at.self.member })) : null;
   }
 
   async function sweep(): Promise<void> {
@@ -581,7 +581,6 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     id: other.id,
     by: emailOf(other.by),
     since: other.created,
-    posted: other.state === 'posted',
     mine: other.by === at.self.member,
   });
 

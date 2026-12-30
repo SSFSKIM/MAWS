@@ -805,7 +805,7 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({
       ok: false,
       reason: 'attempt-open',
-      underWay: { id: other.id, by: 'bea@example.com', since: other.created, posted: true, mine: false },
+      underWay: { id: other.id, by: 'bea@example.com', since: other.created, mine: false },
     });
     expect(await h.enrollment.endAttempt(other.id)).toEqual({ ok: true, state: 'ended' });
     h.hub.mintAnswer = null;
@@ -1003,7 +1003,7 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(status(h).problem).toBeNull(); // that one is over: the code can be used again
     h.hub.kept.set(other.id, other);
     await until(() => status(h).problem !== null, 'the refusal');
-    expect(status(h)).toMatchObject({ problem: 'held', holder: 'studio', underWay: { id: other.id, by: 'bea@example.com', since: other.created, posted: false, mine: false } });
+    expect(status(h)).toMatchObject({ problem: 'held', holder: 'studio', underWay: { id: other.id, by: 'bea@example.com', since: other.created, mine: false } });
     await ended(h, enroll.id);
     expect(h.hub.kept.get(other.id)!.state).toBe('redeemed');
     expect(await h.enrollment.attemptsOf(other.ref!)).toMatchObject([{ id: other.id, email: 'bea@example.com' }]);

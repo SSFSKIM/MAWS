@@ -245,10 +245,15 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
     const sheet = await openEnroll();
     makeCode(sheet, 'gpu-box');
     await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
-    const underWay = { id: 'f'.repeat(32), by: 'ana@example.com', since: '2026-10-29T12:00:00.000Z', posted: false, mine: false };
+    const underWay = { id: 'f'.repeat(32), by: 'ana@example.com', since: '2026-10-29T12:00:00.000Z', mine: false };
     emit(signing(ROOT, { enrolling: enrolling({ problem: 'held', holder: 'studio', underWay }) }));
     await said(sheet, /^ana@example\.com has been enrolling that computer as studio since Thu/);
-    fireEvent.click(within(sheet).getByRole('button', { name: 'End that one and start again' }));
+    const end = within(sheet).getByRole('button', { name: 'End it and start again' });
+    expect(within(sheet).getAllByRole('button').map((b) => b.textContent), 'no second way on').toEqual(['Close', 'End it and start again']);
+    expect(document.activeElement).not.toBe(end);
+    fireEvent.submit(end.closest('form')!); // Return pressed out of habit
+    expect(sent('org.enroll.end')).toEqual([]);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'End it and start again' }));
     await vi.waitFor(() => expect(sent('org.enroll.end')).toEqual([{ id: underWay.id }]));
     await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(2));
   });
@@ -271,7 +276,7 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
   });
 
   it('a name another enrollment holds: whose and since when; ended by a press, the start goes again; approved meanwhile, it says so', async () => {
-    const underWay = { id: 'e'.repeat(32), by: 'ana@example.com', since: '2026-10-28T09:00:00.000Z', posted: true, mine: false };
+    const underWay = { id: 'e'.repeat(32), by: 'ana@example.com', since: '2026-10-28T09:00:00.000Z', mine: false };
     const ends: string[] = ['listed', 'ended'];
     let open = true;
     renderSection(signing(ROOT), {
@@ -284,10 +289,10 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
     });
     const sheet = await openEnroll();
     makeCode(sheet, 'studio');
-    await said(sheet, /^ana@example\.com has been enrolling studio since .+\. It waits to be approved\.$/);
-    fireEvent.click(within(sheet).getByRole('button', { name: 'End that one and start again' }));
+    await said(sheet, /^ana@example\.com has been enrolling studio since .+\. It isn’t approved yet\. If you end it, theirs stops\.$/);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'End it and start again' }));
     await said(sheet, 'studio was approved in the meantime and is in your org.');
-    fireEvent.click(within(sheet).getByRole('button', { name: 'End that one and start again' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: 'End it and start again' }));
     await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(2));
     expect(sent('org.enroll.end')).toEqual([{ id: underWay.id }, { id: underWay.id }]);
   });

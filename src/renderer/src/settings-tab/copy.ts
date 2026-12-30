@@ -830,8 +830,8 @@ export const ORG = {
   underWayAs: (as: string, who: string | null, time: string) => `${who ?? 'Someone'} has been enrolling that computer as ${as} since ${time}.`,
   underWayAsMine: (as: string, time: string) => `You have been enrolling that computer as ${as} since ${time}, here or on another Mac.`,
   computerHeld: (host: string, as: string) => `${host} is already being enrolled as ${as}`, // the SSH card's title
-  underWayPosted: 'It waits to be approved.',
-  endAndStart: 'End that one and start again',
+  underWayOpen: { mine: 'It isn’t approved yet.', theirs: 'It isn’t approved yet. If you end it, theirs stops.' },
+  endAndStart: 'End it and start again',
   endListed: (name: string) => `${name} was approved in the meantime and is in your org.`,
   endFailed: 'It couldn’t be ended: the hub didn’t answer, or refused. Try again.',
   enrollApproved: (name: string, version: number) => `Enrolled ${name}. Signed version ${version}.`,

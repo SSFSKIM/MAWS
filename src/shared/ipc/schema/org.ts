@@ -507,7 +507,7 @@ export type PairStartResult = z.infer<typeof PairStartResultSchema>;
  */
 export const ENROLL_REFUSALS = ['not-root', 'not-admin', 'busy', 'hub', 'shape', 'machine-name-taken', 'prefix-names-machine', 'certified-machine', 'no-machine', 'refused', 'cancelled', 'name-bound', 'attempt-open'] as const;
 /** RW11 H3: the enrollment that holds a name (`attempt-open`): whose, since when, and whether this Mac's account may end it. */
-export const EnrollUnderWaySchema = z.strictObject({ id: z.string(), by: z.string().nullable(), since: z.string(), posted: z.boolean(), mine: z.boolean() });
+export const EnrollUnderWaySchema = z.strictObject({ id: z.string(), by: z.string().nullable(), since: z.string(), mine: z.boolean() });
 export type EnrollUnderWay = z.infer<typeof EnrollUnderWaySchema>;
 export const EnrollStartResultSchema = z.union([
   // `generation`: the run this start made, so the sheet that sent it owns exactly that run (fix wave 4)

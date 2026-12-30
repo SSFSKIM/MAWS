@@ -506,7 +506,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const open = await port.attemptsOf(ref);
     if (open === null) return { kind: 'refused', reason: 'left-enrolled', values: named };
     // what the person was shown and said to end, and nothing that came since
-    if (!open.every((a) => run.end.has(a.id))) return { kind: 'refused', reason: 'left-enrolled', values: named, canEnd: open.map((a) => a.id) };
+    if (!open.every((a) => run.end.has(a.id))) return { kind: 'refused', reason: 'left-enrolled', values: { ...named, ...(open.every((a) => a.mine) ? { mine: 'yes' } : {}) }, canEnd: open.map((a) => a.id) };
     for (const attempt of open) {
       run.end.delete(attempt.id);
       const ended = await port.endAttempt(attempt.id);
@@ -725,7 +725,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     for (const held of (await othersOf(run)) ?? []) {
       if (!at(run, 'enrolling')) return null;
       if (!run.end.delete(held.id) || !(await port.endAttempt(held.id)).ok) {
-        if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: 'held', as: held.name, ...(held.email === null ? {} : { by: held.email }) }, canEnd: [held.id] });
+        if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: 'held', as: held.name, ...whose(held.email, held.mine) }, canEnd: [held.id] });
         return null;
       }
     }
@@ -736,7 +736,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       started = await port.start({ name, ...refOf(run) }, run.asker);
     }
     if (!started.ok) {
-      if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason, ...(started.underWay?.by == null ? {} : { by: started.underWay.by }) }, canEnd: started.underWay === undefined ? [] : [started.underWay.id] });
+      if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: started.reason, ...(started.underWay === undefined ? {} : whose(started.underWay.by, started.underWay.mine)) }, canEnd: started.underWay === undefined ? [] : [started.underWay.id] });
       return null;
     }
     e.generation = started.generation;
@@ -759,6 +759,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     }
   }
 
+  /** Whose an enrollment in the way is, for the card: ending another person's is not to be a Return pressed out of habit. */
+  const whose = (by: string | null, mine: boolean): Record<string, string> => ({ ...(by === null ? {} : { by }), ...(mine ? { mine: 'yes' } : {}) });
   /** The enrollments under way under the machine's ref; none where it has said no ref, or the hub can't be asked. */
   const othersOf = async (run: Run) => {
     const { ref } = refOf(run);
