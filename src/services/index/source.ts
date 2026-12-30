@@ -1203,10 +1203,10 @@ export class IndexSessionSource implements SessionSource {
             // Do not swallow a failed DB write and call the job successful.
             const complete = result.cursor === null;
             const checkpoint = complete ? result.checkpoint ?? null : null;
-            if (cursor) this.index.sessionSearch.append(appId, summary.sessionId, result.text, complete, checkpoint);
+            if (cursor) this.index.sessionSearch.append(appId, summary.sessionId, result.text, complete, checkpoint, result.spans);
             else if (result.from) {
-              if (!this.index.sessionSearch.extend(appId, summary.sessionId, result.size, result.mtimeMs, result.from, result.text, complete, checkpoint)) throw new Error('Stored conversation text moved on while indexing');
-            } else this.index.sessionSearch.replace(appId, summary.sessionId, result.size, result.mtimeMs, result.text, complete, checkpoint);
+              if (!this.index.sessionSearch.extend(appId, summary.sessionId, result.size, result.mtimeMs, result.from, result.text, complete, checkpoint, result.spans)) throw new Error('Stored conversation text moved on while indexing');
+            } else this.index.sessionSearch.replace(appId, summary.sessionId, result.size, result.mtimeMs, result.text, complete, checkpoint, result.spans);
             cursor = result.cursor ?? undefined;
           } while (cursor && current());
           if (current()) this.searchedAt.set(appId, Date.now());

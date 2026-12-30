@@ -355,6 +355,8 @@ export const OFFERS: Offers = {
     // The checkout's writes, under the services' ledger (`machine.op`), placed by their session with no launch context,
     // so the editor saves to an idle session's checkout without resuming it.
     'files.write': laneBMachine('act'),
+    'files.writePart': laneBMachine('act'),
+    'files.writeOutsidePart': laneBMachine('act'), // shell grade as before; a prefix must stay on the same engine session
     'files.upload': laneBMachine('act'),
     'scm.stage': laneBMachine('act'),
     'scm.unstage': laneBMachine('act'),
