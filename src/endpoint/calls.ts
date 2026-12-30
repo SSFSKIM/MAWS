@@ -27,6 +27,7 @@
 //     nothing of another session. A session the spine can't place answers `unavailable`. `session.search` answers at most
 //     SESSION_SEARCH_LIMIT hits, so its input names the sessions the caller views (`sessions`, from `session.list`'s
 //     records), applied by the store before its limit; a full page the cut still took hits from says `incomplete`.
+//     RW10 X8: for a device that asked for terminal sessions it names pairs instead (`within`): a record, and whose words of it.
 //   - P5 O8 M7b: `channel.history` takes the same shape over a project's to-human entries, its cut lane-aware
 //     (channel-view.ts): a lane A entry ranked by its engine session's sminos record, a lane B one by its app session's
 //     placements, a sheet entry by its pair (the question sheet's C7: its session's binding, looked up with the
@@ -918,8 +919,8 @@ export class Calls {
         if (terminals) {
           // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
           // matches takes no place among the hits and shows in no answer
-          const within = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
-          input = { ...input, within: within.slice(0, 4 * SESSION_SEARCH_SESSIONS_MAX) };
+          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
+          input = { ...input, within: pairs.slice(0, 4 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
           if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);

@@ -24,13 +24,14 @@ A record can already name the next engine session while what hangs on it is stil
 | a request of a process MAWS runs | its engine session, run by MAWS | the app session, and that engine session where the record names another and sminos has a record of it |
 | words of a conversation: a snippet, a title it gave, a turn's failure, a message to read | its engine session, whoever runs it now | the session of that id: the terminal's if one has it, else as the line above |
 
-What can't be shown to be the reader's right now is left out: the process is gone, a terminal's record was dropped, the launch is another one. It is left out **without a word**: the answer is the same as if there were nothing, and a member who may only list the session gets no frame, no count and no reason.
+What can't be shown to be the reader's right now is left out: the process is gone, a terminal's record was dropped, the launch is another one or nobody named it, nobody can say which conversation it is of (a terminal's alone; of a session MAWS runs, that goes by the app session). It is left out **without a word**: the answer is the same as if there were nothing, and a member who may only list the session gets no frame, no count and no reason.
 
 ### When sminos has dropped the earlier one
 
 The endpoint knows sminos's live list, and a session that has left it isn't one that nobody owned: sminos's own file may still name somebody. Until sminos can say that for one engine session (the read G4 of RW10 brings), this holds:
 
 - What a device is sent without asking for terminal sessions is what it was before X8, by `P`'s own standing.
+- "Dropped" is sminos's word. While its link is being restated, and while a session turns from a terminal's into MAWS's or back, an absent record is no such word (`RecordSource.knows`), and what hangs on it is left out.
 - A device that asks is sent that as well, less what is known to be of a session its member may not view. What is only sent because it asked, a terminal session's, is left out.
 
 With that read the whole rule applies to both: a record that names somebody else always wins, also over the machine's owner; where it names nobody but the machine, or there is none, the machine must be the reader's alone (`theirsAlone`, which comes to `whose-session.ts` with it). That is no right of its own: it only says whose something is that names nobody. "Can't tell" is no.
@@ -80,9 +81,11 @@ To ask *about* a terminal session (its files, its Git, its tasks) there is `sess
 
 ## On the machine
 
-- **Sending something of a session.** Know its engine session when you read it, not after: take it from the same read as the content (`sessionId` on an attention item and on a search hit, `launches` beside the items). Then `whose(ranks, seen, came, grade)`: null, or the lane and the address to send it under. `seen` is every placement you read or heard of the record since you began, so a move under the read narrows and never widens. Send in the same step as you ask.
+- **Sending something of a session.** Know its engine session when you read it, not after: take it from the same read as the content (`sessionId` on an attention item and on a search hit, `launches` beside the items). Then `whose(ranks, seen, came, grade)`: null, or the lane and the address to send it under. `seen` is every placement you read or heard of the record since you began, so a move under the read narrows and never widens. Send in the same step as you ask. The launch of a request is that of the bridge child whose stream listed it, not the one last found at the socket.
+- **Not knowing whose something is: say null.** An owner's mark keeps no engine session, so its item names one only while the session has had one alone; a title that a move may have carried over names none. Never put the record's current engine session there.
+- **Searching.** Ask who may view first, and look only through that (`within`, pairs of a record and an engine session, which the endpoint alone may name). What was found and then cut still takes a place under a limit, and an "incomplete" says that it was there.
 - **Something that hangs on a record alone** (an artifact's link, a file): `holdsSession(ranks, placement, grade)`.
-- **What a record itself says of its conversation** (title, summary, last prompt, pull requests) is of `record.describes` where the record has that, else of `record.engineSessionId`. A summary of it goes to who holds the right on both.
+- **What a record itself says of its conversation** (title, summary, last prompt, pull requests) is of `record.describes` where the record has that, else of `record.engineSessionId`; a title only where that conversation's own summary gave it. A summary of it goes to who holds the right on both.
 - **It may stop being theirs later.** What waits in a queue is judged again at each change of a record and of the org's head (`accessChanged`, `session.changed`), and taken back.
 - A new command that takes an app session and should serve terminal sessions: a row in `TERMINAL_RECORD_COMMANDS`, nothing else.
 - Never place a session by its row's lane in a listing, by `launchedBy` or by the record's `holder`: they are said by others, later or of another process.
