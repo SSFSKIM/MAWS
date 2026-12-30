@@ -28,7 +28,7 @@ import { createConnectionManager, type ConnectionManagerDeps } from './manager';
 import { createSocketLink } from './socket-link';
 import { installRemoteBenchSeam } from './remote/bench-seam';
 import type { RemoteLink, RemoteLinkDeps } from './remote/link';
-import { createRemoteSource } from './remote/source';
+import { createRemoteSource, type Enrolled } from './remote/source';
 
 export interface MachinesDeps {
   local: MachineRef;
@@ -52,6 +52,7 @@ export interface Machines {
   remote(machine: MachineRef): RemoteLink | null; // the one link to that machine, or null when the org lists none
   linked(machine: MachineRef): boolean; // a profile this app reaches by its socket, up or not (ConnectionManager.linked)
   onRemote(listener: (machines: readonly MachineRef[]) => void): () => void; // the roster changed: links were created or closed
+  onEnrolled(listener: (enrolled: Enrolled | null) => void): () => void; // RW9 F5: whose each machine of the roster is (remote/source.ts)
   stop(): Promise<void>;
 }
 
@@ -94,6 +95,7 @@ export function startMachines(deps: MachinesDeps): Machines {
       remoteListeners.add(listener);
       return () => void remoteListeners.delete(listener);
     },
+    onEnrolled: (listener) => remote.onEnrolled(listener),
     async stop() {
       offWake();
       offUnlock();

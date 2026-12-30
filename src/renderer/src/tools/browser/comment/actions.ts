@@ -8,8 +8,8 @@
 // switches the main view; the tool is activated only when its session is the one shown, and otherwise waits in that
 // session's panel with a line saying where (a toast, or a browser chrome's line while a browser is on screen).
 //
-// P5 O7 M3 ("Forwarding"): a loopback link out of another machine's session opens the same way, carrying its forward, so
-// the tool opens the forward first and the page on its local port (../forward.ts).
+// P5 O7 M3 ("Forwarding"): a loopback link out of another machine's session opens the same way, as a page of that
+// machine (../forward.ts).
 import { validateBrowserUrl } from '@shared/browser/url';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
@@ -23,7 +23,7 @@ import { ipc } from '../../../ipc/client';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
 import { BROWSER_COPY } from '../copy';
-import { forwardOf, loopbackElsewhere, type ForwardTarget } from '../forward';
+import { loopbackElsewhere, opensThere } from '../forward';
 import { raiseNotice } from '../store';
 import { COMMENT_COPY } from './copy';
 
@@ -34,7 +34,7 @@ export function browserSessionOf(appSessionId: AppSessionId): AppSessionId {
 }
 
 // `machine`: whose `localhost` the page is on, where it isn't the chat's own (RW9 F5).
-export function openBrowserUrl(appSessionId: AppSessionId, url: string, forward?: ForwardTarget, machine?: MachineRef): void {
+export function openBrowserUrl(appSessionId: AppSessionId, url: string, machine?: MachineRef): void {
   const checked = validateBrowserUrl(url);
   if (!checked.ok) {
     say('commentCannotOpen', url, { level: 'warning', text: COMMENT_COPY.cannotOpen(url) });
@@ -42,18 +42,17 @@ export function openBrowserUrl(appSessionId: AppSessionId, url: string, forward?
   }
   const session = browserSessionOf(appSessionId);
   const shown = shownSession() === session;
-  const params: BrowserParams = { target: checked.url, appSessionId: session, ...(forward !== undefined && { forward }), ...(machine !== undefined && { machine }) };
+  const params: BrowserParams = { target: checked.url, appSessionId: session, ...(machine !== undefined && { machine }) };
   panelHost.addTool<BrowserParams>(browserTool.id, { appSessionId: session, params, activate: shown });
   if (!shown) say('commentOpenedElsewhere', titleOf(session), { level: 'info', text: COMMENT_COPY.openedElsewhere(titleOf(session)) });
 }
 
-// P5 O7 M3: a link out of a session's transcript or terminal, taken when it names another machine's loopback: a forward
-// opens in the in-app browser without asking, and one that cannot be forwarded opens nowhere, with a line saying why (it
+// P5 O7 M3: a link out of a session's transcript or terminal, taken when it names another machine's loopback: a page of it
+// opens in the in-app browser without asking, and one that is none opens nowhere, with a line saying why (it
 // would be this Mac's loopback anywhere else). False leaves the link to its surface's own opening.
 export function openForwardedLink(appSessionId: AppSessionId, url: string, machine: MachineRef): boolean {
-  const forward = forwardOf(machine, url);
-  if (forward !== null) {
-    openBrowserUrl(appSessionId, url, forward);
+  if (opensThere(machine, url)) {
+    openBrowserUrl(appSessionId, url, machine);
     return true;
   }
   if (!loopbackElsewhere(machine, url)) return false;

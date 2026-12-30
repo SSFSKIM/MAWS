@@ -9,10 +9,12 @@ import * as z from 'zod';
 import { AppSessionIdSchema, type AppSessionId } from '@shared/graph/ids';
 import { BrowserTabIdSchema, BrowserTabSchema } from '@shared/browser/tab';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
+import { forwardedUrl, loopbackPort } from '@shared/machine/loopback-link';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 
 const WRITE_INTERVAL_MS = 300;
 
+const port = z.number().int().min(1).max(65535);
 export const PersistedTabSchema = BrowserTabSchema.pick({
   tabId: true,
   appSessionId: true,
@@ -23,12 +25,16 @@ export const PersistedTabSchema = BrowserTabSchema.pick({
   zoom: true,
   createdAt: true,
   lastShownAt: true,
-  forward: true, // P5 O7 M3: a forwarded port's tab, opened again at its first load past the relaunch
+}).extend({
+  forward: z.strictObject({ machine: MachineRefSchema, port, localPort: port }).optional(), // P5 O7 M3: the page is on `port` of the machine, through this Mac's `127.0.0.1:<localPort>`
 });
 // RW9 F5: with whose `localhost` the tab means. The file says it in `machines` under the tab's id: an earlier build reads a
 // tab's own keys strictly and would set the whole file aside for one more, while there it passes over a key it holds no
 // session for, and loses the machine alone.
-export type PersistedTab = z.infer<typeof PersistedTabSchema> & { machine?: MachineRef };
+// A page on another machine's loopback is written as the builds before its own storage read it (`forward`, its address on
+// `127.0.0.1`), so one of them asks that machine for the port again and never this Mac's; the host it has, where that is not
+// `localhost`, is in `machines` too, under the tab's id and the host.
+export type PersistedTab = Omit<z.infer<typeof PersistedTabSchema>, 'forward'> & { machine?: MachineRef };
 
 export const TabsFileSchema = z.strictObject({
   version: z.literal(1),
@@ -41,21 +47,39 @@ export const TabsFileSchema = z.strictObject({
 type Written = z.infer<typeof TabsFileSchema>;
 export type TabsFile = Omit<Written, 'tabs' | 'machines'> & { tabs: PersistedTab[]; machines?: Record<AppSessionId, MachineRef> };
 
+/** The hosts beside `localhost` a machine's page can be on. */
+const HOSTS = ['127.0.0.1', '[::1]'] as const;
+
+function onHost(url: string, host: string, port: number): string {
+  const parsed = new URL(url);
+  parsed.hostname = host;
+  parsed.port = String(port);
+  return parsed.toString();
+}
+
 function fromWritten({ tabs, machines, ...rest }: Written): TabsFile {
   const sessions = { ...machines };
-  const read = tabs.map((tab): PersistedTab => {
-    const machine = sessions[tab.tabId];
+  const read = tabs.map(({ forward, ...tab }): PersistedTab => {
+    const machine = sessions[tab.tabId] ?? forward?.machine;
     delete sessions[tab.tabId];
-    return machine === undefined ? tab : { ...tab, machine };
+    const host = HOSTS.find((name) => sessions[`${tab.tabId} ${name}`] !== undefined);
+    if (host !== undefined) delete sessions[`${tab.tabId} ${host}`];
+    const url = forward === undefined || loopbackPort(tab.url) !== forward.localPort ? tab.url : onHost(tab.url, host ?? 'localhost', forward.port);
+    return machine === undefined ? { ...tab, url } : { ...tab, url, machine };
   });
   return { ...rest, tabs: read, ...(Object.keys(sessions).length > 0 && { machines: sessions }) };
 }
 
-function toWritten({ tabs, machines, ...rest }: TabsFile): Written {
+function toWritten({ tabs, machines, ...rest }: TabsFile, local: MachineRef | undefined): Written {
   const all: Record<string, MachineRef> = { ...machines };
   const written = tabs.map(({ machine, ...tab }) => {
-    if (machine !== undefined) all[tab.tabId] = machine;
-    return tab;
+    if (machine === undefined) return tab;
+    all[tab.tabId] = machine;
+    const port = machine === local ? null : loopbackPort(tab.url);
+    if (port === null) return tab;
+    const host = HOSTS.find((name) => name === new URL(tab.url).hostname);
+    if (host !== undefined) all[`${tab.tabId} ${host}`] = machine;
+    return { ...tab, url: forwardedUrl(tab.url, port), forward: { machine, port, localPort: port } };
   });
   return { ...rest, tabs: written, ...(Object.keys(all).length > 0 && { machines: all }) };
 }
@@ -102,6 +126,7 @@ export class TabsFileWriter {
   constructor(
     private readonly file: string,
     private readonly contents: () => TabsFile,
+    private readonly local?: MachineRef, // this Mac's own, whose pages are written as they are
   ) {}
 
   markDirty(): void {
@@ -121,7 +146,7 @@ export class TabsFileWriter {
     this.timer = null;
     if (!this.dirty) return;
     this.dirty = false;
-    const text = `${JSON.stringify(toWritten(this.contents()), null, 2)}\n`;
+    const text = `${JSON.stringify(toWritten(this.contents(), this.local), null, 2)}\n`;
     if (text === this.written) return;
     try {
       atomicWriteFileSync(this.file, text);

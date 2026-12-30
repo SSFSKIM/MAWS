@@ -12,7 +12,7 @@ import { DEFAULT_PARTITION, type BrowserTab } from '@shared/browser/tab';
 import { displayUrl, resolveAddress } from '@shared/browser/url';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipc } from '../../../ipc/client';
-import { usePlace } from '../../../ipc/place';
+import { placeOf, usePlace } from '../../../ipc/place';
 import { followChat, navigate, openMainTab, openTab } from '../actions';
 import { BROWSER_COPY } from '../copy';
 import { holdCover } from '../covering';
@@ -92,11 +92,12 @@ function WebAddress({ appSessionId, surface, tab, inputRef, boxRef }: AddressFie
     if (focused) inputRef.current?.select();
   }, [focused, inputRef]);
 
+  const machine = tab ? (tab.machine ?? ipc.localMachine) : placeOf(appSessionId).machine; // whose `localhost` is suggested
   const suggest = (query: string) => {
     clearTimeout(timer.current);
     const mine = ++asked.current;
     timer.current = setTimeout(() => {
-      void ipc.invoke('browser.history.suggest', { partition, query: query.trim() }).then((result) => {
+      void ipc.invoke('browser.history.suggest', { partition, query: query.trim(), ...(machine !== ipc.localMachine && { machine }) }).then((result) => {
         if (mine !== asked.current) return; // a newer query is out
         if (result.ok) setHistory(result.value.suggestions);
         else console.warn(`[browser] history suggestions failed: ${result.error.message}`);

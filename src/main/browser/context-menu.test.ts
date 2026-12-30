@@ -22,7 +22,7 @@ const params = (more: Partial<ContextMenuParams> = {}): ContextMenuParams =>
   }) as ContextMenuParams;
 
 function actions() {
-  return { openInNewTab: vi.fn(), openExternal: vi.fn(), reachable: () => true, copyText: vi.fn(), navigate: vi.fn(), edit: vi.fn(), inspect: vi.fn() };
+  return { openInNewTab: vi.fn(), openExternal: vi.fn(), copyText: vi.fn(), navigate: vi.fn(), edit: vi.fn(), inspect: vi.fn() };
 }
 
 // The template as label and enabled, separators as '-'.

@@ -302,9 +302,12 @@ export interface RemoteLaneB {
   forward: {
     open(input: CommandInput<'remote.forward.open'>): Promise<CommandResult<'remote.forward.open'>>;
     close(input: CommandInput<'remote.forward.close'>): Promise<CommandResult<'remote.forward.close'>>;
-    /** The in-app browser's reads of the listeners (src/main/browser/forwarded.ts). */
-    listening: RemoteForwards['listening'];
-    at: RemoteForwards['at'];
+    /** The in-app browser's own way to a port, with no listener (src/main/browser/forwarded.ts). */
+    grant(input: CommandInput<'remote.forward.open'>): Promise<CommandResult<CommandName>>;
+    granted: RemoteForwards['granted'];
+    connect: RemoteForwards['connect'];
+    release: RemoteForwards['release'];
+    refusal: RemoteForwards['refusal'];
   };
   /** P5 O7 M6: every RL2 machine's attention, from its feed, for the badge and the notifier. */
   attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain' | 'join'>;
@@ -1704,8 +1707,18 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         }
       },
       close: async (input) => (forwards.close(input), { ok: true, value: undefined }),
-      listening: (machine, port) => forwards.listening(machine, port),
-      at: (localPort) => forwards.at(localPort),
+      grant: async (input) => {
+        try {
+          return await forwards.grant(input);
+        } catch (error) {
+          deps.log(`lane B: opening port ${input.port} on ${input.machine} failed: ${(error as Error).message}`);
+          return failure('internal', (error as Error).message);
+        }
+      },
+      granted: (machine, port) => forwards.granted(machine, port),
+      connect: (machine, port, near, opened) => forwards.connect(machine, port, near, opened),
+      release: (machine, port) => forwards.release(machine, port),
+      refusal: (machine, port) => forwards.refusal(machine, port),
     },
     spawnsKept: () => spawns.kept(),
     chooserRead(machine, read, startedAt, answeredAt) {

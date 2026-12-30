@@ -66,11 +66,11 @@ export interface WindowOpenDeps {
   linkTarget(): LinkTarget;
   seam: Pick<BrowserSeam, 'line' | 'openExternal'>;
   childPreferences: WebPreferences; // view.ts `tabWebPreferences`, applied to the child over whatever the page asked
-  outside?(entry: TabEntry, url: string): string | null; // RW9 F5: the address an outside program can load it by; null: none, so it opens here (forwarded.ts)
+  inApp?(url: string): boolean; // RW9 F5: another machine's page, which opens here whatever `linkTarget` says (forwarded.ts)
   now?(): number;
 }
 
-export function attachWindowOpen(entry: TabEntry, { store, linkTarget, seam, childPreferences, outside = (_entry, url) => url, now = Date.now }: WindowOpenDeps): void {
+export function attachWindowOpen(entry: TabEntry, { store, linkTarget, seam, childPreferences, inApp = () => false, now = Date.now }: WindowOpenDeps): void {
   // `createWindow`'s answer must be Chromium's child itself. A child that could not become a tab (its view could not be
   // made or wired) is handed back and closed on the next tick, once Electron has taken it back, so it never lingers as
   // an invisible page. A link opened with a modifier (⌘-click, ⇧-click) brings a child too since Electron 44.9.0
@@ -101,8 +101,7 @@ export function attachWindowOpen(entry: TabEntry, { store, linkTarget, seam, chi
     if (store.entry(tabId) !== entry || entry.view !== view) return { action: 'deny' };
     const at = now();
     opens = opens.filter((when) => at - when < WINDOW_OPEN_INPUT_MS);
-    const address = outside(entry, url);
-    const decision = decideWindowOpen({ url, disposition, now: at, lastActivationAt: entry.input.lastActivationAt, recentOpens: opens, linkTarget: address === null ? 'in-app' : linkTarget(), hasRoom: store.hasRoomForView(entry) });
+    const decision = decideWindowOpen({ url, disposition, now: at, lastActivationAt: entry.input.lastActivationAt, recentOpens: opens, linkTarget: inApp(url) ? 'in-app' : linkTarget(), hasRoom: store.hasRoomForView(entry) });
     switch (decision.action) {
       case 'deny':
         store.update(tabId, { blockedPopups: entry.tab.blockedPopups + 1 });
@@ -110,7 +109,7 @@ export function attachWindowOpen(entry: TabEntry, { store, linkTarget, seam, chi
         return { action: 'deny' };
       case 'external':
         opens.push(at);
-        seam.openExternal(address ?? url);
+        seam.openExternal(url);
         return { action: 'deny' };
       case 'adopt':
         opens.push(at);

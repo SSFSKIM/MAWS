@@ -50,6 +50,13 @@ export const BROWSER_COPY = {
     reason === 'oom' ? 'The page ran out of memory' : reason === 'killed' ? 'The page’s process was ended' : `The page’s process stopped (${reason})`,
   viewFailedHeading: 'This page could not be opened',
   viewFailed: (message: string) => message,
+  unsentHeading: 'This form was not sent',
+  unsent: {
+    part: 'It has a file that can’t be carried between this Mac and the other machine',
+    moved: 'This tab’s localhost was changed while it was being sent',
+  },
+  unsentBack: 'Back to the form',
+  unsentClose: 'Close tab', // a new tab the form was sent in: the form is in the one it came from
 
   // ---- the chrome (Task 3.3; Design §4) ----
   tabs: 'Browser tabs',
@@ -158,12 +165,12 @@ export const BROWSER_COPY = {
   // the acting dot on the chip of the tab the agent holds (Design §9)
   acting: 'The agent is using this tab',
   agentBadge: 'Opened by an agent', // E13: the badge on a tab an agent created through cua
-  // P5 O7 M3: a loopback page of another machine's session, through a port forwarded over the machine's link
+  // P5 O7 M3: a page on another machine's localhost, reached over the machine's link
   forwarded: {
     // the word cut (T429): the badge reads the machine's name, "forwarded from" before it for a screen reader alone
     markLead: 'forwarded from ',
     mark: (machine: string) => machine,
-    markTitle: (machine: string, port: number) => `Port ${port} on ${machine}, forwarded to this Mac`,
+    markTitle: (machine: string, port: number) => `Port ${port} on ${machine}`,
     failedHeading: (port: number, machine: string) => `Couldn’t open port ${port} on ${machine}`,
     unreachable: (machine: string) => `${machine} isn’t reachable from this Mac right now`,
     notAllowed: (machine: string) => `This Mac isn’t allowed to open ports on ${machine}`,
@@ -177,8 +184,9 @@ export const BROWSER_COPY = {
     portOf: (port: number, machine: string) => `Port ${port} on ${machine}`,
     silent: 'Nothing answered on this port. Start the server there, then reload',
     tryAgain: 'Try again',
-    dismiss: 'Dismiss',
   },
+  // RW9 F5: a pop-up that went to another machine's page
+  openerLost: 'This page can’t talk to the page that opened it',
   // E4c end
 
   // P5 O17 M10 start: the agent's tabs on another machine's session, seen by screencast (remote/View.tsx). Each state is
