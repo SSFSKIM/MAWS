@@ -97,7 +97,6 @@ async function toNameStep(page: Page, alias = 'build-box', questions = true): Pr
   await expect(sheet(page)).toHaveAttribute('data-ssh-add-step', /ready|failed|done/, { timeout: 30_000 });
   return sheet(page);
 }
-const ended = (page: Page) => expect(sheet(page)).toHaveAttribute('data-ssh-add-step', /^(done|failed)$/, { timeout: 60_000 });
 
 test('the picker from the machine menu and from the Org page: the config’s aliases, run nothing, searched', async () => {
   test.setTimeout(120_000);

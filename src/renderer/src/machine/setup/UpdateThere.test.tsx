@@ -101,8 +101,11 @@ describe('what is run there', () => {
     await past(10);
     expect(says()).toBe('mini-linux runs MAWS 1.24.0 now.');
     expect(pty.alive, 'it runs to its end').toBe(true);
+    dialog()!.focus(); // as the browser leaves it when the terminal, which has the keyboard, is taken out
     await over();
     expect([pty.alive, document.querySelector('[data-setup-terminal]')], 'and its terminal has done its work').toEqual([false, null]);
+    await past(20);
+    expect(document.activeElement?.textContent).toBe(READY.done);
     press(READY.done);
     expect(dialog()).toBeNull();
   });

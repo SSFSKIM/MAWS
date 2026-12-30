@@ -5,7 +5,7 @@
 // The terminal outlives the restart of the MAWS it is reached through, so for a while the machine is silent and what runs
 // goes on: no fault, and told as such for no longer than any update's silence is. What came of it is the build the machine
 // names once it answers, whatever the terminal shows.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { UNDER_WAY_MS } from '@shared/machine/condition';
 import { buildNamed } from '@shared/machine/build';
 import type { MachineRef } from '@shared/machine/ref';
@@ -32,14 +32,13 @@ export function UpdateThere({ machine, name, title, lead, facts, line, onClose }
   useSetup(machine, true, { taken: () => !useSetupRuns.getState().runs.has(machine) && begin() });
   const { close, asks } = useSetupClose(machine, name, onClose);
 
-  const [silence, setSilence] = useState<{ since: number; lasts: boolean } | null>(null);
-  if (up === (silence !== null)) setSilence(up ? null : { since: Date.now(), lasts: false });
-  const since = silence?.since ?? null;
+  const [lasts, setLasts] = useState(false); // its silence, for longer than a restart's
+  if (up && lasts) setLasts(false);
   useEffect(() => {
-    if (since === null) return;
-    const timer = setTimeout(() => setSilence({ since, lasts: true }), since + UNDER_WAY_MS - Date.now());
+    if (up) return;
+    const timer = setTimeout(() => setLasts(true), UNDER_WAY_MS);
     return () => clearTimeout(timer);
-  }, [since]);
+  }, [up]);
 
   // a silent machine's link is asked to try; and once what ran has ended the machine is, until it answered since
   const endedAt = run?.at === 'ended' ? run.endedAt : null;
@@ -66,8 +65,9 @@ export function UpdateThere({ machine, name, title, lead, facts, line, onClose }
   const done = up && came.is === 'done';
   const failed = up && !done && endedAt !== null && answeredFor === endedAt;
   const over = done && run !== undefined && run.at !== 'running' && run.closing === null; // the terminal has done its work
+  const last = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (over) void endRun(machine);
+    if (over) void endRun(machine).then(() => requestAnimationFrame(() => last.current?.focus())); // the keyboard was in the terminal
   }, [over, machine]);
 
   const at = run?.at;
@@ -76,7 +76,7 @@ export function UpdateThere({ machine, name, title, lead, facts, line, onClose }
     : run?.closing === 'refused' ? READY.notEnded(name)
     : done ? came.words
     : elsewhere ? READY.elsewhere(name)
-    : silence?.lasts === true ? `${found.condition.first?.words ?? found.condition.linking ?? READY.waiting(name)}.`
+    : lasts ? `${found.condition.first?.words ?? found.condition.linking ?? READY.waiting(name)}.`
     : !up ? (at === 'running' ? terminalAway(name) : READY.waiting(name))
     : failed ? came.words
     : at === 'ended' ? READY.checking
@@ -98,7 +98,7 @@ export function UpdateThere({ machine, name, title, lead, facts, line, onClose }
         </div>
         {asks || (
           <div className="flex items-center justify-end gap-2 text-ui">
-            <button type="button" className={SECONDARY} onClick={close}>{done ? READY.done : READY.close}</button>
+            <button ref={last} type="button" className={SECONDARY} onClick={close}>{done ? READY.done : READY.close}</button>
             {failed && run?.closing === null && <button type="button" className={SECONDARY} onClick={begin}>{READY.tryAgain}</button>}
           </div>
         )}

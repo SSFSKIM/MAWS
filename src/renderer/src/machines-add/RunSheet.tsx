@@ -253,7 +253,7 @@ function Drawn({ status, own, chat, retry, replacing, dismiss }: { status: Statu
           )}
           {status.keys !== null && <KeysMatch keys={status.keys} />}
           {status.step === 'approving' && <p className="m-0 text-fg-muted">{ORG.pairDurable}</p>}
-          {outcome !== null && <Outcome outcome={outcome} host={host} />}
+          {outcome !== null && <Outcome outcome={outcome} />}
         </div>
       </SheetForm>
       {live && status.prompt !== null && <Question key={status.prompt.id} run={run} host={host} title={title} prompt={status.prompt} />}
@@ -331,13 +331,11 @@ function KeysMatch({ keys }: { keys: NonNullable<Status['keys']> }) {
 }
 
 /** How the run ended well, where the last step (ReadySheet) isn't it: §13's ends, and A34's done (pending). */
-function Outcome({ outcome, host }: { outcome: Exclude<NonNullable<Status['outcome']>, { kind: 'added' | 'already' }>; host: string }) {
-  const lines: string[] = [];
-  lines.push(...pendingWords(outcome.waits));
+function Outcome({ outcome }: { outcome: Exclude<NonNullable<Status['outcome']>, { kind: 'added' | 'already' }> }) {
   return (
     <div role="status" className="flex flex-col gap-2">
       <div className="flex flex-col">
-        {lines.map((line, i) => (
+        {pendingWords(outcome.waits).map((line, i) => (
           <p key={line} className={`m-0 ${i === 0 ? 'text-fg' : 'text-fg-muted'}`}>
             {line}
           </p>
