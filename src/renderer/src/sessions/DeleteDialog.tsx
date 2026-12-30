@@ -6,6 +6,8 @@
 import { useEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandOutput } from '@shared/ipc/schema';
+import { useRemoteUnavailable } from '../lane-b/remote-unavailable';
+import { useElsewhereMachine } from '../lane-b/remote-session';
 import { ipc } from '../ipc/client';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
@@ -21,17 +23,21 @@ type Preview = CommandOutput<'session.deletions.preview'>;
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-export function deletionWords(preview: Preview): string {
+export function deletionWords(preview: Preview, machine: string | null = null): string {
   const parts = [preview.transcript === null ? 'Removes what is left of the conversation' : 'Removes the transcript'];
   if (preview.subagents > 0) parts.push(`its ${count(preview.subagents, 'subagent transcript', 'subagent transcripts')}`);
   if (preview.recordings > 0) parts.push(count(preview.recordings, 'recording', 'recordings'));
   const what = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  if (machine !== null) return `${what} from ${preview.store} to ${machine}’s Trash. You can move it back from there. Files the session edited stay where they are.`;
   return `${what} from ${preview.store} to the Trash. The terminal cannot resume it afterwards either. Files the session edited stay where they are.`;
 }
 
 export function DeleteDialog({ appSessionId }: { appSessionId: AppSessionId }) {
-  const record = useRecord(appSessionId);
-  const live = useSessions((s) => {
+  const [readError, setReadError] = useState<string | null>(null);
+  const record = useRecord(appSessionId, setReadError);
+  const machine = useElsewhereMachine(appSessionId);
+  const unavailable = useRemoteUnavailable(appSessionId, 'session.delete');
+  const localLive = useSessions((s) => {
     const process = s.engine.get(appSessionId)?.process;
     return process !== undefined && process !== 'exited';
   });
@@ -53,16 +59,20 @@ export function DeleteDialog({ appSessionId }: { appSessionId: AppSessionId }) {
     };
   }, [appSessionId]);
 
-  if (record === null) return null;
+  if (record === null) return <Sheet title="Delete conversation">{unavailable ?? readError ?? 'Reading the session…'}</Sheet>;
+  const shown = preview && 'answer' in preview ? preview.answer.shown : undefined;
+  const live = machine === null ? localLive : shown?.launch != null;
+  const ready = unavailable === null && (machine === null || shown !== undefined);
   const submit = async () => {
     setBusy(true);
     setError(null);
-    const outcome = await deleteSession(appSessionId, live);
+    const sheet = useDialogs.getState().open;
+    const outcome = await deleteSession(appSessionId, live, shown);
     setBusy(false);
     const words = deleteOutcomeWords(outcome);
     // a question about unsaved work can have taken this sheet's place: what the delete came to is then said apart from it
     const open = useDialogs.getState().open;
-    const here = open?.kind === 'delete' && open.appSessionId === appSessionId;
+    const here = open === sheet;
     if (words === null) {
       if (here) closeDialog();
     } else if (here) setError(words);
@@ -71,22 +81,22 @@ export function DeleteDialog({ appSessionId }: { appSessionId: AppSessionId }) {
 
   return (
     <Sheet title={`Delete “${displayTitle(record)}”?`}>
-      <SheetForm canSubmit={acknowledged && !busy} onSubmit={() => void submit()} submitLabel={live ? 'Stop and delete' : 'Delete'} submitClass={DANGER}>
+      <SheetForm canSubmit={ready && acknowledged && !busy} onSubmit={() => void submit()} submitLabel={live ? 'Stop and delete' : 'Delete'} submitClass={DANGER}>
         <p className="m-0 font-mono text-ui-sm break-all text-fg-muted">{record.worktree?.path ?? record.directory}</p>
         {/* the word cut (N180): the read is a quiet spinner, standing only while the preview is out */}
         {preview === null ? (
           <QuietSpinner label={DELETE_WORDS.reading} />
         ) : 'answer' in preview ? (
-          <p className="m-0 text-fg-muted">{deletionWords(preview.answer)}</p>
+          <p className="m-0 text-fg-muted">{deletionWords(preview.answer, machine)}</p>
         ) : (
           <p className="m-0 text-ui-sm text-danger">{preview.error}</p>
         )}
         {live && <p className="m-0 text-ui-sm text-fg-muted">The session is running; it stops before anything moves.</p>}
         <label className="flex items-center gap-2 text-ui-sm text-fg">
-          <input type="checkbox" aria-label="Move the transcript to the Trash" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} className={CHOICE} />
+          <input type="checkbox" disabled={!ready} aria-label="Move the transcript to the Trash" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} className={CHOICE} />
           Move the transcript to the Trash
         </label>
-        {error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
+        {(unavailable ?? error) && <p className="m-0 text-ui-sm text-danger">{unavailable ?? error}</p>}
       </SheetForm>
     </Sheet>
   );

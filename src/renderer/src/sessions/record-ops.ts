@@ -4,12 +4,13 @@
 import { useEffect, useState } from 'react';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { ForeignHolder, SessionRecord } from '@shared/graph/session';
-import type { ArchiveOutcome, DeleteOutcome } from '@shared/ipc/schema/session';
+import type { ArchiveOutcome, DeleteOutcome, DeleteShown } from '@shared/ipc/schema/session';
 import type { FirstMessage, ForkTarget } from '@shared/sessions/intent';
 import type { StartOutcome } from '@shared/sessions/setup';
 import type { ResubmitProvider } from '../composer/resubmit-seam';
 import { failureWords } from '@shared/ipc/remote-unavailable';
 import { ipc } from '../ipc/client';
+import { untilKnown } from '../lane-b/late-outcome';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // the UX wave, U9
 import { askBeforeRemoval } from '../shell/removal';
 import { useLayout } from '../stores/layout';
@@ -72,23 +73,25 @@ export type DeleteAnswer = DeleteOutcome | { status: 'error'; error: string } | 
 // `session.delete`: whole or not at all, once what is unsaved in its space was asked about (session tabs, Binding 2), while
 // its files can still be written. A delete that finished drops the session's space and any interrupted-delete note; one that
 // stopped half-way leaves its manifest, which the session's tab offers to finish.
-export async function deleteSession(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteAnswer> {
+export async function deleteSession(appSessionId: AppSessionId, stopIfLive: boolean, shown?: DeleteShown): Promise<DeleteAnswer> {
   const removal = await askBeforeRemoval(appSessionId);
   if (removal === null) return { status: 'kept' };
   try {
-    return await deleteNow(appSessionId, stopIfLive);
+    return await deleteNow(appSessionId, stopIfLive, shown);
   } finally {
     removal.end();
   }
 }
 
-async function deleteNow(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteAnswer> {
-  const result = await ipc.invoke('session.delete', { appSessionId, stopIfLive });
+async function deleteNow(appSessionId: AppSessionId, stopIfLive: boolean, shown?: DeleteShown): Promise<DeleteAnswer> {
+  const result = await untilKnown(ipc, await ipc.invoke('session.delete', { appSessionId, stopIfLive, ...(shown && { shown }) }));
   if (!result.ok) return { status: 'error', error: result.error.message };
   if (result.value.status === 'deleted') {
+    if (shown) useSessions.getState().noteArchived(appSessionId); // hide a listing still on its way out
     useLayout.getState().dropSession(appSessionId);
     useSetup.getState().setDeletion(appSessionId, null);
   } else if (result.value.status === 'partial') {
+    if (shown) return { status: 'error', error: `The conversation was only partly moved to the Trash. Finish deleting it on ${machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)}.` };
     const manifests = await ipc.invoke('session.deletions.list', undefined);
     if (manifests.ok) useSetup.getState().applyDeletions(manifests.value.manifests);
   }

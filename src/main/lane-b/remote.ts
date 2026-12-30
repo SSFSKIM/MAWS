@@ -608,6 +608,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane>; off(): void }>();
   const shown = shownSessions(deps.layout, deps.local);
   let revision = 0;
+  const nextRevision = () => (revision = Math.max(revision + 1, now()));
   const sessionOf = (machine: MachineRef, app: string) => machines.get(machine)?.lanes.get(app)?.session;
   const recordListeners = new Set<() => void>(); // the Peers spec's M1
   const recordsChanged = () => {
@@ -640,6 +641,10 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     remote: deps.remote,
     emit: deps.emit,
     timing,
+    recordRemoved(machine, app) {
+      sessionOf(machine, app)?.stop('removed', true);
+      deps.emit(machine, 'session.removed', { appSessionId: app as EventPayload<'session.removed'>['appSessionId'], revision: nextRevision() });
+    },
     recordChanged(machine, app, record) {
       terminals.recordChanged(machine, app, record);
       sessionOf(machine, app)?.recordChanged(record);
@@ -837,7 +842,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           deps.stated?.streamed(machine, app, { ...stream });
         },
         timing,
-        revision: () => (revision = Math.max(revision + 1, now())),
+        revision: nextRevision,
         subscribed: () => streamFeed.open(link, app), // P5 O7 M4: the checkout feed beside the stream
         followed: () => checkout.follows(machine, app), // its record, which an idle stream waits for
         attentionStanding: () => attention.standing(machine), // RW4
@@ -1716,7 +1721,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
-    if (name === 'session.delete') return machineAct(link, name, fields, deadline, { atOnce: true });
+    if (name === 'session.delete') return answered(link, name, (pending) => machineAct(link, name, fields, deadline, { atOnce: true, pending }));
     if (BUDGETED_ACTS.has(name)) return machineAct(link, name, fields, deadline, { answerMs: budgetedMs(link.budgets, name) ?? 0 });
     if (name === 'files.write') return save(link, name, fields);
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2

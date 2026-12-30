@@ -10,7 +10,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { REMOTE_UNAVAILABLE, SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { DELETE_CONVERSATION_CAPABILITY, SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { OrgKey } from '@shared/machine/org-key';
@@ -406,6 +406,25 @@ describe('dialogs', () => {
       useSessions.setState({ listedMachines: new Set(), listed: new Map() });
       useMachines.setState({ roster: 'unread', machines: new Map() });
     });
+    it('uses the remote preview even if no tab here holds a process, and sends the launch it actually shows', async () => {
+      studio({ capabilities: [DELETE_CONVERSATION_CAPABILITY], owner: true });
+      const shown = { conversation: 'conversation', launch: 'launch-on-studio' };
+      withMain({
+        'session.get': () => record(BARE_IDLE1),
+        'session.deletions.preview': () => ({ shown, transcript: '/studio/session.jsonl', subagents: 0, recordings: 0, paths: 1, store: '~/.claude' }),
+        'session.delete': () => ({ status: 'deleted', trashed: ['/studio/session.jsonl'] }),
+      });
+      render(<SessionDialogs />);
+      act(() => openDialog({ kind: 'delete', appSessionId: THERE }));
+      const button = await screen.findByRole('button', { name: 'Stop and delete' });
+      expect(button).toHaveProperty('disabled', true);
+      expect(screen.getByText(/Studio’s Trash/)).toBeTruthy();
+      await userEvent.click(screen.getByRole('checkbox'));
+      await userEvent.click(button);
+      await waitFor(() => expect(fake.invoked('session.delete')).toEqual([{ appSessionId: BARE_IDLE1, stopIfLive: true, shown }]));
+      expect(fake.machines('session.delete')).toEqual([OTHER_MACHINE]);
+    });
+
     const archivedOn = async () => {
       render(<SessionDialogs />);
       act(() => openDialog({ kind: 'archived', projectId: null, machine: OTHER_MACHINE }));
@@ -424,7 +443,7 @@ describe('dialogs', () => {
       expect(within(row).queryByRole('button', { name: 'Delete…' })).toBeNull();
       await userEvent.click(within(row).getByRole('button', { name: 'Actions for In tmp' }));
       const menu = await screen.findByRole('menu');
-      const del = within(menu).getByRole('menuitem', { name: 'Delete…', description: REMOTE_UNAVAILABLE['session.delete'] });
+      const del = within(menu).getByRole('menuitem', { name: 'Delete…', description: /Update MAWS on Studio/ });
       expect(del.getAttribute('aria-disabled')).toBe('true');
       expect(within(menu).queryByRole('menuitem', { name: 'Remove worktree…' })).toBeNull();
       await userEvent.keyboard('{Escape}');

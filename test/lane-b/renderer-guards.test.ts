@@ -52,16 +52,15 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
   // the record's acts, from controls a session on another machine is not offered
   'sessions/record-ops.ts': [
     {
-      commands: ['session.delete', 'session.intent.get'],
+      commands: ['session.intent.get'],
       guard:
-        'delete: its dialog opens from "Delete conversation…", which remoteSessionActions never offers, and from the archived dialog’s Delete…, which reads the helper; intent.get: adoptFork, which a fork on another machine skips (forkThere) and the side thread reaches behind side/comment-form.ts and side/BtwView.tsx',
+        'adoptFork, which a fork on another machine skips (forkThere) and the side thread reaches behind side/comment-form.ts and side/BtwView.tsx',
     },
     {
       commands: ['session.takeOver'],
       guard: 'takeOverSession: reached from sessions/HolderActions.tsx, whose Take over here reads the helper and is drawn disabled before any confirmation, and from the session menu’s Take over in MAWS, which remoteSessionActions never offers (ticket 627)',
     },
   ],
-  'sessions/DeleteDialog.tsx': { commands: ['session.deletions.preview'], guard: 'the delete dialog: opened only as record-ops.ts’ entry says' },
   'sessions/SessionDialogs.tsx': { commands: ['session.deletions.keep'], guard: 'a manifest’s notice; manifests come from session.deletions.list, which this Mac answers' },
   // the composer's extras, behind the composer's own reads of the helper
   'composer/modes/bash.ts': { commands: ['session.bash'], guard: 'only through composer/editor/submit.ts’ dispatchByMode, behind composer/Composer.tsx’s read of the helper (button and Enter)' },

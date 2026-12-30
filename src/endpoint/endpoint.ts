@@ -1405,6 +1405,10 @@ export class Endpoint implements EndpointModule {
           void this.rl10.members.recordChanged(record);
           this.#question?.sessionChanged(record); // H8: whether a sheet's session is archived
         }
+        if (owner === 'machine' && message.name === 'session.removed') {
+          const id = (message.payload as { appSessionId?: unknown } | null)?.appSessionId;
+          if (typeof id === 'string') void this.rl10.members.recordRemoved(id);
+        }
         // ticket 851 (R4-6): a prestart's pin hidden, committed or ended: its sminos member held, processed or dropped
         if (owner === 'engine-host' && message.name === 'engine.prestart') this.rl10.members.prestart(message.payload).catch((error: unknown) => log(`endpoint: a prestart's word was not taken: ${(error as Error).message}`));
         // ticket 851 (M4's review, finding 1): the engine host's start-up adoptions ended: the pins its hidden set left out settle

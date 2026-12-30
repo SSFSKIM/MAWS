@@ -13,10 +13,10 @@ describe('remoteSessionActions', () => {
 
   it('answers each combination of lane, record and mine, in the menu’s order', () => {
     // lane B with a record: the opens, Pin (the member's reading kept), Rename… when yours, Fork, Archive when yours
-    expect(each('B', true, true)).toEqual(['open', 'openHereMain', 'openHereSide', 'pin', 'rename', 'fork', 'forkToWorktree', 'archive']);
+    expect(each('B', true, true)).toEqual(['open', 'openHereMain', 'openHereSide', 'pin', 'rename', 'fork', 'forkToWorktree', 'archive', 'deleteConversation']);
     expect(each('B', true, false)).toEqual(['open', 'openHereMain', 'openHereSide', 'pin', 'fork', 'forkToWorktree']);
     // lane B from its listing alone: no opens and no Pin (they act on a record); its acts over the link
-    expect(each('B', false, true)).toEqual(['rename', 'fork', 'forkToWorktree', 'archive']);
+    expect(each('B', false, true)).toEqual(['rename', 'fork', 'forkToWorktree', 'archive', 'deleteConversation']);
     expect(each('B', false, false)).toEqual(['fork', 'forkToWorktree']);
     // lane A (a terminal session there): the opens with a record, and nothing more (UC-7.4, "Not on this route")
     expect(each('A', true, true)).toEqual(['open', 'openHereMain', 'openHereSide']);

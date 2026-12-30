@@ -1208,6 +1208,17 @@ describe('the checkout and the spawn (M4)', () => {
   }
   const running = { ...record(APP), holder: { kind: 'self' as const } };
 
+  it('retires an open session at the local revision when its checkout feed says it was removed', async () => {
+    const { l, feed } = await idleFollowed();
+    const removed = () => l.emitted.filter((e) => e.name === 'session.removed');
+    const earlier = l.emitted.filter((e) => e.name === 'session.changed').at(-1)!.payload as { revision: number };
+    feed.sink.event({ epoch: 'checkout:boot', seq: 1 }, { name: 'session.removed', payload: { appSessionId: 'other', revision: 4 } });
+    expect(removed()).toEqual([]);
+    feed.sink.event({ epoch: 'checkout:boot', seq: 2 }, { name: 'session.removed', payload: { appSessionId: APP, revision: 5 } });
+    expect(removed()).toMatchObject([{ payload: { appSessionId: APP } }]);
+    expect((removed()[0].payload as { revision: number }).revision).toBeGreaterThan(earlier.revision);
+  });
+
   it('takes a start record that comes while a try is out once that try ends, and only once', async () => {
     const { streams, stream, feed } = await idleFollowed();
     feed.sink.event({ epoch: 'checkout:boot', seq: 1 }, { name: 'session.changed', payload: { record: running, cause: 'live', revision: 2 } });
@@ -1888,6 +1899,20 @@ describe('the git reads (`rl2.git-reads`)', () => {
 // fork in place is a `machine` act, signed before its first copy goes, carrying the capability, made from a tab or with
 // none, and not through the spawn table: two forks from one tab are two forks. Its answer is waited for within the fork's
 // command budget on the machine, past the pending bound; a machine's `ceiling` refusal of it names the mode it refused.
+describe('a remote deletion', () => {
+  it('goes at once, with the preview intact, or not at all on an older machine', async () => {
+    const l = lab({ tabs: [] });
+    const request = { appSessionId: APP, stopIfLive: true, shown: { conversation: 'c', launch: 'l' } };
+    l.link.relink(['rl2.executor.machine']);
+    expect(await l.cmd('session.delete', request)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on mini/i) } });
+    expect(l.link.acts).toHaveLength(0);
+    l.link.relink(['rl2.executor.machine', 'rl2.delete-conversation']);
+    l.link.onAct = settleWith({ state: 'done', result: { status: 'deleted', trashed: [] } });
+    expect(await l.cmd('session.delete', request)).toMatchObject({ ok: true });
+    expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'session.delete', args: request, requires: 'rl2.delete-conversation', atOnce: true, executor: 'machine' }]);
+  });
+});
+
 describe('the fork (`rl2.session-acts`)', () => {
   const SESSION_ACTS = ['rl2.executor.machine', 'rl2.session-acts'];
   const FORK = { appSessionId: APP, target: { kind: 'inPlace' }, message: { content: 'go on', display: 'go on' }, rewindTo: 'u-1' };
