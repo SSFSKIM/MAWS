@@ -805,7 +805,7 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({
       ok: false,
       reason: 'attempt-open',
-      underWay: { id: other.id, by: 'bea@example.com', since: other.created, posted: true, mine: false },
+      underWay: { id: other.id, by: 'bea@example.com', since: other.created, mine: false },
     });
     expect(await h.enrollment.endAttempt(other.id)).toEqual({ ok: true, state: 'ended' });
     h.hub.mintAnswer = null;
@@ -848,6 +848,24 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     const retired = head.retired.find((r) => r.pub === h.miniKey.pub)!;
     expect(Date.parse(retired.notAfter) - Date.parse(head.issued)).toBe(REPLACED_KEY_S * 1000);
     expect(h.hub.kept.get(enroll.id)?.state).toBe('listed');
+    await until(async () => (await h.own.all()).length === 0, 'its forgetting');
+  });
+
+  it('listed as the poll sees it before the approval has its answer: forgotten all the same', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const { shown } = await candidate(h, enroll);
+    const { sign, waits } = h.deps;
+    let signing = true;
+    h.deps.waits = async (pub) => signing || waits(pub);
+    h.deps.sign = async (edit) => {
+      const answer = await sign(edit);
+      await until(() => h.enrollment.status() === null, 'the poll’s end of it');
+      await pause(20); // its forgetting, held off by the state that waits
+      signing = false;
+      return answer;
+    };
+    expect(await h.enrollment.approve(shown, 'sheet')).toMatchObject({ ok: true });
     await until(async () => (await h.own.all()).length === 0, 'its forgetting');
   });
 
@@ -983,5 +1001,29 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(h.enrollment.dropped(posted.pub, false)).toBe(false);
     expect(h.enrollment.status()).toBeNull();
     await ended(h, id);
+  });
+
+  it('signing out with a key shown ends the enrollment at the hub', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    await candidate(h, enroll);
+    h.enrollment.cancel(); // what the session does, and then in the same step:
+    h.signedIn = false;
+    await ended(h, enroll.id);
+  });
+
+  it('a machine refused because its computer is being enrolled as another: the sheet says as what, and offers to end that one', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const other: HubAttempt = { id: 'f'.repeat(32), name: 'studio', replaces: false, by: BEA, created: iso(Date.now() - 60_000), ends: iso(Date.now() + DAY), state: 'redeemed', ref: newRef() };
+    Object.assign(h.hub.kept.get(enroll.id)!, { problem: { code: 'held', holder: 'studio', attempt: other.id } });
+    await pause(40);
+    expect(status(h).problem).toBeNull(); // that one is over: the code can be used again
+    h.hub.kept.set(other.id, other);
+    await until(() => status(h).problem !== null, 'the refusal');
+    expect(status(h)).toMatchObject({ problem: 'held', holder: 'studio', underWay: { id: other.id, by: 'bea@example.com', since: other.created, mine: false } });
+    await ended(h, enroll.id);
+    expect(h.hub.kept.get(other.id)!.state).toBe('redeemed');
+    expect(await h.enrollment.attemptsOf(other.ref!)).toMatchObject([{ id: other.id, email: 'bea@example.com' }]);
   });
 });

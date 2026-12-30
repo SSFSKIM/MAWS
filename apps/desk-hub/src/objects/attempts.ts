@@ -49,6 +49,8 @@ export type AttemptRow = {
   ttl_s: number;
   name: string;
   name_key: string;
+  /** The computer it holds, once the hub heard which. */
+  ref: string | null;
   replaces: number;
   state: AttemptState;
   ends: string | null;
@@ -66,7 +68,7 @@ export type AttemptCaller = { id: string; name: string; client: string };
 export type Listed = { attempt: AttemptRow; ref: string; pub: string };
 export type Fence = { client_id: string; machine: string };
 
-const COLUMNS = 'id, created_by, created, ttl_s, name, name_key, replaces, state, ends, client_id, token_name, ended, ended_at, ended_by, problem';
+const COLUMNS = 'id, created_by, created, ttl_s, name, name_key, ref, replaces, state, ends, client_id, token_name, ended, ended_at, ended_by, problem';
 const LIVE = "('open', 'redeemed', 'posted')";
 /** How long a fence its object did not take waits. */
 const FENCE_RETRY_MS = 60_000;
@@ -124,7 +126,7 @@ export class Attempts {
 
   /** Its code used, or used again before its key came: a credential made before stops here at once. `ref`, where the machine said it. */
   redeemed(row: AttemptRow, tokenName: string, ref: string | null, now: number): void {
-    this.sql.exec("UPDATE attempts SET state = 'redeemed', client_id = NULL, token_name = ?, ref = ?, ends = ? WHERE id = ?", tokenName, ref, iso(now + row.ttl_s * 1000), row.id);
+    this.sql.exec("UPDATE attempts SET state = 'redeemed', client_id = NULL, token_name = ?, ref = ?, ends = ?, problem = NULL WHERE id = ?", tokenName, ref, iso(now + row.ttl_s * 1000), row.id);
   }
   /** The credential made for it, if it still waits for one; false when it ended meanwhile. */
   minted(id: string, client: string): boolean {
@@ -251,6 +253,7 @@ export function attemptView(row: AttemptRow, key: { ref: string; pub: string; ma
     ...(row.ended === null ? {} : { ended: row.ended }),
     ...(row.ended_by === null ? {} : { ender: row.ended_by }),
     ...(row.problem === null ? {} : { problem: JSON.parse(row.problem) as AttemptProblem }),
+    ...(row.ref === null ? {} : { ref: row.ref }),
     ...(key === null ? {} : { key: { ref: key.ref, pub: key.pub, ...(row.created_by === reader ? { mac: key.mac } : {}) } }),
   };
 }

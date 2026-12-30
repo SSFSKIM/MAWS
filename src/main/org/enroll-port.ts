@@ -17,7 +17,6 @@ import { keyId, type Certificates, type OrgState, type SignedOrgState } from '..
 import type { ClientId } from '@shared/ipc/client';
 import type { EnrollCancelResult, EnrollEndResult, EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import type { Enrollment, EnrollRefusal } from './enroll';
-import type { HubAttempt } from './hub-client';
 
 /** The verified head as the run reads it: its org and hub, and per ref what it lists, certifies and binds. */
 export type EnrollHead = {
@@ -59,7 +58,7 @@ export type EnrollPort = {
   cancelRun(input: { generation: number | null }, asker: ClientId): EnrollCancelResult;
   /** RW11 H3: its generation cancelled, and what became of it at the hub; the enrollments under way under a ref; one ended. */
   endRun(generation: number): ReturnType<Enrollment['endRun']>;
-  attemptsOf(ref: string): Promise<HubAttempt[] | null>;
+  attemptsOf(ref: string): ReturnType<Enrollment['attemptsOf']>;
   endAttempt(id: string): Promise<EnrollEndResult>;
   /** The verified head this Mac holds; null while it holds none (signed out). */
   head(): Promise<EnrollHead | null>;

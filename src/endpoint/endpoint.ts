@@ -1290,10 +1290,11 @@ export class Endpoint implements EndpointModule {
       log,
       hold: () => services.hold('the look at an enrollment under way'),
       recordsMoved: () => this.enrollContext().recordsMoved(),
-      switched: (key, head) => {
+      switched: (key, head, resumed) => {
         this.enrollContext().keyChanged(key);
         // another chain than the one held before: everything that follows a head follows this one
         if (head !== null) this.#adopted({ previous: null, head, rewound: false, removed: { members: [], devices: [], keys: [] } });
+        else if (resumed && org.ready) this.#follow(org.head(), false);
       },
       interrupted: () => {
         // What is on disk is part the one enrollment and part the other: no key speaks, over any channel or link, until
@@ -1849,18 +1850,23 @@ export class Endpoint implements EndpointModule {
       this.#judgments++;
       this.#stand(false);
     }
-    this.channels.adopted(change.head.state);
+    const { members, devices, keys } = change.removed;
+    if (members.length + devices.length + keys.length > 0) {
+      parts.services.log(`endpoint: org state ${change.head.state.version}${change.rewound ? ' (a recovery rewind)' : ''} removed ${members.length} member(s), ${devices.length} device(s), revoked ${keys.length} key(s)`);
+    }
+    this.#follow(change.head, change.previous === null);
+  }
+
+  /** What follows from the head now held, but for the machine's own standing; `first`: this enrollment's first. Again where a failed write cut it short (RW11 H3). */
+  #follow(head: SignedOrgState, first: boolean): void {
+    this.channels.adopted(head.state);
     this.peerRpc.adopted();
     // A notice's read chased no further than this head (`#chase`).
     if (this.#target > 0 && !this.#short()) this.#chase();
-    const log = (line: string) => parts.services.log(line);
-    void stateHash(change.head.state).then((hash) => (this.#headHash = hash));
-    const { members, devices, keys } = change.removed;
-    if (members.length + devices.length + keys.length > 0) {
-      log(`endpoint: org state ${change.head.state.version}${change.rewound ? ' (a recovery rewind)' : ''} removed ${members.length} member(s), ${devices.length} device(s), revoked ${keys.length} key(s)`);
-    }
-    this.#endRevokedGrants(change.head.state, log);
-    this.#followLegacy(change.head.state, change.previous === null, log);
+    const log = (line: string) => this.#services?.log(line);
+    void stateHash(head.state).then((hash) => (this.#headHash = hash));
+    this.#endRevokedGrants(head.state, log);
+    this.#followLegacy(head.state, first, log);
     void this.#judge();
     // The machine's owners or the admins may have changed: `@machine` listings are re-issued.
     void this.listings.refresh();

@@ -827,8 +827,11 @@ export const ORG = {
   otherComputer: (suggest: string) => `Use ${suggest}`,
   underWay: (name: string, who: string | null, time: string) => `${who ?? 'Someone'} has been enrolling ${name} since ${time}.`,
   underWayMine: (name: string, time: string) => `You have been enrolling ${name} since ${time}, here or on another Mac.`,
-  underWayPosted: 'It waits to be approved.',
-  endAndStart: 'End that one and start again',
+  underWayAs: (as: string, who: string | null, time: string) => `${who ?? 'Someone'} has been enrolling that computer as ${as} since ${time}.`,
+  underWayAsMine: (as: string, time: string) => `You have been enrolling that computer as ${as} since ${time}, here or on another Mac.`,
+  computerHeld: (host: string, as: string) => `${host} is already being enrolled as ${as}`, // the SSH card's title
+  underWayOpen: { mine: 'It isn’t approved yet.', theirs: 'It isn’t approved yet. If you end it, theirs stops.' },
+  endAndStart: 'End it and start again',
   endListed: (name: string) => `${name} was approved in the meantime and is in your org.`,
   endFailed: 'It couldn’t be ended: the hub didn’t answer, or refused. Try again.',
   enrollApproved: (name: string, version: number) => `Enrolled ${name}. Signed version ${version}.`,
@@ -842,6 +845,7 @@ export const ORG = {
     ended: 'This enrollment was ended. Nothing was changed.',
     'ref-taken': 'That computer has the same MAWS identity as another machine, copied with its folder. Only one of the two can be in your org.',
     'name-retired': 'That computer isn’t the one this name belonged to. Choose a different name.',
+    held: 'That computer is already being enrolled. Finish or end that one first.',
   },
   enrollEnded: (who: string) => `${who} ended this enrollment. Nothing was changed.`,
   enrollEnders: {

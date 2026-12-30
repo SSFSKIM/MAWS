@@ -138,7 +138,9 @@ export const FAILURES: Record<string, Words> = {
     fix: (v) =>
       v.canEnd === undefined
         ? 'An earlier try to add it wasn’t finished, and the hub couldn’t be asked to end it, or is older than this MAWS.'
-        : 'An earlier try to add it wasn’t finished. You can end that one and go on; if someone is still working on it, theirs stops.',
+        : v.mine !== undefined
+          ? 'Your earlier try to add it wasn’t finished. You can end that one and go on.'
+          : 'An earlier try to add it wasn’t finished. You can end that one and go on; if someone is still working on it, theirs stops.',
   },
   'listed-there': { title: (v) => `${v.host} says it is in your org as ${name(v)}, but this Mac doesn’t see it`, fix: () => 'This Mac’s copy of the org may be behind. Check Settings › Org, then try again.' },
   'sign-pending': { title: () => 'A signed change is still waiting for the hub', fix: () => 'It settles by itself; Settings › Org shows it as pending. Then try again.' },
@@ -167,8 +169,12 @@ export const FAILURES: Record<string, Words> = {
   // §12's last paragraph: the enrollment's own ends keep their words
   'enroll-problem': { title: (v) => (ORG.enrollProblems as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled, fix: null },
   'start-refused': {
-    title: (v) => (ORG.enrollRefusals as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled,
-    fix: (v) => (v.canEnd === undefined ? null : `${v.by === undefined ? 'It' : `${v.by} began it. It`} isn’t approved yet. You can end it and go on; theirs then stops.`),
+    title: (v) => (v.as !== undefined ? ORG.computerHeld(v.host ?? '', v.as) : ((ORG.enrollRefusals as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled)),
+    fix: (v) => {
+      if (v.canEnd === undefined) return null;
+      if (v.mine !== undefined) return 'You began it, here or on another Mac. It isn’t approved yet. You can end it and go on.';
+      return `${v.by === undefined ? 'It' : `${v.by} began it. It`} isn’t approved yet. You can end it and go on; theirs then stops.`;
+    },
   },
   'sign-refused': { title: () => ORG.notEnrolled, fix: (v) => (ORG.signReasons as Record<string, string>)[v.reason ?? ''] ?? '' },
 };

@@ -135,8 +135,9 @@ export type OrgPairingStatus = z.infer<typeof OrgPairingStatusSchema>;
  * cancel it.
  */
 // RW11 H3: `ended`: somebody else ended it, the machine gave it up or its day was over (`ended`); `ref-taken`: the machine that
-// used the code has the identity of `holder` (a copied MAWS folder); `name-retired`: the name belongs to another computer.
-export const ENROLL_PROBLEMS = ['expired', 'not-yours', 'unknown-enrollment', 'key-changed', 'machine-names', 'ended', 'ref-taken', 'name-retired'] as const;
+// used the code has the identity of `holder` (a copied MAWS folder); `name-retired`: the name belongs to another computer;
+// `held`: the computer is being enrolled already, as `holder`, by the enrollment `underWay`, which can be ended.
+export const ENROLL_PROBLEMS = ['expired', 'not-yours', 'unknown-enrollment', 'key-changed', 'machine-names', 'ended', 'ref-taken', 'name-retired', 'held'] as const;
 export const OrgEnrollingStatusSchema = z
   .strictObject({
     generation: z.number().int().positive(),
@@ -149,7 +150,8 @@ export const OrgEnrollingStatusSchema = z
     beside: z.boolean(), // RW11 H3: the hub keeps what is in force until this one is approved, and ends this one on its own
     ended: z.enum(['member', 'machine', 'time']).nullable(), // with `problem: 'ended'`: who ended it
     ender: z.strictObject({ name: z.string(), you: z.boolean() }).nullable(), // the member who did, where the hub names one
-    holder: z.string().nullable(), // with `problem: 'ref-taken'`: the machine whose identity it is, where the hub names one
+    holder: z.string().nullable(), // with `problem: 'ref-taken'`: the machine whose identity it is, where the hub names one; with `held`, its name there
+    underWay: z.lazy(() => EnrollUnderWaySchema).optional(), // with `problem: 'held'`
   })
   .nullable();
 export type OrgEnrollingStatus = z.infer<typeof OrgEnrollingStatusSchema>;
@@ -505,7 +507,7 @@ export type PairStartResult = z.infer<typeof PairStartResultSchema>;
  */
 export const ENROLL_REFUSALS = ['not-root', 'not-admin', 'busy', 'hub', 'shape', 'machine-name-taken', 'prefix-names-machine', 'certified-machine', 'no-machine', 'refused', 'cancelled', 'name-bound', 'attempt-open'] as const;
 /** RW11 H3: the enrollment that holds a name (`attempt-open`): whose, since when, and whether this Mac's account may end it. */
-export const EnrollUnderWaySchema = z.strictObject({ id: z.string(), by: z.string().nullable(), since: z.string(), posted: z.boolean(), mine: z.boolean() });
+export const EnrollUnderWaySchema = z.strictObject({ id: z.string(), by: z.string().nullable(), since: z.string(), mine: z.boolean() });
 export type EnrollUnderWay = z.infer<typeof EnrollUnderWaySchema>;
 export const EnrollStartResultSchema = z.union([
   // `generation`: the run this start made, so the sheet that sent it owns exactly that run (fix wave 4)

@@ -186,6 +186,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
   };
 
   const live = status.step !== 'failed' && status.step !== 'done';
+  const endsAnothers = failure !== null && failure.canEnd.length > 0 && failure.values.mine === undefined;
   const form =
     status.step === 'ready' && status.ready !== null
       ? { submit: status.ready.installs ? ADD.install : ADD.enroll, can: (locked || (accepted !== null && accepted === name.trim())) && !pressed, act: install, cancel: ADD.cancel }
@@ -207,6 +208,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
         onSubmit={form.act}
         cancelLabel={form.cancel ?? ADD.close}
         focusSubmit={status.step !== 'ready'}
+        pressOnly={endsAnothers}
         after={
           // what the buttons sent and was refused, or a call that failed: under them
           refused !== null && (

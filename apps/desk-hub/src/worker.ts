@@ -362,7 +362,7 @@ async function attempt(request: Request, url: URL, registry: DurableObjectStub<R
   if (pathname === MACHINE_ORG_STATE_PATH && method === 'GET') return answer(await registry.attemptOrgState(caller, url.searchParams.get('since')));
   const own = MACHINE_ATTEMPT_PATH.exec(pathname);
   if (own && method === 'GET') return answer(await registry.attemptStanding(caller, own[1]));
-  if (own && method === 'DELETE') return answer(await registry.leaveAttempt(caller, own[1]));
+  if (own && method === 'DELETE') return answer(await registry.leaveAttempt(caller, own[1], url.searchParams.has('heard')));
   return json(403, { error: 'not-listed', message: 'the org state does not list this enrollment’s key yet' });
 }
 

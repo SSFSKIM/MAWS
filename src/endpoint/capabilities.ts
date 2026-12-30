@@ -169,6 +169,9 @@ export const ENDPOINT_CAPABILITIES = [
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
+  // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
+  // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
+  'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
   // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
   'rl2.attempt',

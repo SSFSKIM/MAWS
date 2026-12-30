@@ -57,7 +57,7 @@ import {
 import type { ClientId } from '@shared/ipc/client';
 import { memberNames } from '@shared/org/member-name';
 import { FORMER_MEMBER } from '@shared/ipc/schema/org';
-import type { EnrollCancelResult, EnrollEndResult, EnrollStartResult, OrgChange, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
+import type { EnrollCancelResult, EnrollEndResult, EnrollStartResult, EnrollUnderWay, OrgChange, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
 import { composeChange, type EditSelf } from './edits';
 import type { EnrollmentKey, HubAttempt, HubClient, HubResult } from './hub-client';
 import type { OwnAttempt, OwnAttempts } from './own-attempts';
@@ -122,8 +122,8 @@ export interface Enrollment {
    * neither, and is asked again at the next sign-in; `unmarked`, an older hub's, which ends none.
    */
   endRun(generation: number, by: EnrollOwner): Promise<'ended' | 'listed' | 'unasked' | 'unmarked'>;
-  /** The enrollments under way under this ref, at the hub now; null where it wasn't asked or keeps none (RW11 H3). */
-  attemptsOf(ref: string): Promise<HubAttempt[] | null>;
+  /** The enrollments under way under this ref, at the hub now, each with its maker's email and whether that is this person; null where it wasn't asked or keeps none (RW11 H3). */
+  attemptsOf(ref: string): Promise<Array<HubAttempt & { email: string | null; mine: boolean }> | null>;
   /** Ends every enrollment this Mac began and left, but the one running and one whose signed state waits (RW11 H3). */
   sweep(): Promise<void>;
   /** `by`: the caller's path; another owner's generation reads `stale`, and an `ssh` one needs its recorded match. */
@@ -180,6 +180,7 @@ type Run = {
   ended: NonNullable<OrgEnrollingStatus>['ended'];
   ender: NonNullable<OrgEnrollingStatus>['ender'];
   holder: string | null;
+  underWay: EnrollUnderWay | null;
   k: Uint8Array;
   expires: number;
   candidate: Candidate | null;
@@ -261,9 +262,9 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
 
   /** Ends one of this Mac's own at the hub; it stays kept, and the next sweep asks again, until the hub answered. */
   async function endOwn(own: Pick<OwnAttempt, 'id' | 'pub'>): Promise<'ended' | 'listed' | 'unasked'> {
-    if (own.pub !== undefined && (await deps.waits(own.pub))) return 'unasked';
+    // The hub as it is reached now: a sign-out that ends this one is over before the next line has its answer.
     const client = deps.context()?.client ?? null;
-    if (client === null) return 'unasked';
+    if (client === null || (own.pub !== undefined && (await deps.waits(own.pub)))) return 'unasked';
     const answer = await client.endAttempt(own.id);
     const over = answer.ok || (answer.kind === 'status' && ((answer.status === 404 && answer.error === 'unknown-enrollment') || (answer.status === 403 && answer.error === 'not-yours')));
     if (!over) {
@@ -287,11 +288,11 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     return r.attempt ? endOwn({ id: r.id, ...(r.candidate === null ? {} : { pub: r.candidate.pub }) }) : 'unmarked';
   }
 
-  async function attemptsOf(ref: string): Promise<HubAttempt[] | null> {
-    const client = deps.context()?.client ?? null;
-    if (client === null) return null;
-    const read = await client.attempts();
-    return read.ok ? read.value.filter((a) => a.key?.ref === ref) : null;
+  async function attemptsOf(ref: string): ReturnType<Enrollment['attemptsOf']> {
+    const at = deps.context();
+    if (at === null) return null;
+    const read = await at.client.attempts();
+    return read.ok ? read.value.filter((a) => (a.key?.ref ?? a.ref) === ref).map((a) => ({ ...a, email: emailOf(a.by), mine: a.by === at.self.member })) : null;
   }
 
   async function sweep(): Promise<void> {
@@ -402,6 +403,13 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     }
     if (problem !== undefined) {
       r.holder = problem.holder ?? null;
+      if (problem.code === 'held') {
+        const others = await client.attempts();
+        const at = deps.context();
+        const other = others.ok ? others.value.find((a) => a.id === problem.attempt) : undefined;
+        if (run !== r || (others.ok && other === undefined)) return { ok: false, kind: 'status', status: 404, error: 'no-key' }; // over meanwhile: the machine may use the code again
+        if (other !== undefined && at !== null) r.underWay = underWayOf(at, other);
+      }
       end(r, problem.code);
       return 'ended';
     }
@@ -545,9 +553,12 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     const k = crypto.getRandomValues(new Uint8Array(ENROLL_SECRET_BYTES));
     const { root } = at.head.state;
     const code = encodeEnrollmentCodeV2({ hub: at.hub, token: minted.value.token, roots: [...root.keys], recoveryPub: root.recoveryPub, k: base64urlEncode(k), machine: name });
-    if (run !== null) stop(run);
+    if (run !== null) {
+      stop(run);
+      if (run.problem === null) leave(run); // past its time by this Mac's clock, and not yet asked about
+    }
     const expires = Math.min(Date.parse(minted.value.expires), now() + ENROLL_TTL_S * 1000);
-    const r: Run = { generation: ++generations, name, replace, id: minted.value.id, attempt: minted.value.attempt, ended: null, ender: null, holder: null, k, expires, candidate: null, problem: null, timer: null, polling: null, approving: false, asker, owner, matched: null };
+    const r: Run = { generation: ++generations, name, replace, id: minted.value.id, attempt: minted.value.attempt, ended: null, ender: null, holder: null, underWay: null, k, expires, candidate: null, problem: null, timer: null, polling: null, approving: false, asker, owner, matched: null };
     run = r;
     latest = r;
     schedule(r);
@@ -562,9 +573,16 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     const read = await client.attempts();
     const other = read.ok ? read.value.find((a) => sameName(a.name, name) && a.state !== 'open') : undefined;
     if (other === undefined) return refusal;
-    const by = at.head.state.members.find((m) => m.id === other.by)?.email ?? null;
-    return { ...refusal, underWay: { id: other.id, by, since: other.created, posted: other.state === 'posted', mine: other.by === at.self.member } };
+    return { ...refusal, underWay: underWayOf(at, other) };
   }
+
+  const emailOf = (member: string): string | null => deps.context()?.head.state.members.find((m) => m.id === member)?.email ?? null;
+  const underWayOf = (at: EnrollmentContext, other: HubAttempt): EnrollUnderWay => ({
+    id: other.id,
+    by: emailOf(other.by),
+    since: other.created,
+    mine: other.by === at.self.member,
+  });
 
   async function approve(input: { generation: number; digest: string }, by: EnrollOwner): Promise<SignResult> {
     const r = run;
@@ -612,7 +630,11 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
           await composed.apply(draft);
         },
       });
-      if (result.ok) done(r, `listed at version ${result.version}`);
+      if (result.ok) {
+        // The poll may have seen it listed first, while the signed state still waited: it kept the attempt then (`forget`).
+        if (run !== r && r.attempt) background('forgetting the attempt', () => forget({ id: r.id, pub: c.pub }));
+        done(r, `listed at version ${result.version}`);
+      }
       else if (result.reason === 'enroll-ended') {
         // the hub ended it before it took the signed state: asked who did, or whether its day was over, and ended whatever it says
         await keyOf(r, ctx.client).catch(() => null);
@@ -696,6 +718,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
       ended: r.ended,
       ender: r.ender,
       holder: r.holder,
+      ...(r.underWay === null ? {} : { underWay: r.underWay }),
     };
   }
 

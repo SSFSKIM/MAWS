@@ -27,12 +27,17 @@ async function cut(was: Buffer, now: Buffer, left: Buffer): Promise<void> {
   let written!: () => void;
   const down = new Promise<void>((done) => (written = done));
   const place = createInPlace({ dir, at: () => (written(), never) });
+  // As in the file service, let startup finish listing old entries before creating this save's entry.
+  await place.ready(file);
   const handle = await open(file, 'r+');
   void place.write({ handle, stat: await handle.stat({ bigint: true }), real: file }, was, now, () => Promise.resolve(true), 'op-1');
   await down;
-  await handle.close();
-  fs.writeSync(fs.openSync(file, 'r+'), left, 0, left.length, 0);
-  truncateSync(file, left.length);
+  try {
+    fs.writeSync(handle.fd, left, 0, left.length, 0);
+    truncateSync(file, left.length);
+  } finally {
+    await handle.close();
+  }
 }
 const endings: Ending[] = [];
 const start = () => createInPlace({ dir, log: (line) => lines.push(line), ended: (ending) => endings.push(ending) }).ready(file);

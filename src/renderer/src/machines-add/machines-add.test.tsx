@@ -331,6 +331,21 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     expect(useDialogs.getState().open?.kind).toBe('sshAdd');
   });
 
+  it.each([
+    ['another person’s', { by: 'ana@example.com' }, /^ana@example\.com began it\. .+; theirs then stops\.$/],
+    ['the person’s own', { by: 'me@example.com', mine: 'yes' }, /^You began it, here or on another Mac\. .+ You can end it and go on\.$/],
+  ])('an enrollment in the way, %s: a press ends it, and Return alone only one’s own', (_whose, values, words) => {
+    const sheet = openSheet(failedRun({ failure: { reason: 'start-refused', step: 'enrolling', values: { reason: 'held', as: 'mini', ...values }, technical: 'held', left: null, canEnd: ['e1'] } }));
+    expect(within(sheet).getByText(words)).toBeTruthy();
+    const end = within(sheet).getByRole('button', { name: ADD.endAndGoOn });
+    const own = 'mine' in values;
+    expect(document.activeElement === end).toBe(own);
+    fireEvent.submit(end.closest('form')!);
+    expect(sent('ssh.add.start')).toHaveLength(own ? 1 : 0);
+    if (!own) fireEvent.click(end);
+    expect(sent('ssh.add.start')).toMatchObject([{ end: ['e1'] }]);
+  });
+
   it('Try again is single-flight, and a Close while it waits closes the sheet and cancels the run started for it', async () => {
     let answer: (value: unknown) => void = () => {};
     const sheet = openSheet(failedRun(), { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)) });

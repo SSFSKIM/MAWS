@@ -83,7 +83,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     fingerprints[name] = spawnSync('/usr/bin/ssh-keygen', ['-lf', `${path(name)}.pub`], { encoding: 'utf8' }).stdout.split(' ')[1]!;
   };
 
-  async function startSshd(name: string, hostKey: string): Promise<number> {
+  async function startSshd(name: string, hostKey: string, retries = 3): Promise<number> {
     const port = await freePort();
     writeFileSync(
       path(`${name}.sshd`),
@@ -93,15 +93,20 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     );
     const child = spawn(SSHD, ['-D', '-e', '-f', path(`${name}.sshd`)], { stdio: ['ignore', 'ignore', 'pipe'] });
     servers.push({ child });
-    await new Promise<void>((resolve, reject) => {
+    // sshd requires a numbered port. Only a bind collision before it starts serving warrants a new one.
+    const listening = await new Promise<boolean>((resolve, reject) => {
       let text = '';
       child.stderr!.on('data', (chunk: Buffer) => {
         text += chunk.toString();
-        if (text.includes('Server listening')) resolve();
+        if (text.includes('Server listening')) resolve(true);
       });
-      child.once('exit', () => reject(new Error(`sshd ${name} exited: ${text}`)));
+      child.once('error', reject);
+      child.once('close', () => {
+        if (retries > 0 && /Bind to port .*Address already in use/i.test(text)) resolve(false);
+        else reject(new Error(`sshd ${name} exited: ${text}`));
+      });
     });
-    return port;
+    return listening ? port : startSshd(name, hostKey, retries - 1);
   }
 
   beforeAll(async () => {
@@ -260,8 +265,9 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
 });
 
 function freePort(): Promise<number> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const server = createServer((socket: Socket) => socket.destroy());
+    server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as { port: number };
       server.close(() => resolve(port));

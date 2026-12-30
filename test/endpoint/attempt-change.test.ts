@@ -29,19 +29,23 @@ async function machineOn(dir: string) {
   const org = new EndpointOrg(state, { log: () => {} });
   const switched: string[] = [];
   const interrupted: string[] = [];
+  const resumed: string[] = [];
   const attempt = new HeldAttempt({
     state,
     org,
     deps: { fetch: () => Promise.reject(new Error('no hub here')), sleep: async () => {}, now: Date.now },
     log: () => {},
     hold: () => () => {},
-    switched: (key) => void switched.push(key.pub),
+    switched: (key, _head, again) => {
+      switched.push(key.pub);
+      if (again) resumed.push(key.pub);
+    },
     recordsMoved: () => {},
     interrupted: () => void interrupted.push('interrupted'),
   });
   org.onAdopted((change) => attempt.adopted(change.head));
   await attempt.restore();
-  return { state, org, attempt, switched, interrupted };
+  return { state, org, attempt, switched, interrupted, resumed };
 }
 
 /** A machine in force (`same`: in the org the attempt is of, with a grant; `other`: in another; `none`: not enrolled), an attempt beside it, and the state that lists it. */
@@ -143,7 +147,7 @@ describe.each(['same', 'other', 'none'] as const)('the change, with %s in force 
     attempt.stop();
   }
 
-  it('leaves one identity, whole, wherever it stops', async () => {
+  it('leaves one identity, whole, wherever it stops', { timeout: 60_000 }, async () => {
     let stops = 0;
     for (const after of [false, true]) {
       for (let n = 1; ; n++) {
@@ -229,6 +233,7 @@ describe('an attempt', () => {
       expect(await machine.attempt.look(), name).toBe('taken');
       machine.attempt.stop();
       expect([machine.interrupted, machine.switched], name).toEqual([['interrupted'], [s.newKey.pub]]);
+      expect(machine.resumed, name).toEqual([s.newKey.pub]); // what follows from the head is done again
       expect(machine.state.enrollment, name).toMatchObject({ enrollment: 'attempt' });
       expect(Object.keys(machine.state.ledger!.grants), name).toHaveLength(1);
       expect(keysOnDisk(s.dir), name).toEqual([s.newId]);

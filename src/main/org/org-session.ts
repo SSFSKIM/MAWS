@@ -1148,6 +1148,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     changed();
     if (!outcome.ok) return outcome;
     if (slotted !== null) await retireDiscardedEnrollment(slotted);
+    background('ending what enrollments were left', () => enrollment.sweep()); // RW11 H3: the one the state listed is free to end now
     // M4c: an unsent delegation's hub key goes with its Discard (a failed revoke leaves a stray key, never a held-up
     // Discard). The `marker` stays in main; the answer keeps its shape.
     await delegations.discarded(outcome.marker);

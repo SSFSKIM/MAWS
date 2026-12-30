@@ -66,6 +66,7 @@ import {
   MAX_ENROLLMENT_TTL_S,
   MAX_PROVISIONING_KEY_TTL_S,
   serviceTokenName,
+  type AttemptProblem,
   type EnrollmentIssued,
   type EnrollmentRecord,
   type Left,
@@ -688,9 +689,17 @@ export class Registry extends DurableObject<Env> {
     for (const other of [this.attempts.holding(name), ref === null ? null : this.attempts.holdingRef(ref)]) {
       if (other === null || other.id === own) continue;
       if (this.timedOut(other)) continue;
+      // whoever made `own` can end the one in its way, and learns of it from their own attempt alone: its machine was refused
+      if (own !== undefined) this.attempts.trouble(own, { code: 'held', holder: other.name, attempt: other.id });
       return { ok: false, status: 409, error: 'attempt-open', message: `another enrollment ${other.name_key === machineNameKey(name) ? `of "${other.name}"` : `of this computer, as "${other.name}",`} is under way` };
     }
     return null;
+  }
+
+  /** The refusal where an attempt holds the computer `ref`, whatever its name. */
+  private holdingComputer(ref: string): Refused | null {
+    const other = this.attempts.holdingRef(ref);
+    return other === null || this.timedOut(other) ? null : this.holding(other.name);
   }
 
   /** Whether the attempt is past its time: it ends here, where the sweep has not met it yet. */
@@ -766,11 +775,8 @@ export class Registry extends DurableObject<Env> {
       if (row.state === 'ended' || (row.ends !== null && Date.parse(row.ends) <= Date.now())) return fail(409, 'attempt-ended', 'this enrollment has ended; ask for a new code');
       return ok(row);
     };
-    const kept = await this.records.keepMachineKey({ name: caller.name, enrollment: caller.id }, body, held, {
-      open: (ref) => this.holding(caller.name, ref, caller.id) ?? ok(null),
-      refused: (problem) => this.attempts.trouble(caller.id, problem),
-      kept: (ref) => this.attempts.posted(caller.id, ref, Date.now()),
-    });
+    const seams = { refused: (problem: AttemptProblem) => this.attempts.trouble(caller.id, problem), kept: (ref: string) => this.attempts.posted(caller.id, ref, Date.now()) };
+    const kept = await this.records.keepMachineKey({ name: caller.name, enrollment: caller.id }, body, held, seams, (ref) => this.holding(caller.name, ref, caller.id) ?? ok(null));
     if (kept.ok) await this.scheduleAlarm();
     return kept;
   }
@@ -791,11 +797,10 @@ export class Registry extends DurableObject<Env> {
 
   /**
    * The attempt's own machine gives it up, and its credential stays to ask how it stands, since this answer may be lost.
-   * Sent of one already over, it has heard so: nobody asks with the credential any more.
+   * `heard`: the machine has the end on its disk, and nobody asks with the credential any more.
    */
-  async leaveAttempt(caller: AttemptCaller, id: string): Promise<Result<AttemptEnd>> {
+  async leaveAttempt(caller: AttemptCaller, id: string, heard: boolean): Promise<Result<AttemptEnd>> {
     if (caller.id !== id) return fail(404, 'unknown-enrollment');
-    const heard = this.attempts.byId(id)?.state === 'ended';
     const state = this.attempts.end(id, 'machine', Date.now());
     const token = heard ? this.attempts.release(id) : null;
     if (token !== null) {
@@ -2075,7 +2080,8 @@ export class Registry extends DurableObject<Env> {
   async keepMachineKey(machine: MachineRecord, body: unknown): Promise<Result<{ key: EnrollmentKey; kept: boolean }>> {
     const held = this.enrolled(machine);
     if (!held.ok) return held;
-    return this.records.keepMachineKey(machine, body, () => this.enrolled(machine));
+    // A computer an attempt under another name holds takes no older app's code meanwhile either: its first key would be gone.
+    return this.records.keepMachineKey(machine, body, () => this.enrolled(machine), undefined, (ref) => (this.attempts.holdingRef(ref)?.name_key === machineNameKey(machine.name) ? ok(null) : (this.holdingComputer(ref) ?? ok(null))));
   }
 
   /** The key a machine posted under an enrollment, for the member who made the enrollment. */
