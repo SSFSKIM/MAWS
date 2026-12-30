@@ -135,13 +135,13 @@ describe('a first enrollment', () => {
     all.push(services);
     const endpoint = createEndpoint({
       fetch: async (input, init) => {
-        const { pathname } = new URL(String(input));
+        const { pathname, searchParams } = new URL(String(input));
         const id = pathname.split('/').at(-1)!;
         const path = join(services.machine.stateDir, 'attempt.json');
         const held = fs.existsSync(path) && fs.readFileSync(path, 'utf8').includes(id);
         const response = await fetch(input, init);
         if (init?.method !== 'DELETE') return response;
-        calls.push(`${id} ${held ? 'held' : 'gone'} ${response.status}`);
+        calls.push(`${id} ${held ? 'held' : 'gone'}${searchParams.has('heard') ? ' heard' : ''} ${response.status}`);
         if (lost) throw new Error('the answer was lost');
         return response;
       },
@@ -156,7 +156,7 @@ describe('a first enrollment', () => {
     lost = false;
     expect((await endpoint.cli('enroll', ['--json'], second.code)).code).toBe(4);
     await until(() => calls.length === 2, 'the end’s receipt');
-    expect(calls).toEqual([`${first.enrollment} held 200`, `${first.enrollment} gone 200`]);
+    expect(calls).toEqual([`${first.enrollment} held 200`, `${first.enrollment} gone heard 200`]);
   });
 
   it('stopped before its key arrived posts the same key again, by the same code or at its next start', async () => {

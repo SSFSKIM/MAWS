@@ -32,8 +32,11 @@ type Seams = {
   log: (line: string) => void;
   /** Keeps the daemon while a look runs. */
   hold: () => () => void;
-  /** The change was written: the key now in force, and the head of another chain than the one held before, if it is one. */
-  switched: (key: SigningKey, head: SignedOrgState | null) => void;
+  /**
+   * The change was written: the key now in force, and the head of another chain than the one held before, if it is one.
+   * `resumed`: after `interrupted`, so what followed from the head held may not have been done either.
+   */
+  switched: (key: SigningKey, head: SignedOrgState | null, resumed: boolean) => void;
   recordsMoved: () => void;
   /** A write of the change failed: neither key speaks for the machine until `switched`. */
   interrupted: () => void;
@@ -208,7 +211,7 @@ export class HeldAttempt {
       this.#forget();
       if (a !== null)
         void this.#end(a)
-          .then(() => this.#end(a)) // the first ends it, the second says that it was heard
+          .then(() => this.#end(a, true))
           .catch(() => {});
     };
   }
@@ -286,8 +289,9 @@ export class HeldAttempt {
   /** Why the last read of the attempt's chain was refused, for the command that waits on it. */
   refused: string | undefined = undefined;
 
-  #end(a: AttemptFile): Promise<Response> {
-    return hubRequest(this.#seams.deps, a.hub, machineAttemptPath(a.id), { credentials: a.credentials, method: 'DELETE' });
+  /** Gives it up at the hub; `heard`: its end is on disk here, and the hub may let the credential go. */
+  #end(a: AttemptFile, heard = false): Promise<Response> {
+    return hubRequest(this.#seams.deps, a.hub, machineAttemptPath(a.id, heard), { credentials: a.credentials, method: 'DELETE' });
   }
 
   async #admittedEnd(a: AttemptFile): Promise<Response> {
@@ -303,7 +307,7 @@ export class HeldAttempt {
   #ended(a: AttemptFile, tell = false): 'ended' {
     this.#destroy(a);
     this.#seams.log(`endpoint: the attempt to enroll as ${a.name} in ${a.org} ended; its key is destroyed${this.#seams.state.enrolled ? ', and the machine is as it was' : ''}`);
-    if (tell) void this.#end(a).catch(() => {}); // it was heard, and is on disk: the hub may let the credential go
+    if (tell) void this.#end(a, true).catch(() => {});
     return 'ended';
   }
 
@@ -317,6 +321,7 @@ export class HeldAttempt {
     this.#key = null;
     this.#aside = null;
     this.refused = undefined;
+    this.#interrupted = false;
     this.#quiet();
   }
 
@@ -336,10 +341,10 @@ export class HeldAttempt {
       this.#next();
       return false;
     }
-    this.#interrupted = false;
+    const resumed = this.#interrupted;
     this.#forget();
     this.#seams.log(`endpoint: the org state lists ${a.name} with its new key: changed over`);
-    this.#seams.switched(key, head);
+    this.#seams.switched(key, head, resumed);
     return true;
   }
 

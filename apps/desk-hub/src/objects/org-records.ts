@@ -136,10 +136,11 @@ export class OrgRecords {
    * the poster's standing in the synchronous step that judges and keeps the key, after the await for its key id.
    *
    * An attempt's (RW11 H3): its name must not be another ref's (`409 name-retired`), a key posted before under any
-   * enrollment is refused, since an ended one's is never listed; `attempt.open` refuses a ref another attempt holds; what
-   * refuses it for good is told to `attempt`, and `attempt.kept` runs in the step that keeps the key.
+   * enrollment is refused, since an ended one's is never listed; what
+   * refuses it for good is told to `attempt`, and `attempt.kept` runs in the step that keeps the key. `open` refuses a ref
+   * an attempt holds.
    */
-  async keepMachineKey(machine: { name: string; enrollment: string }, body: unknown, held: Authority = always, attempt?: { open(ref: string): Result<unknown>; refused(problem: AttemptProblem): void; kept(ref: string): void }): Promise<Result<{ key: EnrollmentKey; kept: boolean }>> {
+  async keepMachineKey(machine: { name: string; enrollment: string }, body: unknown, held: Authority = always, attempt?: { refused(problem: AttemptProblem): void; kept(ref: string): void }, open: (ref: string) => Result<unknown> = always): Promise<Result<{ key: EnrollmentKey; kept: boolean }>> {
     const b = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : null) as Record<string, unknown> | null;
     if (!b || !Object.keys(b).every((k) => KEY_FIELDS.includes(k)) || !isPublicKey(b.pub) || !isMachineRef(b.ref) || !isBase64urlOf(b.mac, 32)) {
       return fail(400, 'bad-shape', 'the body is {pub: the machine key’s uncompressed P-256 point, ref: its MachineRef, mac: 32 bytes}, base64url');
@@ -165,8 +166,8 @@ export class OrgRecords {
       attempt?.refused({ code: 'name-retired' });
       return fail(409, 'name-retired', `the name ${machine.name} is another machine's for the life of the org: pick another`);
     }
-    const open = attempt?.open(b.ref);
-    if (open?.ok === false) return open;
+    const free = open(b.ref);
+    if (!free.ok) return free;
     const holder = this.keyHolder(pub, kid, b.ref) ?? (attempt !== undefined && this.sql.exec('SELECT 1 FROM machine_keys WHERE pub = ?', pub).toArray().length > 0 ? "an earlier enrollment's" : null);
     if (holder !== null) return fail(409, 'key-held', `this key is ${holder}: mint a fresh key for this machine`);
     const key: EnrollmentKey = { enrollment: machine.enrollment, machine: machine.name, pub, ref: b.ref, mac: b.mac as string, posted: iso() };

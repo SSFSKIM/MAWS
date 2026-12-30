@@ -116,6 +116,8 @@ export async function settleAttempt(ctx: EnrollContext, hub: string): Promise<vo
   const word = await ctx.attempt.giveUp();
   if (word === 'taken') throw new EnrollError(`the enrollment begun before was approved meanwhile: this machine is ${before.name} in ${before.org} now, and the new code was not used`);
   if (ctx.state.attempt === null) return;
+  // Half written: its file is the only whole copy of who this machine is now, and goes when the rest is on disk.
+  if (ctx.state.attempt.taken !== undefined) throw new EnrollError(`${before.name} is changing over to its new key in ${before.org}, and this machine couldn't write that down yet (is its disk full?): the new code was not used; try again`);
   // Its hub is not the new code's and says nothing: whatever it does with the attempt, nothing here follows it any more.
   if (before.hub !== hub) return ctx.attempt.drop();
   throw new EnrollError(`the hub could not be asked about the enrollment begun before, as ${before.name}: try again`);

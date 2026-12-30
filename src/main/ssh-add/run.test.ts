@@ -1080,6 +1080,24 @@ describe('an enrollment that can be ended (RW11 H3)', () => {
     expect(h.hub.kept.get(other)!.state).toBe('posted');
   });
 
+  it('a computer being enrolled under another name: asked about before a code is made, and ended by that press alone', async () => {
+    const h = await keeping(RUNS);
+    const id = 'd'.repeat(32);
+    h.hub.kept.set(id, { id, name: 'studio', replaces: false, by: h.members.BEA, created: '2026-11-01T00:00:00.000Z', ends: null, state: 'redeemed', ref: h.machine.ref });
+    const run = await ready(h);
+    await h.run.install({ run, name: 'build-box' });
+    await h.until(() => step(h) === 'failed', 'the card');
+    expect(h.status()).toMatchObject({ failure: { reason: 'start-refused', values: { reason: 'held', as: 'studio' }, canEnd: [id] } });
+    expect(h.hub.mints).toEqual([]);
+    const again = await h.run.start({ ...ADD(), end: [id] }, WINDOW);
+    if (!again.ok) throw new Error(again.reason);
+    await h.until(() => step(h) === 'ready', 'the name step');
+    await pressed(h, again.run);
+    await settled(h);
+    expect(h.hub.kept.get(id)!.state).toBe('ended');
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', name: 'build-box' } });
+  });
+
   it('an older hub ends none: the card offers nothing', async () => {
     const h = await world(RUNS);
     await leftBehind(h);

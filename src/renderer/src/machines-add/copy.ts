@@ -167,7 +167,7 @@ export const FAILURES: Record<string, Words> = {
   // §12's last paragraph: the enrollment's own ends keep their words
   'enroll-problem': { title: (v) => (ORG.enrollProblems as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled, fix: null },
   'start-refused': {
-    title: (v) => (ORG.enrollRefusals as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled,
+    title: (v) => (v.as !== undefined ? ORG.computerHeld(v.host ?? '', v.as) : ((ORG.enrollRefusals as Record<string, string>)[v.reason ?? ''] ?? ORG.notEnrolled)),
     fix: (v) => (v.canEnd === undefined ? null : `${v.by === undefined ? 'It' : `${v.by} began it. It`} isn’t approved yet. You can end it and go on; theirs then stops.`),
   },
   'sign-refused': { title: () => ORG.notEnrolled, fix: (v) => (ORG.signReasons as Record<string, string>)[v.reason ?? ''] ?? '' },

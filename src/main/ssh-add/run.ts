@@ -721,6 +721,15 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
    * the run went on without it (refused, ended, or stopped by a failure it handled).
    */
   async function mintAndWrite(run: Run, e: Enrolling, name: string): Promise<{ reading: EnrollReading; writtenAt: number } | null> {
+    // RW11 H3: an enrollment that holds this computer, under whatever name, refuses its machine the code made next
+    for (const held of (await othersOf(run)) ?? []) {
+      if (!at(run, 'enrolling')) return null;
+      if (!run.end.delete(held.id) || !(await port.endAttempt(held.id)).ok) {
+        if (at(run, 'enrolling')) fail(run, 'start-refused', 'enrolling', { values: { reason: 'held', as: held.name, ...(held.email === null ? {} : { by: held.email }) }, canEnd: [held.id] });
+        return null;
+      }
+    }
+    if (!at(run, 'enrolling')) return null;
     let started = await port.start({ name, ...refOf(run) }, run.asker);
     // RW11 H3: another enrollment holds the name, and it is the one the person was shown and said to end
     if (!started.ok && started.underWay !== undefined && run.end.delete(started.underWay.id) && at(run, 'enrolling') && (await port.endAttempt(started.underWay.id)).ok && at(run, 'enrolling')) {
@@ -749,6 +758,12 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       return null;
     }
   }
+
+  /** The enrollments under way under the machine's ref; none where it has said no ref, or the hub can't be asked. */
+  const othersOf = async (run: Run) => {
+    const { ref } = refOf(run);
+    return ref === undefined ? null : port.attemptsOf(ref);
+  };
 
   /** The machine's ref where it has said one; a computer that never ran MAWS has none yet, and is no other machine (RW11 H3). */
   const refOf = (run: Run): { ref?: string } => {

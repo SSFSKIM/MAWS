@@ -281,8 +281,8 @@ export type EnrollmentIssued = { enrollment: EnrollmentRecord; token: string; at
  *     was never listed and may be ended; a member: their own); `GET /api/enrollments/<id>` (its maker or an admin; the MAC
  *     its maker's alone); `POST /api/enrollments/<id>/end` (the same): `AttemptEnd`.
  *   - As the machine, with the attempt's credential or, to read, the one in force: `GET /machine/enrollment/attempts/<id>`
- *     answers `AttemptStanding`; `DELETE`, the attempt's own credential alone, gives it up; of one that is over it says that
- *     this was heard, and ends the credential. So a give-up whose answer was lost is asked about, not sent again.
+ *     answers `AttemptStanding`; `DELETE`, the attempt's own credential alone, gives it up, as often as it is sent;
+ *     with `?heard` it also says that the machine has the end on its disk, which ends the credential.
  *     Beside these the attempt's credential posts its key and reads the org state, and everything else is refused it
  *     `403 not-listed`.
  */
@@ -290,13 +290,16 @@ export const ATTEMPTS_PATH = '/api/enrollments';
 export const ATTEMPT_PATH = /^\/api\/enrollments\/([0-9a-f]{32})$/;
 export const ATTEMPT_END_PATH = /^\/api\/enrollments\/([0-9a-f]{32})\/end$/;
 export const MACHINE_ATTEMPT_PATH = /^\/machine\/enrollment\/attempts\/([0-9a-f]{32})$/;
-export const machineAttemptPath = (id: string) => `/machine/enrollment/attempts/${id}`;
+export const machineAttemptPath = (id: string, heard = false) => `/machine/enrollment/attempts/${id}${heard ? '?heard' : ''}`;
 /** `open`: its code unused; `redeemed`: used, no key yet; `posted`: its key waits for a state; the last two are final. */
 export type AttemptState = 'open' | 'redeemed' | 'posted' | 'listed' | 'ended';
 /** Who ended it: a member, the machine itself, or its time. */
 export type AttemptEnder = 'member' | 'machine' | 'time';
-/** What an attempt's machine was refused for good: its ref is another machine's (`holder`, a copied profile's original), or its name is another ref's. */
-export type AttemptProblem = { code: 'ref-taken' | 'name-retired'; holder?: string };
+/**
+ * What an attempt's machine was refused: its ref is another machine's (`holder`, a copied profile's original), its name is
+ * another ref's, or `held`: the attempt `attempt`, as `holder`, holds the computer or the name, and can be ended.
+ */
+export type AttemptProblem = { code: 'ref-taken' | 'name-retired' | 'held'; holder?: string; attempt?: string };
 export type AttemptView = {
   id: string;
   name: string;
@@ -311,6 +314,8 @@ export type AttemptView = {
   /** The member who ended it by its route. */
   ender?: MemberId;
   problem?: AttemptProblem;
+  /** The computer it holds, from when the hub first heard which. */
+  ref?: string;
   key?: { ref: string; pub: string; mac?: string };
   /** An enrollment made before attempts, or by an app before them, whose key was never listed. */
   older?: true;

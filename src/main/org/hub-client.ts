@@ -86,7 +86,9 @@ export type HubAttempt = {
   ended?: 'member' | 'machine' | 'time';
   /** The member who ended it by its route. */
   ender?: string;
-  problem?: { code: 'ref-taken' | 'name-retired'; holder?: string };
+  problem?: { code: 'ref-taken' | 'name-retired' | 'held'; holder?: string; attempt?: string };
+  /** The computer it holds, once the hub heard which. */
+  ref?: string;
   key?: { ref: string; pub: string; mac?: string };
 };
 /** M4b: the key a machine posted under an enrollment, unjudged: its MAC under the code's secret is the enrollment's to check. */
@@ -218,18 +220,22 @@ const KEY_FIELD_MAX = 256;
 const keyField = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= KEY_FIELD_MAX;
 const ATTEMPT_STATES: ReadonlySet<unknown> = new Set(['open', 'redeemed', 'posted', 'listed', 'ended']);
 const ATTEMPT_ENDERS: ReadonlySet<unknown> = new Set(['member', 'machine', 'time']);
-const ATTEMPT_PROBLEMS: ReadonlySet<unknown> = new Set(['ref-taken', 'name-retired']);
+const ATTEMPT_PROBLEMS: ReadonlySet<unknown> = new Set(['ref-taken', 'name-retired', 'held']);
 
 /** An attempt as the hub shows it, each field in its grammar, or null. */
 function readAttempt(value: unknown): HubAttempt | null {
   if (!isObject(value)) return null;
-  const { id, name, replaces, by, created, ends, state, ended, ender, problem, key } = value;
+  const { id, name, replaces, by, created, ends, state, ended, ender, problem, ref, key } = value;
   if (typeof id !== 'string' || !ENROLLMENT_ID.test(id) || typeof name !== 'string' || !isMachineName(name) || typeof replaces !== 'boolean' || !keyField(by) || !instant(created)) return null;
   if (!(ends === null || instant(ends)) || !ATTEMPT_STATES.has(state) || !(ended === undefined || ATTEMPT_ENDERS.has(ended)) || !(ender === undefined || keyField(ender))) return null;
   const view: HubAttempt = { id, name, replaces, by, created, ends, state: state as HubAttempt['state'], ...(ended === undefined ? {} : { ended: ended as HubAttempt['ended'] }), ...(ender === undefined ? {} : { ender: ender as string }) };
   if (problem !== undefined) {
-    if (!isObject(problem) || !ATTEMPT_PROBLEMS.has(problem.code) || !(problem.holder === undefined || (typeof problem.holder === 'string' && isMachineName(problem.holder)))) return null;
-    view.problem = { code: problem.code as 'ref-taken' | 'name-retired', ...(problem.holder === undefined ? {} : { holder: problem.holder as string }) };
+    if (!isObject(problem) || !ATTEMPT_PROBLEMS.has(problem.code) || !(problem.holder === undefined || (typeof problem.holder === 'string' && isMachineName(problem.holder))) || !(problem.attempt === undefined || (typeof problem.attempt === 'string' && ENROLLMENT_ID.test(problem.attempt)))) return null;
+    view.problem = { code: problem.code as 'ref-taken' | 'name-retired' | 'held', ...(problem.holder === undefined ? {} : { holder: problem.holder as string }), ...(problem.attempt === undefined ? {} : { attempt: problem.attempt as string }) };
+  }
+  if (ref !== undefined) {
+    if (!keyField(ref)) return null;
+    view.ref = ref;
   }
   if (key !== undefined) {
     if (!isObject(key) || !keyField(key.ref) || !keyField(key.pub) || !(key.mac === undefined || keyField(key.mac))) return null;

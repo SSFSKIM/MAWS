@@ -94,7 +94,7 @@ export function problemLine(enrolling: NonNullable<OrgEnrollingStatus>): string 
 }
 
 /** An end somebody meant, or the day's, and an identity copied with its folder are facts, not warnings. */
-export const problemTone = (problem: NonNullable<OrgEnrollingStatus>['problem']): string => (problem === null ? 'text-fg-muted' : problem === 'ended' || problem === 'ref-taken' ? 'text-fg' : 'text-warning');
+export const problemTone = (problem: NonNullable<OrgEnrollingStatus>['problem']): string => (problem === null ? 'text-fg-muted' : problem === 'ended' || problem === 'ref-taken' || problem === 'held' ? 'text-fg' : 'text-warning');
 
 /** How long a code waits for what it interrupts to be known; from then the sheet says that it isn't, until it is. */
 const EFFECT_WAIT_MS = 5000;
@@ -187,7 +187,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   const done = approved !== null && approved.generation === generation ? approved : null;
   const said = outcome !== null && outcome.generation === generation ? outcome.outcome : null;
 
-  const machineName = replace?.name ?? name.trim();
+  const machineName = replace?.name ?? (name.trim() || (ours?.name ?? ''));
   const effect = useEffectOf(replace?.ref ?? null);
   /** MAWS on the machine is older: it threw its old key away as it took the code. */
   const stops = effect?.effect === 'stops' && effect.older === 'machine';
@@ -329,6 +329,8 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
             </p>
           ) : seen.at === 'ended' ? (
             <p className="m-0 text-fg-muted">{seen.why === 'signed-out' ? ORG.enrollSignedOut : ORG.enrollGone}</p>
+          ) : problem === 'held' && ours?.underWay !== undefined && mayStart ? (
+            <UnderWay name={machineName} as={ours.holder} other={ours.underWay} ending={ending} failed={notEnded} onEnd={endOther} />
           ) : problem !== null ? (
             <p role="alert" className={`m-0 ${problemTone(problem)}`}>
               {problemLine(ours!)}
@@ -382,12 +384,12 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   );
 }
 
-/** RW11 H3: the enrollment that holds the name: whose, since when, and its end on a press. */
-function UnderWay({ name, other, ending, failed: line, onEnd }: { name: string; other: EnrollUnderWay; ending: boolean; failed: string | null; onEnd(other: EnrollUnderWay): void }) {
+/** RW11 H3: the enrollment that holds the name, or the computer under the name `as`: whose, since when, and its end on a press. */
+function UnderWay({ name, as = null, other, ending, failed: line, onEnd }: { name: string; as?: string | null; other: EnrollUnderWay; ending: boolean; failed: string | null; onEnd(other: EnrollUnderWay): void }) {
   const since = formatWeekdayClock(Date.parse(other.since));
   return (
     <div role="alert" className="flex flex-col items-start gap-2">
-      <p className="m-0 text-warning">{[other.mine ? ORG.underWayMine(name, since) : ORG.underWay(name, other.by, since), other.posted ? ORG.underWayPosted : null].filter((part) => part !== null).join(' ')}</p>
+      <p className="m-0 text-warning">{[as !== null && as !== name ? (other.mine ? ORG.underWayAsMine(as, since) : ORG.underWayAs(as, other.by, since)) : other.mine ? ORG.underWayMine(name, since) : ORG.underWay(name, other.by, since), other.posted ? ORG.underWayPosted : null].filter((part) => part !== null).join(' ')}</p>
       <button type="button" className={SECONDARY} disabled={ending} onClick={() => onEnd(other)}>
         {ORG.endAndStart}
       </button>

@@ -240,6 +240,19 @@ describe('Settings › Org: an enrollment beside what is in force (RW11 H3)', ()
     await said(sheet, /The hub is older than this MAWS\.$/);
   });
 
+  it('a computer being enrolled as another: says as what and by whom, and starts again once that one is ended', async () => {
+    renderSection(signing(ROOT), { 'org.enroll.start': () => started, 'org.enroll.end': () => ({ ok: true, state: 'ended' }) });
+    const sheet = await openEnroll();
+    makeCode(sheet, 'gpu-box');
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(1));
+    const underWay = { id: 'f'.repeat(32), by: 'ana@example.com', since: '2026-10-29T12:00:00.000Z', posted: false, mine: false };
+    emit(signing(ROOT, { enrolling: enrolling({ problem: 'held', holder: 'studio', underWay }) }));
+    await said(sheet, /^ana@example\.com has been enrolling that computer as studio since Thu/);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'End that one and start again' }));
+    await vi.waitFor(() => expect(sent('org.enroll.end')).toEqual([{ id: underWay.id }]));
+    await vi.waitFor(() => expect(sent('org.enroll.start')).toHaveLength(2));
+  });
+
   it('a name whose machine is gone: the same computer goes on under it, another gets the free name', async () => {
     const bound: EnrollStartResult = { ok: false, reason: 'name-bound', suggest: 'studio-2' };
     const answers = { 'org.enroll.start': (input: { name: string; same?: true }) => (input.name === 'studio' && input.same !== true ? bound : started) };

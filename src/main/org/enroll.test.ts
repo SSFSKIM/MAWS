@@ -984,4 +984,28 @@ describe('an enrollment as an attempt (RW11 H3)', () => {
     expect(h.enrollment.status()).toBeNull();
     await ended(h, id);
   });
+
+  it('signing out with a key shown ends the enrollment at the hub', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    await candidate(h, enroll);
+    h.enrollment.cancel(); // what the session does, and then in the same step:
+    h.signedIn = false;
+    await ended(h, enroll.id);
+  });
+
+  it('a machine refused because its computer is being enrolled as another: the sheet says as what, and offers to end that one', async () => {
+    const h = await keeping();
+    const enroll = await started(h, 'box');
+    const other: HubAttempt = { id: 'f'.repeat(32), name: 'studio', replaces: false, by: BEA, created: iso(Date.now() - 60_000), ends: iso(Date.now() + DAY), state: 'redeemed', ref: newRef() };
+    Object.assign(h.hub.kept.get(enroll.id)!, { problem: { code: 'held', holder: 'studio', attempt: other.id } });
+    await pause(40);
+    expect(status(h).problem).toBeNull(); // that one is over: the code can be used again
+    h.hub.kept.set(other.id, other);
+    await until(() => status(h).problem !== null, 'the refusal');
+    expect(status(h)).toMatchObject({ problem: 'held', holder: 'studio', underWay: { id: other.id, by: 'bea@example.com', since: other.created, posted: false, mine: false } });
+    await ended(h, enroll.id);
+    expect(h.hub.kept.get(other.id)!.state).toBe('redeemed');
+    expect(await h.enrollment.attemptsOf(other.ref!)).toMatchObject([{ id: other.id, email: 'bea@example.com' }]);
+  });
 });

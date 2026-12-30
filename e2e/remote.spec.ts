@@ -3865,6 +3865,8 @@ for (const direct of [false, true]) {
         void look();
       }, b.ref);
       const drops = () => page.evaluate(() => (window as unknown as { __links: string[] }).__links.length);
+      // each time it was lost, one that came back before the window was told of it among them
+      const losses = () => (mainLines.get(page) ?? []).filter((line) => line.includes(b.ref) && line.includes('channel was lost')).length;
       await keepAlerts(page);
 
       await test.step('begun, and ended after its key was there to compare: nothing is seen of it', async () => {
@@ -3877,7 +3879,7 @@ for (const direct of [false, true]) {
         expect((await keyOnB()).keyId).toBe(before);
         expect(await typed('ended'), 'the same shell').toBe(shell);
         expect(await turnOver(), 'the turn runs').toBe(false);
-        expect(await drops(), 'A’s link stood throughout').toBe(0);
+        expect([losses(), await drops()], 'A’s link stood throughout').toEqual([0, 0]);
       });
 
       await test.step('B started again and A’s way cut with an attempt under way: B is the machine it was, and the attempt still ends', async () => {
@@ -3895,14 +3897,15 @@ for (const direct of [false, true]) {
       await test.step('approved: A’s link goes once and comes back by itself, under B’s new key', async () => {
         const attempt = await scene.org.replace(B_NAME, enter);
         const next = (await keyOnB()).attempt!.keyId;
-        const [from, at] = [await drops(), Date.now()];
+        const [from, seen, at] = [losses(), await drops(), Date.now()];
         await attempt.list();
         await expect.poll(async () => (await keyOnB()).keyId, { timeout: 60_000, message: `B changes over\n${said()}` }).toBe(next);
-        await expect.poll(drops, { timeout: 60_000, message: `A's link ends with the old key\n${said()}` }).toBeGreaterThan(from);
+        await expect.poll(losses, { timeout: 60_000, message: `A's link ends with the old key\n${said()}` }).toBeGreaterThan(from);
         await expect.poll(linkState, { timeout: 120_000, message: `A's link under the new key\n${said()}` }).toBe('up');
         test.info().annotations.push({ type: 'back after', description: `${Date.now() - at} ms from the approval` });
         await page.waitForTimeout(5_000);
-        expect((await drops()) - from, 'once').toBe(1);
+        expect(losses() - from, 'once').toBe(1);
+        expect((await drops()) - seen, 'and at most once in what the window shows').toBeLessThanOrEqual(1);
         expect(await typed('rekeyed'), 'the same shell').toBe(shell);
         await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first()).toBeVisible({ timeout: 60_000 }), said);
         expect(await turnOver(), 'the turn runs').toBe(false);
