@@ -578,6 +578,17 @@ export function everyKind(): SessionEvent[] {
   }));
 }
 
+// A block with a hole between the witness and the visible deltas.
+export function streamingTurn(): SessionEvent[] {
+  const events = everyKind();
+  const at = events.findIndex((e) => e.kind === 'assistant.block.delta');
+  return [
+    ...events.slice(0, at),
+    ...['Some', ' missing', ' more', ' work'].map((textDelta) => ({ ...events[at], textDelta })),
+    { ...events[at + 1], block: { type: 'text', text: 'Some missing more work' } },
+  ].map((e, n) => SessionEventSchema.parse({ ...e, seq: n + 1, id: `app:launch:${n + 1}:0` }));
+}
+
 // Things that live across several turns, including references carried in text alone.
 export function acrossTurns(): SessionEvent[] {
   const samples = new Map(everyKind().map((e) => [e.kind, e]));

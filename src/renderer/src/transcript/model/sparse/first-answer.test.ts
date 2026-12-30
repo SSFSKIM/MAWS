@@ -2,7 +2,7 @@
 // compares whole with light, and tests that the bounded cutter uses this index.
 // Here we force every possible edge, with all text present, to isolate sparsity.
 import { describe, expect, it } from 'vitest';
-import { acrossTurns, everyKind, launchOf } from '../../../../../../test/support/launches';
+import { acrossTurns, everyKind, launchOf, streamingTurn } from '../../../../../../test/support/launches';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { liveEventIdOf } from '@shared/graph/event-id';
@@ -124,6 +124,21 @@ function followed(events: SessionEvent[]) {
 }
 
 describe('same present', () => {
+  it('draws the contiguous pieces of a streaming block, then the completion even with only its first delta kept', () => {
+    const events = streamingTurn();
+    const { things, places } = index(events);
+    const from = place(places.at(-3)!);
+    const part = places.slice(-3, -1);
+    const sparse = [...things.witnesses(part, true, WITNESS_BYTES, weight).events, ...part].map((p) => events[p.order]!);
+    const live = applyEvents(createState(null, null, from), sparse);
+    const answer = (state: TranscriptState) => rowsOf(state).find((r) => r.kind === 'assistant_text');
+    expect(answer(live)).toMatchObject({ live: true, markdown: ' more work' });
+    expect(rowsOf(live).find((r) => r.kind === 'divider')).toHaveProperty('partial');
+    const whole = { live: false, markdown: 'Some missing more work' };
+    expect(answer(applyEvents(live, events.slice(-1)))).toMatchObject(whole);
+    expect(answer(applyEvents(createState(null, null, from), [...sparse.slice(0, -2), events.at(-1)!]))).toMatchObject(whole);
+    expect(answer(applyEvents(createState(null, null), events.slice(0, -1)))).toMatchObject({ ...whole, live: true });
+  });
   it('every real kind, every cut', () => compare(everyKind().filter((e) => !isLeftOut(e)), 'all', true), 30_000);
   it('answered, revised, named, rewound and taken back across turns', () => compare(acrossTurns(), 'across', true), 30_000);
   it('and after every later event', () => {
