@@ -453,7 +453,7 @@ describe('chats’ part that can’t write', () => {
   });
 
   it('is asked again where it didn’t answer, with no device here that reads its ledger’s name', async () => {
-    const { f, renew } = await machine({ subscriptions: { recheckRetryMs: 20 } });
+    const { f, renew } = await machine({ subscriptions: { recheckRetryMs: [20] } });
     const ledger = closedLedger(f);
     const named = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.ledger-names'] });
     await comes(async () => (await why(named)) === 'record', 'the fault');

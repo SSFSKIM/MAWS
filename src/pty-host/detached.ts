@@ -19,7 +19,7 @@ export interface PtyHostDetachedOptions {
   dir: string; // <profile>/mawsd/pty-host
   modulePath: string; // this bundle's entry file, hashed into the build id
   log: (line: string) => void;
-  table(): Pick<PtyTable, 'list' | 'shutdown'>; // the register's table, once it has run
+  table(): Pick<PtyTable, 'all' | 'shutdown'>; // the register's table, once it has run
 }
 
 export function runPtyHostDetached(hostVersion: string, register: HostRegister, opts: PtyHostDetachedOptions): void {
