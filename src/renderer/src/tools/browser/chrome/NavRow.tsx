@@ -3,14 +3,18 @@
 // popover), the control slot, later children's
 // extras (E4d's Comment toggle), and the overflow menu. While the page loads a thin bar runs along the row's foot, as Codex's toolbar shows it; it sits
 // over the row's border, so the row keeps its height. U12a: before the overflow menu, the device size's chip while one is on.
+// RW9 F7: no pill beside a page of another machine, whose cookies are that machine's own and no profile's
+// (src/main/browser/machine-storage.ts); the tab says whose page it is.
 // The word cut (T452): beside it, before it, the zoom's chip while the page is not at 100%.
 import { useState, type RefObject } from 'react';
 import { DEFAULT_PARTITION, type BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { IconButton } from '../../../app/IconButton';
+import { ipc } from '../../../ipc/client';
 import { navigate } from '../actions';
 import { BROWSER_COPY } from '../copy';
 import { useChromeExtras } from '../extras';
+import { whoseLocalhost } from '../forward';
 import { BackIcon, CloseIcon, ForwardIcon, ReloadIcon } from '../icons';
 import { ActionBar } from './ActionBar';
 import { AddressField } from './AddressField';
@@ -56,7 +60,7 @@ export function NavRow({ appSessionId, surface, tab, addressRef, owns, room, onF
       )}
       <AddressField appSessionId={appSessionId} surface={surface} tab={tab} inputRef={addressRef} boxRef={setAddressBox} />
       {tab && <ActionBar tab={tab} addressBox={addressBox} /> /* cua #90 */}
-      <PartitionPill appSessionId={appSessionId} surface={surface} partition={tab?.partition ?? DEFAULT_PARTITION} />
+      {(tab === null || whoseLocalhost(tab, ipc.localMachine) === null) && <PartitionPill appSessionId={appSessionId} surface={surface} partition={tab?.partition ?? DEFAULT_PARTITION} />}
       {tab?.control === 'agent' && <ControlSlot tab={tab} />}
       {tab && extras.map((Extra, index) => <Extra key={index} tab={tab} appSessionId={appSessionId} surface={surface} />)}
       {tab && <ZoomChip tab={tab} owns={owns} /> /* drawn while not at 100%, or while its steps are open */}
