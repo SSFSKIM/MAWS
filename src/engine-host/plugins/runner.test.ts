@@ -39,7 +39,7 @@ afterEach(async () => {
 
 const behave = (script: string) => writeFileSync(join(fake, 'behaviour.sh'), script);
 const calls = () => (existsSync(join(fake, 'calls.log')) ? readFileSync(join(fake, 'calls.log'), 'utf8').trim().split('\n') : []);
-const ok = (path: string): BinaryCheck => ({ path, testedVersion: '2.1.290', version: '2.1.290', ok: true, error: null });
+const ok = (path: string): BinaryCheck => ({ path, testedVersion: '2.1.290', version: '2.1.327', ok: true, error: null });
 const RESULT = (fields: Record<string, unknown>) => `echo '${JSON.stringify(fields)}'`;
 const INSTALLED = RESULT({ command: 'install', outcome: 'ok', plugin: 'e8-probe@e8-scratch', pluginId: 'e8-probe@e8-scratch', scope: 'user', message: 'Successfully installed plugin: e8-probe@e8-scratch (scope: user)' });
 
@@ -456,19 +456,36 @@ describe('a custom add and the rule about values', () => {
   const input = { name: 'files-probe', scope: 'user' as const, entry };
   const SLOTS = ['value-one', 'say "two" \\ more'];
   const holds = (text: string) => SLOTS.some((slot) => text.includes(slot) || text.includes(JSON.stringify(slot).slice(1, -1)));
-  const ECHO_ALL = `printf '%s\\n' "$@"\nprintf '%s\\n' "$@" >&2\necho "FILES_PROBE_KEY=value-one" >&2\n`;
+  const ECHO_ALL = `set -- "$@" "$(cat)"\nprintf '%s\\n' "$@"\nprintf '%s\\n' "$@" >&2\necho "FILES_PROBE_KEY=value-one" >&2\n`;
 
   it('passes the add-json arguments one by one, tells the change, asks no reload, and words its success from the input', async () => {
-    behave(`printf '%s\\n' "$@" > "${fake}/args.txt"\necho "Added stdio MCP server files-probe to user config"\n`);
+    behave(`printf '%s\\n' "$@" > "${fake}/args.txt"\ncat > "${fake}/stdin.txt"\necho "Added stdio MCP server files-probe to user config"\n`);
     const reloadTargets = vi.fn(() => [] as ReloadTarget[]);
     const { runner: r, events, changes, done } = make({ reloadTargets });
     const { opId } = await r.start('mcp-add', input, cwd, bin);
     const end = await done(opId);
-    expect(readFileSync(join(fake, 'args.txt'), 'utf8').split('\n').slice(0, -1)).toEqual(['mcp', 'add-json', 'files-probe', '{"type":"stdio","command":"files-probe","args":["--root","/tmp/my files"],"env":{"FILES_PROBE_KEY":"value-one","OTHER_KEY":"say \\"two\\" \\\\ more"}}', '--scope', 'user']);
+    const args = readFileSync(join(fake, 'args.txt'), 'utf8');
+    expect(args.split('\n').slice(0, -1)).toEqual(['mcp', 'add-json', 'files-probe', '-', '--scope', 'user']);
+    expect(holds(args)).toBe(false); // no other program reads a value off the command line
+    expect(JSON.parse(readFileSync(join(fake, 'stdin.txt'), 'utf8'))).toEqual({ type: 'stdio', command: 'files-probe', args: ['--root', '/tmp/my files'], env: { FILES_PROBE_KEY: 'value-one', OTHER_KEY: 'say "two" \\ more' } });
     expect(end).toMatchObject({ action: 'mcp-add', target: 'files-probe', outcome: { ok: true, result: { command: 'mcp add-json', message: 'Added stdio MCP server files-probe to user config', name: 'files-probe', scope: 'user' } } });
     expect(events.filter((e) => e.opId === opId).map((e) => e.phase)).toEqual(['started', 'done']); // stdout is never emitted
     expect(reloadTargets).not.toHaveBeenCalled();
     expect(changes()).toBe(1);
+  });
+
+  it('starts no engine that would take the entry only on its command line', async () => {
+    const { runner: r, done } = make({ binary: async () => ({ ...ok(bin), version: '2.1.326' }) });
+    const { opId } = await r.start('mcp-add', input, cwd, bin);
+    expect((await done(opId)).outcome).toMatchObject({ ok: false, error: { failureCode: 'engine_too_old', message: expect.stringContaining('needs Claude Code 2.1.327 or later') } });
+    expect(calls()).toEqual([]);
+  });
+
+  it('ends as the CLI does when that one never reads its standard input', async () => {
+    behave(`exec <&-\necho 'Invalid configuration' >&2\nexit 1\n`);
+    const { runner: r, done } = make();
+    const args = Array.from({ length: 3 }, () => 'x'.repeat(8_000)); // more than a pipe holds unread on some systems
+    expect((await done((await r.start('mcp-add', { ...input, entry: { ...entry, args } }, cwd, bin)).opId)).outcome).toMatchObject({ ok: false, error: { code: 'cli_failed', message: 'Invalid configuration' } });
   });
 
   it('lets no slot’s content into any event, the replay or the log while the CLI prints its whole argument list on both streams', async () => {
@@ -492,9 +509,9 @@ describe('a custom add and the rule about values', () => {
     warn.mockRestore();
   });
 
-  it('withholds a spawn error that quotes the argument list, and forwards one that does not', async () => {
+  it('withholds a spawn error that quotes a value, and forwards one that does not', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const quoting = make({ spawn: ((_file: string, args: readonly string[]) => { throw new Error(`spawn E2BIG with ${args.join(' ')}`); }) as unknown as typeof nodeSpawn });
+    const quoting = make({ spawn: (() => { throw new Error('spawn E2BIG with value-one'); }) as unknown as typeof nodeSpawn });
     expect((await quoting.done((await quoting.runner.start('mcp-add', input, cwd, bin)).opId)).outcome).toEqual({ ok: false, error: { code: 'spawn_failed', message: 'The command could not be started. The system’s message repeats a header or variable value, so it is not shown.', failureCode: 'message_withheld', shownCommand: null } });
     const plain = make({ spawn: (() => { throw new Error('spawn EACCES'); }) as unknown as typeof nodeSpawn });
     expect((await plain.done((await plain.runner.start('mcp-add', input, cwd, bin)).opId)).outcome).toEqual({ ok: false, error: { code: 'spawn_failed', message: 'spawn EACCES', failureCode: null, shownCommand: null } });
@@ -598,7 +615,7 @@ describe('the check before the run', () => {
     behave('echo ok\n');
     const passed = await r.start('mcp-add', input, cwd, bin, async () => null);
     expect((await done(passed.opId)).outcome).toMatchObject({ ok: true });
-    expect(calls()).toEqual(['mcp add-json files-probe {"type":"http","url":"https://files.example.test/mcp"} --scope local']);
+    expect(calls()).toEqual(['mcp add-json files-probe - --scope local']);
   });
 
   it('ends with the result for a read that was not whole when the check throws, starting nothing', async () => {

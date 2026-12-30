@@ -2,7 +2,7 @@
 // it writes.
 import { describe, expect, it } from 'vitest';
 import {
-  commandLine, isMcpName, isMcpUrl, isPluginsArgument, MCP_ENTRY_BOUNDS, MCP_MASK, mcpCommandLine, mcpEntryJson, mcpEntryProblem, mcpShown, mcpShownCommand, mcpShownLine, mcpValueSlotsOf,
+  commandLine, isMcpName, isMcpUrl, isPluginsArgument, MCP_ENTRY_BOUNDS, MCP_MASK, mcpCommandLine, mcpEntryJson, mcpEntryProblem, mcpShown, mcpShownCommand, mcpShownLine, mcpStdinOf, mcpValueSlotsOf,
   PLUGINS_ACTIONS, PLUGINS_SCOPES, runnerCommandLine, writesOf, type McpEntry, type McpEntryProblem, type McpPair,
 } from './cli';
 
@@ -99,7 +99,7 @@ const local: McpEntry = { type: 'stdio', command: '/opt/files probe/bin/files-pr
 const add = (entry: McpEntry, name = 'files-probe', scope: 'user' | 'project' | 'local' = 'user') => ({ name, scope, entry });
 
 describe('the custom add’s command line', () => {
-  it('builds `mcp add-json <name> <json> --scope <scope>` whose JSON parses back to the entry, for each type, with and without headers, variables and arguments', () => {
+  it('builds `mcp add-json <name> - --scope <scope>` and an entry for standard input that parses back to the entry, for each type, with and without headers, variables and arguments', () => {
     const cases: [McpEntry, Record<string, unknown>][] = [
       [remote, { type: 'http', url: 'https://files.example.test/mcp', headers: { 'X-Files-Key': 'value-one' } }],
       [{ ...remote, type: 'sse' }, { type: 'sse', url: 'https://files.example.test/mcp', headers: { 'X-Files-Key': 'value-one' } }],
@@ -111,10 +111,10 @@ describe('the custom add’s command line', () => {
     for (const scope of PLUGINS_SCOPES) {
       for (const [entry, written] of cases) {
         const argv = mcpCommandLine('mcp-add', add(entry, 'files-probe', scope));
-        expect(argv.length).toBe(6);
-        expect([argv[0], argv[1], argv[2], argv[4], argv[5]]).toEqual(['mcp', 'add-json', 'files-probe', '--scope', scope]);
-        expect(JSON.parse(argv[3])).toEqual(written);
-        expect(argv[3]).toBe(mcpEntryJson(entry));
+        expect(argv).toEqual(['mcp', 'add-json', 'files-probe', '-', '--scope', scope]);
+        const stdin = mcpStdinOf(add(entry, 'files-probe', scope))!;
+        expect(JSON.parse(stdin)).toEqual(written);
+        expect(stdin).toBe(mcpEntryJson(entry));
         expect(runnerCommandLine('mcp-add', add(entry, 'files-probe', scope))).toEqual(argv);
       }
     }

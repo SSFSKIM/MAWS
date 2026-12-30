@@ -105,6 +105,8 @@ One run of the engine's own CLI by the runner, in the page's folder (the engine'
 
 A header's or a variable's value is written into Claude Code's configuration file in clear, because that is how the engine keeps it. The sheet says so once, under the rows, as soon as there is one: "Saved in Claude Code’s configuration file as written."
 
+*Since 2026-12-30 they aren't: Claude Code 2.1.327 added `add-json <name> -`, and MAWS gives it the entry on standard input; an older one is refused before it starts. The paragraph below is what held until then.*
+
 While the CLI runs, the values are in its arguments. A process of the same person on that Mac can read another's arguments (`ps`), so for the fraction of a second the CLI runs the values are readable by the person's own processes. **The design accepts that**: `add-json` takes its JSON only as an argument, and the alternative, MAWS writing the engine's configuration file itself, is not taken: the engine holds `.claude.json` in memory and rewrites it, so MAWS reads that file and never writes it. The CLI is spawned directly with an argument list, never through a shell, so no shell history holds them.
 
 What MAWS guarantees is "The rule about values" and nothing wider: it copies no value slot's content into anything it keeps, sends or draws; it forwards the CLI's own words only when they contain none; and the window forgets the values at the send. On the recorded runs the CLI prints no value at all (its answer names the type, the name and the scope).
