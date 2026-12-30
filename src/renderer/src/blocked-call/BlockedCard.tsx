@@ -8,14 +8,16 @@
 // column's card chrome with no fold, as the waiting requests' card: it is there because something waits on the person.
 // While it has rows it holds the session's transcript and queue (`holdSession`, what a grant out holds), so that with the
 // session's transcript out of view (a file of the session in front) what it lists, and what its gate reads, stay the
-// record's. A jump brings the session's transcript to the front first, where its tab is not the one shown.
-import { useEffect } from 'react';
+// record's. RW10 G13: a call that isn't here whole is brought whole first, and is no row, only counted, until it is: the
+// card then stands for the line that says so alone. A jump brings the session's transcript to the front first, where its tab is not the one shown.
+import { useEffect, useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { EarlierNote, useLeftOut } from '../lane-b/EarlierNote'; // RW10 G13
+import { EARLIER, EarlierNote, useLeftOut } from '../lane-b/EarlierNote'; // RW10 G13
 import { sessionsInFront } from '../request-card/show-waiting';
 import { useLayout } from '../stores/layout';
 import { useTranscriptStore } from '../stores/transcript';
 import { blockedCallsOf, type BlockedEntry } from '../transcript/model/blocked-list';
+import { useWhole } from '../transcript/view/whole';
 import { BareCount } from '../ui/count';
 import { Tip, UNAVAILABLE_LOOK } from '../ui/tip';
 import { actionClass } from '../panel/summary/Section';
@@ -30,9 +32,12 @@ const MUTED = 'm-0 text-ui-sm text-fg-muted';
 const COMMAND = 'block max-h-[calc(12*1.6em+12px)] w-full overflow-auto rounded-sm border border-border bg-bg px-2.5 py-1.5 text-left font-mono text-code leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
 export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
-  const blocks = useTranscriptStore((s) => blockedCallsOf(s.entries[appSessionId]).unapproved);
-  const shown = blocks.length > 0;
-  const leftOut = useLeftOut(appSessionId, 'blocked', blocks.length); // RW10 G13
+  const all = useTranscriptStore((s) => blockedCallsOf(s.entries[appSessionId]).unapproved);
+  const [blocks, cut] = useMemo(() => [all.filter((block) => block.cut === undefined), all.flatMap((block) => block.cut ?? [])], [all]);
+  const bringing = useWhole(appSessionId, cut.length > 0 ? cut : null);
+  const leftOut = useLeftOut(appSessionId, 'blocked', all.length); // RW10 G13
+  const unread = cut.length > 0 && bringing.state !== 'loading' ? cut.length : 0;
+  const shown = blocks.length > 0 || leftOut > 0 || unread > 0;
   useEffect(() => (shown ? holdSession(appSessionId) : undefined), [shown, appSessionId]);
   if (!shown) return null;
   return (
@@ -42,10 +47,18 @@ export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
         {blocks.length > 1 && ' '}
         {blocks.length > 1 && <BareCount count={blocks.length} meaning={BLOCKED_CARD.countName(blocks.length)} />}
       </h3>
-      <ul className="flex min-w-0 flex-col gap-3 px-3 pb-3">
-        {blocks.map((block) => <BlockedLine key={block.cell} appSessionId={appSessionId} block={block} />)}
-      </ul>
-      <EarlierNote appSessionId={appSessionId} count={blocks.length} missing={leftOut} className="px-3 pb-2" />
+      {blocks.length > 0 && (
+        <ul className="flex min-w-0 flex-col gap-3 px-3 pb-3">
+          {blocks.map((block) => <BlockedLine key={block.cell} appSessionId={appSessionId} block={block} />)}
+        </ul>
+      )}
+      {unread > 0 && (
+        <p role="status" className="m-0 flex min-h-6 items-center gap-1.5 px-3 pb-2 text-ui-sm text-fg-muted">
+          <span className="min-w-0 truncate">{EARLIER.failed}</span>
+          <button type="button" onClick={bringing.retry} className="shrink-0 rounded-sm px-1 text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">{EARLIER.retry}</button>
+        </p>
+      )}
+      <EarlierNote appSessionId={appSessionId} count={all.length} missing={leftOut} className="px-3 pb-2" />
     </OwnPart>
   );
 }

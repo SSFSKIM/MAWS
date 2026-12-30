@@ -14,7 +14,7 @@ import type { PartLaunch, PartTold, Told } from '../../lane-b/open-launch'; // R
 import type { AgentWorkClient } from './client';
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
-type Answerable = 'events' | 'agentEvents' | 'subagents' | 'workflows' | 'steer' | 'stopTask';
+type Answerable = 'events' | 'agentEvents' | 'subagents' | 'workflows' | 'steer' | 'stopTask' | 'backTo';
 
 export interface FakeAgentWorkClient {
   client: AgentWorkClient;
@@ -26,6 +26,7 @@ export interface FakeAgentWorkClient {
   batch(appSessionId: string, events: SessionEvent[]): void;
   whole(appSessionId: string, launchId: string, events: SessionEvent[]): void; // RW5: the launch told from its start
   part(appSessionId: string, launch: PartLaunch, how?: 'first' | 'more'): void; // RW10 G13: and what the window holds of it
+  lost(appSessionId: string): void; // where the window stands in it can't be told
   subagentsChanged(appSessionId: string, agents: SubagentEntry[]): void;
   workflowChanged(appSessionId: string, runId: string): void;
   listeners(): number; // the event-batch listeners
@@ -52,9 +53,9 @@ export async function flush(): Promise<void> {
 
 export function fakeAgentWorkClient(): FakeAgentWorkClient {
   const calls: string[] = [];
-  const waiting: Record<Answerable, Pending[]> = { events: [], agentEvents: [], subagents: [], workflows: [], steer: [], stopTask: [] };
-  const inputs: Record<Answerable, unknown[][]> = { events: [], agentEvents: [], subagents: [], workflows: [], steer: [], stopTask: [] };
-  const batches = new Set<(told: Told | PartTold) => void>();
+  const waiting: Record<Answerable, Pending[]> = { events: [], agentEvents: [], subagents: [], workflows: [], steer: [], stopTask: [], backTo: [] };
+  const inputs: Record<Answerable, unknown[][]> = { events: [], agentEvents: [], subagents: [], workflows: [], steer: [], stopTask: [], backTo: [] };
+  const batches = new Set<(told: Told | PartTold | { appSessionId: AppSessionId; lost: true }) => void>();
   const subagents = new Set<(payload: { appSessionId: AppSessionId; agents: SubagentEntry[] }) => void>();
   const workflowsChanged = new Set<(payload: { appSessionId: AppSessionId; runId: string }) => void>();
   // E7 start
@@ -89,13 +90,11 @@ export function fakeAgentWorkClient(): FakeAgentWorkClient {
     unfollowAgent: async (appSessionId, agentId) => void calls.push(`unfollow ${appSessionId} ${agentId}`),
     steer: (appSessionId, content, priority) => call('steer', `steer ${appSessionId}`, [appSessionId, content, priority]),
     stopTask: (appSessionId, taskId) => call('stopTask', `stopTask ${taskId}`, [appSessionId, taskId]),
-    backTo: (appSessionId, place) => {
-      calls.push(`backTo ${appSessionId} ${place.seq}`);
-      return Promise.resolve(true);
-    },
+    backTo: (appSessionId, place) => call('backTo', `backTo ${appSessionId} ${place.seq}`, [appSessionId, place]),
     onSession: (appSessionId, reader) => listen(batches, 'eventBatch', (told) => {
       if (appSessionId !== null && told.appSessionId !== appSessionId) return;
-      if ('launch' in told) reader.part(told, { machine: 'fake' as MachineRef });
+      if ('lost' in told) reader.readAgain(told.appSessionId);
+      else if ('launch' in told) reader.part(told, { machine: 'fake' as MachineRef });
       else reader.events(told, { machine: 'fake' as MachineRef });
     }),
     onSubagentsChanged: (listener) => listen(subagents, 'subagentsChanged', listener),
@@ -147,6 +146,7 @@ export function fakeAgentWorkClient(): FakeAgentWorkClient {
     batch: (appSessionId, events) => batches.forEach((l) => l({ how: 'live', appSessionId: appSessionId as AppSessionId, events })),
     whole: (appSessionId, launchId, events) => batches.forEach((l) => l({ how: 'whole', appSessionId: appSessionId as AppSessionId, events, rows: [], opening: { launchId, events, light: [], lastSeq: events.at(-1)!.seq!, lightThrough: null } })),
     part: (appSessionId, launch, how = 'first') => batches.forEach((l) => l({ how, appSessionId: appSessionId as AppSessionId, launch })),
+    lost: (appSessionId) => batches.forEach((l) => l({ appSessionId: appSessionId as AppSessionId, lost: true })),
     subagentsChanged: (appSessionId, agents) => subagents.forEach((l) => l({ appSessionId: appSessionId as AppSessionId, agents })),
     workflowChanged: (appSessionId, runId) => workflowsChanged.forEach((l) => l({ appSessionId: appSessionId as AppSessionId, runId })),
     listeners: () => batches.size,

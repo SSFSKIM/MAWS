@@ -76,7 +76,7 @@ export function ScheduledSection({ appSessionId, session, live, visible, expande
   );
   const leftOut = useLeftOut(appSessionId, 'jobs', rows.length); // RW10 G13
   const error = file?.status === 'error' ? file.message : null;
-  if (rows.length === 0 && error === null) return null;
+  if (rows.length === 0 && error === null && leftOut === 0) return null;
   const open = (row: ScheduledRow) => {
     if (row.link) goToCall(appSessionId, row.link);
   };

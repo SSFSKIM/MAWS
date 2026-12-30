@@ -200,6 +200,22 @@ export const aloneInRun = (row: RowOf<'cell'>): boolean => row.classification.gr
 // and the engine site's (a later turn's run of the same call is another key)
 export const runKey = (first: CellId, turnId: TurnId | null): RowId => `${rowId.group(first)}@${turnId ?? ''}` as RowId;
 export const runOfOneId = (row: RowOf<'cell'>): RowId => runKey(row.id, row.turnId);
+/** RW10 G13: a page of older calls can lengthen a run at its start, which names it: the run that holds the call `id` named a row by, its first or its only one. */
+export function runHolding(rows: readonly Row[], id: string, turnId?: TurnId | null): RowOf<'group'> | null {
+  const first = id.startsWith('group:') ? id.slice('group:'.length) : id;
+  if (!first.startsWith('cell:')) return null;
+  return rows.find((row): row is RowOf<'group'> => row.kind === 'group' && row.id !== id && (turnId === undefined || row.turnId === turnId) && row.cells.some((cell) => cell.id === first)) ?? null;
+}
+/** The keys under which the runs that `open` names stand open, where such a page renamed them. */
+export function renamedRuns(open: ReadonlySet<RowId>, rows: readonly Row[]): RowId[] {
+  if (open.size === 0) return [];
+  const known = new Set(rows.map(disclosureKeyOf));
+  return [...open].flatMap((key) => {
+    const at = key.lastIndexOf('@');
+    const run = known.has(key) || at < 0 ? null : runHolding(rows, key.slice(0, at), (key.slice(at + 1) || null) as TurnId | null);
+    return run === null ? [] : [disclosureKeyOf(run)!];
+  });
+}
 // The disclosure key of a row that has one: a run's, or a call alone in its run's; null for any other row
 export const disclosureKeyOf = (row: Row): RowId | null =>
   row.kind === 'group' && row.partial === true ? (`${row.id}@${row.turnId ?? ''}` as RowId) /* RW5: its first call is not read yet; its id names it */ : row.kind === 'group' ? runKey(row.cells.find((cell) => cell.toolName !== 'thinking')?.id ?? row.cells[0].id, row.turnId) : row.kind === 'cell' && aloneInRun(row) ? runOfOneId(row) : null;

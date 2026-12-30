@@ -11,7 +11,7 @@ import type { LaunchTally, OpeningShort } from '@shared/ipc/schema/session';
 import { ipc } from '../ipc/client';
 import { useTranscriptStore } from '../stores/transcript';
 import { readable, useHoldsWhileShown, useWhileShown } from '../app/shown';
-import { partOf, readEarlier } from './open-launch';
+import { partOf, readOn } from './open-launch';
 
 export const EARLIER = {
   notLoaded: (n: number | null) => (n === null ? 'Earlier ones aren’t loaded' : n === 1 ? '1 earlier one isn’t loaded' : `${n} earlier ones aren’t loaded`),
@@ -88,8 +88,8 @@ export function useLeftOut(appSessionId: AppSessionId, sort: keyof OpeningShort,
 
 // ---- The line
 
-/** `count`: how many the list has now, by which a page that brought none is gone past. `missing`: how many are not here, where that is known. */
-export function EarlierNote({ appSessionId, count, missing = null, className = '' }: { appSessionId: AppSessionId; count: number; missing?: number | null; className?: string }) {
+/** `count`: how many there are now, by which a page that brought none is gone past. `missing`: how many are not here, where that is known. `onLoad`: before they are asked for. */
+export function EarlierNote({ appSessionId, count, missing = null, className = '', onLoad }: { appSessionId: AppSessionId; count: number; missing?: number | null; className?: string; onLoad?: () => void }) {
   const inPart = useHeldInPart(appSessionId);
   const [state, setState] = useState<'rest' | 'loading' | 'failed'>('rest');
   const now = useRef(count);
@@ -102,9 +102,10 @@ export function EarlierNote({ appSessionId, count, missing = null, className = '
   if (!inPart || missing === 0) return null;
   const load = async () => {
     setState('loading');
+    onLoad?.();
     const before = now.current;
     try {
-      while (!gone.current && now.current <= before && (await readEarlier(ipc, appSessionId)) === 'read') await new Promise((resolve) => setTimeout(resolve, 50)); // by when the list has drawn it
+      while (!gone.current && now.current <= before && (await readOn(ipc, appSessionId)) === 'read') await new Promise((resolve) => setTimeout(resolve, 50)); // by when the list has drawn it
       setState('rest');
     } catch {
       setState('failed');

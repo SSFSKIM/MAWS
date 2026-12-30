@@ -13,6 +13,7 @@
 // rows it folds). A reader's own move, or a jump the list's handle was asked for, ends the hold.
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { Row } from '../../transcript/model/rows';
+import { runHolding } from '../../transcript/model/groups';
 import type { TranscriptListHandle } from '../../transcript/view/Transcript';
 import { LIST_COMMANDED, watchReaderIntent } from './reader-intent';
 
@@ -120,7 +121,11 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
     const handle = list.current;
     const scroller = handle?.scrollElement;
     if (!handle || !scroller) return;
-    const kept = place.current === null ? null : { ...place.current, byEnd: grewAtStart };
+    let kept = place.current === null ? null : { ...place.current, byEnd: grewAtStart };
+    if (landed.current && kept !== null && indexOf(kept.id) < 0) { // RW10 G13: a run the page lengthened at its start is another row, and ends where it did
+      const run = runHolding(rows, kept.id);
+      if (run !== null) kept = { ...kept, id: run.id, byEnd: true };
+    }
     if (landed.current) {
       // These are the page's rows. A reader the list holds at the end, or one with no row in view, is the list's.
       landed.current = false;

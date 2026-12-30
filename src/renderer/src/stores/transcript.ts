@@ -11,7 +11,7 @@ import { isMessageTool } from '@shared/owner/message-call'; // RW5
 import { turnActivity, type TurnActivity } from '../transcript/model/activity';
 import { drawnTurns /* RW5 */, expandedTurnRows, factRows /* RW5 */, lightFrom /* RW5 */, rowsOf, turnRows } from '../transcript/model/derive';
 import { relayedMessageOf } from '@shared/owner/relayed';
-import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
+import { aloneInRun, disclosureKeyOf, renamedRuns, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
 import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withFrom, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
@@ -394,6 +394,7 @@ interface Attached {
   offReset: (() => void) | null;
   offRebuild: (() => void) | null; // the long-transcript window: the source's rebuild subscription
   offContent: (() => void) | null; // RW5: the source's content of what the key holds light
+  offOlder: (() => void) | null; // RW10 G13
   replace: ((events: SessionEvent[]) => void) | null; // RW5: into the state its latest hydration fills
   // Set while the key is being started over: each hydration builds a fresh state (with this ui, what the reader had
   // opened) and installs it only once its snapshot has applied, so the old rows stay on screen until then, and stay if
@@ -478,6 +479,7 @@ export function createTranscriptStore() {
       attached.offRebuild = null;
       attached.offReset?.();
       attached.offContent?.(); // RW5
+      attached.offOlder?.();
       attached.holding?.();
     };
     // The hydration protocol (source/hydrate.ts) over the key's current state. Resolves either way; a failure is
@@ -557,7 +559,15 @@ export function createTranscriptStore() {
           const chosen = entry(key)?.state.ui;
           const drawn = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key)?.agents, lookups.get(key)?.waits);
           const before = entry(key);
-          const state = before === undefined ? drawn : keepFinishedTurnsOpen(before.state, drawn, before.following); // RW5: one that ended while nobody looked, too
+          let state = before === undefined ? drawn : keepFinishedTurnsOpen(before.state, drawn, before.following); // RW5: one that ended while nobody looked, too
+          if (before?.state.from !== undefined && state.ui.expandedGroups.size > 0) { // RW10 G13: an open run stays open where the page gave it another first call
+            const renamed = renamedRuns(state.ui.expandedGroups, allExpandedRows(state));
+            if (renamed.length > 0) {
+              const ui = copyUi(state.ui, 'all');
+              for (const run of renamed) ui.expandedGroups.add(run);
+              state = withUi(state, ui);
+            }
+          }
           staged = null; // later batches apply to the installed state
           attached.restartUi = null;
           attached.holdingSince = null;
@@ -806,7 +816,7 @@ export function createTranscriptStore() {
         // there waits for the hydration as the first holder does.
         let settle!: () => void;
         const settled = new Promise<void>((resolve) => (settle = resolve));
-        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, offContent: null, replace: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null, holdingSince: null, holding: null };
+        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, offContent: null, offOlder: null, replace: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null, holdingSince: null, holding: null };
         attachments.set(key, attached);
         if (!kept) {
           const state = fresh(key, options.agentId ?? null, chosen?.ui);
@@ -836,6 +846,11 @@ export function createTranscriptStore() {
           hydrate(key, attached);
         }) ?? null;
         attached.offContent = source.onContent?.((events) => attachments.get(key) === attached && attached.replace?.(events)) ?? null; // RW5
+        // RW10 G13: whether what is older holds a message can be known after the rows are drawn, and decides the view they are drawn in
+        attached.offOlder = source.older?.state.subscribe((now, was) => {
+          const current = entry(key);
+          if (now.olderMessage !== was.olderMessage && attachments.get(key) === attached && current?.phase === 'live') put(key, { state: current.state });
+        }) ?? null;
         attached.starting = false;
         void hydrate(key, attached).then(settle);
         return settled;

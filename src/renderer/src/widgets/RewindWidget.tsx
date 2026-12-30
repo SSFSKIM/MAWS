@@ -18,7 +18,7 @@ import { isOwnPrompt, newestUserUuid, type UserRow } from '../composer/edit-pref
 import { typedFromRowText } from '../composer/editor/recall';
 import { ipc } from '../ipc/client';
 import { useHeldInPart } from '../lane-b/EarlierNote'; // RW10 G13
-import { readEarlier } from '../lane-b/open-launch';
+import { readOn } from '../lane-b/open-launch';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore, type Row } from '../transcript';
@@ -45,7 +45,7 @@ function useEarlierPrompts(appSessionId: AppSessionId): { again: (() => void) | 
   useEffect(() => {
     if (!inPart) return;
     let over = false;
-    void readEarlier(ipc, appSessionId, () => over).catch(() => void (over || setTries(({ n }) => ({ n, failed: true }))));
+    void readOn(ipc, appSessionId, () => over).catch(() => void (over || setTries(({ n }) => ({ n, failed: true }))));
     return () => void (over = true);
   }, [appSessionId, inPart, tries.n]);
   return inPart ? { again: tries.failed ? () => setTries(({ n }) => ({ n: n + 1, failed: false })) : null } : null;

@@ -12,7 +12,7 @@ vi.mock('../ipc/client', async (load) => ({
 vi.mock('./open-launch', async (load) => ({
   ...(await load<object>()),
   partOf: () => ({ launchId: 'l1', events: window.events }),
-  readEarlier: async () => window.pages.shift()?.() ?? 'none',
+  readOn: async () => window.pages.shift()?.() ?? 'none',
 }));
 const { useTranscriptStore } = await import('../stores/transcript');
 const { agentsNotHere, EARLIER, EarlierNote, useLaunchTally } = await import('./EarlierNote');
