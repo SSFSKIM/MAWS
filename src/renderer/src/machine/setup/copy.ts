@@ -37,6 +37,9 @@ export const READY = {
   title: (press: Press): string => (press === 'install-claude' ? 'Install Claude Code' : press === 'sign-in-claude' ? 'Sign in to Claude Code' : press === 'update-maws' ? 'Update MAWS' : 'Terminal sessions'),
   notEnded: (machine: string) => `${machine} didn’t end this terminal: it is still open there. Try again.`,
   elsewhere: (machine: string) => `Another MAWS window is setting ${machine} up. Go on there, or close it there first.`,
+  // an update waits for what was begun there before it
+  otherRuns: (machine: string, press: Press) => `Something else still runs in the terminal on ${machine}: ${READY.title(press)}. Finish it first, then update MAWS.`,
+  showIt: 'Show it',
   // under it
   terminal: (machine: string) => `A terminal on ${machine}. MAWS looks again when the command ends.`,
   signIn: (machine: string) => `A terminal on ${machine}. ⌘-click the link it gives, sign in, and paste the code back here.`,

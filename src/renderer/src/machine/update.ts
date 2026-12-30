@@ -14,8 +14,11 @@ import { chatsHeldOn } from './there';
 declare const __MAWS_SOURCE__: { sha: string; committedAt: string } | null;
 /** This app's own line for a Linux machine; null: a build that names no commit has none. */
 export const ownLine = (): string | null => (typeof __MAWS_SOURCE__ === 'undefined' || __MAWS_SOURCE__ === null ? null : linuxUpdate(__MAWS_SOURCE__));
-/** Whether a press helps: over the link from here, or with a line to run there. A Mac, and a machine that hasn't said what it is, are told in words. */
-export const isPressed = (way: Way): boolean => way.by === 'ssh' || (way.by === 'line' && ownLine() !== null);
+/**
+ * Whether a press helps: over the link from here, or with a line to run there, which is given only with what running it
+ * stops. A Mac is told in words, as is a machine that hasn't said what it is where there is no line for it.
+ */
+export const isPressed = (way: Way): boolean => way.by === 'ssh' || (way.by !== 'there' && ownLine() !== null);
 
 /** Whether main offers this machine's update, and a press of it helps. */
 export const updateOffered = (status: UpkeepStatus, machine: MachineRef): boolean => {
@@ -23,7 +26,7 @@ export const updateOffered = (status: UpkeepStatus, machine: MachineRef): boolea
   return update !== null && isPressed(update.way);
 };
 
-/** `found`: what a look found there, where the question comes from one. `question` null: it is done at the machine. */
+/** `found`: what a look found there, where the question comes from one. `question` null: a Mac's, which nothing is asked of. */
 export type UpkeepAsk = { act: 'update'; question: string | null; facts: UpdateFacts; found: Found['is'] | null } | { act: 'restart'; question: string };
 
 export async function askUpdate(machine: MachineRef, name: string): Promise<{ ask: UpkeepAsk } | { words: string }> {

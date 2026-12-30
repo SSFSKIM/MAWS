@@ -29,10 +29,13 @@ export function SetupTerminal({ machine, name }: { machine: MachineRef; name: st
         {info?.status === 'running' && (info.keysAway !== null || info.inputRefusal !== null) && <KeysAway info={info} name={name} lift={setLift} see={false} />}
       </div>
       {never && (
-        <p role="alert" className="m-0 text-warning">
-          {info.error}{' '}
-          <button type="button" className={TEXT_ACTION} onClick={() => void terminals.respawn(info.id).catch(() => {})}>{READY.tryAgain}</button>
-        </p>
+        <>
+          <p role="alert" className="m-0 text-warning">
+            {info.error}{' '}
+            <button type="button" className={TEXT_ACTION} onClick={() => void terminals.respawn(info.id).catch(() => {})}>{READY.tryAgain}</button>
+          </p>
+          {run.line !== '' && <Line words={READY.byHand(name)} line={run.line} />}
+        </>
       )}
       {run.at === 'untyped' && <Line words={READY.paste} line={run.line} />}
       {!never && <p className="m-0 text-fg-muted">{run.press === 'sign-in-claude' ? READY.signIn(name) : READY.terminal(name)}</p>}

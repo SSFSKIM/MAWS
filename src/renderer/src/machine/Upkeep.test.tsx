@@ -122,6 +122,36 @@ describe('an update of a machine that is older', () => {
     expect(within(dialog()!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close']);
   });
 
+  it('that main takes back is shown no longer, and asked anew for who is here now', async () => {
+    page(studio());
+    status([offer()]);
+    await press('Update MAWS…');
+    await reply('ssh.upkeep.ask', { answered: true, question: 'q1', facts: facts() });
+    await act(async () => fake.event('ssh.upkeep.withdrawn', { question: 'q0' }));
+    expect(dialog()!.textContent, 'another window’s').toContain('Redraw the coast');
+    await act(async () => fake.event('ssh.upkeep.withdrawn', { question: 'q1' }));
+    expect(dialog()!.textContent).toBe('Update MAWS on studio?Asking…Close');
+    await reply('ssh.upkeep.ask', { answered: true, question: 'q2', facts: facts({ ends: null }) });
+    expect(dialog()!.textContent).toContain('What this stops isn’t known.');
+    expect(dialog()!.textContent).not.toContain('Redraw the coast');
+    await act(async () => fake.event('ssh.upkeep.withdrawn', { question: 'q2' }));
+    await reply('ssh.upkeep.ask', { answered: false, why: 'no-right' });
+    expect(dialog()!.textContent).toBe('Update MAWS on studio?You may not manage studio from here.Close');
+  });
+
+  it('that is taken back while it is being confirmed hides what it showed, and says why once main does', async () => {
+    page(studio());
+    status([offer()]);
+    await press('Update MAWS…');
+    await reply('ssh.upkeep.ask', { answered: true, question: 'q1', facts: facts() });
+    await press('Update MAWS');
+    await act(async () => fake.event('ssh.upkeep.withdrawn', { question: 'q1' }));
+    expect(dialog()!.textContent).not.toContain('Redraw the coast');
+    await reply('ssh.upkeep.begin', { is: 'refused', why: 'rebound' });
+    expect(within(dialog()!).getByRole('alert').textContent).toContain('isn’t the one you were asked under');
+    expect(fake.invoked('ssh.upkeep.ask')).toHaveLength(1);
+  });
+
   it('that can’t be asked about says why beside the press', async () => {
     page(studio());
     status([offer()]);
@@ -137,10 +167,18 @@ describe('an update of a machine that is older', () => {
     const way: Way = { by: 'line' };
     status([offer({ update: { from: OLD, to: NEW, way } })]);
     await press('Update MAWS…');
-    await reply('ssh.upkeep.ask', { answered: true, question: null, facts: facts({ way }) });
+    await reply('ssh.upkeep.ask', { answered: true, question: 'q1', facts: facts({ way }) });
     expect(dialog()!.querySelector('code')!.textContent).toBe(linuxUpdate({ sha: NEW.commit, committedAt: '2026-12-30T00:00:00.000Z' }));
     expect(within(dialog()!).getAllByRole('button').map((b) => b.textContent)).toEqual(['', 'Close']);
     act(() => closeDialog());
+    // one that hasn't said what it is gets the line too, and what running it stops before it
+    status([offer({ update: { from: OLD, to: NEW, way: { by: 'unsaid' } } })]);
+    expect(document.querySelector('code')).toBeNull();
+    await press('Update MAWS…');
+    await reply('ssh.upkeep.ask', { answered: true, question: 'q2', facts: facts({ way: { by: 'unsaid' }, ends: null }) });
+    expect(dialog()!.textContent).toMatch(/What this stops isn’t known\..*Other people’s work there may be interrupted\..*If it is a Mac, install the newer MAWS there and open it\. If it runs Linux, run this there:curl/);
+    act(() => closeDialog());
+    vi.unstubAllGlobals(); // a build without a line
     for (const [by, words] of [['there', 'install the newer MAWS there and open it.'], ['unsaid', 'If it is a Mac, install the newer MAWS there and open it.']] as const) {
       status([offer({ update: { from: OLD, to: NEW, way: { by } } })]);
       expect(screen.queryByRole('button', { name: 'Update MAWS…' })).toBeNull();
@@ -211,6 +249,15 @@ describe('a run', () => {
     expect(box()).not.toContain('as you asked');
     roster(studio(upkeep({ stands: 'unknown', until: iso(-10) })));
     expect(box(), 'what isn’t settled is told all the same').toMatch(/isn’t known yet.*wasn’t updated/);
+  });
+
+  it('that was broken off gives way to what the machine says of it once it does', () => {
+    page(studio(upkeep({ stands: 'unknown', until: iso(-10) })));
+    status([offer()], [run({ end: { is: 'refused', why: 'broken-off', step: 'acting', values: {}, technical: 'killed' } })]);
+    expect(box()).toMatch(/isn’t known yet.*Either version may run there now/);
+    roster(studio(upkeep({ stands: 'done', build: NEW })));
+    status([], [run({ end: { is: 'refused', why: 'broken-off', step: 'acting', values: {}, technical: 'killed' } })]);
+    expect(box()).toBe('studio runs MAWS 1.24.0 now, as you asked at 10:43 AM.Dismiss');
   });
 });
 
