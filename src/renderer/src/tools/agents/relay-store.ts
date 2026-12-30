@@ -21,6 +21,12 @@ export interface RelayStore {
   relays: Map<string, Relay>; // key `appSessionId:agentId`; one relay per agent: a send is refused while it is `asked` (or its steer unanswered) and replaces a `forwarded` one
   send(appSessionId: AppSessionId, agent: AgentTarget | PeerTarget /* E7 */, text: string, parentTurnOpen: boolean): Promise<void>;
   dismiss(key: string): void;
+  /**
+   * RW10 G10: a direct tell of an agent (its relay's key) on its way, or whose answer never came. Kept here, as the draft
+   * is kept apart from its box, so the words are never offered to the parent, or shown again, as if they had not gone.
+   */
+  tells: Map<string, 'out' | 'unsure'>;
+  setTell(key: string, tell: 'out' | 'unsure' | null): void;
   peers: Map<string, PeerRelay>; // E7: key `appSessionId:peer:address`; one per address, by the agent relay's rules
   /** RW10 G7: the last reply to the address read back from the session's conversation, where nothing was asked of it, shown or put away in this run. */
   recall(appSessionId: AppSessionId, target: PeerTarget, turns: Parameters<typeof replyIn>[0]): void;
@@ -281,6 +287,13 @@ export function createRelayStore() {
     return {
       relays: new Map(),
       peers: new Map(), // E7
+      tells: new Map(),
+      setTell(key, tell) {
+        const tells = new Map(get().tells);
+        if (tell === null) tells.delete(key);
+        else tells.set(key, tell);
+        set({ tells });
+      },
 
       async send(appSessionId, agent, text, parentTurnOpen) {
         if (isPeerTarget(agent)) return sendPeer(appSessionId, agent, text, parentTurnOpen); // E7
