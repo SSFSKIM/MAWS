@@ -70,6 +70,9 @@ export interface BackfillContext {
   idle: boolean;
   unanswered: boolean;
   readonly waitingWords: Waiting[];
+  // For the facts reader only: the owner's framed messages before the mapping drops their frame. The reader takes
+  // each id back at its user.message, which may not come until a later row wakes the bridge.
+  chatPrompts?: Set<MessageUuid>;
   // UX wave U1c (M4, §C 8; Decision Log 38): the approvals the bridge appended into the running turn whose message is
   // drawn and whose `started` waits for the engine's read (withHeldApprovals, below)
   readonly heldApprovals: MessageUuid[];
@@ -204,6 +207,7 @@ function mapRecord(record: TranscriptRecord, ctx: BackfillContext, ring?: SheetD
   const read = readNext(record, ctx.arrivals);
   ctx.arrivals = read.open;
   const arrivals = read.arrivals;
+  if (arrivals[0]?.class === 'own' && arrivals[0].via === 'chat') ctx.chatPrompts?.add(record.type === 'attachment' ? queuedUuid(record, uuid) : uuid);
   const afterAppended = ctx.appendedLast;
   ctx.appendedLast = false;
   const echoedCommand = record.type === 'system' && ctx.commandLast !== null && record.parentUuid === ctx.commandLast && localCommandKind(record) === 'echo';

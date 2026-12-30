@@ -11,13 +11,14 @@ import { MessageUuidSchema } from '../graph/ids';
 // session's, and their reply to it says that they were there. (6 was each of them alone, in the builds before they met.)
 // 9: an error is over once the agent answered again, whoever it answered, and a file not read to its start says so (`cut`).
 // 10: the newest answer to the person is told apart from what else was said to them (`answered`).
-export const PERSON_FACTS_VERSION = 10;
+// 11: framed human chat, even without a quote, says nothing about what the person saw in the session.
+export const PERSON_FACTS_VERSION = 11;
 const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() });
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),
   promptAt: z.string().nullable(), // the person's newest prompt, a steer or a queued one included
-  // Present only where that prompt was a reply to one message, sent from a list of them (src/shared/messages/reply-words.ts),
-  // which read nothing else the session had said: when, before such replies, they had last prompted it otherwise or been
+  // Present where that prompt came through sminos as a human message (including a reply from Messages), or was an older
+  // quoted reply. It read nothing else the session had said: when, before such replies, they had last prompted it otherwise or been
   // at its terminal; null where the reading did not reach that
   repliedAfter: z.string().nullable().optional(),
   presentAt: z.string().nullable(), // the newest local command typed at its terminal since (`/model`, `/exit`): they were there, and asked nothing
