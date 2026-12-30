@@ -49,7 +49,7 @@ import type { AccessIdentity } from '../identity/access';
 import { ServiceTokenApiError, serviceTokens } from '../identity/service-tokens';
 import { importVapidKey, pushRequest, type VapidKey } from '../push/web-push';
 import { base64urlEncode, isBase64urlOf } from '../protocol/base64url';
-import { directoryMachines, isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type MachinePresence, type MachinesDeltaFrame, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
+import { directoryMachines, isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type MachinePresence, type OrgState, type MachinesDeltaFrame, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
 import type { GridDown, ProjectSummary, PushNotice, RegistryDown } from '../protocol/browser';
 import { LEASE_MS } from '../protocol/machine';
 import { toWire } from '../protocol/parts';
@@ -82,11 +82,15 @@ import {
   type Redeemed,
   type CertConflict,
   type EnrollmentKey,
+  type AttemptEnd,
+  type AttemptStanding,
+  type AttemptView,
   type Listings,
   type MachineEndpoint,
   type MachineView,
   type OwnerNotice,
 } from '../protocol/identity';
+import { attemptTokenName, attemptView, Attempts, type AttemptCaller, type AttemptRow } from './attempts';
 import { OrgChain } from './org-chain';
 import { OrgRecords, type HeldProjects } from './org-records';
 import { Policies, type PoliciesAnswer, type Snapshot } from './policies';
@@ -287,6 +291,10 @@ export class Registry extends DurableObject<Env> {
   private readonly provisioning: ProvisioningKeys;
   private readonly chain: OrgChain;
   private readonly records: OrgRecords;
+  /** The attempts to enroll (RW11 H3, attempts.ts), which are no machines until a state lists their keys. */
+  private readonly attempts: Attempts;
+  /** The machine projects a state just accepted registered, for `submitState` to seed and show. */
+  private readonly appeared: string[] = [];
   /** The session policy registry (P5 O18 D5, policies.ts). */
   private readonly sessionPolicies: Policies;
   /** The hosted store's part (store-gate.ts): which machine a store call is, and the purge of a machine that left. */
@@ -313,7 +321,11 @@ export class Registry extends DurableObject<Env> {
     }
     this.keys = new OrgKeys(ctx.storage);
     this.provisioning = new ProvisioningKeys(ctx.storage);
-    this.chain = new OrgChain(ctx.storage);
+    this.attempts = new Attempts(ctx.storage);
+    this.chain = new OrgChain(ctx.storage, {
+      admits: (before, next) => this.attempts.admits(before, next, Date.now()),
+      stored: (_before, next) => this.listAttempts(next),
+    });
     this.records = new OrgRecords(ctx.storage, this.chain);
     this.sessionPolicies = new Policies(ctx.storage);
     this.storePushes = new StorePushes(
@@ -404,6 +416,7 @@ export class Registry extends DurableObject<Env> {
     if (!admin.ok) return admin;
     const ttl = typeof body === 'object' && body !== null ? ((body as { ttl_s?: unknown }).ttl_s ?? ENROLLMENT_TTL_S) : undefined;
     const names = typeof body === 'object' && body !== null ? (body as { machine?: unknown }).machine : undefined;
+    if (typeof body === 'object' && body !== null && (body as { attempt?: unknown }).attempt === true) return this.createAttempt(admin.value, hash, token, ttl, names, (body as { name?: unknown }).name);
     if (typeof ttl !== 'number' || !Number.isInteger(ttl) || ttl < 1 || ttl > MAX_ENROLLMENT_TTL_S || !(names === undefined || (typeof names === 'string' && isMachineName(names)))) {
       return fail(400, 'bad-shape', `the body is {ttl_s?, machine?}: a whole number of seconds from 1 to ${MAX_ENROLLMENT_TTL_S}, and an active machine's name to re-enroll it`);
     }
@@ -484,7 +497,7 @@ export class Registry extends DurableObject<Env> {
   /** Redeems a one-time token, or a provisioning key's secret, for the machine's own service token (the path Access does
    * not guard). */
   async redeem(body: unknown): Promise<Result<Redeemed>> {
-    const { token, machine } = (typeof body === 'object' && body !== null ? body : {}) as { token?: unknown; machine?: unknown };
+    const { token, machine, ref } = (typeof body === 'object' && body !== null ? body : {}) as { token?: unknown; machine?: unknown; ref?: unknown };
     if (typeof token !== 'string' || token === '' || typeof machine !== 'string') return fail(400, 'bad-shape', 'the body is {token, machine}');
     if (!isMachineName(machine)) return fail(400, 'bad-name', `"${machine}" is not an admitted machine name`);
     await this.sweep();
@@ -493,6 +506,8 @@ export class Registry extends DurableObject<Env> {
     // From here to the first await below, nothing else runs in this object: the checks and the reservation are one step.
     let enrollment = this.sql.exec<EnrollmentRow>(`SELECT ${ENROLLMENT_COLUMNS} FROM enrollments WHERE token_hash = ?`, hash).toArray()[0];
     if (!enrollment) {
+      const attempt = this.attempts.byToken(hash);
+      if (attempt) return this.redeemAttempt(attempt, machine, ref);
       const key = this.provisioning.bySecret(hash);
       return key ? this.redeemThrough(key, machine) : fail(404, 'unknown-token');
     }
@@ -517,6 +532,8 @@ export class Registry extends DurableObject<Env> {
       if (taken) {
         return fail(409, 'name-taken', `a machine named "${taken.name}" is enrolled in this org; pick another name and redeem this token under it`);
       }
+      const attempt = this.attempts.holding(machine);
+      if (attempt) return fail(409, 'name-taken', `an enrollment of "${attempt.name}" is under way; pick another name and redeem this token under it`);
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE enrollments SET state = 'pending', machine = ?, expires = ? WHERE id = ?", machine, expires, id);
         this.reserve(machine, tokenName, id, iso(Date.now()));
@@ -568,7 +585,10 @@ export class Registry extends DurableObject<Env> {
       // An earlier re-enrollment whose machine never connected ends here: its token sent again is refused, never rotated.
       this.sql.exec("UPDATE enrollments SET state = 'expired' WHERE id = ? AND state = 'pending'", now.enrollment);
       this.sql.exec("UPDATE enrollments SET state = 'pending', machine = ?, expires = ? WHERE id = ?", held.name, expires, id);
-      this.sql.exec('UPDATE machines SET enrollment = ?, client_id = NULL, confirmed = NULL WHERE name = ?', id, held.name);
+      // A row an attempt listed holds a token of the attempt's name, which the mint's deletion by name would leave.
+      const tokenName = serviceTokenName(org, held.name);
+      if (now.token_name !== tokenName) this.orphan(now.token_name);
+      this.sql.exec('UPDATE machines SET enrollment = ?, client_id = NULL, confirmed = NULL, token_name = ? WHERE name = ?', id, tokenName, held.name);
     });
     return this.mint(id, held.name, serviceTokenName(org, held.name), org);
   }
@@ -596,6 +616,8 @@ export class Registry extends DurableObject<Env> {
       return this.mint(held.enrollment, machine, tokenName, org);
     }
     if (held) return fail(409, 'name-taken', `a machine named "${held.name}" is enrolled in this org; pick another name and redeem this key under it`);
+    const attempt = this.attempts.holding(machine);
+    if (attempt) return fail(409, 'name-taken', `an enrollment of "${attempt.name}" is under way; pick another name and redeem this key under it`);
     if (key.max_uses !== null && key.uses >= key.max_uses) {
       return fail(410, 'key-exhausted', `this provisioning key has made all the ${key.max_uses} enrollments it may; ask an admin for a new key or a higher cap`);
     }
@@ -616,6 +638,262 @@ export class Registry extends DurableObject<Env> {
       this.sql.exec('UPDATE enrollments SET use = ? WHERE id = ?', this.provisioning.use(key.id), id);
     });
     return this.mint(id, machine, tokenName, org);
+  }
+
+  // ---- Attempts (RW11 H3; attempts.ts) ---------------------------------------------------------------------------
+
+  /** An attempt's token: refused before anything is made where the name can't be had, or another attempt holds it. */
+  private async createAttempt(admin: MemberRecord, hash: string, token: string, ttl: unknown, machine: unknown, wished: unknown): Promise<Result<EnrollmentIssued>> {
+    const named = machine === undefined ? wished : machine;
+    if (typeof ttl !== 'number' || !Number.isInteger(ttl) || ttl < 1 || ttl > MAX_ENROLLMENT_TTL_S || typeof named !== 'string' || !isMachineName(named)) {
+      return fail(400, 'bad-shape', `an attempt's body is {attempt: true, name, ttl_s?} for a new machine, or {attempt: true, machine, ttl_s?} for an active one's new key; ttl_s from 1 to ${MAX_ENROLLMENT_TTL_S}`);
+    }
+    const now = Date.now();
+    const row = this.sql.exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE name_key = ?`, machineNameKey(named)).toArray()[0];
+    if (machine === undefined && row) {
+      if (this.older(row)) return fail(409, 'attempt-open', `an enrollment of "${row.name}" was never finished; end it first`);
+      return fail(409, 'name-taken', `a machine named "${row.name}" is enrolled in this org`);
+    }
+    if (machine !== undefined && row?.state !== 'active') return fail(409, 'unknown-machine', `no active machine is named "${named}"`);
+    const holding = this.attempts.holding(named);
+    if (holding && Date.parse(holding.ends ?? '') > now) return fail(409, 'attempt-open', `another enrollment of "${holding.name}" is under way`);
+    const name = row?.name ?? named;
+    const enrollment: EnrollmentRecord = { id: newId(), created_by: admin.id, created: iso(now), expires: iso(now + ttl * 1000), state: 'open', machine: null };
+    this.attempts.open({ id: enrollment.id, hash, created_by: admin.id, created: enrollment.created, ttl_s: ttl, name, replaces: machine !== undefined, ends: enrollment.expires });
+    await this.scheduleAlarm();
+    return ok({ enrollment, token, attempt: true });
+  }
+
+  /**
+   * An attempt's code used by its machine, or used again before its key came (a new credential, the one before refused
+   * from now). Nothing of the machine in force is touched. `ref`, from a machine that says it, is held to the name's.
+   */
+  private async redeemAttempt(attempt: AttemptRow, machine: string, ref: unknown): Promise<Result<Redeemed>> {
+    const { id } = attempt;
+    if (this.busy.has(id)) return fail(409, 'busy', 'a redemption of this token is in flight; try again');
+    if (attempt.state === 'ended') return fail(410, 'expired', 'this enrollment has ended; ask for a new code');
+    if (attempt.state !== 'open' && attempt.state !== 'redeemed') return fail(409, 'confirmed', 'this code was used, and its machine posted its key; ask for a new one');
+    const replaces = attempt.replaces === 1;
+    if (machineNameKey(machine) !== attempt.name_key) return fail(409, 'token-used', `this code enrolls the machine "${attempt.name}"`);
+    const row = this.sql.exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE name_key = ?`, attempt.name_key).toArray()[0];
+    if (replaces && row?.state !== 'active') return fail(409, 'not-active', `"${attempt.name}" is no longer an active machine; ask for an enrollment of a new one`);
+    if (!replaces && row) return fail(409, 'name-taken', `a machine named "${row.name}" is enrolled in this org; ask for a code under another name`);
+    const holding = this.attempts.holding(attempt.name);
+    if (holding && holding.id !== id) return fail(409, 'attempt-open', `another enrollment of "${attempt.name}" is under way`);
+    const bound = this.records.nameHolder(attempt.name);
+    if (typeof ref === 'string' && bound !== null && bound !== ref) {
+      this.attempts.trouble(id, { code: 'name-retired' });
+      return fail(409, 'name-retired', `the name "${attempt.name}" is another machine's for the life of the org; ask for a code under another name`);
+    }
+    const org = this.ensureOrg().id;
+    const tokenName = attemptTokenName(org, attempt.name, id);
+    this.attempts.redeemed(attempt, tokenName, Date.now());
+    this.busy.add(id);
+    try {
+      await this.scheduleAlarm();
+      return await this.onName(tokenName, async (): Promise<Result<Redeemed>> => {
+        const over = () => fail(410, 'expired', 'the enrollment ended while its credential was made');
+        if (this.attempts.byId(id)?.state !== 'redeemed') return over();
+        const api = serviceTokens(this.config.api);
+        await api.deleteNamed(tokenName);
+        const minted = await api.create(tokenName);
+        // Ended while the API answered: the token is no one's.
+        if (!this.attempts.minted(id, minted.client_id)) {
+          await api.delete(minted.id).catch(() => this.orphan(tokenName));
+          return over();
+        }
+        return ok({ org, machine: attempt.name, client_id: minted.client_id, client_secret: minted.client_secret, enrollment: id, attempt: true });
+      });
+    } catch (error) {
+      if (error instanceof ServiceTokenApiError) return fail(502, 'mint-failed', `${error.message}; redeem again`);
+      throw error;
+    } finally {
+      this.busy.delete(id);
+      await this.scheduleAlarm();
+    }
+  }
+
+  /** The attempt a credential belongs to; `resolve` finds no machine under it. The Worker's attempt routes alone ask. */
+  attemptOf(identity: AccessIdentity): AttemptCaller | null {
+    return identity.kind === 'human' ? null : this.attempts.caller(identity.clientId);
+  }
+
+  /** The key of an attempt's machine (`OrgRecords.keepMachineKey`), from which its day runs; the same again is answered. */
+  async keepAttemptKey(caller: AttemptCaller, body: unknown): Promise<Result<{ key: EnrollmentKey; kept: boolean }>> {
+    const held = (): Result<unknown> => {
+      const row = this.attempts.byId(caller.id);
+      if (row === null || row.client_id !== caller.client) return fail(403, 'not-enrolled', 'this credential no longer holds the enrollment');
+      if (row.state === 'ended' || (row.ends !== null && Date.parse(row.ends) <= Date.now())) return fail(409, 'attempt-ended', 'this enrollment has ended; ask for a new code');
+      return ok(row);
+    };
+    const kept = await this.records.keepMachineKey({ name: caller.name, enrollment: caller.id }, body, held, {
+      refused: (problem) => this.attempts.trouble(caller.id, problem),
+      kept: () => this.attempts.posted(caller.id, Date.now()),
+    });
+    if (kept.ok) await this.scheduleAlarm();
+    return kept;
+  }
+
+  /** The org state for an attempt's machine; an ended one's reads nothing more. */
+  attemptOrgState(caller: AttemptCaller, since: string | null): Result<OrgStateView> {
+    return this.attempts.byId(caller.id)?.state === 'ended' ? fail(403, 'attempt-ended', 'this enrollment has ended') : this.orgState(since);
+  }
+
+  /** How attempt `id` stands, for its own machine or for the one in force under its name. */
+  attemptStanding(asker: AttemptCaller | { machine: MachineRecord }, id: string): Result<AttemptStanding> {
+    const row = this.attempts.byId(id);
+    const theirs = 'machine' in asker ? row?.name_key === machineNameKey(asker.machine.name) : row?.id === asker.id;
+    if (row === null || !theirs) return fail(404, 'unknown-enrollment');
+    if (row.state === 'listed' || row.state === 'ended') return ok({ state: row.state });
+    return ok({ state: row.ends !== null && Date.parse(row.ends) <= Date.now() ? this.attempts.end(id, 'time', Date.now()) : 'open' });
+  }
+
+  /** The attempt's own machine gives it up, or has heard that it ended: nobody asks with its credential any more. */
+  async leaveAttempt(caller: AttemptCaller, id: string): Promise<Result<AttemptEnd>> {
+    if (caller.id !== id) return fail(404, 'unknown-enrollment');
+    const state = this.attempts.end(id, 'machine', Date.now());
+    const token = this.attempts.release(id);
+    if (token !== null) {
+      this.orphan(token);
+      await this.sweepOrphans();
+    }
+    await this.scheduleAlarm();
+    return ok({ state });
+  }
+
+  /**
+   * A row an app before attempts left: enrolled by a member's code, its key posted, its name and ref listed by no head.
+   * Only its maker or an admin ends it, never its time, since an older app may still hold its signed state.
+   */
+  private older(row: MachineRecord): (EnrollmentRow & { posted: EnrollmentKey }) | null {
+    const enrollment = this.enrollmentById(row.enrollment);
+    const posted = this.records.machineKey(row.enrollment);
+    if (!enrollment || enrollment.key !== null || posted === null || row.state !== 'active') return null;
+    const listed = this.sql.exec<{ name: string; ref: string }>('SELECT name, ref FROM state_machines').toArray().some((m) => m.ref === posted.ref || machineNameKey(m.name) === machineNameKey(row.name));
+    return listed ? null : { ...enrollment, posted };
+  }
+
+  private viewOf(row: AttemptRow, reader: MemberRecord): AttemptView {
+    return attemptView(row, this.records.machineKey(row.id), reader.id);
+  }
+
+  /** The attempts under way, an admin's every one, another member's their own; with them the older rows that can be ended. */
+  enrollmentsUnderWay(member: MemberRecord): Result<{ enrollments: AttemptView[] }> {
+    const held = this.current(member);
+    if (!held.ok) return held;
+    const older = this.sql
+      .exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines ORDER BY name`)
+      .toArray()
+      .flatMap((row): AttemptView[] => {
+        const e = this.older(row);
+        return e === null ? [] : [{ id: e.id, name: row.name, replaces: false, by: e.created_by, created: e.created, ends: null, state: 'posted', key: { ref: e.posted.ref, pub: e.posted.pub }, older: true }];
+      });
+    const all = [...this.attempts.live().map((row) => this.viewOf(row, held.value)), ...older];
+    return ok({ enrollments: held.value.role === 'admin' ? all : all.filter((a) => a.by === held.value.id) });
+  }
+
+  /** One attempt, whatever its state, for whoever made it or an admin. */
+  enrollmentAttempt(member: MemberRecord, id: string): Result<AttemptView> {
+    const held = this.current(member);
+    if (!held.ok) return held;
+    const row = this.attempts.byId(id);
+    if (row === null) return fail(404, 'unknown-enrollment');
+    if (row.created_by !== held.value.id && held.value.role !== 'admin') return fail(403, 'not-yours');
+    if (row.state !== 'listed' && row.state !== 'ended' && row.ends !== null && Date.parse(row.ends) <= Date.now()) this.attempts.end(id, 'time', Date.now());
+    return ok(this.viewOf(this.attempts.byId(id)!, held.value));
+  }
+
+  /**
+   * A member ends an attempt: who made it, or an admin. One step, which a state listing its key comes before or after:
+   * `listed` where it came before. An older row's key is refused from the same step; the row, which may be connected, then
+   * goes as any revoked machine's, again at the next call where that failed.
+   */
+  async endEnrollment(member: MemberRecord, id: string): Promise<Result<AttemptEnd>> {
+    const held = this.current(member);
+    if (!held.ok) return held;
+    const row = this.attempts.byId(id);
+    const enrollment = row === null ? this.enrollmentById(id) : null;
+    const by = row?.created_by ?? enrollment?.created_by;
+    if (by === undefined) return fail(404, 'unknown-enrollment');
+    if (by !== held.value.id && held.value.role !== 'admin') return fail(403, 'not-yours');
+    if (row !== null) {
+      const state = this.attempts.end(id, 'member', Date.now());
+      // Only an older row's id is a machine's while its attempt is ended.
+      const left = state === 'ended' ? this.sql.exec<{ name: string }>('SELECT name FROM machines WHERE enrollment = ?', id).toArray()[0] : undefined;
+      if (left) await this.revokeMachine(left.name, { enrollment: id });
+      await this.scheduleAlarm();
+      return ok({ state });
+    }
+    if (enrollment!.key !== null) return fail(404, 'unknown-enrollment');
+    const machine = this.sql.exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE enrollment = ?`, id).toArray()[0];
+    if (!machine) {
+      this.sql.exec("UPDATE enrollments SET state = 'expired' WHERE id = ? AND state IN ('open', 'pending')", id);
+      return ok({ state: 'ended' });
+    }
+    if (machine.state === 'pending') {
+      this.expire(enrollment!);
+      await this.scheduleAlarm();
+      return ok({ state: 'ended' });
+    }
+    if (this.older(machine) === null) return ok({ state: 'listed' });
+    this.attempts.endOlder({ id, hash: `older:${id}`, created_by: enrollment!.created_by, created: enrollment!.created, name: machine.name }, Date.now());
+    await this.revokeMachine(machine.name, { enrollment: id });
+    return ok({ state: 'ended' });
+  }
+
+  /**
+   * In the transaction that stored `next`: each attempt whose key it lists becomes its machine. The row takes the
+   * attempt's credential, and whatever held the row before is over: refused by the Registry from this step, owed its fence
+   * and its token's deletion. A first enrollment gets its row and its machine project here.
+   */
+  private listAttempts(next: OrgState): void {
+    const now = Date.now();
+    const org = this.ensureOrg().id;
+    for (const { attempt } of this.attempts.list(next)) {
+      const { id, name, client_id, token_name } = attempt;
+      const row = this.sql.exec<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE name_key = ?`, attempt.name_key).toArray()[0];
+      if (row) {
+        if (row.client_id !== null) this.attempts.oweFence({ client_id: row.client_id, machine: row.name }, now);
+        this.orphan(row.token_name);
+        this.sql.exec("UPDATE enrollments SET state = 'expired' WHERE id = ? AND state IN ('open', 'pending')", row.enrollment);
+        this.sql.exec("UPDATE machines SET enrollment = ?, client_id = ?, token_name = ?, state = 'active', confirmed = ? WHERE name = ?", id, client_id, token_name, iso(now), row.name);
+      } else {
+        this.sql.exec(
+          "INSERT INTO machines (name, name_key, client_id, token_name, state, enrollment, created, confirmed) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)",
+          name,
+          attempt.name_key,
+          client_id,
+          token_name,
+          id,
+          iso(now),
+          iso(now),
+        );
+      }
+      // An enrollment's row as every machine's, for what reads one by the machine's enrollment.
+      this.sql.exec(
+        "INSERT OR IGNORE INTO enrollments (id, token_hash, created_by, created, expires, ttl_s, state, machine) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?)",
+        id,
+        `attempt:${id}`,
+        attempt.created_by,
+        attempt.created,
+        iso(now),
+        attempt.ttl_s,
+        row?.name ?? name,
+      );
+      const project = machineProjectId(org, row?.name ?? name);
+      if (this.keepMachineProject(project, row?.name ?? name)) this.appeared.push(project);
+    }
+  }
+
+  /** The replaced credentials' fences at their machines' objects, each until it is taken. */
+  private async sweepFences(): Promise<void> {
+    const org = this.ensureOrg().id;
+    await Promise.allSettled(
+      this.attempts.dueFences(Date.now()).map(async ({ client_id, machine }) => {
+        await this.env.MACHINE.get(this.env.MACHINE.idFromName(`${org}:${machine}`)).revoke(client_id);
+        this.attempts.fenced(client_id);
+      }),
+    );
   }
 
   /** Reserves the name for the enrollment's machine, pending and without a credential until the mint returns; called
@@ -751,6 +1029,7 @@ export class Registry extends DurableObject<Env> {
     const retired = this.ctx.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM machines WHERE name = ? AND enrollment = ?', revoked.name, revoked.enrollment);
       this.sql.exec('DELETE FROM machine_states WHERE name_key = ?', machineNameKey(revoked.name));
+      this.attempts.endReplacing(revoked.name, Date.now());
       this.sql.exec("UPDATE enrollments SET state = 'expired' WHERE id = ? AND state IN ('open', 'pending')", revoked.enrollment);
       this.sql.exec('UPDATE projects SET archive_machine = NULL WHERE archive_machine = ?', revoked.name);
       this.orphan(revoked.token_name);
@@ -1270,6 +1549,8 @@ export class Registry extends DurableObject<Env> {
     const now = Date.now();
     const live = this.sql.exec<EnrollmentRow>(`SELECT ${ENROLLMENT_COLUMNS} FROM enrollments WHERE state IN ('open', 'pending')`).toArray();
     for (const enrollment of live) if (lapsed(enrollment, now) && !this.busy.has(enrollment.id)) this.expire(enrollment);
+    for (const token of this.attempts.sweep(now, (id) => this.busy.has(id))) this.orphan(token);
+    await this.sweepFences();
     await this.sweepOffline(now);
     this.sweepAnnouncements(now);
     this.sweepProjects(now);
@@ -1420,6 +1701,7 @@ export class Registry extends DurableObject<Env> {
     if (retry !== null) next.push(retry);
     const certRetry = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM certs_owed').one().due;
     if (certRetry !== null) next.push(certRetry);
+    next.push(...this.attempts.dues(now));
     const purge = this.storeGate.nextDue(now);
     if (purge !== null) next.push(purge);
     if (next.length === 0) return;
@@ -1453,7 +1735,7 @@ export class Registry extends DurableObject<Env> {
   }
 
   private holdsAnything(): boolean {
-    return ['machines', 'enrollments', 'projects'].some((table) => this.sql.exec(`SELECT 1 FROM ${table} LIMIT 1`).toArray().length > 0) || this.provisioning.any() || this.chain.any();
+    return ['machines', 'enrollments', 'attempts', 'projects'].some((table) => this.sql.exec(`SELECT 1 FROM ${table} LIMIT 1`).toArray().length > 0) || this.provisioning.any() || this.chain.any();
   }
 
   // ---- The org's signed state (RL5; O11 M3) --------------------------------------------------------------------
@@ -1488,6 +1770,9 @@ export class Registry extends DurableObject<Env> {
     const accepted = await this.chain.submit(body, member, org.id, { email: this.config.org.adminEmail });
     if (!accepted.ok) return accepted;
     const { version, removed } = accepted.value;
+    // A first enrollment's machine is on the grid from here, its project told the state with the others below.
+    for (const id of this.appeared.splice(0)) this.toGrid({ t: 'summary', project: this.summaryOf(this.project(id)!) });
+    await this.sweepFences();
     for (const socket of this.ctx.getWebSockets()) {
       if (!removed.includes((socket.deserializeAttachment() as { member?: string } | null)?.member ?? '')) continue;
       try {
@@ -1692,7 +1977,7 @@ export class Registry extends DurableObject<Env> {
   enrollmentKey(member: MemberRecord, id: string): Result<EnrollmentKey> {
     const held = this.current(member);
     if (!held.ok) return held;
-    const enrollment = this.enrollmentById(id);
+    const enrollment = this.enrollmentById(id) ?? this.attempts.byId(id);
     if (!enrollment) return fail(404, 'unknown-enrollment');
     if (enrollment.created_by !== member.id) return fail(403, 'not-yours', 'only the member who made the enrollment fetches its machine’s key');
     const key = this.records.machineKey(id);

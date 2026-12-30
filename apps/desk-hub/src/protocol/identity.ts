@@ -260,17 +260,83 @@ export type EnrollmentRequest = {
   ttl_s?: number;
   /** An active machine's name: the token re-enrolls it in place (its credential replaced; O11 M4), under that name only. */
   machine?: string;
+  /**
+   * The enrollment is an attempt (RW11 H3, "Attempts" below), under `name`: asked by an app that sends the state listing
+   * its key to the hub alone first, and drops it at `attempt-ended`. A hub before it ignores both fields and makes an
+   * enrollment as ever; its answer then says no `attempt`.
+   */
+  attempt?: true;
+  name?: string;
 };
 export const ENROLLMENT_TTL_S = 900;
 export const MAX_ENROLLMENT_TTL_S = 3600;
 /** The token, 256 random bits as base64url, is shown this once; the hub keeps only its hash. */
-export type EnrollmentIssued = { enrollment: EnrollmentRecord; token: string };
+export type EnrollmentIssued = { enrollment: EnrollmentRecord; token: string; attempt?: true };
+
+/**
+ * Attempts (RW11 H3, docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): an enrollment that is no machine
+ * until a state lists its key. What is in force stays until then, and the hub alone decides whether the attempt ends or
+ * its key is listed (objects/attempts.ts).
+ *   - `GET /api/enrollments` (an admin: every attempt that is neither listed nor ended, and each older enrollment that
+ *     was never listed and may be ended; a member: their own); `GET /api/enrollments/<id>` (its maker or an admin; the MAC
+ *     its maker's alone); `POST /api/enrollments/<id>/end` (the same): `AttemptEnd`.
+ *   - As the machine, with the attempt's credential or, to read, the one in force: `GET /machine/enrollment/attempts/<id>`
+ *     answers `AttemptStanding`; `DELETE`, the attempt's own credential alone, gives it up or says that its end was heard.
+ *     Beside these the attempt's credential posts its key and reads the org state, and everything else is refused it
+ *     `403 not-listed`.
+ */
+export const ATTEMPTS_PATH = '/api/enrollments';
+export const ATTEMPT_PATH = /^\/api\/enrollments\/([0-9a-f]{32})$/;
+export const ATTEMPT_END_PATH = /^\/api\/enrollments\/([0-9a-f]{32})\/end$/;
+export const MACHINE_ATTEMPT_PATH = /^\/machine\/enrollment\/attempts\/([0-9a-f]{32})$/;
+export const machineAttemptPath = (id: string) => `/machine/enrollment/attempts/${id}`;
+/** `open`: its code unused; `redeemed`: used, no key yet; `posted`: its key waits for a state; the last two are final. */
+export type AttemptState = 'open' | 'redeemed' | 'posted' | 'listed' | 'ended';
+/** Who ended it: a member, the machine itself, or its time. */
+export type AttemptEnder = 'member' | 'machine' | 'time';
+/** What an attempt's machine was refused for good: its ref is another machine's (`holder`, a copied profile's original), or its name is another ref's. */
+export type AttemptProblem = { code: 'ref-taken' | 'name-retired'; holder?: string };
+export type AttemptView = {
+  id: string;
+  name: string;
+  /** It replaces the key of an active machine of that name. */
+  replaces: boolean;
+  by: MemberId;
+  created: string;
+  /** When it ends by itself; null for an older enrollment, which never does. */
+  ends: string | null;
+  state: AttemptState;
+  ended?: AttemptEnder;
+  problem?: AttemptProblem;
+  key?: { ref: string; pub: string; mac?: string };
+  /** An enrollment made before attempts, or by an app before them, whose key was never listed. */
+  older?: true;
+};
+export type AttemptEnd = { state: 'ended' | 'listed' };
+export type AttemptStanding = { state: 'open' | 'listed' | 'ended' };
+export type AttemptError =
+  | 'attempt-ended' // the state lists the key of an attempt that ended: nothing of it is kept, and no later state lists it
+  | 'attempt-open' // another attempt holds the name, or the machine it replaces
+  | 'name-retired' // the name is another ref's for the life of the org
+  | 'unknown-enrollment'
+  | 'not-yours';
+/** How long an attempt whose key is posted waits to be listed. The app sets the replaced key's `notAfter` past it. */
+export const ATTEMPT_LIFE_S = 86_400;
+/** How long an ended attempt's credential may still ask how it stands. */
+export const ATTEMPT_TOLD_S = 7 * 86_400;
+/** What this hub does beyond the routes an app can see, as `GET /api/me` says it. */
+export const HUB_FEATURES = ['attempts'] as const;
 
 /** The one path Access does not guard (its Bypass policy); the one-time token guards it. Under the Worker's `/machine/*`
  * routes, so the Worker answers it before the web app's assets. */
 export const REDEEM_PATH = '/machine/enroll';
 /** `POST /machine/enroll`. Redeeming again with the same token and name while pending rotates the credential. */
-export type RedeemRequest = { token: string; machine: string };
+export type RedeemRequest = {
+  token: string;
+  machine: string;
+  /** The machine's ref, for an attempt: a name bound to another ref is refused before a credential is made. */
+  ref?: string;
+};
 /** The machine's Access service token; the secret is shown this once. */
 export type Redeemed = {
   org: string;
@@ -281,6 +347,8 @@ export type Redeemed = {
   enrollment?: string;
   /** Through a provisioning key, which of its uses this is: the `use` the machine's certificate carries. */
   use?: number;
+  /** An attempt's: the machine keeps what it has in force until a state lists the key it posts. */
+  attempt?: true;
 };
 export type RedeemError =
   | 'bad-shape'
@@ -289,6 +357,8 @@ export type RedeemError =
   | 'expired'
   | 'confirmed' // the token's machine already connected: the token is spent
   | 'token-used' // the token is bound to another machine name
+  | 'attempt-open' // another attempt holds the name
+  | 'name-retired' // the name is another ref's for the life of the org
   | 'name-taken' // another machine holds the name; nothing is bound, so the same token may be redeemed under another name
   | 'busy' // a redemption of this token is in flight: retry
   | 'mint-failed' // Cloudflare's API failed: retry the same redemption

@@ -397,6 +397,8 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       machines?: Array<{ name: string; seen?: string; confirmed?: string }>;
       key?: { id: string; expires: string };
       enrollment?: { machine: string; expires: string };
+      /** An attempt's own time, or when it ended (RW11 H3). */
+      attempt?: { id: string; ends?: string; ended_at?: string };
       pendingDevice?: { member: string; device: string; expires: string };
       /** A project row's `unlisted` (a sminos channel's: since when no counted record listed it) or `created`. */
       projects?: Array<{ id: string; unlisted?: string; created?: string }>;
