@@ -11,13 +11,12 @@ import { useLayout } from '../stores/layout';
 import { NamedGlyph } from '../ui/glyph';
 import { PanelIcon } from '../ui/icons';
 import { PAGES } from './copy';
-import { openPageTab, PAGE_KINDS } from './open';
-import type { PageKind } from './place';
+import { openPageTab, PAGE_KINDS, type StartKind } from './open';
 
 const useOffered = (): boolean => useLayout((s) => s.shown !== null);
 
 /** A page's row in the sidebar: a press opens the page; ⌘-click and a middle click, as on a session's row, a tab. */
-export const pageRowPress = (kind: PageKind, open: () => void) => ({
+export const pageRowPress = (kind: StartKind, open: () => void) => ({
   onClick: (event: MouseEvent) => {
     if (!event.metaKey || !openPageTab(kind)) open();
   },
@@ -26,7 +25,7 @@ export const pageRowPress = (kind: PageKind, open: () => void) => ({
   },
 });
 
-export function PageRowMenu({ kind, children }: { kind: PageKind; children: ReactElement }) {
+export function PageRowMenu({ kind, children }: { kind: StartKind; children: ReactElement }) {
   const offered = useOffered();
   const opened = useRef(false); // the tab has the keyboard then, and the row does not take it back
   return (
@@ -52,11 +51,11 @@ export function PageAsTab({ destination }: { destination: Destination }) {
   return <NamedGlyph label={PAGES.asTab} onClick={() => openPageTab(destination.kind, { at: destination, like: 'page' })}><PanelIcon className="size-4" /></NamedGlyph>;
 }
 
-const actionOf = (kind: PageKind): ActionId => `page.${kind}`;
+const actionOf = (kind: StartKind): ActionId => `page.${kind}`;
 
 /** Keeps the palette's rows there while they can run. */
 export function connectPageActions(): () => void {
-  const on = new Map<PageKind, () => void>();
+  const on = new Map<StartKind, () => void>();
   const update = () => {
     const wanted = useLayout.getState().shown !== null;
     for (const kind of PAGE_KINDS) {

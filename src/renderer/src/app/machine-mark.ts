@@ -114,12 +114,12 @@ export function useLinkPhase(machine: MachineRef): LinkPhase {
   return useMachines((s) => phaseOf(s.machines.get(machine), now));
 }
 
-const whyOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, hub: HubAccess | null): LinkWhy => {
+export const whyOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, hub: HubAccess | null): LinkWhy => {
   const entry = state.machines.get(machine);
   // a machine another profile's socket reaches has no owner (MachineState) and no hub between
   return { here: !navigator.onLine, incompatible: entry?.incompatible === true, hub: entry?.owner === undefined ? null : hub };
 };
-const online = (heard: () => void): (() => void) => {
+export const online = (heard: () => void): (() => void) => {
   for (const event of ['online', 'offline']) window.addEventListener(event, heard);
   return () => {
     for (const event of ['online', 'offline']) window.removeEventListener(event, heard);

@@ -102,7 +102,8 @@ export function Toolbar() {
 // UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). Every page
 // draws its name, which labels the page's region (the owner's ruling of 2026-12-22, over the word cut's W6).
 function PageTitle({ destination }: { destination: Destination }) {
-  const name = DESTINATION.names[destination.kind];
+  const machine = useMachines((s) => (destination.kind === 'machine' ? (s.machines.get(destination.ref)?.name ?? s.left.get(destination.ref)) : undefined)); // RW11 H1: a machine's page has its name
+  const name = machine ?? DESTINATION.names[destination.kind];
   if (destination.kind === 'taskBoard') {
     return (
       <div data-page-title className="flex min-w-0 grow-[999] basis-0 items-center gap-1">{/* the tabs keep their mount beside it, unseen, and none of the room */}
