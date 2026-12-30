@@ -63,6 +63,15 @@ describe('the session pane a transcript key acts on', () => {
     expect(vi.mocked(scene.controls.prompt).mock.calls).toEqual([[1, 'transcript'], [-1, 'elsewhere']]);
   });
 
+  it('is a conversation’s that is read in a tab of its own, with no session behind it', () => {
+    useLayout.setState({ shown: null, main: { ...useLayout.getState().main, panes: [{ tabs: [], activeTabId: null }] } } as never);
+    expect(sessionPaneForKeys()).toBeNull();
+    const box = scene.el('#pane-0').appendChild(document.createElement('div'));
+    box.dataset.reading = 'window';
+    box.append(scene.controls.root);
+    expect(sessionPaneForKeys()).toBe(scene.controls);
+  });
+
   it('asks the pane’s find to open and to step', () => {
     runAction('transcript.find');
     runAction('transcript.findNext');

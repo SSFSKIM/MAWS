@@ -3,7 +3,8 @@
 // with the parts of the in-app browser's bar. Its field reads "Find in session…"; the count shows its numbers and says its
 // words to a screen reader, in a slot of its own sized for its widest value, so the field keeps one width while a person
 // types and while results arrive; then Previous, Next and Close, each with its key in its tooltip. Under them, while the
-// session has older pages not loaded, "Search earlier messages", which reads "Searching earlier messages…" while it asks.
+// session has older pages not loaded, "Search earlier messages", which reads "Searching earlier messages…" while it asks,
+// with the share searched where a machine looks through them; and how a search that found nothing ended.
 // Enter and ⇧Enter step (not while an input method composes); Esc, which the pane handles wherever its keyboard is
 // (`find-host.tsx`), stops a search of earlier messages, then closes the bar.
 // The bar's bottom edge is the list's top inset while it is open, so a match is never brought under it. It is no dialog
@@ -17,9 +18,9 @@ import type { FindController, FindState } from './controller';
 
 export interface FindBarProps {
   controller: FindController;
-  /** Bumped by each ⌘F: the bar takes the keyboard, and selects its text, when `takeFocus` says it was asked to. */
+  /** Bumped by each ⌘F: the bar takes the keyboard when `takeFocus` says it was asked to, and selects its text for a ⌘F. */
   focusRequest: number;
-  takeFocus(): boolean;
+  takeFocus(): 'select' | 'keep' | null;
   list(): TranscriptListHandle | null;
   /** Closes the bar and gives the keyboard back to where it was (the host's). */
   onClose(): void;
@@ -49,9 +50,10 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
   }
 
   useLayoutEffect(() => {
-    if (!takeFocus()) return;
+    const asked = takeFocus();
+    if (asked === null) return;
     field.current?.focus();
-    field.current?.select();
+    if (asked === 'select') field.current?.select();
   }, [focusRequest, takeFocus]);
 
   // The list's top inset: from the list's top to the bar's bottom edge, followed as the bar grows a row or the pager's
@@ -78,6 +80,7 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
   };
 
   const count = countOf(state);
+  const more = state.earlier && !(state.note !== null && 'none' in state.note && state.note.none === 'earlier');
   const told = count.shown !== count.spoken;
   return (
     // `data-phase`: the search's state as drawn, which a measured scene reads to bound a pass (no style reads it)
@@ -113,11 +116,13 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
       </div>
       {state.phase === 'walking' ? (
         <div className="transcript-find-more">
-          <span className="transcript-find-searching">{FIND.searchingEarlier}</span>
+          <span className="transcript-find-searching">{state.direction === 'earlier' ? FIND.searchingEarlier : FIND.searchingLater}</span>
+          {state.share !== null && <span className="transcript-find-share">{FIND.searched(state.share)}</span>}
         </div>
-      ) : (
-        state.earlier && state.phase === 'ready' && (
-          <div className="transcript-find-more">
+      ) : state.phase === 'ready' && (more || state.note !== null) ? (
+        <div className="transcript-find-more">
+          {state.note !== null && <span className="transcript-find-searching" role="status">{'away' in state.note ? FIND.away(state.note.away) : state.note.none === 'earlier' ? FIND.noneEarlier : FIND.noneLater}</span>}
+          {more && (
             <button
               type="button"
               className="transcript-find-earlier"
@@ -129,9 +134,9 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
             >
               {FIND.earlier}
             </button>
-          </div>
-        )
-      )}
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

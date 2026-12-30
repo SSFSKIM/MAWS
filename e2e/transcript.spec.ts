@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test as base, type ConsoleMessage, type Locator, type Page } from '@playwright/test';
+import { expect, test as base, type ConsoleMessage, type Locator, type Page, type TestInfo } from '@playwright/test';
 import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/renderer/src/harness/api';
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
@@ -825,7 +825,7 @@ test('a far window is the present again where the reader comes to it, and says s
   await line.click();
   await expect(far).toHaveCount(0);
 
-  // One whose session has ended: whose it is and when it ended, and the way back to the session it stands over
+  // One whose session has ended, over what its tab still shows of it: whose it is, when it ended, and the way back there
   await places({ ended: { at: '2026-11-02T09:00:00.000Z', title: 'Synthetic work, long done' } });
   await reach(20);
   await expect(far).toHaveAttribute('data-far', 'ended');
@@ -890,6 +890,176 @@ test('a wrapped list item hangs its mark beside its text, and a long token in pr
   expect(overflow.width, 'the transcript is narrow').toBeLessThanOrEqual(280);
   expect(overflow.paragraphs, 'the fixture shows answer prose').toBeGreaterThan(0);
   expect(overflow.overflow, 'no horizontal overflow').toBeLessThanOrEqual(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// RW10 P7 and P6: Find goes on past what is loaded, by asking the page's stand-in host for the next match; and a
+// conversation no session is in, read in a tab of its own.
+function placesOn(page: Page, testInfo: TestInfo, prefix: string) {
+  let pictures = 0;
+  return {
+    places: (state: Parameters<HarnessApi['places']>[0]) => page.evaluate((given) => (window as unknown as HarnessWindow).__maws_harness.places(given), state),
+    picture: async (name: string) => {
+      const n = String((pictures += 1)).padStart(2, '0');
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate((to) => void (document.documentElement.dataset.theme = to), theme);
+        const path = testInfo.outputPath(`${prefix}-${n}-${name}-${theme}.png`);
+        await page.screenshot({ path, scale: 'css', animations: 'disabled' });
+        await testInfo.attach(`${name}, ${theme}`, { path, contentType: 'image/png' });
+      }
+    },
+  };
+}
+
+test('Find goes on past what is loaded: to a far window, on from its ends, and up to the present', async ({ harness }, testInfo) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const { places, picture } = placesOn(page, testInfo, 'beyond');
+  const far = page.locator('[data-far]');
+  const bar = findBar(page);
+  const field = findField(bar);
+  const count = bar.locator('.transcript-find-count > span:not(.sr-only)');
+  const more = bar.locator('.transcript-find-more');
+  const words = 'brass gauge';
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.transcriptKeys(true));
+  await places({ planted: [12, 40, 70, 71].map((turn) => ({ turn, words: `${words} no. ${turn}`, thought: turn === 40 })), finds: { step: 60, delayMs: 100 } });
+
+  // Nothing of it is loaded: the machine is asked, the share it has searched is told, and the match opens over the present
+  await harnessKey(page, 'transcript.find');
+  await field.fill(words);
+  await expect(count).toHaveText('0');
+  await bar.getByRole('button', { name: 'Search earlier messages' }).click();
+  await expect(more).toContainText(/Searching earlier messages\u2026\s*\d+%/);
+  await picture('searching');
+  await expect(far).toBeVisible({ timeout: 30_000 });
+  await expect(count).toHaveText('2 / 2');
+  await expect(bar).toHaveCount(1);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(words);
+  const current = (turn: number) => expect(far.getByText(`${words} no. ${turn}`).first()).toBeInViewport();
+  await current(71);
+  await settle(page, 300);
+  await picture('found');
+
+  // On from its first, over a thought the rows don't show, to the one before; and there is none before that
+  await field.press('Shift+Enter');
+  await expect(count).toHaveText('1 / 2');
+  await field.press('Shift+Enter');
+  await expect(count).toHaveText('1 / 1', { timeout: 30_000 });
+  await current(12);
+  await expect(field).toBeFocused();
+  await field.press('Shift+Enter');
+  await expect(more).toHaveText('Nothing earlier matches', { timeout: 30_000 });
+  await picture('none-earlier');
+
+  // The other way, up to the present, which is here again with its own bar at the match
+  await places({ wrote: { words: `Back at the ${words}.`, heard: true } });
+  await field.press('Enter');
+  await expect(count).toHaveText('1 / 2', { timeout: 30_000 });
+  await current(70);
+  await field.press('Enter');
+  await expect(count).toHaveText('2 / 2');
+  await field.press('Enter');
+  await expect(far).toHaveCount(0, { timeout: 30_000 });
+  await expect(count).toHaveText('1 / 1');
+  await expect(page.locator('[data-present]').getByText(`Back at the ${words}.`)).toBeInViewport();
+  await expect(field).toBeFocused();
+  await settle(page, 300);
+  await picture('present');
+
+  // A machine that stops answering ends it, and one that can't look is read back to it page by page, until Esc
+  await places({ up: false });
+  await bar.getByRole('button', { name: 'Search earlier messages' }).click();
+  await expect(more).toContainText('isn\u2019t answering');
+  expect(await more.locator('.transcript-find-searching').evaluate((element) => element.scrollWidth <= element.clientWidth), 'its sentence is whole').toBe(true);
+  await picture('away');
+  await places({ up: true, finds: { served: false } });
+  await field.fill('gyroscope');
+  await expect(count).toHaveText('0');
+  await bar.getByRole('button', { name: 'Search earlier messages' }).click();
+  await expect(more).toHaveText('Searching earlier messages\u2026');
+  await field.press('Escape');
+  await expect(bar.getByRole('button', { name: 'Search earlier messages' })).toBeVisible();
+  await field.press('Escape');
+  await expect(bar).toHaveCount(0);
+
+  // A place in what the present draws: the words it names are marked there, as they are in a far window
+  await page.evaluate((said) => (window as unknown as HarnessWindow).__maws_harness.reach('written', said), words);
+  await expect(page.locator('[data-present] [data-landed]')).toContainText(words);
+  expect(await page.evaluate(() => [...((CSS.highlights as unknown as Map<string, Iterable<Range>>).get('transcript-place') ?? [])].map(String))).toEqual([words]);
+  await settle(page, 1500);
+  await picture('words-in-the-present');
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('a conversation no session is in opens to be read in a tab of its own, and says where it can\u2019t be', async ({ harness }, testInfo) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const { places, picture } = placesOn(page, testInfo, 'ended');
+  const far = page.locator('[data-far]');
+  const reading = page.locator('[data-reading]');
+  const read = (n: number, of?: 'nobody') => page.evaluate(([turn, whose]) => (window as unknown as HarnessWindow).__maws_harness.readEarlier(turn, whose), [n, of] as const);
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  await places({ planted: [{ turn: 8, words: 'brass gauge' }] });
+
+  // The session started over since: said where the person is, with Open, over the present, which is there to go back to
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.reachEarlier(30));
+  const said = page.getByTestId('place');
+  await expect(said).toContainText('This session has started over since.');
+  await expect(far).toHaveCount(0);
+  await picture('moved-on');
+  await said.getByRole('button', { name: 'Open' }).click();
+  await expect(far.getByRole('heading', { name: 'From this session\u2019s earlier conversation' })).toBeVisible();
+  await expect(far.locator('[data-landed]')).toBeInViewport();
+  await settle(page, 300);
+  await picture('earlier');
+  await far.locator('.far-now').click();
+  await expect(far).toHaveCount(0);
+
+  // From outside any session: where it can't be read, the tab says so and closes
+  await read(30, 'nobody');
+  await expect(reading).toContainText('This conversation can\u2019t be opened.');
+  await picture('unavailable');
+  await reading.getByRole('button', { name: 'Close' }).click();
+  await expect(reading).toHaveCount(0);
+  await places({ served: false });
+  await read(30);
+  await expect(reading).toContainText('needs a newer MAWS for this.');
+  await picture('older');
+  await reading.getByRole('button', { name: 'Close' }).click();
+  await places({ served: true });
+  // Its machine has nothing of it and another one lists it by now: that is said, and gone to only by the person
+  await places({ moved: true });
+  await read(30);
+  await expect(reading).toContainText('This conversation has moved.');
+  await expect(reading.getByRole('button', { name: 'Open' })).toBeVisible();
+  await picture('moved');
+  await reading.getByRole('button', { name: 'Close' }).click();
+  await places({ moved: false });
+
+  // Read: its title, when and where it ended, the message; no way back and nothing to write in; and Find goes through it
+  await read(30);
+  await expect(far).toHaveAttribute('data-far', 'ended');
+  await expect(far.getByRole('heading', { name: 'Gauge readings moved to the new store' })).toBeVisible();
+  await expect(far.locator('.far-heading')).toContainText(/Ended .* \u00b7 on this Mac/);
+  await expect(far.locator('[data-landed]')).toBeInViewport();
+  await expect(far.locator('.far-now')).toHaveCount(0);
+  await expect(reading.locator('textarea, [contenteditable="true"]')).toHaveCount(0);
+  await settle(page, 300);
+  await picture('read');
+  await harnessKey(page, 'transcript.find');
+  const bar = findBar(page);
+  await findField(bar).fill('brass gauge');
+  await expect(bar.locator('.transcript-find-count > span:not(.sr-only)')).toHaveText('0');
+  await bar.getByRole('button', { name: 'Search earlier messages' }).click();
+  await expect(bar.locator('.transcript-find-count > span:not(.sr-only)')).toHaveText('1 / 1', { timeout: 30_000 });
+  await expect(far).toHaveAttribute('data-far', 'ended');
+  await expect(far.getByText('brass gauge').first()).toBeInViewport();
+  await settle(page, 300);
+  await picture('found');
   expect(harness.consoleErrors()).toEqual([]);
 });
 

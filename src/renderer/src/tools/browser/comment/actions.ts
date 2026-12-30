@@ -49,13 +49,15 @@ export function openBrowserUrl(appSessionId: AppSessionId, url: string, machine?
 
 // P5 O7 M3: a link out of a session's transcript or terminal, taken when it names another machine's loopback: a page of it
 // opens in the in-app browser without asking, and one that is none opens nowhere, with a line saying why (it
-// would be this Mac's loopback anywhere else). False leaves the link to its surface's own opening.
-export function openForwardedLink(appSessionId: AppSessionId, url: string, machine: MachineRef): boolean {
-  if (opensThere(machine, url)) {
+// would be this Mac's loopback anywhere else). False leaves the link to its surface's own opening. A link of no session
+// (RW10 P5) has no browser to open a page of that machine in, and opens nowhere either.
+export function openForwardedLink(appSessionId: AppSessionId | null, url: string, machine: MachineRef): boolean {
+  const page = opensThere(machine, url);
+  if (page && appSessionId !== null) {
     openBrowserUrl(appSessionId, url, machine);
     return true;
   }
-  if (!loopbackElsewhere(machine, url)) return false;
+  if (!page && !loopbackElsewhere(machine, url)) return false;
   const name = machineName(useMachines.getState().machines, machine, ipc.localMachine);
   say('forwardRefused', name, { level: 'warning', text: BROWSER_COPY.forwarded.refused(name) });
   return true;

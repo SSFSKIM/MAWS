@@ -4,7 +4,7 @@
 // nothing, and nothing is ever put beside what it doesn't follow.
 import type { SessionEvent } from '@shared/graph/events';
 import { pieceText, withPieceText, type HistoryEdge, type HistoryPiece, type HistoryStretch } from '@shared/graph/history-place';
-import type { EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { EventId, SessionId } from '@shared/graph/ids';
 
 export interface Stretch {
   conversation: SessionId;
@@ -92,6 +92,3 @@ export function joinPast(held: Stretch, answer: HistoryStretch): Joined {
   const edge = '' as HistoryEdge;
   return join({ ...held, after: edge }, 'after', edge, { ...answer, events: answer.events.slice(at) });
 }
-
-/** The message an event is of. */
-export const messageOf = (event: SessionEvent): MessageUuid | null => ('messageUuid' in event ? event.messageUuid : null);

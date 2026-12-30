@@ -1,6 +1,7 @@
 // RW10 P1, P2 and P9: the one way to a place. What each answer comes to, for the person and for the caller; when nothing
 // is asked; and what is done where the machine doesn't serve the ask.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
@@ -84,6 +85,34 @@ describe('a place the present draws', () => {
     await go('m9-u0', { conversation: BEFORE });
     expect(host.asked[0]!.ask.of).toEqual({ conversation: BEFORE });
     expect(jumped()).toBeUndefined();
+  });
+});
+
+describe('a place the present holds part of', () => {
+  const shown = async (events: SessionEvent[], from = 0) => {
+    useTranscriptStore.getState().drop(APP);
+    host.keep(NOW, events, APP);
+    await useTranscriptStore.getState().attach(APP, { subscribe: () => () => {}, snapshot: () => Promise.resolve(host.conversations.get(NOW)!.events.slice(from)) });
+  };
+  it('is asked for where its block is none of those that are loaded', async () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('m1', 0, 'first', { messageUuid: id('m1') });
+    b.text('m1', 1, 'second', { messageUuid: id('m1') });
+    b.end(['u1']);
+    await shown(b.events, 3);
+    expect(await go('m1', { block: 1 })).toBe('present');
+    expect(await go('m1', { block: 0 })).toBe('window');
+  });
+  it('is the row that draws it, of what came between two turns too', async () => {
+    const b = builder();
+    b.turn('u1');
+    b.end(['u1']);
+    b.emit('user.message', { messageUuid: id('n1'), content: 'Done', isReplay: false, isSynthetic: true, origin: 'task-notification', bash: null, arrival: [{ class: 'task', taskId: 't', toolUseId: null, runId: 'run-1', outcome: 'completed', summary: 'The build is done', durationMs: null, outputFile: null, detail: null }] });
+    await shown(b.events);
+    expect(await go('n1', { words: 'build' })).toBe('present');
+    expect(jumped()).toBe('notice:run-1');
+    expect(useTranscriptStore.getState().entries[APP]!.jump?.place).toEqual({ words: 'build' });
   });
 });
 
@@ -222,6 +251,21 @@ describe('a session that started over since', () => {
     expect(drawn()).toEqual(['bu1', 'bu2']);
     expect(farOf(APP).said).toBeNull();
   });
+  it('takes the Open back, and what is held for it, with the access to the machine it was read from', async () => {
+    host.keep(BEFORE, talk(1, 9, 'b'));
+    expect(await go('bm2-u0', { conversation: BEFORE })).toBe('said');
+    expect(farOf(APP).said!.open).not.toBeNull();
+    endFarOf(() => false, (machine) => machine === OTHER_MACHINE);
+    expect(farOf(APP).said).not.toBeNull();
+    endFarOf(() => false, (machine) => machine === TEST_MACHINE);
+    expect(farOf(APP)).toEqual(NO_FAR);
+  });
+  it('is offered likewise where that conversation has ended, over the present, which there is to go back to', async () => {
+    host.keep(BEFORE, talk(1, 9, 'b')).ended = { at: null, title: 'Old work' };
+    expect(await go('bm2-u0', { conversation: BEFORE })).toBe('said');
+    farOf(APP).said!.open!();
+    expect(drawn()).toEqual(['bu1', 'bu2']);
+  });
   it('is said without Open where it can’t', async () => {
     expect(await go('bm2-u0', { conversation: 'elsewhere' })).toBe('said');
     expect(farOf(APP).said).toMatchObject({ why: 'moved-on', open: null });
@@ -272,6 +316,28 @@ describe('a machine that doesn’t serve places, or has no reading of the transc
     expect(seek).toHaveBeenCalledOnce();
     expect(useTranscriptStore.getState().entries[APP]!.reach).toMatchObject({ phase: 'missing' });
     expect(farOf(APP).open).toBeNull();
+  });
+  it('is walked to with the words to mark there', async () => {
+    useTranscriptStore.getState().drop(APP);
+    host.served = false;
+    let page!: () => void;
+    const early = talk(1, 9).map((event) => ({ ...event, sessionId: NOW }));
+    let loaded = early.slice(28);
+    const seek = vi.fn(async () => { loaded = early; page(); return { outcome: 'found' as const }; });
+    await useTranscriptStore.getState().attach(APP, { subscribe: () => () => {}, onRebuild: (then) => ((page = then), () => {}), snapshot: () => Promise.resolve(loaded), reach: { seek: seek as never, stopSeek: vi.fn() } });
+    expect(await go('m2-u0', { words: 'answer' })).toBe('present');
+    expect(useTranscriptStore.getState().entries[APP]!.jump).toMatchObject({ focus: 'text:m2:0', place: { words: 'answer' } });
+  });
+  it('is said to be too old for a conversation that ended, where it serves the others', async () => {
+    useSessions.setState({ records: new Map(), listed: new Map() });
+    host.servedEnded = false;
+    host.first.push({ is: 'unavailable' });
+    expect(await go('m2-u0')).toBe('said');
+    expect(said()).toBe('that Mac needs a newer MAWS for this.');
+    inConversation(NOW); // one whose session is there is not to be read by this person
+    host.first.push({ is: 'unavailable' });
+    expect(await go('m2-u0')).toBe('said');
+    expect(said()).toBe('This conversation can’t be opened.');
   });
   it('is not walked for another conversation than the present’s', async () => {
     host.served = false;
