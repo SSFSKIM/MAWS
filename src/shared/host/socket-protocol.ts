@@ -179,6 +179,8 @@ export function encodeDocFrame(channel: number, frame: Uint8Array): Buffer {
 // P5 O2 M4 start: the pty frame (above), for one `pty.data` event's payload
 export const PTY_MARK = 0x01;
 export const PTY_FRAMES_CAPABILITY = 'socket.ptyFrames';
+/** RW11 H5: the pty host counts in its welcome the terminals no session has yet, too. One that doesn't list it may say that nothing lives in it while such a shell runs. */
+export const PTY_COUNTS_ALL_CAPABILITY = 'pty.countsAll';
 // P5 O3-D (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §D, §I, §L; D4): one capability per
 // direction. `host.attachment` on the engine host's welcome says it serves the command of that name, and on a client's
 // hello that the client will send it (only `mawsd` does); `machine.spine` on an app's hello says the app runs no spine of
@@ -298,7 +300,7 @@ export const MACHINE_PROJECT_ACTS_CAPABILITY = 'machine.project-acts';
 // hellos `machine.connectors` (`mawsd` refuses, on engine-host.sock and machine.sock, an app's hello that lacks it).
 export const PEER_CAPABILITIES = {
   engineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, HOST_RENDER_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_PROVISIONAL_WINDOW_CAPABILITY, ENGINE_PRESTART_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, SESSION_FACTS_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY, ENGINE_ENTER_CAPABILITY], // the engine host's welcome (RW9 F6: engine.enter; RW6: engine.waitedSends; RW5: engine.opening; the attention sidebar: host.sessionFacts; the question sheet's C5: engine.questionSheet; tail-first: engine.provisionalWindow; ticket 851: engine.prestart; board ticket 421: engine.mawsTools; P5 O3-D M3: it serves host.attachment; P5 O5 M4: host.render; P5 O4 M2: it keys the connectors on a declaring client; P5 O16 M3b: it hands over; P5 O17 M7: host.browserWork; P5 O7 M8: host.followOwners; P5 O7 M9: it launches the machine route)
-  ptyHost: [PTY_FRAMES_CAPABILITY], // the pty host's welcome
+  ptyHost: [PTY_FRAMES_CAPABILITY, PTY_COUNTS_ALL_CAPABILITY], // the pty host's welcome
   app: [PTY_FRAMES_CAPABILITY, MACHINE_SPINE_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, HOLDER_CAPABILITY, BROWSER_ENGINE_CAPABILITY, MACHINE_PROJECT_ACTS_CAPABILITY], // main's hellos, to `mawsd`'s sockets and to a direct engine host (P5 O3-D M5b: machine.spine; P5 O4 M2: machine.connectors; P5 O16 M3b: host.holder; P5 O17 M9b: browser.engine, the app a tab engine of its agent tabs on machine.sock; the project registry's M12: machine.project-acts)
   daemonToEngineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY], // `mawsd`'s hello to the engine host (P5 O3-D M3, O4 M2: both under its permanent-client option; P5 O16 M3b: host.holder, whatever the option; P5 O17 M7 fix 2: host.browserWork, it tells browser work, under the option too)
   daemonToPtyHost: [PTY_FRAMES_CAPABILITY], // `mawsd`'s hello to the pty host

@@ -159,6 +159,8 @@ export interface DetachedTransportOptions {
   files?: HostFiles;
   start?: StartStrategy;
   buildPolicy?: BuildPolicy;
+  /** RW11 H5: what a host must list for its word that nothing lives in it to be taken; another build without it is served, and its client looks. */
+  countsBy?: string;
   relayed?: boolean;
   // P5 O2 M3 end
   // P5 O2 (the bundle swap): asked just before each spawn; a reason means the code the spawn would run is no longer this
@@ -565,7 +567,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       // update banner reads `matches: 'build'` from its status), so the app moves to its own build once they are idle.
       // P5 O2 M3: under `serve`, any build is served as it is.
       const otherBuild = buildPolicy === 'replace' && welcome.peer.build !== identity.buildId();
-      if (otherBuild && welcome.liveSessions === 0) {
+      if (otherBuild && welcome.liveSessions === 0 && (options.countsBy === undefined || welcome.peer.capabilities.includes(options.countsBy))) {
         log(`supervisor pid ${welcome.pid} runs build ${welcome.peer.build} with nothing live; replacing it`);
         if (adopting) return replaceLater(socket, proc); // P5 O2 M3: an adoption starts nothing
         return replace(socket, proc);
