@@ -68,3 +68,7 @@ export function useRunningOn(machine: MachineRef): RunningThere {
   return { sessions, terminals };
 }
 export const waits = WAITS;
+
+/** The words the machine holds terminals under for chats of this person's that aren't started yet, which no list of it says. */
+export const chatsHeldOn = (machine: MachineRef, terminals: readonly TerminalInfo[]): string[] =>
+  [...new Set(terminals.flatMap((info) => (info.machine === machine && info.status === 'running' && info.chat !== null ? [info.chat] : [])))].slice(0, 64);

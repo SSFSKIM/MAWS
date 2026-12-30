@@ -1,16 +1,16 @@
 // What a machine's page says at its head, of what works there and of the versions (docs/doperpowers/specs/
 // 2026-12-30-rw11-h1-machine-page-design.md, "The page"). It answers one question first, whether one can work there, and
 // says no more than ./condition knows: what isn't so now has its time, and what nobody said is not known.
-import { formatAgo, formatClock, formatDate, formatDayTime } from '../app/date-format';
+import { formatAgo, formatDate } from '../app/date-format';
 import type { MachineState } from '../ipc/schema/machines';
+import { atTime } from './at-time';
 import { conditionOf, faultWords, lookedThen, type Condition, type Fault, type FaultName, type LinkWhy } from './condition';
+import { askedWords } from './restart-words';
 import { ACTIVITIES, type Activity, type PartSays } from './says';
 
 const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 const list = (words: readonly string[], last = 'and'): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)!}`);
-const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString();
-/** A time as a sentence says it: "9:41 AM" today, "Dec 22, 9:41 AM" before. */
-export const atTime = (at: number, now: number): string => (sameDay(at, now) ? formatClock(at) : formatDayTime(at));
+export { atTime };
 
 const NAMES: Record<Activity, string> = { chat: 'chats', session: 'sessions in a terminal', terminal: 'terminals', folder: 'files', page: 'pages' };
 /** What of it isn't to be had, where the rest of it is: a session goes on there, and a chat's files are read as always. */
@@ -32,7 +32,7 @@ export interface Head {
 }
 
 const THEN: Partial<Record<FaultName, (machine: string, fault: Fault) => string>> = {
-  chats: (_, { why }) => (why === 'record' ? 'No chat there can be started or answered until then.' : 'No chat there can be started, read or answered until it runs again.'),
+  chats: (_, { why, short }) => `No chat there can be started${why === 'record' ? ' or answered' : ', read or answered'} until ${why === 'record' && short !== 'restarting' ? 'then' : 'it runs again'}.`,
   terminals: () => 'No terminal there can be opened or used until it runs again.',
   'claude-missing': () => 'Chats there get no answer until it is.',
   'claude-signed-out': () => 'Chats there get no answer until somebody signs in.',
@@ -54,6 +54,10 @@ function silence(machine: string, now: number, { heard, hub }: { heard: number |
 
 /** `heard`: when the machine was last heard from, `lastWord`'s; `hub`: what the hub says to this Mac. */
 export function headOf(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
+  const { words, more } = standing(entry, condition, now, given);
+  return { words, more: [...more, ...askedWords(entry, condition, now)] };
+}
+function standing(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
   const { name: machine, said } = entry;
   const { phase, linking, does, first, older } = condition;
   if (first !== null && (first.asOf === null || first.name === 'silent')) {

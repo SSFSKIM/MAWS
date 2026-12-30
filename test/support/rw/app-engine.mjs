@@ -109,6 +109,7 @@ let tool;
 let message;
 let pendingStream;
 let work;
+const calls = new Set();
 function emit(seq, name) {
   const f = get(seq, name);
   f.session_id = session;
@@ -268,6 +269,25 @@ function command(frame) {
     }
     return;
   }
+  if (fixture && instruction === 'tool') {
+    // MAWS's own tool at work for as long as `<session>.tool` stands: one call after another, each begun before the last
+    // one ends. `show_pane` waits its while where an app is attached and none of its windows answers
+    let made = 0;
+    const next = () => {
+      if (existsSync(prefix + '.tool')) {
+        const id = 'rw-tool-' + randomUUID();
+        calls.add(id);
+        return write({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: ++made, method: 'tools/call',
+          params: { name: 'show_pane', arguments: { pane: 'terminal' }, _meta: { 'claudecode/toolUseId': 'toolu_' + randomUUID() } } } } });
+      }
+      if (calls.size > 0) return;
+      textBlock('RW tool done');
+      finish('RW tool done');
+    };
+    next();
+    work = setInterval(next, 1_500);
+    return;
+  }
   if (fixture && instruction === 'gap') {
     write(emit(206));
     write(emit(226));
@@ -312,6 +332,7 @@ function input(frame) {
     textBlock('RW settled');
     return finish('RW settled');
   }
+  if (frame.type === 'control_response') calls.delete(frame.response?.request_id);
   if (frame.type !== 'control_request') return;
   const { subtype } = frame.request;
   const reply = response => write({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response } });

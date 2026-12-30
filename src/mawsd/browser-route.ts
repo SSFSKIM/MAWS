@@ -67,6 +67,7 @@ export interface BrowserRoute {
   watchInventory(appSessionId: AppSessionId, changed: (inventory: BrowserInventory) => void): () => void;
   periodEnds(listener: (appSessionId: AppSessionId, reason: PeriodEnd) => void): () => void;
   counts(): { browserSessions: number; browserTabs: number };
+  openHere(): AppSessionId[]; // RW11 H5: the sessions with a tab open in the headless browser, which ends with mawsd; the app's are its own
   answer(engine: EngineConnection, input: { id: string; result: BrowserEngineResult }): boolean; // P5 O17 M9b: false: no ask of the route's pending on it
   engineGone(engine: EngineConnection): void; // P5 O17 M9b: its asks will not be answered
 }
@@ -311,6 +312,7 @@ export function createBrowserRoute(options: BrowserRouteOptions): BrowserRoute {
         asked.current.asked = false;
       }
     },
+    openHere: () => [...entries].flatMap(([appSessionId, current]) => (current.state === 'headless' && (current.inventory?.tabs.length ?? 0) > 0 ? [appSessionId] : [])),
     counts() {
       const serving = [...entries.values()].filter((current) => current.state === 'headless');
       return { browserSessions: serving.length, browserTabs: serving.reduce((sum, current) => sum + (current.inventory?.tabs.length ?? 0), 0) };
