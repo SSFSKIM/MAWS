@@ -48,6 +48,7 @@ test('one whose program isn’t there isn’t ticked, and one of an unknown form
   expect(db!.given).toMatchObject({ ticked: false, lacks: 'npx', starts: 'npx -y @x/db' });
   expect(odd!.given).toMatchObject({ no: 'form' });
   expect(odd!.make({})).toBeNull();
+  expect(lines({ 'my notes': http('https://a.example/mcp') }, {})![0]!.given, 'a name Claude Code’s own command doesn’t take').toMatchObject({ no: 'form' });
 });
 
 test('one that is otherwise there is put as this Mac’s, and what is set there for the same place stays', () => {

@@ -11,7 +11,7 @@ import type { Look } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
 import { plainAddress, plainText } from '@shared/customized/plain';
-import type { McpEntry, McpPair } from '@shared/plugins/cli';
+import { isMcpName, type McpEntry, type McpPair } from '@shared/plugins/cli';
 
 /** This Mac's own: `word` as the statement has it; `entry` null: it has something in it that can't be given to another. */
 export interface OwnConnector { id: string; word: string; entry: McpEntry | null }
@@ -36,7 +36,7 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     const was = connectorWord(mark, theirs);
     if (of?.do === 'connector-remove' || of?.do === 'connector-signin') {
       const { do: act } = of;
-      if (theirs !== undefined) lines.push({ thing: of, given: { from: theirs.host }, own: {}, make: () => ({ do: act, id, was }) });
+      if (theirs !== undefined) lines.push({ thing: of, given: { from: theirs.host, no: isMcpName(id) ? null : 'form' }, own: {}, make: () => ({ do: act, id, was }) });
       continue;
     }
     if (mine === undefined || (of === undefined && row.is !== 'absent' && row.is !== 'different')) continue;
@@ -47,7 +47,7 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     if (said === undefined || said.word !== connectorWord(mark, mine)) return null;
     const { entry } = said;
     const thing: Thing = { do: act, id };
-    if (entry === null) { lines.push({ thing, given: { group, no: 'form' }, own: {}, make: () => null }); continue; }
+    if (entry === null || !isMcpName(id)) { lines.push({ thing, given: { group, no: 'form' }, own: {}, make: () => null }); continue; }
 
     const pairs: readonly McpPair[] = entry.type === 'stdio' ? entry.env : entry.headers;
     const field = entry.type === 'stdio' ? 'variable' : 'header';

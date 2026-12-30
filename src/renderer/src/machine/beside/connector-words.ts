@@ -31,7 +31,7 @@ export function connectorAsked(act: ConnectorDo, name: string, machine: string):
 }
 
 export function connectorLine(thing: Listed & { do: ConnectorDo }, machine: string): { words: string; runs: string | null } {
-  if (thing.no !== null) return { words: `It has something set that can’t be given to another machine. Add it on ${machine} itself`, runs: null };
+  if (thing.no !== null) return { words: thing.do === 'connector-remove' || thing.do === 'connector-signin' ? `Claude Code takes no command for one of this name. Change it on ${machine} itself` : `It has something set that can’t be given to another machine. Add it on ${machine} itself`, runs: null };
   const { from, starts, lacks } = thing;
   const said: string[] = [];
   switch (thing.do) {
