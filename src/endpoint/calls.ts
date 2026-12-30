@@ -504,6 +504,7 @@ export class Calls {
     else if ((row?.executor === 'engine-host' || row?.executor === 'machine') && row.target === 'artifact' && SESSION_NAMING.has(m.name)) run = this.#sessionSafe(dispatch, row.executor, channel.member, m);
     else if (m.name === 'fs.unfollow' && row?.executor === 'engine-host' && !this.ctx.engineHostLists(FOLLOW_OWNERS_CAPABILITY)) run = Promise.resolve(this.#unownedUnfollow());
     else if (m.name === 'machine.folders.list' && row?.executor === 'machine') run = this.#folders(dispatch, channel.member, m);
+    else if (m.name === 'session.projects.list' && row?.executor === 'machine') run = this.#projects(dispatch, channel.member, m);
     else if (row?.owners === 'member') run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
     else if (m.name === 'session.trust.check' && row?.executor === 'machine') run = this.#setupTrust(dispatch, m, decision);
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
@@ -722,6 +723,47 @@ export class Calls {
     const appSessionId = result.ok ? sessionOf(result.output) : null;
     if (appSessionId !== null && decision.reader !== undefined && decision.reader !== 'owner') this.ctx.readerMoved?.(member, appSessionId);
     return result;
+  }
+
+  /**
+   * RW10 X8: the machine's folders whole for who owns it or may start work here; for any other member those a session they
+   * may list is in, by the rule the listing itself goes by. The answer says nothing of the rest: `order` is counted anew,
+   * and `revision`, which every change of the index moves, is 0.
+   */
+  async #projects(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage): Promise<Result | (() => Result)> {
+    const unavailable = (): Result => ({ ok: false, code: 'unavailable' });
+    const heard = new Map<string, Placement[]>();
+    this.#heard.add(heard);
+    const done = (result: Result): Result => (this.#heard.delete(heard), result);
+    try {
+      const ranks = await this.ctx.ranks(member);
+      const all = () => ranks.ownsMachine() || ranks.holdsRight('spawn');
+      const result = await this.#forward(dispatch, 'machine', m);
+      if (!result.ok || !isObject(result.output)) return done(result);
+      const output = result.output;
+      const listed = all() ? null : await dispatch('machine', 'session.list', { includeArchived: true });
+      if (listed !== null && !listed.ok) return done(unavailable());
+      const records = listed !== null && isObject(listed.value) && Array.isArray(listed.value.sessions) ? listed.value.sessions.filter(isObject) : [];
+      return () => {
+        this.#heard.delete(heard);
+        if (!ranks.current()) return unavailable();
+        if (listed === null) return result;
+        const gone = new Set(this.ctx.members().flatMap(({ member: reported, target }) => (listingWithdrawn(reported) ? [target.session] : [])));
+        const theirs = new Set<unknown>();
+        for (const record of records) {
+          if (!isText(record.appId, 512) || !isText(record.engineSessionId, 512) || theirs.has(record.projectId)) continue;
+          if (gone.has(record.engineSessionId)) continue;
+          // an archived session is listed to nobody but who manages it (`session.list`)
+          const grade = record.archived === true ? 'manage' : 'list';
+          if ([recordedPlacement(record.appId, record), ...(heard.get(record.appId) ?? [])].every((placement) => holdsSession(ranks, placement, grade))) theirs.add(record.projectId);
+        }
+        const kept = (rows: unknown) => (Array.isArray(rows) ? rows.filter((row) => isObject(row) && theirs.has(row.id)).map((row: Fields, order) => ({ ...row, order })) : []);
+        return { ok: true, output: { projects: kept(output.projects), revision: 0, ...(output.rows !== undefined && { rows: kept(output.rows) }) } };
+      };
+    } catch (error) {
+      this.ctx.log(`endpoint: the list of folders could not be cut: ${(error as Error).message}`);
+      return done(unavailable());
+    }
   }
 
   /** P5 O7 M9: the folder list, an answered open kept as the caller's. */
