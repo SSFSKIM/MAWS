@@ -1,11 +1,14 @@
 // RW10 P6 as the person meets it: a place whose session is in no list opens in a tab of its own, to be read.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MessageUuid, SessionId } from '@shared/graph/ids';
+import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { TEST_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { forgetMachineContent, forgetUnsent } from '../../lane-b/access-forget';
 import { panelHost, registerPanelTool, usePanelHost } from '../../panel/host';
 import { ToolBody } from '../../panel/ToolBody';
+import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
 import { placeOfTab, spaceKeyOf, toolRefs } from '../../stores/spaces';
@@ -34,7 +37,8 @@ let host: TestHost;
 let off: () => void;
 const layout = () => useLayout.getState();
 const tabs = (session = layout().shown) => toolRefs(layout(), spaceKeyOf(session)).filter(({ toolId }) => toolId === READ_TOOL);
-const read = (message = 'm3-u0', conversation = C) => act(() => openPlace({ machine: TEST_MACHINE, place: { conversation, message: message as MessageUuid } }));
+const read = (message = 'm3-u0', conversation = C, machine = TEST_MACHINE) => act(() => openPlace({ machine, place: { conversation, message: message as MessageUuid } }));
+const title = () => usePanelHost.getState().names[tabs()[0]!.id]?.title;
 const body = () => render(<ToolBody tab={tabs()[0]!} appSessionId={layout().shown} visible />);
 const drawn = () => document.querySelector<HTMLElement>('[data-reading]')!;
 
@@ -103,11 +107,41 @@ describe('a conversation no session is in', () => {
     await waitFor(() => expect(useTranscriptStore.getState().entries[key]).toBeUndefined());
   });
 
-  it('is asked for anew by a stored tab, which keeps its name meanwhile', async () => {
-    read();
+  it('keeps what finds it again, and neither its title nor the words looked for in it', async () => {
+    act(() => openPlace({ machine: TEST_MACHINE, place: { conversation: C, message: 'm3-u0' as MessageUuid, block: 0, words: 'answer' } }));
+    const { id } = tabs()[0]!;
+    const found = { machine: TEST_MACHINE, place: { conversation: C, message: 'm3-u0', block: 0 } };
+    expect(layout().panelParams[id]).toEqual(found);
     body();
-    await waitFor(() => expect(usePanelHost.getState().names[tabs()[0]!.id]?.title).toBe('Old work'));
-    expect(layout().panelParams[tabs()[0]!.id]).toEqual({ machine: TEST_MACHINE, place: { conversation: C, message: 'm3-u0' }, title: 'Old work' });
+    await waitFor(() => expect(title()).toBe('Old work'));
+    expect(farOf(id).open!.landing).toMatchObject({ words: 'answer' });
+    expect(layout().panelParams[id]).toEqual(found);
+  });
+
+  it('is named by nothing of it until it is read, a tab stored with its title too', async () => {
+    const state = readTool.createState({ instanceId: 'stored', params: { machine: TEST_MACHINE, place: { conversation: C, message: 'm3-u0', words: 'answer' }, title: 'Old work' } } as never);
+    expect(usePanelHost.getState().names.stored?.title).toBe('Conversation');
+    expect(layout().panelParams.stored).toEqual({ machine: TEST_MACHINE, place: { conversation: C, message: 'm3-u0' } });
+    readTool.dispose(state);
+  });
+
+  it('is named by nothing of it once the right to it is gone, on screen or not, and is asked for anew', async () => {
+    read('m3-u0', C, OTHER_MACHINE);
+    const drawnIn = body();
+    await waitFor(() => expect(title()).toBe('Old work'));
+    host.conversations.clear();
+    act(() => forgetUnsent());
+    expect(title()).toBe('Conversation');
+    await waitFor(() => expect(drawn().textContent).toMatch(/^This conversation can’t be opened\./));
+    expect(document.body.textContent).not.toContain('Old work');
+    // and as access to the machine goes, while another tab is in front
+    host.keep(C, talk(9)).ended = { at: null, title: 'Old work' };
+    act(() => forgetUnsent());
+    await waitFor(() => expect(title()).toBe('Old work'));
+    drawnIn.unmount();
+    act(() => forgetMachineContent(OTHER_MACHINE, { sessions: useSessions, attention: useAttention }));
+    expect(title()).toBe('Conversation');
+    expect(farOf(tabs()[0]!.id).open).toBeNull();
   });
 });
 
@@ -122,6 +156,7 @@ describe('where it can’t be read', () => {
     ['not the reader’s, or not there', () => void host.conversations.clear(), /^This conversation can’t be opened\./],
     ['in no folder its machine reads', () => void host.first.push({ is: 'unread' }), /^This conversation can’t be opened\./],
     ['on an older MAWS', () => void (host.served = false), /needs a newer MAWS for this\./],
+    ['on a MAWS that reads none that ended', () => void ((host.servedEnded = false), host.conversations.clear()), /needs a newer MAWS for this\./],
     ['with no MAWS on its machine', () => void host.first.push({ is: 'no-maws' }), /^MAWS isn’t running on /],
     ['without the message', () => void host.first.push({ is: 'gone', why: 'rewound' }), /^This message was taken back\./],
     ['no longer kept', () => void host.first.push({ is: 'gone', why: 'cleaned' }), /no longer kept on this Mac|no longer kept on /],
@@ -148,4 +183,52 @@ it('a conversation a listed session is in is gone to in that session’s tab', a
   expect(tabs(A as never)).toEqual([]);
   expect(layout().shown).toBe(other.appId);
   await waitFor(() => expect(farOf(other.appId).open).not.toBeNull());
+});
+
+describe('a place with a session to go to', () => {
+  const other = () => [...useSessions.getState().records.values()].find((record) => record.appId !== A)!;
+  const list = (app: AppSessionId, engineSessionId: SessionId | null) => act(() => useSessions.setState((state) => ({ records: new Map(state.records).set(app, { ...other(), appId: app, engineSessionId }) })));
+  const place = { conversation: C, message: 'm3-u0' as MessageUuid };
+
+  it('opens in the space in front where that is asked for', async () => {
+    const { appId } = other();
+    list(appId, C);
+    host.conversations.get(C)!.ended = null;
+    act(() => openPlace({ machine: TEST_MACHINE, place, here: true }));
+    expect(layout().shown).toBe(A);
+    expect(placeOfTab(layout(), spaceKeyOf(A), `session:${appId}`)).toBe('main');
+    await waitFor(() => expect(farOf(appId).open).not.toBeNull());
+  });
+
+  it('goes to the session it was given with, whose listing says no conversation, and not to one that is in another', async () => {
+    const { appId } = other();
+    list(appId, null);
+    act(() => openPlace({ machine: TEST_MACHINE, place, session: appId }));
+    expect(layout().shown).toBe(appId);
+    act(() => layout().goToChat(A));
+    list(appId, 'another' as SessionId);
+    act(() => openPlace({ machine: TEST_MACHINE, place, session: appId }));
+    expect(layout().shown).toBe(A);
+    expect(tabs(A)).toHaveLength(1);
+  });
+
+  it('is read on its own machine first, and only where that has nothing says that it moved, with Open', async () => {
+    const there = addressOf(OTHER_MACHINE, 'there' as AppSessionId);
+    list(there, C);
+    read();
+    expect(layout().shown).toBe(A);
+    body();
+    await waitFor(() => expect(document.querySelector('[data-far="ended"]')).not.toBeNull());
+    expect(host.asked.every(({ machine }) => machine === TEST_MACHINE)).toBe(true);
+    await act(() => panelHost.closeTab(tabs()[0]!.id));
+    cleanup();
+    host.first.push({ is: 'unavailable' });
+    read();
+    body();
+    await waitFor(() => expect(drawn().textContent).toMatch(/^This conversation has moved\./));
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(layout().shown).toBe(there);
+    await waitFor(() => expect(tabs(A)).toEqual([]));
+    await waitFor(() => expect(farOf(there).open!.window.machine).toBe(OTHER_MACHINE));
+  });
 });

@@ -28,7 +28,7 @@ export interface DrawnMatch {
   scope: string;
   nth: number;
   target: RowId | CellId; // what is gone to for it
-  turnId: TurnId;
+  turnId: TurnId | null; // null: between the turns
 }
 /** A search that comes to a transcript: its bar opens with the words at that match. `keyboard`: the field had it. */
 export interface FindArrival { words: string; at: DrawnMatch; keyboard: boolean }

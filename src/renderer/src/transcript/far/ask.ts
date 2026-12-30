@@ -1,7 +1,7 @@
 // The two asks about history that isn't loaded (RW10 X9), on the machine a conversation is on: `history.window`, a stretch
 // of it, and `history.find`, the next match in it. Everything here takes them as a `HistoryHost`, so that the tests and
 // the harness stand a synthetic one in its place.
-import { HISTORY_WINDOW_MAX_ASK, PLACES_CAPABILITY, PLACES_FIND_CAPABILITY, type HistoryAnswer, type HistoryFindAnswer, type HistoryFrom, type HistoryOf } from '@shared/graph/history-place';
+import { HISTORY_WINDOW_MAX_ASK, PLACES_CAPABILITY, PLACES_ENDED_CAPABILITY, PLACES_FIND_CAPABILITY, type HistoryAnswer, type HistoryFindAnswer, type HistoryFrom, type HistoryOf } from '@shared/graph/history-place';
 import type { AgentId } from '@shared/graph/ids';
 import type { HistoryFindInput } from '@shared/ipc/schema/history';
 import type { MachineRef } from '@shared/machine/ref';
@@ -26,6 +26,8 @@ export interface HistoryHost {
   find(machine: string, ask: HistoryFindInput): Promise<FindHeard>;
   /** Whether the machine serves the ask; null while only an ask can tell. */
   serves(machine: string): boolean | null;
+  /** The same of a conversation whose session ended. */
+  servesEnded(machine: string): boolean | null;
   finds(machine: string): boolean | null;
   /** Tells `then`, once, that an ask that found the machine `away` is worth making again: it is back, or is known not to come back. */
   back(machine: string, then: () => void): () => void;
@@ -64,6 +66,7 @@ export const ipcHistory: HistoryHost = {
     return result.ok ? result.value : unheard(machine, result.error);
   },
   serves: (machine) => lists(machine, PLACES_CAPABILITY),
+  servesEnded: (machine) => lists(machine, PLACES_ENDED_CAPABILITY),
   finds: (machine) => lists(machine, PLACES_FIND_CAPABILITY),
   back(machine, then) {
     const up = () => (machine === ipc.localMachine ? 'up' : useMachines.getState().machines.get(machine as MachineRef)?.state);

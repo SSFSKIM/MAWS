@@ -17,6 +17,8 @@ import { useSessions } from '../../stores/sessions';
 import { conversationsInView, heldTabs, type Held } from '../../stores/spaces';
 import { useTranscriptStore } from '../../stores/transcript';
 import { cellId } from '../model/keys';
+import { eventsOf } from '../model/said';
+import type { TranscriptState } from '../model/reduce';
 import type { CellId, TurnId } from '../model/rows';
 import { historyHost, type HistoryAsk, type HistoryHeard } from './ask';
 import { FAR, noPlaceWords, type NoPlace } from './copy';
@@ -41,7 +43,7 @@ export type Arrival = 'present' | 'window' | 'said' | 'stopped';
 const READING_MS = 500;
 const PRESENT_READ_MS = 1_500; // how long a present still being read may take to turn out to have the message
 const PRESENT_THERE_MS = 10_000; // and to be there at all, where it is what has to be walked back
-const going = new Map<string, { stop: () => void }>(); // by tab
+const going = new Map<string, { stop: () => void; machine: string }>(); // by tab
 
 export const nameOfMachine = (machine: string): string => machineName(useMachines.getState().machines, machine as MachineRef, ipc.localMachine);
 
@@ -66,7 +68,15 @@ export function listedIn(conversation: SessionId): { session: AppSessionId; mach
   const sessions = [...[...records.values()].filter((record) => record.engineSessionId === conversation).map((record) => record.appId), ...[...listed.keys()].filter((address) => (bareOf(address) as string) === conversation)];
   return sessions.map((session) => ({ session, machine: isAddress(session) ? machineOf(session) : ipc.localMachine }));
 }
+/** Whether the machine can read a conversation none of its listed sessions is in: false where its MAWS is too old to. */
+const readsEnded = (conversation: SessionId | null, machine: string): boolean => conversation === null || historyHost().servesEnded(machine) !== false || listedIn(conversation).some((each) => each.machine === machine);
 const listedElsewhere = (conversation: SessionId, than: string): string | null => listedIn(conversation).find(({ machine }) => machine !== than)?.machine ?? null;
+
+/** Whether the block is of a message held in part, its turn cut between two of its blocks: what is asked for is not loaded. */
+function lacksBlock(state: TranscriptState, message: MessageUuid, block: number): boolean {
+  const blocks = eventsOf(state, message).flatMap(({ event }) => (event.kind === 'assistant.block.complete' ? [event.blockIndex] : []));
+  return blocks.length > 0 && !blocks.includes(block);
+}
 
 /** To the place in the present, where that is this conversation for certain and draws the message. */
 function landInPresent({ tab, place, supposed, cell, turnId, view }: WayTo): boolean {
@@ -78,6 +88,7 @@ function landInPresent({ tab, place, supposed, cell, turnId, view }: WayTo): boo
     const event = turn === undefined ? undefined : entry.state.turns.get(turn)?.events.find((each) => 'messageUuid' in each && each.messageUuid === place.message);
     if ((event?.sessionId ?? null) !== place.conversation && conversationIn(tab) !== place.conversation) return false;
   }
+  if (place.block !== undefined && lacksBlock(entry.state, place.message, place.block)) return false;
   const before = entry.state.ui.view;
   if (view !== undefined) store.setView(tab, view); // the jump opens what holds the row in the view of that moment
   if (!store.landAt(tab, { ...place, ...(cell !== undefined && { cell }), ...(turnId !== undefined && { turnId }) })) {
@@ -132,8 +143,8 @@ export function stopGoing(tab: string): void {
 export function endFarOf(tabs: (tab: AppSessionId) => boolean, machine: (machine: string) => boolean = () => false): void {
   const { tabs: far } = useFar.getState();
   for (const tab of new Set([...Object.keys(far), ...going.keys()])) {
-    const on = far[tab]?.open?.window.machine;
-    if (!tabs(tab as AppSessionId) && (on === undefined || !machine(on))) continue;
+    const on = [far[tab]?.open?.window.machine, going.get(tab)?.machine, far[tab]?.said?.machine]; // what is said can hold a window to open
+    if (!tabs(tab as AppSessionId) && !on.some((each) => each !== undefined && machine(each))) continue;
     stopGoing(tab);
     endFar(tab);
   }
@@ -178,6 +189,7 @@ export function goToPlace(way: WayTo): Promise<Arrival> {
 async function look(way: WayTo, ended: AbortController, alone: () => void): Promise<Arrival> {
   const { tab, place, cell, turnId, view } = way;
   const mine = {
+    machine: way.machine,
     stop: () => {
       going.delete(tab);
       ended.abort();
@@ -223,6 +235,7 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
     if (view !== undefined) useTranscriptStore.getState().setView(tab, view);
     const target = cell === undefined ? (place.block === undefined ? { messageUuid: place.message } : { messageUuid: place.message, blockIndex: place.block }) : { messageUuid: place.message, cell, ...(turnId !== undefined && { turnId }) };
     const outcome = await useTranscriptStore.getState().reachMessage(tab, target);
+    if (outcome === 'landed' && place.words !== undefined && !over()) landInPresent(way); // now that it is loaded: with its words
     return finish(outcome === 'landed' ? 'present' : outcome === 'stopped' ? 'stopped' : 'said');
   };
 
@@ -255,14 +268,17 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
   if (heard.is === 'unread') return walk();
   if (heard.is === 'gone') return say(heard.why, way.machine);
   if (heard.is === 'no-maws') return say('no-maws', way.machine);
-  return say(movedOn() ? 'moved-on' : 'unavailable', way.machine);
+  return say(movedOn() ? 'moved-on' : readsEnded(place.conversation ?? conversationIn(tab), way.machine) ? 'unavailable' : 'older', way.machine);
 }
 
-/** To a place in the tab opened to read its conversation in (./open.ts): there is no present to look in, nor to read back. */
-export async function readPlace(tab: string, { machine, place }: { machine: string; place: Place }): Promise<Arrival> {
+/**
+ * To a place in the tab opened to read its conversation in (./open.ts): there is no present to look in, nor to read back.
+ * `openAt`: where another machine lists the conversation by now, and this one has nothing of it, to go there.
+ */
+export async function readPlace(tab: string, { machine, place }: { machine: string; place: Place }, openAt: (machine: string) => void): Promise<Arrival> {
   stopGoing(tab);
   const ended = new AbortController();
-  going.set(tab, { stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
+  going.set(tab, { machine, stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
   setFar(tab, { said: null, going: { is: 'finding', share: null } });
   const { conversation, ...around } = place;
   const heard = historyHost().serves(machine) === false ? ({ is: 'older' } as const) : await answerOf(tab, machine, { of: { conversation }, from: { around } }, ended.signal);
@@ -273,8 +289,14 @@ export async function readPlace(tab: string, { machine, place }: { machine: stri
     openFar(tab, new FarWindow(machine, heard), around);
     return 'window';
   }
+  const elsewhere = heard.is === 'gone' && heard.why !== 'cleaned' ? null : listedElsewhere(conversation, machine);
+  if (elsewhere !== null) {
+    setFar(tab, { said: { why: 'elsewhere', machine: elsewhere, open: () => openAt(elsewhere) } });
+    return 'said';
+  }
   // that a machine can't read a transcript is no more to be told apart, of a conversation nobody is in, than that there is none
-  setFar(tab, { said: { why: heard.is === 'gone' ? heard.why : heard.is === 'older' || heard.is === 'no-maws' ? heard.is : 'unavailable', machine, open: null } });
+  const why = heard.is === 'gone' ? heard.why : heard.is === 'older' || heard.is === 'no-maws' ? heard.is : readsEnded(conversation, machine) ? 'unavailable' : 'older';
+  setFar(tab, { said: { why, machine, open: null } });
   return 'said';
 }
 
@@ -282,7 +304,7 @@ export async function readPlace(tab: string, { machine, place }: { machine: stri
 export async function goToAgent(tab: string, from: FarWindow, agent: { agentId: AgentId | null; name: string }): Promise<Arrival> {
   stopGoing(tab);
   const ended = new AbortController();
-  going.set(tab, { stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
+  going.set(tab, { machine: from.machine, stop: () => (going.delete(tab), ended.abort(), setFar(tab, { going: null })) });
   setFar(tab, { said: null, going: { is: 'finding', share: null } });
   const heard = agent.agentId === null ? ({ is: 'unavailable' } as const) : await answerOf(tab, from.machine, { of: { conversation: from.held.conversation }, agent: agent.agentId, from: { end: true } }, ended.signal);
   if (heard === null) return 'stopped';

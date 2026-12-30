@@ -10,7 +10,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { item } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { TEST_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
@@ -24,7 +24,8 @@ import { registerTranscriptActions } from '../view/registry';
 import { Transcript } from '../view/Transcript';
 import { setHistoryHost } from './ask';
 import { WithFar } from './FarLayer';
-import { goToPlace } from './go';
+import { FarView } from './FarView';
+import { goToPlace, readPlace } from './go';
 import { farOf, leaveFar } from './store';
 import { TestHost } from './test-host';
 
@@ -212,6 +213,38 @@ describe('a far window over its tab', () => {
     fireEvent.click(within(far()).getByRole('button', { name: /Back to now/ }));
     expect(far()).toBeNull();
   });
+
+  it('does not hand an ended conversation over to the present by itself, nor says that it goes on', async () => {
+    host.keep(C, talk(1, 40)).ended = { at: null, title: 'Old work' };
+    await shown(talk(20, 40));
+    await go('m14-u0');
+    await settle();
+    for (let i = 0; i < 40 && far() !== null; i++) await wheel(far(), 60);
+    expect(far()).not.toBeNull();
+    expect(screen.queryByText('The conversation goes on now')).toBeNull();
+  });
+
+  // RW10 P2: the row a place lands on is marked, and the words in it
+  it('marks the words of a place in the present as it does in a window, also when it comes back from one', async () => {
+    const marks = new Map<string, { ranges: Range[] }>();
+    vi.stubGlobal('Highlight', class { readonly ranges: Range[]; constructor(...ranges: Range[]) { this.ranges = ranges; } });
+    const { escape } = CSS;
+    vi.stubGlobal('CSS', { escape, highlights: marks });
+    const marked = () => [...marks.values()].flatMap(({ ranges }) => ranges).map((range) => [range.toString(), rowIdOf(range.startContainer.parentElement!)]);
+    host.keep(C, talk(1, 40));
+    await shown(talk(36, 40));
+    await go('m39-u0', { words: 'answer' });
+    await settle();
+    expect(far()).toBeNull();
+    expect(marked()).toEqual([['answer', 'text:m39:0']]);
+    expect(document.activeElement?.hasAttribute('data-landed')).toBe(true);
+    await go('m2-u0', { words: 'answer' });
+    await settle();
+    expect(marked()).toEqual([['answer', 'text:m2:0']]);
+    await go('m38-u0', { words: 'answer' });
+    await settle();
+    expect(marked()).toEqual([['answer', 'text:m38:0']]);
+  });
 });
 
 describe('nothing in a far window acts (P5)', () => {
@@ -284,6 +317,37 @@ describe('nothing in a far window acts (P5)', () => {
     expect(far().querySelectorAll('button.transcript-chip').length).toBe(0);
     expect(far().textContent).toContain('a.ts');
     expect(others.openFile).not.toHaveBeenCalled();
+  });
+
+  it('opens a link as one of the machine it was read on, whatever the session’s own is', async () => {
+    const acts = await opened(true);
+    fireEvent.click(within(far()).getByRole('link', { name: 'the docs' }));
+    expect(acts.openExternal).toHaveBeenLastCalledWith('https://example.com/', APP, { machine: TEST_MACHINE });
+  });
+
+  it('opens a link in a tab of no session as one of the machine it was read on', async () => {
+    const acts = given();
+    offs.push(registerTranscriptActions(acts as never));
+    host.keep(C, everything()).ended = { at: null, title: null };
+    await act(() => readPlace('reading', { machine: OTHER_MACHINE, place: { conversation: C, message: 'm1-u0' as MessageUuid } }, () => {}));
+    render(<FarView tab="reading" session={null} />);
+    fireEvent.click(await screen.findByRole('link', { name: 'the docs' }));
+    expect(acts.openExternal).toHaveBeenLastCalledWith('https://example.com/', null, { machine: OTHER_MACHINE });
+    act(() => leaveFar('reading'));
+  });
+
+  it('opens no file of an ended conversation as the live session’s', async () => {
+    host.keep(C, everything()).ended = { at: null, title: 'Old work' };
+    const acts = given();
+    offs.push(registerTranscriptActions(acts as never));
+    await shown(talk(39, 40));
+    await go('u1');
+    await settle();
+    act(() => useTranscriptStore.getState().expandAll(farOf(APP).open!.window.key, { cells: true }));
+    await settle();
+    expect(far().dataset.far).toBe('ended');
+    expect(far().querySelectorAll('button.transcript-chip').length).toBe(0);
+    expect(within(far()).getByRole('button', { name: /Back to now/ })).toBeTruthy();
   });
 
   it('opens an agent’s transcript as history over it, and comes back to where it was', async () => {

@@ -24,6 +24,7 @@ export class TestHost implements HistoryHost {
   readonly searches: { machine: string; ask: HistoryFindInput }[] = [];
   readonly firstFinds: (FindHeard | (() => FindHeard | Promise<FindHeard>))[] = [];
   served: boolean | null = true;
+  servedEnded: boolean | null = true;
   found: boolean | null = true;
   /** Events one ask searches. */
   findStep = Infinity;
@@ -70,6 +71,7 @@ export class TestHost implements HistoryHost {
   }
 
   serves = (): boolean | null => this.served;
+  servesEnded = (): boolean | null => this.servedEnded;
   finds = (): boolean | null => this.found;
   back = (_machine: string, then: () => void): (() => void) => {
     this.waiting.add(then);
@@ -113,7 +115,10 @@ export class TestHost implements HistoryHost {
       const [where, characters = '0'] = String(from.edge).split('/');
       [at, offset] = [where === 'end' ? list.length : Number(where), Number(characters)];
     } else if ('place' in from) {
-      const of = (event: SessionEvent) => 'messageUuid' in event && event.messageUuid === from.place.message;
+      const { message, block } = from.place;
+      const its = (event: SessionEvent) => 'messageUuid' in event && event.messageUuid === message;
+      const named = (event: SessionEvent) => its(event) && event.kind === 'assistant.block.complete' && event.blockIndex === block;
+      const of = list.some(named) ? named : its;
       at = earlier ? list.findIndex(of) : list.findLastIndex(of) + 1;
       if (at < 0 || !list.some(of)) return { is: 'gone', why: kept.gone.get(from.place.message) ?? 'absent' };
     }
@@ -150,12 +155,15 @@ export class TestHost implements HistoryHost {
     let part: { index: number; from: number; side: 'before' | 'after' } | null = null;
     if ('end' in from) [begin, end] = [Math.max(0, starts.length - this.turns), starts.length];
     else if ('around' in from) {
-      const at = list.findIndex((event) => 'messageUuid' in event && event.messageUuid === from.around.message);
+      const { message, block, words } = from.around;
+      const its = list.flatMap((event, i) => ('messageUuid' in event && event.messageUuid === message ? [i] : []));
+      const at = its.find((i) => { const event = list[i]!; return event.kind === 'assistant.block.complete' && event.blockIndex === block; }) ?? its[0] ?? -1;
       if (at < 0) return { is: 'gone', why: kept.gone.get(from.around.message) ?? 'absent' };
       begin = Math.max(0, turnAt(at) - Math.floor(this.turns / 2));
       end = Math.min(starts.length, begin + this.turns);
       const long = pieceText(list[at]!)?.length ?? 0;
-      if (long > this.textBound) part = { index: at, from: 0, side: 'after' };
+      // a third of what comes stands before the words, as the machine's own answer has it
+      if (long > this.textBound) part = { index: at, from: Math.max(0, (words === undefined ? 0 : pieceText(list[at]!)!.indexOf(words)) - Math.floor(this.textBound / 3)), side: 'after' };
     } else {
       if (from.branch !== branch) return { is: 'stale' };
       const side = 'before' in from ? 'before' : 'after'; // around an edge: from it on

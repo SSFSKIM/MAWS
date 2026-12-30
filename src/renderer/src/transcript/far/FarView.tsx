@@ -156,7 +156,7 @@ function useOnwards(tab: string, window: FarWindow, root: React.RefObject<HTMLEl
       clearTimeout(timer);
     };
   }, [end, tab, window, list]);
-  return end && apart;
+  return handsOver && end && apart;
 }
 
 function Down() {
@@ -199,7 +199,7 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
   const now = useSessions(() => (session === null ? null : conversationIn(session)));
   const machine = nameOfMachine(window.machine);
   const ended = state.session.is === 'ended';
-  const presents = session !== null && window.held.conversation === now && window.machine === machineFor(session); // the present is of the same conversation, on the same machine
+  const presents = !ended && session !== null && window.held.conversation === now && window.machine === machineFor(session); // the present is of the same conversation, on the same machine, and lives
   const apart = useOnwards(tab, window, root, list, presents && !agent);
 
   useLayoutEffect(() => window.readBy(() => beingRead(window, list.current)), [window]);
@@ -218,7 +218,7 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
     if (view !== undefined) store.setView(key, view);
     if (transcriptScrollOf(key) !== null) return void root.current?.focus({ preventScroll: true });
     if (landing?.found !== undefined) {
-      store.jumpTo(key, landing.found.target, { align: 'center', turnId: landing.found.turnId, focus: false });
+      store.jumpTo(key, landing.found.target, { align: 'center', ...(landing.found.turnId !== null && { turnId: landing.found.turnId }), focus: false });
       return void root.current?.focus({ preventScroll: true });
     }
     if (landing !== null && store.landAt(key, landing, { near: true })) return;
@@ -227,10 +227,11 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
   }, [phase, key, landing, tab]);
 
   // P5: what is opened from here is this conversation's history. A file goes by the session's own id and folder where the
-  // session is in this conversation, and is its name otherwise; an agent's transcript opens over this window
+  // session is in this conversation, and is its name otherwise; an agent's transcript opens over this window; a link is of
+  // the machine this was read on, whatever the tab's session is on
   const actions = useMemo<TranscriptActions>(() => ({
     ...NO_ACTIONS,
-    openExternal: (url, _, options) => registered.openExternal(url, session, options),
+    openExternal: (url, _, options) => registered.openExternal(url, session, { ...options, machine: window.machine }),
     openSubagent: (ref) => void goToAgent(tab, window, ref),
     ...(presents && {
       openFile: (path, line, _, options) => registered.openFile(path, line, session, options),
@@ -246,7 +247,7 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
   const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(machine) : null;
   const foot = (
     <div className="far-foot thread-column">
-      {!agent && state.end && (other || (apart && !ended)) ? (
+      {!agent && state.end && (other || apart) ? (
         <div className="transcript-boundary" data-far-foot="">
           <span className="transcript-boundary-rule" aria-hidden="true" />
           <button type="button" className="far-goes-on" onClick={back}>{other ? FAR.startedOver : FAR.goesOn}</button>

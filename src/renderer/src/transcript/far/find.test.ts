@@ -1,7 +1,9 @@
 // RW10 P7: the search past what is loaded. What is asked and from where, one ask at a time; where a match is gone to; what
 // is passed over; and what ends it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
+import type { SessionEvent } from '@shared/graph/events';
+import { pieceText, type HistoryEdge } from '@shared/graph/history-place';
+import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -12,7 +14,7 @@ import { onFindArrival, type FindArrival, type FindDirection } from '../view/fin
 import { setHistoryHost } from './ask';
 import { findOnward } from './find';
 import { goToPlace } from './go';
-import { farOf, leaveFar, openFarAgent } from './store';
+import { farOf, leaveFar, openFar, openFarAgent } from './store';
 import { TestHost } from './test-host';
 import { FarWindow } from './window';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
@@ -173,6 +175,131 @@ describe('from a far window', () => {
     expect(first!.from).toBeGreaterThan(0);
     expect(await search('later')).toBe('there');
     expect([...far().held.pieces.values()][0]!.from).toBeGreaterThan(first!.to);
+  });
+});
+
+/** Turn u11 whose one reply says the words in each of its three blocks, among turns that don't. */
+const inBlocks = () => {
+  const b = builder();
+  b.turn('u11', 'question 11');
+  for (let block = 0; block < 3; block++) b.text('m11', block, `part ${block}: a sextant`, { messageUuid: 'm11' as MessageUuid });
+  b.end(['u11']);
+  const ids = b.events.map((event) => ({ ...event, id: `b-${event.id}` as EventId, sessionId: C }));
+  return [...talk(1, 10), ...ids, ...talk(12, 20)];
+};
+const firstOf = (list: SessionEvent[], block: number) => list.findIndex((event) => event.kind === 'assistant.block.complete' && event.apiMessageId === 'm11' && event.blockIndex === block);
+/** The far window over the events `[from, to)`, as an answer cut inside a turn brings it. */
+const cutAt = (from: number, to: number) => {
+  const { events, branch } = host.conversations.get(C)!;
+  const window = new FarWindow(TEST_MACHINE, { is: 'window', conversation: C, branch: `b${branch}`, events: events.slice(from, to), before: String(from) as HistoryEdge, after: String(to) as HistoryEdge, end: false, session: { is: 'there', appSessionId: APP } });
+  openFar(APP, window, null);
+  return useTranscriptStore.getState().attach(window.key, window);
+};
+const targetIn = () => arrivedIn(far().key)?.at.target;
+
+describe('a message held in part', () => {
+  it.each(['as it was read', 'after the machine lost its reading'])('has its other blocks still to find, %s', async (when) => {
+    const events = inBlocks();
+    host.keep(C, events, APP);
+    host.turns = 1;
+    await cutAt(firstOf(events, 1), firstOf(events, 2));
+    if (when !== 'as it was read') host.restart();
+    expect(await search('earlier', { words: 'sextant' })).toBe('there');
+    expect(targetIn()).toBe('text:m11:0');
+    await cutAt(firstOf(events, 1), firstOf(events, 2));
+    if (when !== 'as it was read') host.restart();
+    expect(await search('later', { words: 'sextant' })).toBe('there');
+    expect(targetIn()).toBe('text:m11:2');
+  });
+
+  it('is looked for from the block the present begins at', async () => {
+    const events = inBlocks();
+    host.keep(C, events, APP);
+    useTranscriptStore.getState().drop(APP);
+    await useTranscriptStore.getState().attach(APP, { subscribe: () => () => {}, snapshot: () => Promise.resolve(events.slice(firstOf(events, 1))) });
+    expect(await search('earlier', { words: 'sextant' })).toBe('there');
+    expect(host.searches.at(-1)!.ask.from).toEqual({ branch: 'b1', place: { message: 'm11', block: 1 } });
+    expect(targetIn()).toBe('text:m11:0');
+  });
+
+  it.each(['earlier', 'later'] as const)('is gone on in from the very character it is cut at, once the machine lost its reading: %s', async (direction) => {
+    const b = builder();
+    const filler = (n: number) => Array.from({ length: 60 }, (_, i) => `word ${n}.${i}`).join(' ');
+    b.turn('long', Array.from({ length: 12 }, (_, n) => `${filler(n)} gauge ${n}`).join(' '));
+    b.end(['long']);
+    host.keep(C, [...talk(1, 2), ...b.events.map((event) => ({ ...event, id: `long-${event.id}` as EventId })), ...talk(3, 20)], APP);
+    host.textBound = 1500;
+    host.turns = 1;
+    await goToPlace({ tab: APP, machine: TEST_MACHINE, place: { conversation: C, message: 'long' as MessageUuid, words: 'word 6.30' } });
+    const [held] = far().held.pieces.values();
+    const text = pieceText(host.conversations.get(C)!.events.find((event) => event.kind === 'user.message' && event.messageUuid === 'long')!)!;
+    const said = [...text.matchAll(/gauge/g)].map(({ index }) => index);
+    const wanted = direction === 'earlier' ? said.findLast((at) => at < held!.from)! : said.find((at) => at >= held!.to)!;
+    host.restart();
+    expect(await search(direction)).toBe('there');
+    const [now] = far().held.pieces.values();
+    const drawn = arrivedIn(far().key)!.at;
+    const here = said.filter((at) => at >= now!.from && at + 5 <= now!.to);
+    expect(here[drawn.nth]).toBe(wanted);
+  });
+
+  it('is passed over where it is held, after the machine lost its reading', async () => {
+    await goToPlace({ tab: APP, machine: TEST_MACHINE, place: { conversation: C, message: 'u7' as MessageUuid } });
+    expect(turnsOf()).toEqual(['u6', 'u7']);
+    host.restart();
+    expect(await search()).toBe('there');
+    expect(turnsOf()).toContain('u3');
+  });
+});
+
+describe('what the engine or an agent said', () => {
+  const said = (kind: 'open' | 'loose', what: (b: ReturnType<typeof builder>) => void) => {
+    const b = builder();
+    b.turn('u11', 'question 11');
+    if (kind === 'loose') b.end(['u11']);
+    what(b);
+    if (kind === 'open') b.end(['u11']);
+    return [...talk(1, 10), ...b.events.map((event) => ({ ...event, id: (/^e\d/.test(event.id) ? `s-${event.id}` : event.id) as EventId, sessionId: C })), ...talk(12, 20)];
+  };
+  const task = (n: number, summary: string) => ({ class: 'task' as const, taskId: `task-${n}`, toolUseId: null, runId: `run-${n}`, outcome: 'completed' as const, summary, durationMs: null, outputFile: null, detail: null });
+  const notice = (b: ReturnType<typeof builder>, n: number, summary: string) => b.emit('user.message', { messageUuid: `n${n}` as MessageUuid, content: summary, isReplay: false, isSynthetic: true, origin: 'task-notification', bash: null, arrival: [task(n, summary)] });
+  const agents = (b: ReturnType<typeof builder>) => {
+    b.emit('user.message', { messageUuid: 'carrier' as MessageUuid, content: 'envelope', isReplay: false, isSynthetic: true, origin: 'peer', bash: null }, { id: 'carrier' });
+    b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as AgentId, toAgentId: null, text: 'the sextant is set', task: 'Survey', toolName: 'SendUserMessage' }, { id: 'carrier#1' });
+  };
+  const peers = (b: ReturnType<typeof builder>) => {
+    b.emit('user.message', { messageUuid: 'peer' as MessageUuid, content: 'envelope', isReplay: false, isSynthetic: true, origin: 'peer', bash: null });
+    b.emit('peer.message', { messageUuid: 'peer' as MessageUuid, from: 'harbor', fromSession: null, fromName: 'harbor', fromMode: null, fromPlugin: null, hopChain: [], text: 'the sextant is set', midTurn: true, lineage: 'peer', replyable: false });
+  };
+  const match = (events: SessionEvent[], message: string) => {
+    host.keep(C, events, APP);
+    const at = events.findIndex((event) => 'messageUuid' in event && event.messageUuid === message);
+    host.firstFinds.push({ is: 'searched', conversation: C, branch: 'b1', match: null, share: 1, next: 'end' as HistoryEdge, done: true }, {
+      is: 'searched', conversation: C, branch: 'b1', share: 0.5, next: String(at) as HistoryEdge, done: false,
+      match: { conversation: C, message: message as MessageUuid, words: 'sextant', start: 4, end: 11, edge: String(at) as HistoryEdge },
+    });
+  };
+  it.each([
+    ['a notice, and not the one beside it', 'open', (b) => { notice(b, 1, 'the sextant is set'); notice(b, 2, 'the sextant again'); }, 'n1', 'notice:run-1'],
+    ['a notice that came between two turns', 'loose', (b) => notice(b, 1, 'the sextant is set'), 'n1', 'notice:run-1'],
+    ['a subagent’s words, beside what carried them', 'open', agents, 'carrier', 'relayed:carrier#1'],
+    ['a subagent’s words between two turns', 'loose', agents, 'carrier', 'relayed:carrier#1'],
+    ['another session’s message', 'open', peers, 'peer', /^agentmsg:s-/],
+  ] as [string, 'open' | 'loose', (b: ReturnType<typeof builder>) => void, string, string | RegExp][])('is found: %s', async (_, kind, what, message, row) => {
+    match(said(kind, what), message);
+    expect(await search('earlier', { words: 'sextant' })).toBe('there');
+    if (typeof row === 'string') expect(targetIn()).toBe(row);
+    else expect(targetIn()).toMatch(row);
+  });
+});
+
+describe('over an ended conversation', () => {
+  it('stays in what was read of it, though the tab still names it', async () => {
+    host.conversations.get(C)!.ended = { at: null, title: 'Old work' };
+    await goToPlace({ tab: APP, machine: TEST_MACHINE, place: { conversation: C, message: 'u10' as MessageUuid } });
+    expect(await search('later')).toBe('there');
+    expect(farOf(APP).open).not.toBeNull();
+    expect(targetIn()).toBe('text:m19:0');
   });
 });
 

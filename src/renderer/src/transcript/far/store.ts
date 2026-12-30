@@ -20,7 +20,7 @@ export interface Landing {
   words?: string;
   view?: 'report';
   /** Find went to it, and its own marks and bar are about to say so: the row it is in, which takes no keyboard. */
-  found?: { target: RowId | CellId; turnId: TurnId };
+  found?: { target: RowId | CellId; turnId: TurnId | null };
 }
 
 export interface FarOpen {
