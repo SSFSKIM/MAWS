@@ -26,7 +26,7 @@ import { REMOTE_TIMING } from './timing';
  * A machine of the roster. `owner` (the UX wave, U9): the signed-in member is one of its owners in the held state, by the
  * reading `signsUnasked` makes (src/main/device/step-up.ts); absent for a machine the state places with no owners.
  */
-export type RosterMachine = { ref: MachineRef; name: string; owner?: boolean };
+export type RosterMachine = { ref: MachineRef; name: string; owner?: boolean; mine?: true };
 /** RW9 F5: whose each machine of the roster is, as the signed-in member's org has it: another text when the org, the member or the machine's owners are others. */
 export type Enrolled = ReadonlyMap<MachineRef, string>;
 
@@ -53,6 +53,22 @@ export type RemoteSourceDeps = {
 
 type Roster = RosterMachine[];
 
+const owns = (owners: Awaited<ReturnType<typeof machineOwners>>, member: string): boolean => Array.isArray(owners) && owners.includes(member);
+
+/** RW10 G11: whether the person signed in owns the machine themselves, by the org's state as it is held now. */
+export async function ownsItself(session: Pick<OrgSession, 'current'>, machine: MachineRef, now: () => number = Date.now): Promise<boolean> {
+  for (;;) {
+    const signedIn = session.current();
+    if (signedIn === null) return false;
+    const { state } = signedIn.view.head();
+    const certificates = signedIn.view.certificates();
+    const owners = await machineOwners(state, machine, certificates, new Date(now()));
+    const after = session.current();
+    if (after?.view.head().state !== state || after.identity.member !== signedIn.identity.member) continue;
+    return owns(owners, signedIn.identity.member);
+  }
+}
+
 /** The machines a handshake can succeed with under `signedIn`'s view (see the header). */
 export async function rosterOf(signedIn: SignedIn | null, local: MachineRef, now: Date, enrolled: Map<MachineRef, string> = new Map()): Promise<Roster> {
   if (signedIn === null) return [];
@@ -77,7 +93,7 @@ export async function rosterOf(signedIn: SignedIn | null, local: MachineRef, now
     }
     const owners = await machineOwners(head, ref, certificates, now);
     enrolled.set(ref as MachineRef, JSON.stringify([signedIn.identity.org, signedIn.identity.member, owners, [...keys].sort()]));
-    roster.push({ ref: ref as MachineRef, name: name ?? ref, ...(owners === null ? {} : { owner: ownerMembers(head, owners).includes(signedIn.identity.member) }) });
+    roster.push({ ref: ref as MachineRef, name: name ?? ref, ...(owners === null ? {} : { owner: ownerMembers(head, owners).includes(signedIn.identity.member) }), ...(owns(owners, signedIn.identity.member) && { mine: true as const }) });
   }
   return roster.sort((a, b) => a.ref.localeCompare(b.ref));
 }
@@ -166,7 +182,7 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
       const enrolled = me === undefined ? null : `${me.org} ${me.member} ${me.device}`;
       if (enrolled !== whose && whose !== null && next.length > 0) publish([]);
       whose = enrolled;
-      const same = next.length === roster.length && next.every((m, i) => m.ref === roster[i].ref && m.name === roster[i].name && m.owner === roster[i].owner);
+      const same = next.length === roster.length && next.every((m, i) => m.ref === roster[i].ref && m.name === roster[i].name && m.owner === roster[i].owner && m.mine === roster[i].mine);
       if (!same) publish(next);
     });
   }

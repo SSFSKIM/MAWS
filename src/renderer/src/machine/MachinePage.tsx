@@ -24,18 +24,18 @@ import { NamedGlyph } from '../ui/glyph';
 import { Mark } from '../ui/Mark';
 import { SPINNER } from '../ui/spinner';
 import { chooseFolderOn, newChatOn } from './acts';
+import { SetupRow, setsUp } from './beside/SetupRow';
 import { useCondition } from './condition';
 import { MACHINE } from './copy';
 import { mayKnowOf } from './there';
 import { Folders, MORE } from './Folders';
+import { LOOK_AGAIN_MS, useLookAgain } from './look-again';
 import { Part } from './Part';
 import { checkMachine, pressFor, PRESSES } from './presses';
 import { ASKING, RESTART_LABELS, useRestart } from './Restart';
 import { RunningNow } from './RunningNow';
 import { ToDoThere } from './ToDoThere';
 
-/** How long a look stands for a page that is opened again, and how long one is away before coming back is a look again. */
-export const LOOK_AGAIN_MS = 60_000;
 const lookedAt = new Map<MachineRef, number>();
 /** Tests only. */
 export const forgetLooks = (): void => lookedAt.clear();
@@ -47,24 +47,8 @@ function useLooks(machine: MachineRef, there: boolean, blank: boolean): () => Pr
     out.current += 1;
     return checkMachine(machine).finally(() => void (out.current -= 1));
   }, [machine]);
-  const shown = useShown(); // not behind another page or tab, nor in a hidden window: nobody looks there
-  useEffect(() => {
-    if (!there || !shown) return;
-    const due = () => Date.now() - (lookedAt.get(machine) ?? 0) >= LOOK_AGAIN_MS;
-    if (due()) void look();
-    let left: number | null = null; // the window stays on screen while the person works in another
-    const leave = () => void (left = Date.now());
-    const back = () => {
-      if (left !== null && Date.now() - left >= LOOK_AGAIN_MS && due()) void look();
-      left = null;
-    };
-    window.addEventListener('blur', leave);
-    window.addEventListener('focus', back);
-    return () => {
-      window.removeEventListener('blur', leave);
-      window.removeEventListener('focus', back);
-    };
-  }, [machine, there, shown, look]);
+  const shown = useShown();
+  useLookAgain(there, () => Date.now() - (lookedAt.get(machine) ?? 0) >= LOOK_AGAIN_MS, look);
   useEffect(() => void (blank && shown && out.current === 0 && look()), [blank, shown, look]);
   return look;
 }
@@ -110,7 +94,7 @@ export function MachinePage({ machine }: { machine: MachineRef }) {
 }
 
 /** The machine's name stands out of the words it is in. */
-function Heading({ words, name }: { words: string; name: string | null }) {
+export function Heading({ words, name }: { words: string; name: string | null }) {
   const at = name === null || name === '' ? -1 : words.indexOf(name);
   return (
     <h2 className="m-0 text-[22px] leading-[30px] font-medium tracking-[-.025em] text-fg-muted [overflow-wrap:anywhere] @xl/machine:text-[27px] @xl/machine:leading-[34px]">
@@ -157,6 +141,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
         <Part label={MACHINE.parts.works} name="works">
           {works.map(({ words, tone }) => <p key={words} className={`m-0 px-2 ${tone === 'plain' ? 'py-[5px]' : 'pt-[3px] pb-[5px] text-ui-sm'} first:pt-[5px] ${works.length === 1 ? 'text-ui!' : ''} ${INK[tone]}`}>{words}</p>)}
         </Part>
+        {setsUp(entry) && <SetupRow machine={ref} />}
         {mayKnow !== false && (
           <Part label={MACHINE.parts.versions} name="versions">
             <p className={`m-0 px-2 py-[5px] ${condition.asOf === null ? '' : 'text-fg-muted'}`}>{versions.maws}</p>

@@ -3,7 +3,9 @@ import type { CommandGrades } from '../grades';
 
 export const grades = {
   'customization.inventory': 'spawn', // a machine-wide read that feeds a spawn
+  'customization.beside': 'client', // RW10 G11: what this app read of another machine under that machine's own rules
   'customization.skillFile': 'client', // UX wave U11: this app's Finder, on this machine's inventory
   // main-only
   'customization.serverEndpoints': 'internal',
+  'customization.look': 'internal', // RW10 G11: the endpoint's and main's own
 } as const satisfies CommandGrades<'customization'>;

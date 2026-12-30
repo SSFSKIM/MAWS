@@ -43,6 +43,7 @@
     "test/support/bg-move.ts", // board 940, M3: the recorded background moves, read by the transcript model's seam suite
     "test/support/builders.ts",
     "test/support/engine-pin/index.ts",
+    "test/support/customized.ts", // RW10 G11: two setups beside each other, for the page of them
     "test/support/events.ts",
     "test/support/launch-chain.ts", // RW10 G13: the generated window-to-journal test's boundary
     "test/support/launch-window.ts", // RW10 G13: a host's answers of a launch part by part, for the readers' suites
