@@ -6,15 +6,16 @@ import type { SessionEvent } from '@shared/graph/events';
 import { pieceText } from '@shared/graph/history-place';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call';
 import { BREAK, partsOf, type FindRow } from '@shared/transcript/find';
-import { past } from '@shared/transcript/inflect';
+import type { ToolUseId } from '@shared/graph/ids';
+import { cellOf, movedToBackground, type ToolRecord } from '@shared/transcript/cells';
+import { presentationOf } from '@shared/transcript/classify';
+import { textOf, wordsOfCall } from '@shared/transcript/told';
 import { bubbleSegmentsOf, localCommandOutput, userTextOf } from '@shared/transcript/user-text';
 
 // mdast's content map also holds renderer extensions with opaque children.
 type Node = { type: string; value?: unknown; children?: unknown[]; position?: { start: { offset?: number } } };
 type Cell = { id: string; paths: string[]; detail: { kind: string } };
 type Row = FindRow<string, Cell>;
-const firstLine = (text: string) => text.slice(0, 2048).trim().split(/\r?\n/, 1)[0]!.replace(/(?<!\.)\.$/, '');
-const basename = (path: string) => path.split('/').at(-1) ?? '';
 
 // A folded match is in the projected words. Keep an offset back to the source
 // for each unit so removing a target or emphasis cannot lose or repeat the next
@@ -49,32 +50,26 @@ function markdown(source: string) {
   return { words, sourceAt: (i: number) => offsets[i]! };
 }
 
-// A historical, standalone call. Peer path suffixes, the renderer's shortened shell
-// spelling, result-derived labels/reasons and live approval, held or blocked words
-// cannot be recovered from the use alone. Never search tool output or arbitrary JSON.
-function callLine(name: string, input: unknown): string {
-  const fields = input && typeof input === 'object' ? input as Record<string, unknown> : {};
-  const str = (key: string) => typeof fields[key] === 'string' ? firstLine(fields[key]) : '';
-  const file = basename(str('file_path') || str('notebook_path') || str('path'));
-  switch (name) {
-    case 'Read': case 'NotebookRead': return 'Read ' + file;
-    case 'Edit': case 'MultiEdit': case 'NotebookEdit': return 'Edited ' + file;
-    case 'Write': return 'Created ' + file;
-    case 'Grep': case 'Glob': return (name === 'Glob' ? 'Looked for files named ' : 'Looked for ') + str('pattern') + (file ? ' in ' + file : '');
-    case 'WebSearch': return 'Searched the web for “' + str('query') + '”';
-    case 'Bash': case 'PowerShell': case 'Monitor': return str('description') ? past(str('description')).replaceAll('`', '') : 'Ran ' + str('command');
-    default: {
-      const given = str('description') || str('title') || str('summary');
-      return (given ? past(given) + ' ' : 'Used ') + name.replace(/^mcp__/, '').replaceAll('__', ' · ');
-    }
-  }
+// Only the call and its own result are in hand. The drawing can also know
+// peer paths, a later background completion and live approval/blocked state.
+// As in the drawing, a result contributes only through the call's label.
+function callLine(event: Extract<SessionEvent, { kind: 'assistant.block.complete' }>, result: ToolRecord['result']): string | null {
+  const { name, input, id } = event.block;
+  if (typeof name !== 'string' || typeof id !== 'string' || presentationOf(name) !== 'cell') return null;
+  const record: ToolRecord = {
+    use: { ...event, kind: 'tool.use', toolName: name, toolUseId: id as ToolUseId, input },
+    result, safeguard: 'not_evaluated', elapsedSeconds: 0, humanDecision: false, backgroundTaskId: null, backgroundDone: false,
+  };
+  if (result) record.moved = movedToBackground(record, result);
+  const cell = cellOf(record, { closed: true, stopped: false, continued: new Set(), lastAt: event.at }, false);
+  return textOf(wordsOfCall(cell)) + (cell.error === undefined ? '' : ' ' + cell.error);
 }
 
 export const SLICE = 16 * 1024;
 export interface SearchText { text: string; markdown: boolean; block?: number }
 
 // Keep a long part unprojected: search projects only the slice it is working on.
-export function findWords(event: SessionEvent, sent: boolean): SearchText | null {
+export function findWords(event: SessionEvent, result: ToolRecord['result']): SearchText | null {
   const id = event.id;
   const select = (row: Row, text: string, block?: number, scopes?: Map<string, string>): SearchText | null => {
     const parts = partsOf<string, Cell>(row, () => text);
@@ -89,14 +84,14 @@ export function findWords(event: SessionEvent, sent: boolean): SearchText | null
     const { block, blockIndex } = event;
     if (block.type === 'text' && typeof block.text === 'string') return select({ kind: 'assistant_text', id, live: false }, block.text, blockIndex);
     if (block.type !== 'tool_use' || typeof block.name !== 'string') return null;
-    if (isMessageTool(block.name)) return select({ kind: 'to_human', id, pending: !sent }, messageCallText(block.input) ?? '', blockIndex);
+    if (isMessageTool(block.name)) return select({ kind: 'to_human', id, pending: !result || result.isError }, messageCallText(block.input) ?? '', blockIndex);
     if (['SendMessage', 'MessageAgent', 'SpawnThread', 'SubagentHandback'].includes(block.name)) {
       const fields = block.input && typeof block.input === 'object' ? block.input as Record<string, unknown> : {};
       const body = block.name === 'SpawnThread' ? fields.prompt : fields.message ?? fields.content;
       if (typeof body === 'string') return select({ kind: 'agent_message', id, whole: body }, '', blockIndex);
     }
-    if (['AskUserQuestion', 'ExitPlanMode'].includes(block.name)) return null;
-    return select({ kind: 'cell', id, paths: [], detail: { kind: 'call' } }, callLine(block.name, block.input), blockIndex);
+    const line = callLine(event, result);
+    return line === null ? null : select({ kind: 'cell', id, paths: [], detail: { kind: 'call' } }, line, blockIndex);
   }
   if (event.kind === 'subagent.message' && event.task) return select({ kind: 'relayed', id }, event.text);
   if (event.kind === 'peer.message' || event.kind === 'subagent.message') return select({ kind: 'agent_message', id, whole: event.text }, '');

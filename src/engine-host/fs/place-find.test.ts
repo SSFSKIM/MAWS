@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { HistoryFindAnswerSchema, pieceText, type HistoryFrom, type HistorySearch } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HistoryFindInput } from '@shared/ipc/schema/history';
+import { loadEventFixture } from '../../../test/support/fixtures';
+import { textOf, wordsOfCall } from '../../renderer/src/transcript/model/told';
+import { findWords } from './find-words';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { findPartsOf, fold, matchesIn } from '../../renderer/src/transcript/model/find';
 import { applyEvents, createState } from '../../renderer/src/transcript/model/reduce';
@@ -98,6 +101,31 @@ describe('history.find', () => {
     );
     expect(await all('few days')).toEqual([['a', undefined, 2]]);
     expect(await all('days')).toEqual([['d', 0, 4], ['b', 0, 5], ['a', undefined, 6]]);
+    expect(await all('hidden')).toEqual([]);
+    stop();
+  });
+
+  it.each(['tool-rows', 'agents-cron'])('uses the complete call lines drawn in %s, not the inputs or tool output', fixture => {
+    const events = loadEventFixture(fixture);
+    const rows = rowsOf(withAllExpanded(applyEvents(createState(events[0]!.sessionId, null), events)));
+    const lines = rows.flatMap(row => row.kind === 'group' || row.kind === 'cell'
+      ? findPartsOf(row, (cell, peers) => textOf(wordsOfCall(cell, peers)) + (cell.error ? ' ' + cell.error : '')) : []);
+    expect(lines.length).toBeGreaterThan(5);
+    const calls = events.filter(e => e.kind === 'assistant.block.complete');
+    expect(lines.map(line => {
+      const event = calls.find(e => e.block.type === 'tool_use' && 'cell:' + e.block.id === line.target)!;
+      const result = events.find(e => e.kind === 'tool.result' && e.toolUseId === event.block.id);
+      return findWords(event, result?.kind === 'tool.result' ? result : null)?.text;
+    })).toEqual(lines.map(line => line.words));
+  });
+
+  it('places the matching skill, schedule and worktree calls, not a hidden argument', async () => {
+    const { all, stop } = setup(user('u', null), reply('a', 'u',
+      { type: 'tool_use', id: 's', name: 'Skill', input: { skill: '/needle', args: 'hidden' } },
+      { type: 'tool_use', id: 'c', name: 'CronCreate', input: { prompt: 'needle task', cron: 'hidden' } },
+      { type: 'tool_use', id: 'w', name: 'EnterWorktree', input: { name: 'needle', path: 'hidden' } }),
+      user('r', 'a', ['s', 'c', 'w'].map(tool_use_id => ({ type: 'tool_result', tool_use_id, content: 'hidden' }))));
+    expect((await all('needle')).map(hit => hit.slice(0, 2))).toEqual([['a', 2], ['a', 1], ['a', 0]]);
     expect(await all('hidden')).toEqual([]);
     stop();
   });

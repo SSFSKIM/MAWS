@@ -5,7 +5,7 @@ import { peerLabel } from '@shared/engine/peer-envelope';
 import { plainPieces, type PlainPiece } from '@shared/owner/plain-line';
 import { MESSAGE } from './copy';
 import type { MessageParty, Row } from './rows';
-import type { Address } from './sminos';
+export { nameOf } from '@shared/transcript/sminos/address';
 import type { LinePiece } from './told';
 
 type MessageRow = Extract<Row, { kind: 'agent_message' }>;
@@ -14,19 +14,6 @@ type MessageRow = Extract<Row, { kind: 'agent_message' }>;
 export type WhoPiece = LinePiece & { party?: MessageParty };
 
 const plain = (text: string): WhoPiece => ({ text, as: 'plain' });
-
-/** An address as a person says it. */
-export function nameOf(address: Address, given: string | null = null): string {
-  if (address.kind === 'broadcast') {
-    if (address.name === 'here') return 'everyone on this machine';
-    if (address.name === 'org') return 'everyone';
-    if (address.name === 'log') return 'the log';
-    return address.project === null ? 'everyone in this project' : `everyone in ${address.project}`;
-  }
-  if (address.kind === 'agent' && address.id !== null) return `an agent of ${address.id.slice(0, 8)}`;
-  if (address.kind === 'agent' && (address.name === 'main' || address.name === 'parent')) return 'its parent';
-  return given ?? address.name ?? address.id?.slice(0, 8) ?? address.agent ?? address.written;
-}
 
 /** Everyone the message's line names; one for a message that arrived. */
 export function partiesOf(row: MessageRow): MessageParty[] {

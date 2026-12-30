@@ -5,7 +5,6 @@ import type { SessionEvent } from '@shared/graph/events';
 import { pieceText, type HistoryEdge, type HistoryFindAnswer, type HistorySearch } from '@shared/graph/history-place';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HistoryFindInput } from '@shared/ipc/schema/history';
-import { isMessageTool } from '@shared/owner/message-call';
 import { fold, matchesIn, searchable } from '@shared/transcript/find';
 import { lineFingerprint, parseLine, type FileReader } from './chain-follower';
 import { findWords, projection, SLICE, type SearchText } from './find-words';
@@ -245,17 +244,17 @@ export async function placeFind(
     const event = await budget.read(p);
     if (event === PAUSE) return paused();
     if (!event) return stale;
-    let sent = false;
-    if (event.kind === 'assistant.block.complete' && event.block.type === 'tool_use' && isMessageTool(event.block.name)) {
+    let resultEvent: Extract<SessionEvent, { kind: 'tool.result' }> | null = null;
+    if (event.kind === 'assistant.block.complete' && event.block.type === 'tool_use') {
       const q = list.results.get(String(event.block.id));
       if (q !== undefined) {
         const outcome = await budget.read(q);
         if (outcome === PAUSE) return paused();
         if (!outcome) return stale;
-        sent = outcome.kind === 'tool.result' && !outcome.isError;
+        if (outcome.kind === 'tool.result') resultEvent = outcome;
       }
     }
-    const part = findWords(event, sent);
+    const part = findWords(event, resultEvent);
     if (part?.text) {
       const length = part.text.length;
       if (cursor.offset > length) return stale;
