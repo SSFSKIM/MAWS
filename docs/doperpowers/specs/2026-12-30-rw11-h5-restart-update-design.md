@@ -103,7 +103,7 @@ An older terminal service is told in the same way: `machine.check` answers, besi
 | Its service is there and isn't running, by the system's own word | MAWS isn't running on M | Start it |
 | Its service runs and doesn't answer in time, asked without waking anything | MAWS on M doesn't answer | Restart it; says that the machine's connections drop and agents' browser pages end |
 | It runs and answers | MAWS runs on M. What is in the way is between the two | – |
-| It is older (Linux), and one of the two rows above it | the same, and which it is | Update |
+| It is older (Linux), and it isn't running or doesn't answer | the same, and which it is | Update, in place of Start or Restart |
 | There is no such service, or it couldn't be told | what couldn't be told, and what to do there | – |
 
 - **[binding]** *Start only starts.* It does nothing to one that runs by then, so two people who start it start it once. *Restart* names the process that was seen not to answer; another one there is left alone, and the look is made again.
