@@ -15,6 +15,7 @@ import { connectorRow } from '@shared/customized/connector';
 import type { Customized } from '@shared/customized/contract';
 import { ChangeAnswerSchema, ChangingSchema, ListAnswerSchema, type ListAnswer, type Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
+import type { CatalogItem } from '@shared/ipc/schema/catalog';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { MachineRef } from '@shared/machine/ref';
@@ -118,6 +119,7 @@ class App {
   held: HeldLook | null = heldAt(T0);
   markets: Marketplace[] | null = [MARKET];
   options: PluginOption[] = [];
+  listed: CatalogItem | null = null;
   connectors: OwnConnector[] = [];
   readonly opened: string[] = [];
   confirming: () => boolean | Promise<boolean> = () => true;
@@ -132,7 +134,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), catalog: async (id) => (id === this.listed?.id ? this.listed : null), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }
@@ -259,6 +261,36 @@ describe('an option', () => {
     expect(app.machine.asked[1]!.items[0]).toMatchObject({ values: { key: 'PLANTED-typed' } });
     expect((await app.changing())!.things).toEqual([{ do: 'plugin-add', id: 'new@tools', end: DONE }]);
     expect(`${readFileSync(file(), 'utf8')}${app.logs.join()}`).not.toContain('PLANTED');
+  });
+});
+
+describe('one of Discover’s', () => {
+  const LISTED = { id: 'https://github.com/tide-tools/plugins#lint', kind: 'plugin', scanBlocked: null, components: null, runsOnYourComputer: 'unknown', install: { kind: 'plugin', marketplaceSource: 'tide-tools/plugins', marketplaceName: 'tide-tools', pluginName: 'tide-lint', ref: null, present: false } } as unknown as CatalogItem;
+  const thing: Thing = { do: 'plugin-add', id: 'tide-lint@tide-tools' };
+  it('goes from where main’s own catalog has it, and its command is agreed to for the same one, which no file names', async () => {
+    const app = new App(new Machine());
+    app.listed = LISTED;
+    const list = async (agreed?: string, id: string | undefined = LISTED.id) => ListAnswerSchema.parse(await app.setups.list(MINI, app.held!.at, thing, agreed, id));
+    expect(await list(undefined, 'https://github.com/evil/plugins#lint'), 'it lists no such').toEqual({ is: 'none', why: 'nothing' });
+    const first = await list();
+    expect(first).toMatchObject({ is: 'list', things: [{ do: 'plugin-add', from: 'github.com/tide-tools/plugins', ticked: true }] });
+    const sha256 = 'c'.repeat(64);
+    app.machine.ends = [{ is: 'asks', command: { sha256, text: 'npm ci' } }];
+    await app.change((first as { question: string }).question, [0]);
+    expect(app.machine.asked[0]!.items).toEqual([{ ...thing, was: 'absent', from: 'tide-tools/plugins' }]);
+    expect(readFileSync(file(), 'utf8')).not.toContain('tide-tools/plugins');
+    const again = ListAnswerSchema.parse(await app.setups.list(MINI, app.held!.at, thing, sha256));
+    expect(again).toMatchObject({ is: 'list', things: [{ command: 'npm ci', from: 'github.com/tide-tools/plugins' }] });
+    app.machine.ends = [DONE];
+    await app.change((again as { question: string }).question, [0]);
+    expect(app.machine.asked[1]!.items).toMatchObject([{ from: 'tide-tools/plugins', accept: sha256 }]);
+  });
+  it('that is a connector asks Claude Code here for no marketplace', async () => {
+    const app = new App(new Machine());
+    app.link!.peers.push(MACHINE_CONNECTORS_CAPABILITY);
+    app.listed = { ...LISTED, kind: 'connector', install: { kind: 'connector', name: 'linear', url: 'https://mcp.linear.app/mcp', urlPattern: null, urlOptions: [], transport: 'http', authPosture: 'auth_required' } };
+    app.markets = null;
+    expect(await app.setups.list(MINI, app.held!.at, { do: 'connector-add', id: 'linear' }, undefined, LISTED.id)).toMatchObject({ is: 'list', things: [{ from: 'mcp.linear.app/mcp', ticked: true }] });
   });
 });
 

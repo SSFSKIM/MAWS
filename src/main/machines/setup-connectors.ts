@@ -11,7 +11,9 @@ import type { Look } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
 import { plainAddress, plainCommand } from '@shared/customized/plain';
-import { isMcpName, type McpEntry, type McpPair } from '@shared/plugins/cli';
+import type { CatalogItem } from '@shared/ipc/schema/catalog';
+import { isMcpName, isMcpUrl, type McpEntry, type McpPair } from '@shared/plugins/cli';
+import { patternCheck } from '@shared/plugins/connector-url';
 
 /** This Mac's own: `word` as the statement has it; `entry` null: it has something in it that can't be given to another. */
 export interface OwnConnector { id: string; word: string; entry: McpEntry | null }
@@ -24,6 +26,22 @@ const COMMAND = 'command';
 const nameOf = (field: 'header' | 'variable', name: string): string => `${field} ${name}`;
 /** The ids of which this Mac's own entries are asked, for the whole list or one press. */
 export const connectorsToRead = ({ connectors }: Beside, of?: Thing): string[] => connectors.rows.filter(({ of: whose, here, is, id }) => whose === 'claude' && here !== null && (of === undefined ? is === 'absent' || is === 'different' : of.id === id && ['connector-add', 'connector-put', 'connector-set'].includes(of.do))).map(({ id }) => id);
+
+/** P6: one of Discover's, at the address it is listed with or at one the person gives by its rule, with nothing else set. Null: it isn't that one, or the machine has one of that name. */
+export function listedConnector({ install: route, scanBlocked }: CatalogItem, of: Thing, there: Look): ConnectorLine | null {
+  if (route.kind !== 'connector' || scanBlocked !== null || of.do !== 'connector-add' || !isMcpName(of.id) || !there.connectors.read || there.connectors.rows.some(({ id }) => id === of.id)) return null;
+  const { url, urlOptions, urlPattern, transport } = route;
+  const among = urlOptions.map(({ url: at, label }) => ({ url: at, label }));
+  const takes = (at: string): boolean => isMcpUrl(at) && (among.length > 0 ? among.some((each) => each.url === at) : urlPattern !== null && patternCheck(at, urlPattern) === 'match');
+  return {
+    thing: of, own: {},
+    given: { group: 'asked', from: url?.replace(/^https:\/\//, '') ?? null, options: url !== null ? [] : [{ name: ADDRESS, title: 'Its address', is: 'typed', value: null, required: true, address: { among, like: among.length > 0 ? null : urlPattern } }] },
+    make: (given) => {
+      const at = url ?? given[ADDRESS];
+      return at === undefined || (url === null && !takes(at)) ? null : { do: 'connector-add', id: of.id, was: 'absent', entry: { type: transport, url: at, headers: [] } };
+    },
+  };
+}
 
 /** Null: this Mac's own changed since it was shown, or the one thing asked for is another one now. */
 export function connectorLines({ key, beside, here, there, own, home }: ShownConnectors, of?: Thing): ConnectorLine[] | null {

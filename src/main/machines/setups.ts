@@ -19,6 +19,7 @@ import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors
 import { isFileItem, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CUSTOMIZED_TEXT_CALL, TextAnswerSchema, type FileItem } from '@shared/customized/act-files';
 import type { BothAnswer } from '@shared/customized/list-files';
 import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Option, type Thing } from '@shared/customized/list';
+import type { CatalogItem } from '@shared/ipc/schema/catalog';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -29,7 +30,7 @@ import type { HeldLook } from './customized';
 import { readMark, type DepartureStore } from './departures';
 import type { ActOutcome, LeavingOp } from './remote/acts';
 import type { RemoteLink } from './remote/link';
-import { connectorLines, connectorsToRead, type ConnectorLine, type OwnConnector } from './setup-connectors';
+import { connectorLines, connectorsToRead, listedConnector, type ConnectorLine, type OwnConnector } from './setup-connectors';
 import { sendBundles, type SetupFiles } from './setup-files';
 import { filesGo, type Sends } from './setup-list-files';
 import { planOf, type Planned } from './setup-list';
@@ -60,6 +61,8 @@ export interface MachineSetupsDeps {
   options(plugins: readonly string[]): Promise<Record<string, PluginOption[]>>;
   /** Connectors of this Mac as they are configured, and its home folder; null: they couldn't be read. */
   connectors(key: string, ids: readonly string[]): Promise<{ home: string; connectors: readonly OwnConnector[] } | null>;
+  /** P6: an item of this Mac's Discover, for all projects; null: it lists none of that name any more. */
+  catalog(id: string): Promise<CatalogItem | null>;
   /** Opens a page a machine's sign-in gave in the person's browser. */
   openUrl(url: string, machine: MachineRef): boolean;
   port?(at: number): number; // where a sign-in's browser is waited for (./sign-in.ts)
@@ -69,7 +72,8 @@ export interface MachineSetupsDeps {
   log(line: string): void;
 }
 export interface MachineSetups {
-  list(machine: MachineRef, look: string, of?: Thing, agreed?: string): Promise<ListAnswer>;
+  /** `catalog`: `of` is that item of Discover's, by which main knows where it comes from. */
+  list(machine: MachineRef, look: string, of?: Thing, agreed?: string, catalog?: string): Promise<ListAnswer>;
   change(machine: MachineRef, question: string, ticked: readonly number[], options?: readonly Given[]): Promise<ChangeAnswer>;
   /** `stop`: ends the list that was sent then, and no later one. `open`: opens the page of the sign-in at work in that list once more. `question`: that list isn't to go after all, if it hasn't left. */
   changing(machine: MachineRef, how?: { stop?: string | undefined; open?: string | undefined; question?: string | undefined }): Promise<Changing | null>;
@@ -81,7 +85,7 @@ export interface MachineSetups {
 
 /** An option that was ticked by itself, or typed. */
 export type Given = NonNullable<z.infer<typeof ChangeInputSchema>['options']>[number];
-type Question = { id: string; under: string; key: string; folder: string; lines: Planned[]; plugins: string[]; held: HeldLook; /** The lines whose two texts were asked for. */ seen: Set<number> };
+type Question = { id: string; under: string; key: string; folder: string; lines: Planned[]; plugins: string[]; held: HeldLook; /** The item of Discover's it is about. */ catalog: string | null; /** The lines whose two texts were asked for. */ seen: Set<number> };
 type Rec = {
   machine: MachineRef; under: string; at: number; op: Omit<LeavingOp, 'executor'>; things: Named[];
   /** What came of each; null: that isn't known, or not yet. */
@@ -94,6 +98,8 @@ type Rec = {
   asking: boolean; now: number | null; stopping: boolean;
   /** The plugins that were there before it, of this run alone. */
   before: readonly string[] | null;
+  /** P6: the item of Discover's it was, of this run alone: its name is made of an address, which is written nowhere. */
+  catalog: string | null;
 };
 
 const HERE: End = { is: 'refused', why: 'here' };
@@ -162,7 +168,7 @@ function readKept(file: string, log: (line: string) => void): { recs: Rec[]; mar
       const { things } = kept.data;
       const over = isTime(one.over) ? Date.parse(one.over) : null;
       const ends = things.map(({ end }) => end);
-      recs.push({ machine: one.ref as MachineRef, under: one.under, at: Date.parse(one.at), op: one.op, things: things.map(({ do: act, id, asks, without, here }) => ({ do: act, id, ...(asks && { asks }), ...(without && { without }), ...(here && { here }) })), ends: !ends.includes(null) && over !== null ? (ends as End[]) : null, told: ends, over, lost: one.lost === true, refused: typeof one.refused === 'string' ? one.refused.slice(0, 64) : null, asking: false, now: null, stopping: false, before: null });
+      recs.push({ machine: one.ref as MachineRef, under: one.under, at: Date.parse(one.at), op: one.op, things: things.map(({ do: act, id, asks, without, here }) => ({ do: act, id, ...(asks && { asks }), ...(without && { without }), ...(here && { here }) })), ends: !ends.includes(null) && over !== null ? (ends as End[]) : null, told: ends, over, lost: one.lost === true, refused: typeof one.refused === 'string' ? one.refused.slice(0, 64) : null, asking: false, now: null, stopping: false, before: null, catalog: null });
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${file} could not be read (${(error as Error).message}); what was asked of the machines before is not known`);
@@ -334,28 +340,32 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
   }
 
   return {
-    async list(machine, look, thing, agreed) {
+    async list(machine, look, thing, agreed, picked) {
       questions.delete(machine);
       const none = (why: Extract<ListAnswer, { is: 'none' }>['why']): ListAnswer => ({ is: 'none', why });
       const at = await reach(machine);
       if (typeof at === 'string') return none(at);
       const held = deps.held(machine);
       if (held === null || held.at !== look || held.binding !== at.under) return none('look');
-      const markets = await deps.marketplaces(held.here.look.folder).catch(() => null);
+      const id = picked ?? (agreed === undefined ? null : (of(machine)?.catalog ?? null)); // its command is read, and it is the same one
+      const catalog = id === null || thing === undefined ? null : await deps.catalog(id).catch(() => null);
+      if (picked !== undefined && catalog === null) return none('nothing');
+      const markets = thing?.do.startsWith('connector-') === true ? [] : await deps.marketplaces(held.here.look.folder).catch(() => null);
       if (markets === null) return none('here');
       if (deps.held(machine) !== held) return none('look');
       const command = agreed === undefined ? undefined : known(of(machine) ?? { things: [], ends: null, told: [] }).find((end) => end?.command?.sha256 === agreed)?.command;
       if (agreed !== undefined && command === undefined) return none('look');
       let connectors: readonly ConnectorLine[] = [];
       if (at.link.peerCapabilities()?.includes(MACHINE_CONNECTORS_CAPABILITY) === true) {
-        const ids = connectorsToRead(held.beside, thing);
+        const listed = catalog === null ? null : listedConnector(catalog, thing!, held.there.look);
+        const ids = catalog === null ? connectorsToRead(held.beside, thing) : [];
         const own = ids.length === 0 ? { home: '/', connectors: [] } : await deps.connectors(held.key, ids).catch(() => null);
         if (own === null) return none('here');
-        const lines = connectorLines({ key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, own: own.connectors, home: own.home }, thing);
+        const lines = catalog !== null ? (listed === null ? [] : [listed]) : connectorLines({ key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, own: own.connectors, home: own.home }, thing);
         if (lines === null || deps.held(machine) !== held) return none('look'); // it is otherwise here than it was shown
         connectors = lines;
       }
-      const shown = { connectors, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, files: null as Record<string, { files: number; bytes: number }> | null };
+      const shown = { connectors, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, ...(catalog !== null && { catalog }), files: null as Record<string, { files: number; bytes: number }> | null };
       if (at.files) {
         const large = held.beside.skills.rows.filter(({ id, why }) => why?.side === 'here' && why.of === 'too-large' && (thing === undefined || thing.id === id)).map(({ id }) => id);
         shown.files = large.length === 0 ? {} : await deps.files.amounts(held.here.look.folder, held.key, large).catch(() => ({}));
@@ -365,9 +375,9 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (withOptions.length > 0) planned = planOf({ ...shown, options: await deps.options(withOptions).catch(() => ({})) }, thing, command);
       if (deps.held(machine) !== held) return none('look');
       if (planned.length === 0) return none('nothing');
-      const id = String((asked += 1));
-      questions.set(machine, { id, under: at.under, key: held.key, folder: held.there.look.folder, lines: planned, plugins: held.there.look.plugins.rows.map((row) => row.id), held, seen: new Set() });
-      return { is: 'list', question: id, things: planned.map(({ listed }) => listed) };
+      const question = String((asked += 1));
+      questions.set(machine, { id: question, under: at.under, key: held.key, folder: held.there.look.folder, lines: planned, plugins: held.there.look.plugins.rows.map((row) => row.id), held, catalog: catalog === null ? null : id, seen: new Set() });
+      return { is: 'list', question, things: planned.map(({ listed }) => listed) };
     },
 
     async change(machine, question, ticked, options = []) {
@@ -400,7 +410,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
           action: MACHINE_CUSTOMIZE_ACT, args, executor: 'endpoint', stepUp: 'required', requires: things.some((each) => each.do.startsWith('connector-')) ? MACHINE_CONNECTORS_CAPABILITY : MACHINE_CUSTOMIZE_CAPABILITY, atOnce: true,
           open: stillGoes,
           leaving: async ({ opId, opCreated, ledger }) => {
-            const next: Rec = { machine, under, at: deps.now(), op: { opId, opCreated, ledger }, things, ends: null, told: [], refused: null, over: null, lost: false, asking: true, now: null, stopping: false, before: held.plugins };
+            const next: Rec = { machine, under, at: deps.now(), op: { opId, opCreated, ledger }, things, ends: null, told: [], refused: null, over: null, lost: false, asking: true, now: null, stopping: false, before: held.plugins, catalog: held.catalog };
             const were = recs;
             recs = [...recs.filter((one) => one.machine !== machine), next];
             try {

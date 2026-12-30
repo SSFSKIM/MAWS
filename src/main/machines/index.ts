@@ -182,6 +182,10 @@ export function startMachines(deps: MachinesDeps): Machines {
             const answer = await deps.invokeOwn('customization.options', { plugins: [...plugins] }, { client: mainClient, target: local }) as CommandResult<'customization.options'>;
             return answer.ok ? answer.value.plugins : {};
           },
+          async catalog(id) { // P6
+            const answer = await deps.invokeOwn('catalog.item', { id, cwd: null }, { client: mainClient, target: local }) as CommandResult<'catalog.item'>;
+            return answer.ok ? answer.value : null;
+          },
           async connectors(key, ids) { // P3
             const answer = await deps.invokeOwn('customization.connectors', { key, ids: [...ids] }, { client: mainClient, target: local }) as CommandResult<'customization.connectors'>;
             return answer.ok ? { ...answer.value, connectors: answer.value.connectors.map((each) => ({ ...each, entry: each.entry as McpEntry | null })) } : null;
@@ -191,7 +195,7 @@ export function startMachines(deps: MachinesDeps): Machines {
           ...(env.MAWS_E2E === '1' && env.MAWS_E2E_CALLBACK_SHIFT !== undefined && { port: (at: number) => at + Number(env.MAWS_E2E_CALLBACK_SHIFT) }),
         }));
         deps.register('customization.both', ({ machine, question, at }) => changes.both(machine as MachineRef, question, at));
-        deps.register('customization.list', ({ machine, look, of, agreed }) => changes.list(machine as MachineRef, look, of, agreed));
+        deps.register('customization.list', ({ machine, look, of, agreed, catalog }) => changes.list(machine as MachineRef, look, of, agreed, catalog));
         deps.register('customization.change', ({ machine, question, ticked, options }) => changes.change(machine as MachineRef, question, ticked, options));
         deps.register('customization.changing', ({ machine, ...how }) => changes.changing(machine as MachineRef, how));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
