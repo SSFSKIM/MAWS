@@ -13,7 +13,8 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId, ToolUseId } from '@shared/graph/ids';
 import type { LaneAAsked, LaneAState } from '@shared/ipc/schema/lane-a';
 import { raceOf, SETTLED_MS, settledWords } from '../lane-a/race';
-import { askedOfView, selectWaitingRequests, useAttention, type Receipt, type Settling } from '../stores/attention';
+import { useTranscriptStore } from '../stores/transcript';
+import { ANSWERED_ELSEWHERE, askedOfView, selectWaitingRequests, useAttention, type AnswerPort, type Receipt, type Settling } from '../stores/attention';
 import { useLaneA, type RequestSettlement } from '../stores/lane-a';
 import { useSessions, type SessionsState } from '../stores/sessions';
 
@@ -92,6 +93,30 @@ function settlingOf(item: AttentionItem, asked: LaneAAsked | null): Settling | n
   if (words === null) return null;
   return { id: item.id, call: item.request.toolUseId, agentId: (item.request.agentId ?? null) as AgentId | null, summary: item.summary, words, until: Date.now() + SETTLED_MS };
 }
+
+// RW12: not_pending names no winner. Trust only a human resolution of
+// this exact appearance in the open transcript, never a reused request id.
+export const latePermission: NonNullable<AnswerPort['latePermission']> = (item, answer, presented) => {
+  const { appSessionId, id, summary, request: { agentId, requestId, toolUseId: call } } = item;
+  const state = useTranscriptStore.getState().entries[appSessionId]?.state;
+  const turn = requestId && state?.index.requests.get(requestId);
+  const events = turn ? state?.turns.get(turn)?.events : undefined;
+  const shown = events?.findLastIndex(e => e.kind === 'permission.requested' && e.requestId === requestId) ?? -1;
+  const winner = events && shown >= 0 && events[shown].id === presented
+    ? events.findLast((e, i) => i > shown && e.kind === 'permission.resolved' && e.requestId === requestId && e.toolUseId === call)
+    : null;
+  let words = ANSWERED_ELSEWHERE;
+  if (winner?.kind === 'permission.resolved' && winner.resolvedBy === 'user') {
+    if (winner.behavior === answer.decision) return;
+    words += winner.behavior === 'allow' ? ': Allowed' : ': Denied';
+  }
+  const entry = { id, summary, call, agentId: (agentId ?? null) as AgentId | null, words, until: Date.now() + SETTLED_MS };
+  useAttention.getState().holdSettling(appSessionId, entry);
+  setTimeout(() => {
+    const store = useAttention.getState();
+    if (store.settling.get(appSessionId)?.includes(entry)) store.releaseSettling(appSessionId, id);
+  }, SETTLED_MS);
+};
 
 /** Follows the sessions' waiting lists into the settling receipts: each held SETTLED_MS by its own timer. */
 export function followSettling(): () => void {

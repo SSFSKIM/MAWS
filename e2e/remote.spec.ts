@@ -4255,6 +4255,10 @@ for (const away of [false, true]) {
       const journal = new SideJournal(DROPPED_SESSION, checkout);
       journal.turn('Ready to go.');
       const { scene, b, page: first, app } = await laneBOpened({ root, aUserData, journal, first: 'Get ready.', firstReply: 'Ready to go.', title: 'B’s session before it goes', transcript: true }, held);
+      const sent = async () => (await writtenOnB(b, app)).filter((frame) => frame.type === 'user');
+      const before = await sent();
+      expect(before).toHaveLength(1);
+      expect(JSON.stringify(before[0]!.message?.content)).toContain('Get ready.');
       const chat = addressOf(b.ref, app);
       let page = first;
       const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`;
@@ -4340,7 +4344,8 @@ for (const away of [false, true]) {
         await scene.orgMoved();
         await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 120_000, message: said() }).toBe('up');
         await page.waitForTimeout(5_000);
-        expect(await b.request<{ process: string; turn: unknown }>('session.status', { appSessionId: app }).then(({ turn }) => turn), 'no message went').toBeNull();
+        // A stray send could already have finished. Compare what B actually wrote to its engine.
+        expect(await sent(), 'only the original message reached B’s engine').toEqual(before);
         expect(keptIn(aUserData).filter(({ kind }) => kind === 'message')).toEqual([]);
         expect(readFileSync(file, 'utf8')).toBe('as it is on B\n');
       });

@@ -50,6 +50,8 @@ export interface LocalOrg {
   amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
   /** RW11 H4: a fresh profile already signed in as a co-root, for the production org session, not MAWS_DEV_ORG. */
   signIn(profile: string, keys: { device: string; channelPub: string; stepUpPub: string }): Promise<void>;
+  /** The same profile files, for an already listed device behind the scene’s loopback pipe. */
+  signInListed(profile: string, device: string, through: string): Promise<void>;
   listDevice(device: { id: string; channelPub: string; stepUpPub: string }): Promise<void>;
   /** The org's chain from its genesis as the hub serves it now (its transitions and certificates beside it), and the
    * genesis's root as an app pins it. */
@@ -170,6 +172,10 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
         await this.listDevice({ id: keys.device, channelPub: keys.channelPub, stepUpPub: keys.stepUpPub });
         const root = await keyId(keys.stepUpPub);
         await member.amend('second root', (state) => { state.root.keys.push(root); });
+        await this.signInListed(profile, keys.device, hub.url);
+      },
+      async signInListed(this: LocalOrg, profile, device, through) {
+        if (!/^http:\/\/127\.0\.0\.1:\d+$/u.test(through)) throw new Error('a local stand-in requires a loopback hub');
         const { org, chain, pins, transitions, certificates } = await this.chain();
         const head = chain.at(-1)!.state;
         const anchor = { genesis: await stateHash(chain[0]!.state), version: head.version, head: await stateHash(head) };
@@ -177,8 +183,8 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
         mkdirSync(dir, { mode: 0o700 });
         const save = (name: string, data: object) => writeFileSync(join(dir, name), JSON.stringify({ version: 1, ...data }), { mode: 0o600 });
         save('chain.json', { chain, transitions, certificates, accepted: [], superseded: [], highWater: chain.length });
-        save('access.json', { hub: hub.url, kind: 'standin', user: LOCAL_ADMIN });
-        save('registration.json', { org, hub: hub.url, member: { id: member.id, email: LOCAL_ADMIN }, device: keys.device, pins, anchor, registered: new Date().toISOString(), signedOut: false });
+        save('access.json', { hub: through, kind: 'standin', user: LOCAL_ADMIN });
+        save('registration.json', { org, hub: through, member: { id: member.id, email: LOCAL_ADMIN }, device, pins, anchor, registered: new Date().toISOString(), signedOut: false });
       },
       async listDevice(device) {
         client ??= device.id;

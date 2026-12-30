@@ -19,7 +19,7 @@ import { accountOf, firstWhen, tell, type Frame } from '../test/support/rw/saw';
 import { beginTransfers } from '../test/support/rw/route-transfer';
 import { hideSideColumn, openSurface } from './support/shell';
 import { waitingRow } from './support/sidebar';
-import { approve, card, main, message, primary } from './support/rw/app-session';
+import { approve, card, commandGate, main, message, primary } from './support/rw/app-session';
 import { drain, watch } from './support/rw/saw';
 import { isolated } from './support/rw/source';
 import { TwoMachines, type Lane, type Session, type Setting } from './support/rw/two-machines';
@@ -42,6 +42,7 @@ test('RW8: the journey', async () => {
   const dir = join(test.info().project.outputDir, `rw-proof-${setting.name}`);
   mkdirSync(dir, { recursive: true });
   const wrong: string[] = [];
+  let played = 0;
 
   await isolated(async (scratch, input) => {
     const stage = await TwoMachines.start(scratch, setting, input);
@@ -57,6 +58,7 @@ test('RW8: the journey', async () => {
     interface Step { did(): void; since(): number; is(what: string, found: unknown, should: unknown): void; when(what: string, key: string, is: (value: unknown) => boolean): Promise<number | null>; note(what: string, value: unknown): void }
     const step = async (name: string, lane: Lane | 'both', body: (s: Step) => Promise<void>) => {
       if (only !== null && !only.test(name)) return;
+      played++;
       await read();
       frames = frames.slice(-400);
       let from = Date.now();
@@ -70,7 +72,13 @@ test('RW8: the journey', async () => {
           did: () => { from = Date.now(); },
           since: () => Date.now() - from,
           is: (what, found, should) => { facts.push({ what, found, should, ok: JSON.stringify(found) === JSON.stringify(should) }); },
-          when: async (what, key, is) => { await read(); return (times[what] = ((at) => (at === null ? null : Math.round(at)))(firstWhen(frames, key, from, is))); },
+          when: async (what, key, is) => {
+            await read();
+            const at = firstWhen(frames, key, from, is);
+            times[what] = at === null ? null : Math.round(at);
+            if (at === null) throw new Error(`no observed frame: ${what}`);
+            return times[what];
+          },
           note: (what, value) => { notes[what] = value; },
         });
       } catch (error) {
@@ -113,12 +121,29 @@ test('RW8: the journey', async () => {
       }
       await stage.rest();
     };
-    /** The session on screen, its newest work read, its controls right and no word of a lost link. */
-    const current = async (s: Session, page: Page = stage.page) => {
+    /** The parked view in the transfer step must not scroll to its end until its place is checked. */
+    const controls = async (s: Session, page: Page = stage.page) => {
       await expect(main(page).locator(`[data-composer="${s.address}"]:visible`)).toBeVisible();
       await expect(main(page).locator('[data-link-phase]:visible')).toHaveCount(0);
       await expect(message(page)).toBeEditable();
       await expect(primary(page)).toHaveAttribute('data-submit-state', /send|stop/);
+    };
+    /** Match the newest text-bearing record by identity too: a terminal's input
+     * repeats an old row's words, and the replay engine often repeats its reply. */
+    const current = async (s: Session, page: Page = stage.page) => {
+      await controls(s, page);
+      const list = main(page).locator('[data-transcript-scroller]:visible').first();
+      await expect(main(page).locator('.transcript-saved:visible')).toHaveCount(0);
+      const newest = stage.history(s).reverse().flatMap(row => {
+        const content = row.message?.content;
+        if (row.type === 'user' && typeof content === 'string') return [{ id: 'user:' + row.uuid, text: content }];
+        if (row.type !== 'assistant' || !Array.isArray(content) || content[0]?.type !== 'text') return [];
+        return [{ id: 'text:' + row.message?.id + ':0', text: String(content[0].text) }];
+      })[0];
+      if (!newest) throw new Error('B has no text in its conversation');
+      const row = list.locator(`[data-row-id="${newest.id}"]`);
+      await expect(row).toContainText(newest.text.trim(), { timeout: 30_000 });
+      await expect(row).toBeVisible();
     };
     /** The conversation on screen, read down to its end. */
     const toEnd = async () => {
@@ -171,7 +196,9 @@ test('RW8: the journey', async () => {
         await stage.tidy();
         await sleep(12_000); // a machine has ten seconds to report before it is named
         s.is('the silent machine is named where the person looks for what needs them', (await stage.page.locator('[data-region="sidebar"]').innerText()).includes(stage.silentName), true);
-        await s.when('“nothing needs you”', 'side', (v) => (v as string[]).some((t) => /Nothing needs you/.test(t)));
+        // Optional: this is precisely the view where the silent machine can prevent an all-clear.
+        await read();
+        s.note('all-clear shown', firstWhen(frames, 'side', Date.now() - s.since(), (v) => (v as string[]).some((t) => /Nothing needs you/.test(t))) !== null);
       });
 
       for (const one of both) {
@@ -339,7 +366,7 @@ test('RW8: the journey', async () => {
           await stage.work(one);
           await expect(primary(stage.page)).toHaveText('Stop');
           await sleep(1_500);
-          const stops = lane === 'app' ? stage.reached(one, 'stop') : 0;
+          const stops = await stage.observeAction(one, 'stop');
           route.dropReplies();
           s.did();
           await primary(stage.page).click();
@@ -348,27 +375,36 @@ test('RW8: the journey', async () => {
           await expect(primary(stage.page)).toHaveAttribute('data-submit-state', 'send');
           await current(one);
           await sleep(3_000);
-          await s.when('the button changes', 'button', (v) => !/^stop “Stop”/.test(String(v)));
-          if (lane === 'app') s.is('Stops that reached B’s engine', stage.reached(one, 'stop') - stops, 1);
+          await s.when('the button changes', 'button', (v) => /^send/.test(String(v)));
+          s.is('Stops that reached B’s turn', await stops(), 1);
           s.is('B’s turn runs', await stage.running(one), false);
         });
         await step('answer a request, and the link is lost before B’s answer comes', lane, async (s) => {
           await stage.ask(one);
           await expect(approve(stage.page)).toBeVisible();
           await sleep(500);
-          const answers = lane === 'app' ? stage.reached(one, 'settled') : 0;
-          route.slowReplies(400); // so that the reply is still on its way when the link goes; an older machine's answer reads the request first
+          const answers = await stage.observeAction(one, 'answer');
+          // Only an old app-session host requires a read before answering.
+          // Hold back every reply on the current pair, not a timer's worth.
+          const old = setting.oldMachine && lane === 'app' ? await commandGate(stage.native, one, 'answer', 'observe') : null;
+          const dropped = route.droppedBytes;
+          if (old) route.slowReplies(400);
+          else route.dropReplies();
           s.did();
           await approve(stage.page).click();
-          await lose(2_000, () => expect.poll(() => stage.waits(one), { timeout: 30_000, intervals: [20], message: 'the request settled on B' }).toBe(0));
+          await lose(2_000, async () => {
+            await expect.poll(() => stage.waits(one), { timeout: 30_000, intervals: [20], message: 'the request settled on B' }).toBe(0);
+            if (old) expect(await old.read()).toMatchObject({ seen: true, returned: false });
+            else await expect.poll(() => route.droppedBytes).toBeGreaterThan(dropped);
+          });
           s.note('B had it after ms', s.since() - 2_000);
           await stage.linkUp();
           await expect(card(stage.page)).toHaveCount(0);
-          await current(one);
           await stage.atRest(one);
+          await current(one);
           await sleep(3_000);
           await s.when('the card goes', 'cards', (v) => v === 0);
-          if (lane === 'app') s.is('answers that reached B’s engine', stage.reached(one, 'settled') - answers, 1);
+          s.is('answers consumed on B', await answers(), 1);
           s.is('requests waiting on B', await stage.waits(one), 0);
         });
 
@@ -400,20 +436,21 @@ test('RW8: the journey', async () => {
             await open(one, s.did);
             // B keeps the draft, so it can come after the rows
             const draft = expect.poll(() => message(stage.page).textContent().catch(() => ''), { timeout: 30_000, intervals: [30] }).toBe('half a thought').then(() => s.note('the draft in the box after ms', s.since()), () => undefined);
-            await current(one);
+            await controls(one);
             await s.when('rows', 'session', (v) => v === one.address);
             await draft;
-            s.note('current after ms', s.since());
+            s.note('controls after ms', s.since());
             await sleep(1_500);
             const now = await place();
             s.is('the row the person was on', now[0], was[0]);
             s.is('moved by at most 4 px', Math.abs(now[1] - was[1]) <= 4, true);
             await expect(message(stage.page)).toHaveText('half a thought');
           } finally {
-            // a link that came back may have taken the relay though this setting is the direct way: its own choice, and the same shape
-            await finish().catch((error: Error) => { if (setting.name !== 'direct' || !error.message.includes('bypassed shaped carrier')) throw error; });
+            await finish();
           }
           s.note('transfer over after ms', s.since());
+          await toEnd();
+          await current(one);
           await stage.tidy();
           await message(stage.page).click();
           await stage.page.keyboard.press('ControlOrMeta+A');
@@ -560,10 +597,26 @@ test('RW8: the journey', async () => {
           await stage.tidy();
           const text = 'Write the summary.';
           const had = stage.entered(one, stage.words(one, text));
+          const original = stage.history(one);
+          const untouched = both.find(other => other !== one)!;
+          const otherHistory = stage.history(untouched);
+          const claims = new Set(stage.claims(one));
+          const claimed = () => stage.claims(one).filter(id => !claims.has(id));
+          const launches = stage.reached(app, 'launch');
+          const dropped = route.droppedBytes;
           await write(one, text);
-          route.dropReplies();
+          await expect(message(stage.page)).toHaveText(stage.words(one, text));
+          // Start losing replies only as the pressed message enters main. An
+          // earlier cut can instead starve a prerequisite read on a cold pane.
+          const gate = await commandGate(stage.native, one, one.lane === 'app' ? 'send' : 'laneA.send', 'hold');
           await stage.page.keyboard.press('Enter');
+          await expect.poll(async () => (await gate.read()).seen, { intervals: [10, 20] }).toBe(true);
+          route.dropReplies();
+          await gate.release();
           await onHost(one, text, 1, had);
+          const op = stage.pendingSend(one);
+          expect(claimed(), 'the same operation arrived on B').toEqual([op]);
+          await expect.poll(() => route.droppedBytes).toBeGreaterThan(dropped);
           await read();
           await stage.endApp('kill');
           route.cut();
@@ -574,14 +627,21 @@ test('RW8: the journey', async () => {
           await stage.linkUp();
           s.note('link up after ms', s.since());
           await open(one);
-          await current(one);
+          await controls(one);
           await expect(line()).toHaveCount(0);
           await expect(message(stage.page)).toHaveText('');
           await stage.atRest(one);
           await sleep(3_000);
           await stage.tidy();
           s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
+          const after = stage.history(one);
+          expect(after.slice(0, original.length)).toEqual(original);
+          expect(after.slice(original.length).filter(row => row.type === 'user').map(row => row.message?.content)).toEqual([stage.words(one, text)]);
+          expect(stage.history(untouched)).toEqual(otherHistory);
+          s.is('one claim under the original id', JSON.stringify(claimed()) === JSON.stringify([op]), true);
+          s.is('no extra engine launch', stage.reached(app, 'launch'), launches);
           await toEnd(); // a kept copy brings back the place of its last writing, up to a minute before the end
+          await current(one);
           await expect(inConversation(stage.words(one, text).slice(0, 60)).last()).toBeVisible();
         });
       }
@@ -769,4 +829,6 @@ test('RW8: the journey', async () => {
     }
   });
   expect(wrong, 'what was not right on the way').toEqual([]);
+  if (process.env.RW_CUTS_INPUT) expect(played, 'open, Stop, answer and lose a Send reply on each lane').toBe(8);
+  else expect(played).toBeGreaterThan(0);
 });

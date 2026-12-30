@@ -188,6 +188,8 @@ export async function startRemoteScene(opts: {
   silent?: (org:LocalOrg,scratch:string,buildRoot?:string)=>Promise<MachineRef>;
   attach?: (binding: Binding) => Promise<Producer>;
   elsewhere?: Elsewhere;
+  independentSecond?: boolean; // a cut of A's relay must leave the other device online
+  signedIn?: boolean; // production org session on A: the development session's sign-out does nothing
   route?: { direct: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
   scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */; name?: string /* RW9 F2: what B is called; `B` */ }; directPipe?: boolean; ended?: string }): Promise<RemoteScene> {
   const { scratch, aUserData, elsewhere } = opts;
@@ -281,6 +283,10 @@ export async function startRemoteScene(opts: {
 
     // Read once every amendment is made (A listed, B enrolled): what A's dev session pins and holds.
     const silent = await opts.silent?.(org,scratch,opts.b?.buildRoot);
+    if (opts.signedIn) {
+      if (opts.route?.direct !== false || elsewhere) throw new Error('the scratch registration needs a local relay-only scene');
+      await org.signInListed(aUserData, aDevice.device, aHub.url);
+    }
     let chain = await org.chain();
     const devDirs = new Set<string>();
     const writeChain = (dir: string) => writeFileSync(join(dir, 'chain.json'), JSON.stringify({ chain: chain.chain, transitions: chain.transitions, certificates: chain.certificates }));
@@ -297,7 +303,7 @@ export async function startRemoteScene(opts: {
         member: who.member,
         device: who.device,
         pins: chain.pins,
-        hub: { url: aHub.url, standinUser: who.email },
+        hub: { url: client === 'second' && opts.independentSecond ? org.url : aHub.url, standinUser: who.email },
         directMap: { [advertised]: `ws://127.0.0.1:${directMap ? directTarget : deadPort}` },
       };
       writeFileSync(join(dir, 'session.json'), JSON.stringify(session, null, 2));
