@@ -18,6 +18,8 @@
 //
 // The Task Board's B9 (M2; docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51, J11): `linked` forwards a
 // linked copy's page to the service's `linked()` behind the guard `file` has, the same home or nothing.
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TaskSource, TaskStoreOptions } from '@shared/task-store/source';
 import type { SpineRoot } from '../services/spine-root';
@@ -103,6 +105,26 @@ export function taskSource(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn): 
     async doorSet() {
       // the installed command's version, which no home changes
       return (await (await load())?.taskBoard?.setVersion().catch(() => null)) ?? null;
+    },
+
+    async kept(text, stands) {
+      const service = await board();
+      if (service === undefined || service === 'moved') return { ran: false, why: 'moved' };
+      return service.handLine(text, stands, 'kept');
+    },
+
+    async stage(path, stands) {
+      const service = await board();
+      if (service === undefined || service === 'moved') return { ok: false, why: 'moved' };
+      // The road fetched and hashed this file into private scratch. Pass its descriptor, never a caller's path.
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        if (!(await file.stat()).isFile()) return { ok: false, why: 'failed' };
+        const result = await service.stageFrom(file.fd, stands);
+        return result.ok ? { ok: true, id: result.file.id } : result;
+      } finally {
+        await file.close();
+      }
     },
 
     async hand(text, stands) {

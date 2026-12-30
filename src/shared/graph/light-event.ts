@@ -67,6 +67,13 @@ export function marked(events: readonly SessionEvent[], light: readonly { at: nu
 
 /** The most an opening's events may come to, as JSON. */
 export const OPENING_MAX_BYTES = 16 * 1024 * 1024;
+// RW10 G13. UTF-8 JSON, including the marks. A page may spend its newest bytes on content.
+export const FIRST_ANSWER_BYTES = 384 * 1024;
+export const WITNESS_BYTES = 128 * 1024;
+export const EARLIER_CONTENT_BYTES = 256 * 1024;
+export const SMALLEST_EVENT_BYTES = 2 * 1024;
+export const FIRST_ROWS_BYTES = 64 * 1024;
+export const FIRST_ANSWER_CAPABILITY = 'rl2.first-answer';
 /** One read of the content an opening leaves light, unless its reader asks for a larger one. */
 export const CONTENT_STEP = 1024 * 1024;
 
@@ -342,4 +349,58 @@ export function lightOf(event: SessionEvent, { calledBy = null, head = LIGHT_HEA
     if (kept !== fields[field]) changed[field] = kept;
   }
   return cuts.length === 0 ? event : ({ ...event, ...changed, light: cuts } as LightEvent);
+}
+
+/**
+ * The last resort for one event that otherwise stops a page. Keep scalar identities and
+ * the typed shell. An entire list that doesn't fit (including a list of references) has
+ * a cut at its own key, never a prefix that looks complete. No scalar id is abbreviated:
+ * null means even the identities alone don't fit, and the page counts an omission.
+ */
+export function smallestOf(event: OpeningEvent): OpeningEvent | null {
+  const fits = (e: OpeningEvent) => utf8Length(JSON.stringify(marksApart([e]))) <= SMALLEST_EVENT_BYTES;
+  if (fits(event)) return event;
+  const base = isLight(event) ? unmarked(event) : event;
+  const fields = { ...base } as Record<string, unknown>;
+  const cuts = new Map(isLight(event) ? event.light : []);
+  const replace = (key: string, value: unknown) => {
+    const was = fields[key];
+    if (was === undefined || was === null || was === value) return;
+    const length = typeof was === 'string' || Array.isArray(was) ? was.length : JSON.stringify(was).length;
+    if (!length) return;
+    for (const at of cuts.keys()) if (at.startsWith(key + '.')) cuts.delete(at);
+    cuts.set(key, cuts.get(key) ?? length);
+    fields[key] = value;
+  };
+  const answer = (): LightEvent => ({ ...base, ...fields, light: [...cuts] }) as LightEvent;
+  // Shorten nested words first: losing a report's prose must not also lose
+  // the task, a question or a delivery. An unbounded array or opaque input is
+  // left for the whole-field fallback rather than making a mark per element.
+  let remaining = 256;
+  const shorten = (value: unknown, key: string, at: string): unknown => {
+    if (remaining-- <= 0 || /(?:Id|Ids|Uuid|Uuids|^id|^keys|^call|^at|^kind|^name|^toolName|^plugin|^subject)$/.test(key)) return value;
+    if (typeof value === 'string' && value.length > 96) {
+      cuts.set(at, cuts.get(at) ?? value.length);
+      return headOf(value, 96);
+    }
+    if (Array.isArray(value)) return value.length > remaining ? value : value.map((v, n) => shorten(v, key, at + '.' + n));
+    if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shorten(v, k, at + '.' + k)]));
+    return value;
+  };
+  for (const [key, value] of Object.entries(fields)) fields[key] = shorten(value, key, key);
+  if (cuts.size && fits(answer())) return answer();
+  for (const key of ['input', 'updatedInput', 'structured', 'response', 'payload', 'progress', 'modelUsage', 'answers', 'result']) {
+    if (typeof fields[key] === 'object') replace(key, Array.isArray(fields[key]) ? [] : {});
+  }
+  if (base.kind === 'elicitation.resolved') replace('content', Array.isArray(base.content) ? [] : {});
+  if (base.kind === 'assistant.block.complete') {
+    const { type, id, name } = base.block;
+    replace('block', { type, ...(id !== undefined && { id }), ...(name !== undefined && { name }) });
+  }
+  if (base.kind === 'task.updated') replace('patch', { status: base.patch.status });
+  if (base.kind === 'user.message' && base.bash !== null) replace('bash', null);
+  if (base.kind === 'maws.pane.shown') replace('opened', null);
+  if (cuts.size && fits(answer())) return answer();
+  for (const [key, value] of Object.entries(fields)) if (Array.isArray(value) && value.length > 0) replace(key, []);
+  return cuts.size && fits(answer()) ? answer() : null;
 }

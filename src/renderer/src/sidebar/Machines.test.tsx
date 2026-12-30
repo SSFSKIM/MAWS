@@ -58,6 +58,16 @@ it('names those that work and nothing more, and says one word of each that doesn
   expect(rows(), 'one that comes back says nothing').toEqual(['mini', 'studioneeds a sign-in']);
 });
 
+it('says of one whose part is being restarted that, and nothing of a restart that waits or of terminals in an older service', () => {
+  const facts = (chats: 'stopped' | 'record'): MachineState['said'] => ({ heard: { at: iso(), live: true, older: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { ...FACTS, parts: { ...FACTS.parts, chats: { is: 'down', why: chats } } } } });
+  const pressed: MachineState['pressed'] = [{ press: 'restart-chats', at: iso(60_000), stands: 'taken' }];
+  roster(entry(OTHER_MACHINE, 'studio', { said: facts('stopped'), pressed }), entry(MINI, 'mini', { said: facts('record'), pressed }));
+  draw();
+  expect(rows()).toEqual(['minichats need a restart', 'studiorestarting']);
+  act(() => roster(entry(OTHER_MACHINE, 'studio', { said: { heard: { ...facts('stopped')!.heard!, facts: FACTS } } })));
+  expect(rows()).toEqual(['studio']);
+});
+
 it('says once what this Mac lacks, and not on each row', () => {
   roster(entry(OTHER_MACHINE, 'studio', DOWN), entry(MINI, 'mini', DOWN));
   draw();

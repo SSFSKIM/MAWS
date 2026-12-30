@@ -118,7 +118,7 @@ import { PrivatePathError } from '@shared/host/private-path';
 import { shellEnvironment } from '@shared/host/shell-env';
 import { writeToken } from '@shared/host/socket-host';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
-import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
+import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
 import { serveSocketClients, type SocketClients, type SupervisorIdentity } from '@shared/host/socket-server';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/client';
@@ -166,6 +166,7 @@ import { messageExtras } from './message-seam'; // the hosted store's H5: the me
 import { boardOn } from '../services/task-board/on'; // the board's own switch, which the board's kind follows (Node builtins alone)
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createMachineParts, type MachinePartsDeps } from './machine-parts';
+import { createMachineRenew } from './machine-renew';
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
 import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b fix round 2; P5 O5 M4
@@ -376,6 +377,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // P5 O17 M7 fix 2: `host.browserWork` with it too, since only the permanent link sends the snapshots
   const engineHello = permanentClient ? PEER_CAPABILITIES.daemonToEngineHost : PEER_CAPABILITIES.daemonToEngineHost.filter((name) => name !== ATTACHMENT_CAPABILITY && name !== CONNECTORS_CAPABILITY && name !== HOST_BROWSER_WORK_CAPABILITY);
   const engineIdentity = appIdentity(options.modules.engineHost, env, 'detached', engineHello); // the e2e's build id stands in, as for main
+  const ptyIdentity = appIdentity(options.modules.ptyHost, env, 'utility', PEER_CAPABILITIES.daemonToPtyHost);
   // P5 O3-D M5a (§L): off until M5b; the second signal under it, behind its own switch until its probe answers (D21)
   const claimSpine = options.claimSpine ?? false;
   const singletonSignal = options.singletonSignal ?? SINGLETON_LOCK_SIGNAL_DEFAULT;
@@ -495,7 +497,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           buildPolicy: 'replace',
           counted: ptysCounted, // RW11 H5
           files: ptyHostFiles(paths.ptyHost),
-          identity: appIdentity(options.modules.ptyHost, env, 'utility', PEER_CAPABILITIES.daemonToPtyHost), // never the e2e seams, which are the engine host's
+          identity: ptyIdentity, // never the e2e seams, which are the engine host's
           start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...memoryPoolFlags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
         },
       },
@@ -1695,7 +1697,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const front = createServicesFront({
     spine,
     work: (name) => idle.work(`machine.sock ${name}`), // P5 Decision Log 273
-    opens: () => hosts.peer('engine-host')?.capabilities.includes(ENGINE_OPENING_CAPABILITY) ?? false, // RW5
+    // A restarting host has no welcome yet. The front still won't wake a parked one.
+    opens: () => engineHostOffers(ENGINE_OPENING_CAPABILITY),
+    firsts: () => engineHostOffers(ENGINE_FIRST_ANSWER_CAPABILITY),
     hosts: { forward: clientEngine.forward, onRaw: hosts.onRaw, onStreaming: hosts.onStreaming, parked: hosts.parked }, // P5 O5: forward through the park's guard
     intercept: (request) => interceptEngine(request),
     daemon: daemonCommand,
@@ -1893,6 +1897,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }, // RW10 G2
     channel: spineChannel(spine, log), // P5 O8 M7b: lane A's to-human entries, to the spine's journal (loaded for one if cold)
     ...(machineParts !== null && { parts: machineParts }),
+    renew: createMachineRenew({ profileDir, ptyDir: paths.ptyHost, hosts, builds: { 'engine-host': () => engineIdentity.buildId(), 'pty-host': () => ptyIdentity.buildId() }, pages: () => route.openHere() }), // RW11 H5
     log: (line) => log(`[endpoint] ${line}`),
   };
 

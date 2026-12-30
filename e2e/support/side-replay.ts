@@ -78,6 +78,7 @@ export class SideJournal {
     private readonly cwd: string,
     private readonly sessionRows: readonly { label: string; value: string }[] = [],
     private readonly launch = 0, // RW10 G2: which launch of the session this is: no two of them say a message under one uuid
+    private readonly says: Frame = {}, // RW10 G10: what its `system/init` says in place of the recorded one's
   ) {
     // the prelude, its `get_status` answered as a direct session's (no custom base URL), so the session verifies
     // `direct`: no mismatch notice, and a fork of it is direct too, never meeting the relay pre-check
@@ -121,7 +122,7 @@ export class SideJournal {
       this.initialised = true;
       // the session's own mode (C10's e2e writes `defaultMode: default`), so the host has no mode to correct
       const init = swapped(frameOf(AUTO_ROUTED, 9), { [RECORDED.init.session]: this.sessionId, [RECORDED.init.cwd]: this.cwd });
-      this.push('in', { ...init, permissionMode: 'default' });
+      this.push('in', { ...init, permissionMode: 'default', ...this.says });
     }
     return uuid;
   }
@@ -311,6 +312,30 @@ export class SideJournal {
     const requestId = this.uuid();
     this.push('out', { type: 'control_request', request_id: requestId, request });
     this.push('in', { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
+  }
+
+  // RW10 G10: the engine's models, as its handshake lists them, for the next `count` that ask
+  models(count: number): void {
+    const initialized = rowsOf('test/fixtures/engine/replay-handshake.jsonl').map((r) => r.frame as { response?: { response?: { models?: unknown } } }).find((frame) => frame.response?.response?.models !== undefined)!;
+    for (let k = 0; k < count; k += 1) this.read({ subtype: 'list_models' }, { models: initialized.response!.response!.models });
+  }
+
+  // RW10 G10: the same, answered with an error (a checked `mcp_call`'s only answer)
+  refused(request: Frame, error: string): void {
+    const requestId = this.uuid();
+    this.push('out', { type: 'control_request', request_id: requestId, request });
+    this.push('in', { type: 'control_response', response: { subtype: 'error', request_id: requestId, error } });
+  }
+
+  // RW10 G10: the engine goes into Plan and asks for its plan's approval, which the replay holds at (the frames of
+  // e2e/requests.spec.ts's `planJournal`); approved, it is in the mode `then`.
+  plan(plan: string, then: string): void {
+    const mode = (permissionMode: string) => this.push('in', { type: 'system', subtype: 'status', status: null, permissionMode, uuid: this.uuid(), session_id: this.sessionId });
+    mode('plan');
+    const requestId = this.uuid();
+    this.push('in', { type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', display_name: 'ExitPlanMode', input: { plan }, tool_use_id: `toolu_plan_${this.minted}` } });
+    this.push('out', { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { behavior: 'allow' } } });
+    mode(then);
   }
 
   write(dir: string, name: string): string {

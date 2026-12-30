@@ -2,7 +2,7 @@
 // through the widget's own control and toasts the outcome in the widget's words; anything else answers false, and the
 // editor opens the widget with its argument. Model, effort, permissions and fast, both cases each.
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import { loadScenario } from '../../../../test/support/scenario';
@@ -14,7 +14,7 @@ import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { applyFlagSettings, resetModelRequests } from './model';
 import { addressOf } from '@shared/machine/address';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
+import { RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { leaveRl2, overRl2 } from '../test-support/code-disk'; // ticket 627
 import { TYPED_APPLY } from './typed';
@@ -134,16 +134,25 @@ describe('fast', () => {
     expect(controls('session.applyFlagSettings')).toEqual([{ appSessionId: READY_ID, settings: { fastMode: false } }]);
   });
 
-  // Ticket 627: `/fast off` (and the selector's switch) for a session on another machine says the declared sentence and
-  // sends nothing, in either lane
-  it('applies no flag settings for a session on another machine: the sentence, and nothing sent', async () => {
-    for (const lane of ['B', 'A'] as const) {
-      const elsewhere = addressOf(OTHER_MACHINE, `app-${lane}` as AppSessionId);
-      overRl2(elsewhere, {}, lane);
-      expect(await applyFlagSettings({ appSessionId: elsewhere, settings: { fastMode: false } })).toEqual({ ok: false, error: REMOTE_UNAVAILABLE['session.applyFlagSettings'], caption: null });
-    }
+  // Ticket 627, RW10 G10: `/fast off` (and the selector's switch) for a session on another machine goes there; a machine
+  // too old for it is said, and nothing is sent
+  it('applies Fast for a session on another machine that takes it, and sends nothing to one too old', async () => {
+    const elsewhere = addressOf(OTHER_MACHINE, 'app-B' as AppSessionId);
+    onTestFinished(leaveRl2);
+    overRl2(elsewhere, { capabilities: [] });
+    expect(await applyFlagSettings({ appSessionId: elsewhere, settings: { fastMode: false } })).toMatchObject({ ok: false, error: expect.stringMatching(/^Can’t change Fast on .* yet\. Update MAWS on /) });
     expect(controls('session.applyFlagSettings')).toEqual([]);
-    leaveRl2();
+    overRl2(elsewhere, { capabilities: [RUN_ACTS_CAPABILITY] });
+    await applyFlagSettings({ appSessionId: elsewhere, settings: { fastMode: false } });
+    expect(controls('session.applyFlagSettings')).toEqual([{ appSessionId: 'app-B', settings: { fastMode: false } }]);
+  });
+
+  it('applies no setting to a launch that began while the models were read: the widget opens on it', async () => {
+    setStatus({ model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' }, launchId: 'L-before' as never });
+    const deciding = [TYPED_APPLY.fast!(READY, 'off'), TYPED_APPLY.model!(READY, 'sonnet'), TYPED_APPLY.effort!(READY, 'high')];
+    setStatus({ launchId: 'L-after' as never });
+    expect(await Promise.all(deciding)).toEqual([false, false, false]);
+    for (const command of ['session.applyFlagSettings', 'session.setModel', 'session.setEffort']) expect(controls(command)).toEqual([]);
   });
 
   it('opens instead for /fast on (its lane warning first) and on a model without fast mode', async () => {

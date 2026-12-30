@@ -100,6 +100,7 @@
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
 import { sendHistory } from './history-window';
 import { randomUUID } from 'node:crypto';
+import { MACHINE_STOPS_CALL, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
@@ -129,7 +130,7 @@ import { OFFERS, type Offers } from './offers';
 import { READER_ROUTED } from './readers';
 import { placeListings, policies, unsupported, type HeldSession } from './record-policy';
 import type { MachineSetup } from './policy';
-import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
+import { isListed, listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
@@ -194,6 +195,8 @@ export type CallsContext = {
   setup?: Pick<MachineSetup, 'listed' | 'opening'>;
   /** RW11 H1: `machine.check` for who is on the channel; absent, `unavailable`. */
   machineCheck?(channel: RemoteChannel): Promise<Step>;
+  /** RW11 H5: `machine.stops` (machine-restart.ts), its right asked in the step the answer goes in. */
+  machineStops?(member: string, input: StopsInput): Promise<Step>;
   /** P5 O8 M7b fix wave: `channel.history`'s entries' cursors. */
   cursors: Pick<ChannelCursors, 'seal' | 'open'>;
   /** P5 O8 M6a: a member's own reading of a session changed (their `session.reader.update`), for their other devices. */
@@ -218,6 +221,8 @@ export type CallsContext = {
 /** RW7 (X6): an answer larger than this is bulk, where the device didn't say (a page, a diff, a file). */
 const BULK_ANSWER_BYTES = 64 * 1024;
 const OUTPUT_MAX_BYTES = MESSAGE_MAX_BYTES - 1024; // leave room for the result envelope
+/** RW5, RW10 G13: a launch's events, which go packed to a device that reads them so. */
+const PACKED_ANSWERS: ReadonlySet<string> = new Set(['session.content', 'session.recentContent', 'session.earlier']);
 /** How many reads a `channel.history` answer may take, what one read moving before it went, before it answers `unavailable`. */
 export const HISTORY_READS = 3;
 
@@ -554,7 +559,7 @@ export class Calls {
         return false;
       };
       // RW5: what a launch was opened without goes packed, to a device that reads it so
-      if ((m.name !== 'session.content' && m.name !== 'session.recentContent') || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
+      if (!PACKED_ANSWERS.has(m.name) || !channel.capabilities.includes('rl2.light-opening')) return void channel.send(answered, as);
       packMessage(answered).then((packed) => void channel.send(packed, as), () => void channel.send({ t: 'result', id: m.id, ok: false, error: { code: 'too-large' } }));
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
@@ -597,6 +602,7 @@ export class Calls {
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
     else if (m.name === 'record.policy' && row?.executor === 'endpoint') run = this.#recordPolicy(channel.member, m.input);
     else if (m.name === MACHINE_CHECK_CALL) run = this.ctx.machineCheck?.(channel) ?? Promise.resolve({ ok: false, code: 'unavailable' });
+    else if (m.name === MACHINE_STOPS_CALL) run = this.ctx.machineStops?.(channel.member, m.input as StopsInput) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === STATED_CALL) run = this.#stated(dispatch, channel.member, m.input);
     else if (m.name === 'endpoint.grants' && row?.executor === 'endpoint') run = this.ctx.grants?.(channel.member) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === 'endpoint.listings') run = this.ctx.restated?.() === false ? Promise.resolve({ ok: false, code: 'unavailable' }) : this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
@@ -1363,11 +1369,8 @@ export class Calls {
     const out: Signed<Listing>[] = [];
     for (const { member: m, listingId, target } of this.ctx.members()) {
       if (listingId === null || !rankAtLeast(sessionRank(this.ctx.records.record(target), member, owners), 'list')) continue;
-      // U9: a lane B session's listing follows its record, as the one the hub keeps: none while archived, its title
       const says = m.lane === 'B' ? (this.ctx.recordSays?.(listingId) ?? null) : null;
-      if (says?.archived === true) continue;
-      // The plan of 2026-11-18, Decision Log 18: a lane A member whose state word withdraws its listing gets none here
-      if (listingWithdrawn(m)) continue;
+      if (!isListed(m, says)) continue;
       const record = await this.ctx.recordFor({
         session: listingId,
         project: m.project,

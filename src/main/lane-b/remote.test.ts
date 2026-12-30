@@ -766,7 +766,7 @@ describe('session.events', () => {
       if (after === 1) return { ok: false, error: { code: 'too-large' } }; // row 2, alone
       return { ok: true, output: { events: row(after + 1), lastSeq: after + 1, complete: after + 1 === 3 } };
     });
-    expect(await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null })).toEqual({ ok: true, value: { events: [...row(1), ...row(3)], lastSeq: 3, complete: true } });
+    expect(await l.cmd('session.events', { appSessionId: APP, afterSeq: null, limit: null })).toEqual({ ok: true, value: { events: [...row(1), ...row(3)], lastSeq: 3, complete: false } });
     expect(l.of('remote.gap')).toEqual([{ appSessionId: APP, launchId: 'L1', at: { seq: 2 } }]);
     expect(l.base).toEqual([]); // not the manager's one call
   });
@@ -779,8 +779,36 @@ describe('session.events', () => {
     expect(l.of('remote.historyTooLarge')).toEqual([{ appSessionId: APP, window: 'older' }]);
   });
 
-  // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
-  // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
+  it.each(['session.earlier', 'session.content'] as const)('%s: a late negative answer belongs only to the telling that asked', async (name) => {
+    const l = lab();
+    l.link.peers.push('rl2.light-opening', 'rl2.first-answer');
+    await vi.advanceTimersByTimeAsync(0);
+    const [sub] = l.link.open();
+    const at = { epoch: 'L1', seq: 3, idx: 0 };
+    const tell = (build: string) => {
+      sub!.sink.subbed('snapshot', at);
+      sub!.sink.snapshot(at, { status: statusOf(APP, 'L1'), rows: [], opening: { launchId: 'L1', build, kind: 'whole', events: [permission], light: [], lastSeq: 3, lastIdx: 0, lightThrough: null } });
+    };
+    const read = (build: string) => l.cmd(name, { appSessionId: APP, launchId: 'L1', build, before: { seq: 0, idx: -1 }, after: 0, through: 3, maxBytes: 4096 });
+    l.link.answers.set('session.appEvents', () => ({ ok: true, output: { events: [] } }));
+    tell('a');
+    for (const build of ['a', 'b']) {
+      let release!: () => void;
+      l.link.answers.set(name, () => new Promise((done) => (release = () => done({ ok: true, output: { page: null } }))));
+      const late = read('a');
+      await vi.advanceTimersByTimeAsync(0);
+      tell(build); // another telling, even under the same build
+      release();
+      expect(await late).toMatchObject({ ok: true, value: { page: null } });
+      expect(sub!.closed).toBe(false);
+    }
+    l.link.answers.set(name, () => ({ ok: true, output: { page: null } }));
+    await read('a'); // a poll from the displaced window
+    expect(sub!.closed).toBe(false);
+    await read('b');
+    expect(sub!.closed).toBe(true);
+  });
+
   // RW5, "Coming back to a session"
   it('ends the subscription of a session its last tab let go, and gives a tab that comes back what it had before the machine is heard: a launch, continued from its cursor; a transcript, once', async () => {
     const l = lab({ kept: true });
@@ -837,6 +865,8 @@ describe('session.events', () => {
     expect(l.of('remote.session').at(-1)).toMatchObject({ controls: { interrupt: { available: false } } });
   });
 
+  // The machine's endpoint closes a session just started there for a moment (an engine that hasn't reported its id, or
+  // sminos's first record held early): a pane's first read refused `grade` then is read again on the record read's steps.
   it('reads again a history read refused `grade` while a tab holds the session, on the record read’s steps', async () => {
     const l = lab();
     await live(l);
@@ -1783,6 +1813,77 @@ describe('Send now (`rl2.send-now`), and the acts on a live launch alone', () =>
   });
 });
 
+// RW10 G10: what `rl2.run-acts` opens
+describe('a word to an agent, Fast, Reload skills and a plan’s next mode (`rl2.run-acts`)', () => {
+  const ACTS: Array<[string, Record<string, unknown>]> = [['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], ['session.applyFlagSettings', { settings: { fastMode: true } }], ['session.reloadSkills', {}]];
+
+  it.each(ACTS)('%s goes to the session’s live launch, carrying its capability, and says so of a machine too old for it', async (name, args) => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    l.link.onAct = settleWith({ state: 'done', result: null });
+    await l.cmd(name, { appSessionId: APP, ...args });
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: name, session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: { appSessionId: APP, ...args }, executor: 'engine-host', sendBy: expect.any(Number), requires: 'rl2.run-acts' }]);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'not-offered' });
+    expect(await l.cmd(name, { appSessionId: APP, ...args })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^Not (sent|changed|reloaded): update MAWS on mini and try again$/) } });
+  });
+
+  it('a word to an agent still out at the pending bound is being checked on, and its end is had by its name', async () => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    const telling = l.cmd('session.tellAgent', { appSessionId: APP, agentId: 'a1', text: 'also the tests' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const answered = (await telling) as unknown as { error: { issues: { pending: string } } };
+    expect(answered.error.issues.pending).toEqual(expect.any(String));
+    l.link.acts[0].settle({ state: 'done', result: { delivered: true } });
+    expect(await l.adapter.outcome(answered.error.issues.pending)).toEqual({ ok: true, value: { delivered: true } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it('Fast refused for its grade names who may write there, not its owners', async () => {
+    const l = lab();
+    l.link.relink(['rl2.run-acts']);
+    await live(l);
+    l.link.onAct = settleWith({ state: 'refused', reason: 'grade' });
+    const refused = await l.cmd('session.applyFlagSettings', { appSessionId: APP, settings: { fastMode: true } });
+    expect(refused.ok ? '' : refused.error.message).toMatch(/^Not changed: /);
+    expect(refused.ok ? '' : refused.error.message).not.toContain('owners');
+  });
+
+  describe('a plan’s answer', () => {
+    const args = (more: Record<string, unknown>) => ({ appSessionId: APP, requestId: 'req-1', presentedEventId: permission.id, answer: { kind: 'plan', outcome: 'implement', feedback: null, ...more } });
+    const open = async (...lists: string[]) => {
+      const l = lab();
+      l.link.relink(['rl2.request-bound-answer', 'rl2.pressed-wakes', ...lists]);
+      await live(l);
+      l.link.onAct = settleWith({ state: 'done', result: { outcome: 'delivered' } });
+      return l;
+    };
+
+    it('naming the mode after it goes only to a machine that applies one', async () => {
+      const older = await open();
+      expect(await older.cmd('session.answer', args({ mode: 'acceptEdits' }))).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+      expect(older.link.acts).toEqual([]);
+      expect(await older.cmd('session.answer', args({}))).toMatchObject({ ok: true });
+      const l = await open('rl2.run-acts');
+      expect(await l.cmd('session.answer', args({ mode: 'acceptEdits' }))).toMatchObject({ ok: true });
+      expect(l.link.acts[0].request).toMatchObject({ args: { answer: { mode: 'acceptEdits' } }, requires: 'rl2.run-acts' });
+    });
+
+    it('refused for its grade says whose it is, where it names a mode or clears the conversation', async () => {
+      const l = await open('rl2.run-acts');
+      l.link.onAct = settleWith({ state: 'refused', reason: 'grade' });
+      for (const more of [{ mode: 'acceptEdits' }, { outcome: 'clear_and_implement' }]) {
+        expect(await l.cmd('session.answer', args(more))).toEqual({ ok: false, error: { code: 'internal', message: 'Not answered: only the session’s owners can do that', issues: { refusal: 'grade' } } });
+      }
+      const plain = await l.cmd('session.answer', args({}));
+      expect(plain).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+      expect(plain.ok ? '' : plain.error.message).not.toContain('owners');
+    });
+  });
+});
+
 // The UX wave U5b-2 (M8; docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md §D, decision 14): the
 // branch read, the commit read and the working-tree read go only on a channel whose capabilities were read and list
 // `rl2.git-reads`, each naming the session it is made for, which the endpoint's checkout rule bounds it by. While no
@@ -2148,13 +2249,14 @@ describe('an act pressed on what has ended', () => {
     ['session.queue.hold', { queueId: 'q1', held: true }], ['session.queue.remove', { queueId: 'q1' }],
     ['session.steer.cancel', { messageUuid: uuid }], ['session.steer.sendNow', { messageUuid: uuid }], ['maws.pane.answer', { requestId: 'r', result: { ok: true } }],
     ['session.forget', {}], ['session.setKeep', { keep: true }], ['session.generateTitle', { description: 'x', persist: true }],
+    ['session.tellAgent', { agentId: 'a1', text: 'also the tests' }], // RW10 G10: an agent is its launch's
   ];
   const SETTING: Array<[string, Record<string, unknown>]> = [
     ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
     ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
-    ['session.reloadPlugins', {}],
+    ['session.reloadPlugins', {}], ['session.reloadSkills', {}], ['session.applyFlagSettings', { settings: { fastMode: true } }],
   ];
-  const EVERY = ['rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const EVERY = ['rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
   const opened = async (...lists: string[]) => {
     const l = lab();

@@ -66,6 +66,40 @@ describe('task graph store', () => {
       expect(entry()).toMatchObject({ phase: 'live', lastSeq: Math.max(...held.map((e) => e.seq ?? 0)) });
     });
 
+    // RW10 G13: another build of its host may number what the launch did otherwise
+    it('starts over from the launch as it is told, and asks for all of it where its own place is lost', async () => {
+      setStatus(live());
+      store.getState().watch(A);
+      await snapshot([event('subagent.started', { taskId: 'gone' }, { seq: 9 })], 9);
+      fake.lost('A');
+      expect(fake.inputs.events.at(-1), 'not what came since a place that means nothing now').toEqual(['A', null]);
+      const before = [event('subagent.started', { taskId: 'a' }, { seq: 1 }), event('subagent.started', { taskId: 'b' }, { seq: 2 })];
+      fake.whole('A', 'journal', before);
+      expect([...graph().tasks.keys()]).toEqual(['a', 'b']);
+      fake.batch('A', [event('subagent.started', { taskId: 'c' }, { seq: 3 })]);
+      await snapshot([event('subagent.started', { taskId: 'late' }, { seq: 4 })], 4); // the read asked before all that
+      expect([...graph().tasks.keys()]).toEqual(['a', 'b', 'c']);
+      expect(entry()).toMatchObject({ phase: 'live', lastSeq: 3 });
+    });
+
+    it('starts over from a history that has all of it, where its place is lost and no opening is to be had', async () => {
+      setStatus(live());
+      store.getState().watch(A);
+      await snapshot([event('subagent.started', { taskId: 'gone' }, { seq: 2 })], 2);
+      fake.lost('A');
+      await snapshot([event('subagent.started', { taskId: 'a' }, { seq: 2 })], 5);
+      expect([...graph().tasks.keys()]).toEqual(['a']);
+      expect(entry()).toMatchObject({ phase: 'live', lastSeq: 5 });
+    });
+
+    it('keeps its place where a history doesn’t cover what was asked', async () => {
+      setStatus(live());
+      store.getState().watch(A);
+      await fake.answer('events', { events: [event('subagent.started', { taskId: 'a' }, { seq: 8 })], lastSeq: 8, covers: false });
+      expect([...graph().tasks.keys()]).toEqual(['a']);
+      expect(entry().lastSeq).toBeNull();
+    });
+
     it('applies the part of a later batch above lastSeq, and drops a batch wholly below it without touching the graph', async () => {
       setStatus(live());
       store.getState().watch(A);

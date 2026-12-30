@@ -11,7 +11,6 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { remoteRow } from '../../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import { useSessions } from '../../stores/sessions';
 import { accessibleDescription, accessibleText } from '../../test-support/accessible-text';
 import { BuiltInMods } from './BuiltInMods';
@@ -141,7 +140,7 @@ describe('the built-in mods section', () => {
     useSessions.setState({ listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, 'app-mods'), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
     try {
       render(<BuiltInMods appSessionId={remote} search="" />);
-      expect(within(section()).getByRole('status').textContent).toBe(REMOTE_UNAVAILABLE['mods.list']);
+      expect(within(section()).getByRole('status').textContent).toMatch(/Mods draw in .+own windows/);
       await act(() => Promise.resolve());
       expect(fake.invoked('mods.list')).toEqual([]);
     } finally {

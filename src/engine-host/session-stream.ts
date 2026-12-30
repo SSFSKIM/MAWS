@@ -11,7 +11,8 @@
 // ranges rebuild from the journal. P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, §L): such a
 // rebuild starts at the newest checkpoint before its cursor, not at the launch's first row. RW5: beside the ring it keeps
 // the launch's light form (light-launch.ts), which `opening` and `content` read.
-import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, createReadStream, fstatSync, openSync, readSync, rmSync, writeSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import { deserialize, serialize } from 'node:v8'; // P5 O15 M2b (§L)
@@ -22,13 +23,15 @@ import type { AppSessionId, EventId, MessageUuid, RequestId, SessionId } from '@
 import type { QueueState } from '@shared/engine/session-state-store';
 import type { Catalog } from './session-status'; // C7
 import type { EngineSessionStatus } from '@shared/engine/status';
-import type { EventsSnapshot } from '@shared/ipc/schema/session';
+import { beforePlace } from '@shared/graph/event-id';
+import { EARLIER_CONTENT_BYTES, FIRST_ANSWER_BYTES, isLight, isUndrawn, marksApart } from '@shared/graph/light-event';
+import type { EventsSnapshot, LaunchTally, EarlierPage } from '@shared/ipc/schema/session';
 import type { HostEmit } from '@shared/host/runtime';
 import { parseJournalRow } from '@shared/wire/journal';
 import { EXITED_RING } from './budget'; // C12
 import { messageHeld } from './fs/history-answer';
-import { JournalReader } from './journal';
-import { LightLaunch, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch'; // RW5
+import { JOURNAL_FILE_MODE, JournalReader } from './journal';
+import { LightLaunch, type FirstOpening, type LaunchPlace, type Opening, type OpeningText } from '@shared/host/light-launch'; // RW5
 import { Normalizer, type NormalizerState } from './normalizer';
 import type { SurfacePush } from './surface';
 
@@ -40,15 +43,10 @@ export const BATCH_MAX = 500;
 // pass the cap, which closes the connection with the batch counted delivered. A single event over it goes alone.
 export const BATCH_BYTES = 16 * 1024 * 1024;
 
-// P5 O15 M2b start (§L): checkpoints. A checkpoint is the journal's position between two rows with the normaliser's state
-// at that point, so a rebuild for an evicted cursor reads at most one interval of rows before it, whatever the launch's
-// length. They are taken by the live path (the session, which owns the writer and the live normaliser) and by every
-// journal scan, and are kept in memory only: nothing is written to disk, and a hand-over carries none.
-export const CHECKPOINT_ROWS = 10_000; // a checkpoint after each row whose seq is a multiple of this
-export const CHECKPOINTS_DENSE = 24; // the newest boundaries, every one kept
-export const CHECKPOINT_SPARSE_EVERY = 8; // of the older boundaries, one in this many is kept
-export const CHECKPOINTS_MAX = 40; // for one stream
-export const CHECKPOINT_BYTES = 2 * 1024 * 1024; // the states' buffers for one stream, in all
+// RW10 G13: the normalizer must remember the block count for each API message id (an unstreamed block may still
+// follow). Even a few such states exhaust the old memory budget. Keep all boundaries on disk, at a shorter interval
+// so a page needn't normalize tens of MB of tool results on the way to its first row.
+export const CHECKPOINT_ROWS = 2_500;
 
 export interface Checkpoint {
   through: number; // the seq of the last row the state has seen
@@ -59,7 +57,14 @@ export interface Checkpoint {
   // format, a deep copy that keeps Maps, Sets, NaN, -0 and undefined, restored with v8.deserialize into a new Normalizer
   state: Buffer;
 }
-// P5 O15 M2b end
+
+interface SavedCheckpoint extends Omit<Checkpoint, 'state'> {
+  start: number;
+  length: number;
+  digest: string;
+}
+
+const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 const REQUESTED_KINDS = new Set(['permission.requested', 'question.requested', 'plan.requested', 'dialog.requested', 'elicitation.requested']);
 // E1 M4b: an ask's attention item originates in its `maws.ask.opened` (P2-C2: an async ask's `async_input` item too)
@@ -114,7 +119,7 @@ interface JournalCursor {
   offset: number; // bytes into that file
   expected: number; // the next row's seq
   carried: SessionEvent[]; // the events of the row read past the last full page
-  through: number; // the last page's lastSeq
+  through: number; // no later read starting before this row can resume here
 }
 
 // RW5: what a content read takes of the events after its cursor: those up to a row, that an opening has a place for. It
@@ -128,12 +133,15 @@ export class SessionStream {
   private readonly ring: SessionEvent[] = [];
   private uuids: MessageUuid[] = []; // RW5: its messages
   private light: LightLaunch | null = new LightLaunch(); // RW5; null once disposed, or once it could not take an event
+  private lastTally: string | null = null; // no traffic for a reader that hasn't asked
   private lightFromStart: boolean; // RW5: false for an adopted launch until its fold has told what came before
   private cursor: JournalCursor | null = null;
   private contentCursor: JournalCursor | null = null; // RW5
   private evictedThrough: number | null = null; // the seq of the last event the ring dropped
   private evictionLogged = false; // P5 O15 M2b: the launch's first eviction is in host.log
-  private checkpoints: Checkpoint[] = []; // P5 O15 M2b (§L): oldest first, as the rule keeps them
+  private readonly checkpoints = new Map<number, SavedCheckpoint>();
+  private readonly checkpointPath: string;
+  private disposed = false;
   private readonly checkpointRows: number; // P5 O15 M2b (§L)
   private pending: SessionEvent[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -152,7 +160,8 @@ export class SessionStream {
     this.ringSize = opts.ringSize ?? RING_SIZE;
     this.batchMs = opts.batchMs ?? BATCH_MS;
     this.exitedRingSize = opts.exitedRingSize ?? EXITED_RING; // C12
-    this.checkpointRows = opts.checkpointRows ?? CHECKPOINT_ROWS; // P5 O15 M2b (§L)
+    this.checkpointRows = opts.checkpointRows ?? CHECKPOINT_ROWS;
+    this.checkpointPath = opts.journalPath + '.checkpoints';
     if (opts.historyThrough !== undefined && opts.historyThrough > 0) this.evictedThrough = opts.historyThrough; // P5 O16 M3c
     this.lightFromStart = this.evictedThrough === null; // RW5
   }
@@ -194,12 +203,14 @@ export class SessionStream {
       (this.timer as { unref?: () => void }).unref?.();
     }
     this.lighten(batch); // RW5
+    if (this.pending.length === 0) this.tellTally();
   }
 
   flush(): void {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     while (this.pending.length > 0) this.emitBatch(this.pending.splice(0, BATCH_MAX));
+    this.tellTally();
   }
 
   status(status: EngineSessionStatus): void {
@@ -291,6 +302,52 @@ export class SessionStream {
     this.flush();
     return this.light.opening(after);
   }
+  first(after: LaunchPlace | null = null): FirstOpening | null {
+    if (!this.lightFromStart || !this.light) return null;
+    this.flush();
+    return this.light.first(after);
+  }
+
+  /** Reading a tally subscribes this stream to its changes. A launch an old
+   * reader alone opens never sends a new event it doesn't understand. */
+  tally(): LaunchTally | null {
+    if (!this.lightFromStart || !this.light) return null;
+    this.flush();
+    const tally = this.light.tally(this.launchId);
+    this.lastTally = JSON.stringify(tally);
+    return tally;
+  }
+
+  private tellTally(): void {
+    if (this.lastTally === null || !this.light) return;
+    const tally = this.light.tally(this.launchId);
+    const text = JSON.stringify(tally);
+    if (text === this.lastTally) return;
+    this.lastTally = text;
+    this.opts.emit('session.tally', { appSessionId: this.opts.appSessionId, tally });
+  }
+
+  /** Pick a suffix by whole-event sizes before asking the journal, so the newest
+   * content wins even though the journal reads forwards. A missing read costs
+   * only those texts: their light events still take the page to its next place. */
+  async earlier(before: LaunchPlace, maxBytes: number): Promise<EarlierPage | null> {
+    if (!this.lightFromStart || !this.light) return null;
+    const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES) - 512;
+    const page = this.light.earlier(before, Math.max(3500, Math.floor(budget / 2)), Math.min(EARLIER_CONTENT_BYTES, Math.floor(budget / 2)));
+    if (!page) return null;
+    const { events, ...answer } = page;
+    const room = Math.min(EARLIER_CONTENT_BYTES, budget - Buffer.byteLength(JSON.stringify(marksApart(events))));
+    const wanted = this.light.pageContent(before, page.from, room);
+    if (wanted) {
+      const { ids, large, after, through } = wanted;
+      const read = ids.size === 0 ? { events: [] } : await this.read(after, null, room + LIVE_ENVELOPE_BYTES, { through, holds: (e) => ids.has(e.id) });
+      const whole = new Map(read.events.map((e) => [e.id, e]));
+      for (const [i, event] of events.entries()) if (whole.has(event.id)) events[i] = whole.get(event.id)!;
+      answer.lightThrough = events.findLast((e) => !beforePlace(e, answer.from) && isLight(e) && !isUndrawn(e) && !large.has(e.id))?.seq ?? null;
+    }
+    return { ...answer, ...marksApart(events) };
+  }
+
   /** All of it, as one text, which nobody reads on its way. */
   openingText(): OpeningText | null {
     if (!this.lightFromStart || this.light === null) return null;
@@ -331,58 +388,62 @@ export class SessionStream {
     this.flush();
     this.cursor = null;
     this.contentCursor = null; // RW5
-    this.checkpoints = []; // P5 O15 M2b (§L)
+    this.disposed = true; // a scan in flight must not create the file again
+    if (this.checkpoints.size) {
+      this.checkpoints.clear();
+      try { rmSync(this.checkpointPath, { force: true }); } catch { /* journal pruning also removes it */ }
+    }
     this.light = null; // RW5: it goes with the launch
     this.uuids = [];
   }
 
-  // P5 O15 M2b start (§L): a checkpoint of the launch's journal, the live path's or a scan's; one already held for its
-  // row is kept as it was. With `head` the newest boundary held, the one at boundary `b` stays while `head - b` is under
-  // CHECKPOINTS_DENSE or `b` is a multiple of CHECKPOINT_SPARSE_EVERY; then the oldest go while more than
-  // CHECKPOINTS_MAX are held or their states pass CHECKPOINT_BYTES. Each one taken is a host.log line.
-  checkpoint(c: Checkpoint): void {
-    if (this.checkpoints.some((held) => held.through === c.through)) return;
-    const held = [...this.checkpoints, c].sort((x, y) => x.through - y.through);
-    const head = held.at(-1)!.through / this.checkpointRows;
-    const kept = held.filter((k) => this.boundaryKept(k.through, head));
-    let bytes = kept.reduce((n, k) => n + k.state.length, 0);
-    while (kept.length > CHECKPOINTS_MAX || bytes > CHECKPOINT_BYTES) bytes -= kept.shift()!.state.length;
-    this.checkpoints = kept;
-    this.opts.log?.(`checkpoint ${this.opts.appSessionId} launch ${this.opts.launchId} at seq ${c.through}: ${c.state.length} bytes; ${kept.length} held, ${bytes} bytes`);
+  // Scratch, not a persistence format. Only this stream's in-memory positions and digests can authorize a read:
+  // a restart (same build or not) indexes the journal anew in the adoption fold. Never deserialize foreign bytes.
+  checkpoint({ state, ...position }: Checkpoint): void {
+    if (this.disposed || this.checkpoints.has(position.through)) return;
+    try {
+      const first = this.checkpoints.size === 0;
+      if (first) rmSync(this.checkpointPath, { force: true });
+      const fd = openSync(this.checkpointPath, first ? 'wx' : constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW, JOURNAL_FILE_MODE);
+      try {
+        const start = fstatSync(fd).size;
+        const length = writeSync(fd, state);
+        if (length !== state.length) throw new Error('short write');
+        this.checkpoints.set(position.through, { ...position, start, length, digest: digest(state) });
+        this.opts.log?.(`checkpoint ${this.opts.appSessionId} launch ${this.opts.launchId} at seq ${position.through}: ${length} bytes; ${this.checkpoints.size} on disk, ${start + length} bytes`);
+      } finally {
+        closeSync(fd);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') this.checkpoints.clear();
+      this.opts.log?.(`checkpoint failed for launch ${this.opts.launchId} at seq ${position.through}: ${String(error)}`);
+    }
   }
 
-  private boundaryKept(through: number, head: number): boolean {
-    const boundary = through / this.checkpointRows;
-    return head - boundary < CHECKPOINTS_DENSE || boundary % CHECKPOINT_SPARSE_EVERY === 0;
-  }
-
-  // Whether a scan that has just normalised row `through`, a boundary, takes a checkpoint there: none is held for it,
-  // and the rule would keep it (so a scan behind the newest held serialises nothing the rule drops at once; only the
-  // byte cap is not known before the copy).
-  private wantsCheckpoint(through: number): boolean {
-    if (through % this.checkpointRows !== 0 || this.checkpoints.some((held) => held.through === through)) return false;
-    if (this.checkpoints.length >= CHECKPOINTS_MAX && through < this.checkpoints[0]!.through) return false;
-    return this.boundaryKept(through, Math.max(through, this.checkpoints.at(-1)?.through ?? 0) / this.checkpointRows);
-  }
-
-  // The newest checkpoint at or before `afterSeq`, when the launch's files still hold its file at its place, every
-  // earlier file with it, which is what a scan from the first row needs of them; else null.
-  private usableCheckpoint(afterSeq: number, files: readonly string[]): Checkpoint | null {
-    const c = this.checkpoints.findLast((held) => held.through <= afterSeq);
+  // A checkpoint may not skip a lost rotation. With no such boundary (or on a cache failure) scan the journal.
+  private usableCheckpoint(afterSeq: number, files: readonly string[]): SavedCheckpoint | null {
+    const c = this.checkpoints.get(afterSeq - afterSeq % this.checkpointRows);
     return c !== undefined && files[c.index] !== undefined && basename(files[c.index]!) === c.file ? c : null;
   }
 
-  // A page cursor that goes on from a checkpoint: a fresh normaliser on its state restored, its file and offset, the
-  // next seq. Null for a state that cannot be read back.
-  private cursorAt(c: Checkpoint): JournalCursor | null {
+  private cursorAt(c: SavedCheckpoint): JournalCursor | null {
     try {
-      const state = deserialize(c.state) as NormalizerState;
+      const bytes = Buffer.allocUnsafe(c.length);
+      const fd = openSync(this.checkpointPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        if (readSync(fd, bytes, 0, c.length, c.start) !== c.length || digest(bytes) !== c.digest) throw new Error('checkpoint mismatch');
+      } finally {
+        closeSync(fd);
+      }
+      const state = deserialize(bytes) as NormalizerState;
       return { normalizer: new Normalizer({ appSessionId: this.opts.appSessionId, launchId: this.opts.launchId, sessionId: this.opts.sessionId, state }), file: c.index, offset: c.offset, expected: c.through + 1, carried: [], through: c.through };
-    } catch {
+    } catch (error) {
+      // The fallback scan will write the missing state back. Losing the entire file invalidates every offset.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') this.checkpoints.clear();
+      else this.checkpoints.delete(c.through);
       return null;
     }
   }
-  // P5 O15 M2b end
 
   // E10 start: the delivered cursor and the connect burst (E10 execution document, §Design 3 "The delivered cursor").
   // The last event written to a connected client; null before the first one, or once the ring rolled past it.
@@ -493,12 +554,15 @@ export class SessionStream {
     let omitted: EventsSnapshot['omitted'] | null = null;
     // A row's place on this page: taken; or the page is full and the row opens the next one (carried); or, alone past the
     // byte bound, left out and the page ends after it (P5 O7 M4).
-    const admit = (row: SessionEvent[]): boolean => {
-      if (limit !== null && events.length >= limit) return (cursor.carried = row), false;
+    const admit = (whole: SessionEvent[]): boolean => {
+      // The next page can ask for other ids, even within this row.
+      const row = whole.filter(wanted);
+      if (row.length === 0) return true;
+      if (limit !== null && events.length >= limit) return (cursor.carried = whole), false;
       if (bound !== null) {
         const size = rowBytes(row);
         if (bytes + size > bound) {
-          if (events.length > 0) return (cursor.carried = row), false;
+          if (events.length > 0) return (cursor.carried = whole), false;
           omitted = { events: row.length, bytes: size - row.length, seq: row[0]!.seq };
           return false;
         }
@@ -508,7 +572,7 @@ export class SessionStream {
       return true;
     };
     const ahead = cursor.carried.length > 0 && past(cursor.carried[0]!.seq); // RW5
-    const carried = ahead ? [] : cursor.carried.filter(wanted);
+    const carried = ahead ? [] : cursor.carried;
     if (!ahead) cursor.carried = [];
     let complete = true;
     try {
@@ -525,8 +589,8 @@ export class SessionStream {
             rows += 1;
             if (row.seq !== cursor.expected) return { answer: null, rows }; // a gap: part of the launch is gone
             cursor.expected += 1;
-            const out = cursor.normalizer.push(row).filter(wanted);
-            if (this.wantsCheckpoint(row.seq)) this.checkpoint({ through: row.seq, file: basename(files[cursor.file]!), index: cursor.file, offset: cursor.offset, state: serialize(cursor.normalizer.state) }); // P5 O15 M2b (§L)
+            const out = cursor.normalizer.push(row);
+            if (row.seq % this.checkpointRows === 0 && !this.checkpoints.has(row.seq)) this.checkpoint({ through: row.seq, file: basename(files[cursor.file]!), index: cursor.file, offset: cursor.offset, state: serialize(cursor.normalizer.state) }); // P5 O15 M2b (§L)
             if (out.length === 0) continue;
             if (!admit(out)) {
               complete = false; // the page is full and more follows (the row carried opens the next page), or a row was left out
@@ -546,7 +610,9 @@ export class SessionStream {
     }
     const left = omitted as EventsSnapshot['omitted'] | null;
     const lastSeq = left?.seq ?? events.at(-1)?.seq ?? afterSeq ?? 0;
-    cursor.through = lastSeq;
+    // A selective content read may have scanned beyond its last returned event.
+    // Reusing that offset for a different selection would skip those rows forever.
+    cursor.through = range === null ? lastSeq : (cursor.carried[0]?.seq ?? cursor.expected) - 1;
     this[range === null ? 'cursor' : 'contentCursor'] = cursor;
     return { answer: { events, lastSeq, complete, ...(left && { omitted: left }) }, rows }; // `lastSeq` is the cursor for the next call
   }

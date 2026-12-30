@@ -181,6 +181,7 @@ net.Server.prototype.listen = function (...args) {
  * own (its replay fixtures, its trusted folders), as profile-daemon.ts takes them.
  */
 export async function startRemoteScene(opts: {
+  terminalWakes?: boolean;
   silent?: (org:LocalOrg,scratch:string,buildRoot?:string)=>Promise<MachineRef>;
   attach?: (binding: Binding) => Promise<Producer>;
   elsewhere?: Elsewhere;
@@ -257,7 +258,7 @@ export async function startRemoteScene(opts: {
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
       claudeConfigDir: daemon.claudeConfigDir, machine: name, member: org.admin.member,
     });
-    const attachFake = (open?: 'open') => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name, open, opts.ended ? { session: opts.ended, owner: org.admin.member } : undefined);
+    const attachFake = (open?: 'open') => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name, open, opts.ended ? { session: opts.ended, owner: org.admin.member } : undefined, opts.terminalWakes);
     let fake = producer ? undefined : await attachFake();
     const plane = (): FakeSminos => {
       if (!fake) throw new Error('fake plane not available with X2');

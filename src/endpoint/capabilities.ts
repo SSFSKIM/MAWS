@@ -1,11 +1,15 @@
 // The endpoint's RL2 capabilities (P5 O7, docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §M): every
 // addition to RL2's vocabulary this build reads and sends, listed in its `h2`. A device sends a new message kind, a new
 // `executor`, a new optional field an older endpoint would find malformed, or a stream, only to an endpoint whose `h2`
-// listed it, since an older one would close the channel; each milestone that adds one appends it here and moves
-// `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
+// listed it, since an older one would close the channel; each milestone that adds one appends it to LATER_CAPABILITIES and
+// moves `RL2_PROTOCOL.minor`. The device's own list is src/main/machines/remote/capabilities.ts.
 import { PLACES_CAPABILITY, PLACES_ENDED_CAPABILITY, PLACES_FIND_CAPABILITY } from '@shared/graph/history-place';
 
-export const ENDPOINT_CAPABILITIES = [
+/**
+ * Closed: no name is added here. A build from before the handshake's `moreCapabilities` (apps/org-protocol/src/channel.ts)
+ * reads the first 64 names of the list and no other, so those it knows stay ahead of every later one.
+ */
+export const FIRST_CAPABILITIES = [
   'rl2.results', // X10
   PLACES_ENDED_CAPABILITY,
   PLACES_FIND_CAPABILITY,
@@ -151,7 +155,6 @@ export const ENDPOINT_CAPABILITIES = [
   // the session is, and of an app session where its conversation stands. A device takes all of it as not stated by a
   // machine that doesn't list it.
   'rl2.stated', // STATED_CAPABILITY
-  'rl2.prompt-history', // RW10 G10: a prompt sent from another Mac, filed under its conversation
   'rl2.pressed-wakes', // RW10 G2: session.send.waking, and session.acquire's `pressed`
   'rl2.waited-sends', // RW6: endpoint.stated, session.stated's waits and session.send.waited
   // RW5 (docs/doperpowers/specs/2026-12-24-rw5-current-view-design.md, "One opening instead of three reads"): a lane B
@@ -160,6 +163,10 @@ export const ENDPOINT_CAPABILITIES = [
   // the one, and that listed the name for the other. Where the engine host has no opening to give the stream is as before.
   // RW8: a lane A stream's snapshot goes packed to a device that listed the name.
   'rl2.light-opening',
+  // RW10 G13 (docs/doperpowers/specs/2026-12-30-rw10-g13-first-answer-design.md): a `light` `sub` may ask for its launch
+  // `first`, bounded: the newest of it, what is open, and the witnesses of what is older, `session.earlier` giving the rest
+  // a page at a time and `session.tally` its counts. Offered while the machine's engine host lists `engine.first-answer`.
+  'rl2.first-answer', // FIRST_ANSWER_CAPABILITY
   // RW7 (docs/doperpowers/specs/2026-12-27-rw7-report.md, X6): with the other side's, the channel cuts and paces what it
   // sends (sealed-channel.ts), so that what is large holds back nothing small. This endpoint reads `as` on a `call` and a
   // `sub`: the class its answer or its state goes in.
@@ -204,4 +211,18 @@ export const ENDPOINT_CAPABILITIES = [
   // messages it sent (`session.fates`), and hears that it changed on the session's `checkout` feed where the device listed
   // it too (`Endpoint.fatesListed`).
   'rl2.fates', // FATES_CAPABILITY
+  // RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): this endpoint tells who may manage the
+  // machine what a restart or an update would stop (`machine.stops`), and takes the restart of a part (`machine.restart`).
+  // A device asks neither, and offers no restart, unless its `h2` listed this.
+  'rl2.machine-restart', // MACHINE_RESTART_CAPABILITY
+  'rl2.run-acts', // RUN_ACTS_CAPABILITY (RW10 G10): session.tellAgent, Fast, Reload skills, a plan's answer with a mode
 ] as const;
+
+/** Every name since: a new one goes at the end of these. */
+export const LATER_CAPABILITIES = [
+  'rl2.sheet-pictures', // RW10 G10: sheet.picture and sheet.uploadPart
+  'rl2.terminal-wakes', // RW10 G8
+  'rl2.prompt-history', // RW10 G10: a prompt sent from another Mac, filed under its conversation
+] as const;
+
+export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;

@@ -43,11 +43,12 @@ export function otherMacHost(machine: string, client: MawsBridge = ipc): StoreBo
   return storeBoardHost({
     machine,
     copy: otherMacs,
+    fileGeneration: otherMacs.generation,
     acts: {
       press: (act) => otherMacs.press(act),
       again: otherMacs.again,
       cancelPress: otherMacs.cancel,
-      upload: () => Promise.reject(new Error('A file cannot be sent to another Mac yet.')), // never asked for: `takesFiles` is false
+      upload: (ref, bytes) => otherMacs.upload(ref, bytes),
     },
     frames: { frame: (document) => own.frame!(document), open: (href) => own.open!(href) },
     openLink: own.openLink,
@@ -83,7 +84,8 @@ export function shownHost(mac: OtherMac, linked: boolean, writerHere: (session: 
     current: host.current,
     wakesMawsSessions: host.wakesMawsSessions,
     takesReopen: host.takesReopen,
-    takesFiles: host.takesFiles,
+    get takesFiles() { return host.takesFiles; },
+    filesClosed: `To attach a file, open the task on ${mac.name} or update MAWS and sminos there.`,
     takesDefer: host.takesDefer,
     takesDismiss: host.takesDismiss,
     markdown: host.markdown,

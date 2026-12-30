@@ -357,6 +357,18 @@ export function sessionNamed(known: Known, address: string | null, from: AppSess
   return key === null ? null : sessionAt(known, key);
 }
 
+// A remote SpawnThread says the terminal's whole address. It does not name an app session,
+// a former conversation, or any copy of the same engine id on another machine.
+export function spawnedKey(known: Known, target: string): AppSessionId | null {
+  const key = target as AppSessionId;
+  if (known.rows.listed.get(key)?.lane === 'A') return key;
+  const machine = machineOf(target);
+  if (!known.machines.get(machine)?.local) return null;
+  const engine = bareOf(target);
+  const found = known.index.byId.get(hexOf(engine))?.filter((entry) => entry.machine === machine && known.rows.records.get(entry.key)?.engineSessionId === engine);
+  return found?.length === 1 ? found[0]!.key : null;
+}
+
 /** The row key of the project a session is in; null for none. */
 export const projectKeyOf = (known: Known, id: AppSessionId): string | null => known.index.entries.get(id)?.project?.key ?? null;
 

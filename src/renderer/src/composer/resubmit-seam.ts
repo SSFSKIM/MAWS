@@ -25,6 +25,7 @@
 // here, per session, not in a component, so the flow outlives a tab switch and the bubble leaving the list (a rewind
 // hides the turn it edits); the session's event batches are subscribed only while the rewind is uncertain or unresolved.
 // An edit does not survive a reload (as Codex's does not): nothing in flight resumes on its own.
+import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
@@ -417,14 +418,19 @@ function reconcileRewind(client: MawsBridge, appSessionId: AppSessionId, flight:
     return 'rewound';
   }
   const { generation } = flight;
+  const hear = (events: readonly SessionEvent[]) => {
+    if (flights.get(appSessionId)?.generation !== generation) return;
+    for (const event of events) {
+      if (event.kind === 'process.exited') return exited(appSessionId);
+      if (event.kind === 'boundary.rewind' && event.targetMessageUuid === target) return rewoundTo(appSessionId, false);
+    }
+  };
   flight.offs.push(
-    listenToLaunch(client, { appSessionId, kinds: ['process.exited', 'boundary.rewind'] }, { events({ events }) {
-      if (flights.get(appSessionId)?.generation !== generation) return;
-      for (const event of events) {
-        if (event.kind === 'process.exited') return exited(appSessionId);
-        if (event.kind === 'boundary.rewind' && event.targetMessageUuid === target) return rewoundTo(appSessionId, false);
-      }
-    }, readAgain() {} /* the transcript shown asks for the whole launch, whose rewinds are heard here */ }),
+    listenToLaunch(client, { appSessionId, kinds: ['process.exited', 'boundary.rewind'] }, {
+      events: ({ events }) => hear(events),
+      part: ({ launch }) => hear(launch.events), // a rewind just made is among the newest of it
+      readAgain() {}, // the transcript shown asks for the launch, whose rewinds are heard here
+    }),
   );
   return 'uncertain';
 }

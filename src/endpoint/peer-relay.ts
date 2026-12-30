@@ -1,5 +1,6 @@
-// A single serial exchange at a time per authenticated target. RL2 replies carry opId but not attempt nonce:
-// after a timeout or protocol failure retire that channel, so a late reply cannot satisfy the next exchange.
+// A target can run a spawn, a stop and a ledger exchange concurrently, each on its own authenticated channel.
+// RL2 replies carry opId but not attempt nonce: serialize on each channel and retire it on failure or timeout,
+// so a late reply cannot satisfy the next exchange. Sequential calls of any kind reuse a warm channel.
 import { channel as diagnosticChannel, type Channel as Diagnostic } from 'node:diagnostics_channel';
 import { WebSocket } from 'ws';
 import {
@@ -51,8 +52,9 @@ export async function bounded<T>(work: Promise<T>, { signal }: PeerDeadline): Pr
 
 type Target = { ref: string; hub: HubTarget; identity: PeerMachineIdentity; org: OrgView; now: () => Date };
 type Session = { identity: PeerMachineIdentity; channel: OutboundPeerChannel; next(ms: number): Promise<PeerMessage>; capabilities: string[] };
+type Lane = 'spawn' | 'stop' | 'ledger';
 type Slot = {
-  busy: boolean;
+  busy?: Lane;
   waiting: Set<() => void>;
   idle?: ReturnType<typeof setTimeout>;
   socket?: WebSocket;
@@ -60,11 +62,16 @@ type Slot = {
 };
 
 export class PeerRelayPool {
-  readonly #slots = new Map<string, Slot>();
+  readonly #slots = new Map<string, Set<Slot>>();
   readonly #sockets = new Set<WebSocket>();
 
+  #remove(ref: string, slot: Slot): void {
+    const slots = this.#slots.get(ref);
+    if (slots?.delete(slot) && slots.size === 0) this.#slots.delete(ref);
+  }
+
   closeAll(reason: string): void {
-    for (const slot of this.#slots.values()) {
+    for (const slots of this.#slots.values()) for (const slot of slots) {
       clearTimeout(slot.idle);
       slot.session?.channel.close(reason);
       for (const wake of slot.waiting) wake();
@@ -74,13 +81,13 @@ export class PeerRelayPool {
   }
 
   recheck(authorize: (ref: string, identity: PeerMachineIdentity, pub: string) => Promise<unknown>): void {
-    for (const [ref, { session }] of this.#slots) {
+    for (const [ref, slots] of this.#slots) for (const { session } of slots) {
       if (!session) continue; // A pending handshake is authorized against its resulting head before dispatch.
       void authorize(ref, session.identity, session.channel.responderPub).catch(() => session.channel.close('removed'));
     }
   }
 
-  async use<T>(target: Target, budget: PeerDeadline, exchange: (session: Session) => Promise<T>): Promise<T> {
+  async use<T>(target: Target, lane: Lane, budget: PeerDeadline, exchange: (session: Session) => Promise<T>): Promise<T> {
     remaining(budget);
     // The private RW rig observes entry before any queue, distinct from starting the exchange.
     const meter = process.env.MAWS_E2E_PEER_METER === '1' && process.env.MAWS_E2E === '1' &&
@@ -88,8 +95,12 @@ export class PeerRelayPool {
       process.argv[2] === 'run' && process.argv[3] === '--private' ? diagnosticChannel('maws.rw.peer-rpc') : undefined;
     meter?.publish('enter');
     const { ref } = target;
-    const slot: Slot = this.#slots.get(ref) ?? { busy: false, waiting: new Set() };
-    this.#slots.set(ref, slot);
+    const slots = this.#slots.get(ref) ?? new Set<Slot>();
+    this.#slots.set(ref, slots);
+    // Queue behind our own lane even if another is idle: a burst of spawns must not consume the stop lane.
+    const candidates = [...slots];
+    const slot: Slot = candidates.find(s => s.busy === lane) ?? candidates.find(s => !s.busy) ?? { waiting: new Set() };
+    slots.add(slot);
     clearTimeout(slot.idle);
     slot.idle = undefined;
     const { signal } = budget;
@@ -109,20 +120,20 @@ export class PeerRelayPool {
         signal.addEventListener('abort', cancel, { once: true });
       });
     }
-    slot.busy = true;
+    slot.busy = lane;
     const retire = () => {
       slot.session?.channel.close('closed');
       slot.socket?.terminate();
       slot.session = undefined;
     };
     try {
-      if (this.#slots.get(ref) !== slot) throw new PeerCallError('removed', 'peer relay cancelled');
+      if (this.#slots.get(ref) !== slots) throw new PeerCallError('removed', 'peer relay cancelled');
       remaining(budget);
       signal.addEventListener('abort', retire, { once: true });
       if (!slot.session || slot.session.channel.closed || slot.socket?.readyState !== WebSocket.OPEN) {
         slot.socket?.terminate();
         const session = await bounded(this.#open(slot, target, budget, meter), budget);
-        if (this.#slots.get(ref) !== slot || session.channel.closed) throw new PeerCallError('closed', 'peer relay closed');
+        if (this.#slots.get(ref) !== slots || session.channel.closed) throw new PeerCallError('closed', 'peer relay closed');
         slot.session = session;
       }
       remaining(budget);
@@ -136,13 +147,13 @@ export class PeerRelayPool {
       signal.removeEventListener('abort', retire);
       const next = slot.waiting.values().next().value;
       if (next) next();
-      else if (this.#slots.get(ref) === slot) {
-        slot.busy = false;
-        if (!slot.session || slot.session.channel.closed) this.#slots.delete(ref);
+      else if (this.#slots.get(ref) === slots) {
+        slot.busy = undefined;
+        if (!slot.session || slot.session.channel.closed) this.#remove(ref, slot);
         else {
           slot.idle = setTimeout(() => {
-            if (this.#slots.get(ref) !== slot || slot.busy) return;
-            this.#slots.delete(ref);
+            if (this.#slots.get(ref) !== slots || slot.busy) return;
+            this.#remove(ref, slot);
             slot.session?.channel.close('idle');
             slot.socket?.close();
           }, IDLE_MS);
@@ -278,9 +289,9 @@ export class PeerRelayPool {
       ws.close();
       if (slot.session?.channel === channel) {
         slot.session = undefined;
-        if (slot.idle && this.#slots.get(ref) === slot) {
+        if (slot.idle) {
           clearTimeout(slot.idle);
-          this.#slots.delete(ref);
+          this.#remove(ref, slot);
         }
       }
     });

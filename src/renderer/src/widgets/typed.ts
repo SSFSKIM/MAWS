@@ -7,6 +7,7 @@
 // ready process has nothing to apply to. The editor waits a short bound for the decision and then opens the widget; its
 // `tooLate` signal says so, and a decision reached after it applies nothing and answers false.
 import { EffortSchema, type Effort } from '@shared/engine/launch-spec';
+import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PermissionMode } from '@shared/graph/enums';
 import type { WidgetCommandName } from '../composer';
@@ -52,11 +53,18 @@ function report(write: Promise<ControlAnswer | { ok: true } | { ok: false; error
   );
 }
 
+// RW10 G10: a setting belongs to the launch it was typed at. One that ended or cleared while the models were read takes
+// none of it: the widget opens on what is there now.
+const movedOn = (id: AppSessionId, typedAt: EngineSessionStatus): boolean => {
+  const status = ready(id);
+  return status?.launchId !== typedAt.launchId || status.engineSessionId !== typedAt.engineSessionId;
+};
+
 const applyModel: TypedApply = async (id, args, tooLate) => {
   const status = ready(id);
   const models = status && (await catalogue(id));
   const row = models ? rowNamed(models, args) : undefined;
-  if (!status || !row || tooLate?.aborted) return false;
+  if (!status || !row || tooLate?.aborted || movedOn(id, status)) return false;
   const auto = status.permissionMode.effective === 'auto';
   if (isGatewayModel(row.value) && auto) return false; // the local-lane note first
   // in auto, a model that cannot hold it says so, as the widget's caption does (absent `supportsAutoMode` is not `false`)
@@ -76,7 +84,7 @@ const applyEffort: TypedApply = async (id, args, tooLate) => {
     const row = models ? rowOf(models, status.model.requested ?? status.model.resolved) : undefined;
     if (!effortLevelsOf(row).includes(level)) return false; // the model does not admit it: the selector shows what it does
   }
-  if (tooLate?.aborted) return false;
+  if (tooLate?.aborted || movedOn(id, status)) return false;
   report(setEffort({ appSessionId: id, effort: level }), TYPED.effort(level));
   return true;
 };
@@ -86,7 +94,7 @@ const applyFast: TypedApply = async (id, args, tooLate) => {
   if (!status || args.toLowerCase() !== 'off') return false; // `on` shows the lane warning first
   const models = await catalogue(id);
   const row = models ? rowOf(models, status.model.requested ?? status.model.resolved) : undefined;
-  if (row?.supportsFastMode !== true || tooLate?.aborted) return false; // the widget says fast mode is for Opus
+  if (row?.supportsFastMode !== true || tooLate?.aborted || movedOn(id, status)) return false; // the widget says fast mode is for Opus
   report(applyFlagSettings({ appSessionId: id, settings: { fastMode: false } }), TYPED.fastOff);
   return true;
 };
@@ -97,7 +105,7 @@ const applyPermissions: TypedApply = async (id, args, tooLate) => {
   if (!status || !option || option.confirm) return false; // bypassPermissions asks first, as the chip does
   const mode: PermissionMode = option.mode;
   if (mode === 'auto' && autoUnavailableReason(await catalogue(id), status.model) !== null) return false; // the segment says why
-  if (tooLate?.aborted) return false;
+  if (tooLate?.aborted || movedOn(id, status)) return false;
   report(setPermissionMode({ appSessionId: id, mode }), TYPED.mode(mode));
   return true;
 };

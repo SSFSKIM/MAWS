@@ -24,6 +24,7 @@ import { Standing } from '../../ui/standing';
 import { PEERS_COPY } from './copy';
 import { openPeersOf, useOpenPeers } from './open-peers';
 import { PeerRow } from './PeerRow';
+import { Pending, usePendingSpawns } from './Pending';
 import { keepLevel, retryPeers, showLevel, usePeers } from './store';
 import type { PeersHandle } from './PeersTool';
 
@@ -59,6 +60,16 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
     if (scroller.current) scroller.current.scrollTop = restoreTo;
   }, [restoreTo]);
 
+  const pending = usePendingSpawns(appSessionId, answer, inView);
+  const waiting = pending.map((hint) => <Pending key={hint.target} hint={hint} />);
+  if (pending.length > 0 && !answer?.ok) {
+    return (
+      <div data-view="list" className="flex h-full min-h-0 flex-col overflow-auto">
+        <Section name="started" heading={PEERS_COPY.started(pending.length)}>{waiting}</Section>
+        {answer ? <Failure read={answer} retry={() => retryPeers(appSessionId, appSessionId)} /> : <p role="status" className="px-3.5 py-2 text-ui-sm text-fg-muted">{PEERS_COPY.reading}</p>}
+      </div>
+    );
+  }
   if (answer === undefined) {
     return (
       <div data-view="list" aria-busy="true" className="h-full">
@@ -70,7 +81,7 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
   const tree: Tree = { appSessionId, machine: machineOf(appSessionId), inView, open, ...(onOpen && { onOpen }) };
   const started = answer.spawned.filter((peer) => peer.state !== 'ended');
   const ended = answer.spawned.filter((peer) => peer.state === 'ended');
-  if (answer.spawner === null && answer.spawned.length === 0) {
+  if (answer.spawner === null && answer.spawned.length === 0 && pending.length === 0) {
     // a machine that is away is out of the listing, which then says nothing of its sessions
     if (!mark.local && mark.offline) return <Standing state={awayFrom(mark, PEERS_COPY.returns)} />;
     return <Standing state={{ kind: 'nothing', title: PEERS_COPY.empty, detail: PEERS_COPY.emptyDetail }} />;
@@ -88,11 +99,12 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
           )}
         </Section>
       )}
-      {started.length > 0 && (
-        <Section name="started" heading={PEERS_COPY.started(started.length)}>
+      {started.length + pending.length > 0 && (
+        <Section name="started" heading={PEERS_COPY.started(started.length + pending.length)}>
           {started.map((peer) => (
             <PeerTree key={peer.target} peer={peer} depth={0} path={[appSessionId]} tree={tree} />
           ))}
+          {waiting}
         </Section>
       )}
       {ended.length > 0 && (

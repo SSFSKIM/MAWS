@@ -200,6 +200,8 @@ export type Rl10Context = {
    * Given only where the message kind is built and on.
    */
   press?: (frame: Record<string, unknown>) => Promise<(() => HeldWord | null) | null>;
+  /** RW10 G8: judge a waking send again against the launch that came up. */
+  wake?: (frame: Frame) => Promise<() => boolean>;
   now(): number;
   log(line: string): void;
   /** RW6: the name of sminos's operation ledger, as its hello or a `ledger` frame says it; null from one that names none. */
@@ -729,6 +731,17 @@ export class Rl10 {
     let project: string | null;
     if (name === 'spawn') {
       project = typeof args.checkout === 'string' ? this.members.projectOfCheckout(args.checkout) : null;
+    } else if (name === 'send.waking') {
+      if (!this.#sminos.includes(name)) return { ok: false, reason: 'not-offered' };
+      if (action.context !== undefined || action.session !== undefined || action.requestDigest !== undefined ||
+          typeof args.session !== 'string' || typeof args.text !== 'string' || !isSendText(args.text) || args.text.trimStart().startsWith('/') ||
+          (args.resume !== undefined && typeof args.resume !== 'boolean') ||
+          Object.keys(args).some((key) => !['session', 'text', 'resume'].includes(key))) return { ok: false, reason: 'malformed' };
+      // Until this link has restated membership, the prior owner's grant
+      // cannot authorize even a launch without the words.
+      const member = this.members.get(args.session);
+      if (member?.lane !== 'A' || !this.members.knows(args.session)) return { ok: false, reason: 'unavailable' };
+      project = member.project;
     } else {
       const session = args.session;
       if (typeof session !== 'string') return { ok: false, reason: 'malformed' };
@@ -1034,6 +1047,12 @@ export class Rl10 {
         return this.#reach(frame);
       case 'snapshots':
         return this.#rebuild.answer(frame);
+      case 'wake?': {
+        if (!this.#ctx.wake || !this.#sminos.includes('send.waking') || typeof frame.id !== 'string') return this.#unknown(frame);
+        const grant = await this.#ctx.wake(frame).catch(() => () => false);
+        if (connection === this.#live) connection.send({ t: 'wake', id: frame.id, allow: grant() });
+        return;
+      }
       case 'rpc-result':
         return this.#result(frame);
       case 'queried':

@@ -2,6 +2,9 @@
 // key/value list, a row with a quiet trailing note, a text button, Reveal in Finder, and a settings source's word.
 import { useState, type ReactNode } from 'react';
 import type * as z from 'zod';
+import { useSessions } from '../stores/sessions';
+import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
 import { ipc } from '../ipc/client';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../ui/tip';
 import { PERMISSIONS, SHARED } from './copy';
@@ -122,6 +125,8 @@ export const Mono = ({ children }: { children: ReactNode }) => <code className="
 // the session's directories (ruled 2026-09-29); a refusal is said beside the button, the path stays on screen to copy.
 // P5 O6 M4: `machine` is the machine whose answer named the path (the session's), which reveals it in its own Finder.
 export function RevealButton({ path, machine, children, ...data }: { path: string; machine: MachineRef; children: ReactNode } & DataAttributes) {
+  const remote = useSessions((s) => s.listedMachines.has(machine));
+  const name = useMachines((s) => machineName(s.machines, machine, ipc.localMachine));
   const [refused, setRefused] = useState(false);
   const reveal = async () => {
     const result = await ipc.invoke('settings.reveal', { path }, { machine });
@@ -130,7 +135,7 @@ export function RevealButton({ path, machine, children, ...data }: { path: strin
   return (
     <>
       {refused && <span className="text-fg-faint">{SHARED.revealRefused}</span>}
-      <TextButton {...data} onClick={() => void reveal()} tip={path}>
+      <TextButton {...data} onClick={() => void reveal()} tip={path} unavailable={remote ? `Reveal it on ${name}, not on this Mac.` : null}>
         {children}
       </TextButton>
     </>
