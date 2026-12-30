@@ -836,7 +836,7 @@ export const ORG = {
   enrollWaiting: (name: string) => `Waiting for ${name} to post its key…`,
   enrollCodeGone: 'The code was shown once, when it was made. For a new one, cancel and enroll again.',
   enrollFields: { name: 'Name', ref: 'Ref', keyId: 'Key id' },
-  enrollCompare: 'Compare these with mawsd keys --json on the machine. Approve only if all three match.',
+  enrollCompare: 'Compare these with the window or terminal on the other machine. Approve only if all three match.',
   enrollApproveBy: (time: string) => `You can approve it until ${time}. Until then nothing changes.`, // RW11 H3
   enrollApproveStopped: (time: string) => `You can approve it until ${time}. It works again once you do.`, // RW11 H3: the machine's MAWS is older
   rightsOwner: 'owner',

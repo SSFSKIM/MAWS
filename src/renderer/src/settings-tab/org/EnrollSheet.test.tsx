@@ -83,7 +83,7 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     // the machine posted its key: what to compare, and the code gone for good
     emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE }) }));
     for (const value of [CANDIDATE.name, CANDIDATE.ref, CANDIDATE.keyId]) expect(within(sheet).getByText(value).className).toContain('font-mono');
-    expect(within(sheet).getByText('Compare these with mawsd keys --json on the machine. Approve only if all three match.')).toBeTruthy();
+    expect(within(sheet).getByText('Compare these with the window or terminal on the other machine. Approve only if all three match.')).toBeTruthy();
     expect(document.body.innerHTML).not.toContain(CODE);
     fireEvent.click(within(sheet).getByRole('button', { name: 'Approve…' }));
     await vi.waitFor(() => expect(sent('org.enroll.approve')).toEqual([{ generation: 1, digest: CANDIDATE.digest }]));

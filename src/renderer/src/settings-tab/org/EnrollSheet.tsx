@@ -5,10 +5,10 @@
 // - It takes a name, or starts as "Re-enroll <machine>" from that machine's row. Make a code starts the enrollment
 //   (`org.enroll.start`), and the code it answers is shown once, here only, with Copy: no status carries it, nothing
 //   logs it, and the sheet drops it once the machine posts its key, the enrollment ends or the sheet closes. Beside it,
-//   what the machine runs: `mawsd enroll`, the code pasted at its hidden prompt and never passed as an argument, with
-//   `--replace` while the machine is still enrolled; and when the code stops working.
-// - It waits until the machine posts its key, then shows the name, ref and key id to compare with `mawsd keys --json` on
-//   the machine, and Approve names that candidate (`{generation, digest}`); Touch ID follows in main.
+//   where to paste it in MAWS on a Mac or how to install this same build on Linux, and when the code stops working.
+//   While the machine is still enrolled, replacing its key calls for an explicit `mawsd enroll --replace`.
+// - It waits until the machine posts its key, then shows the name, ref and key id to compare with the machine’s window
+//   or prompt, and Approve names that candidate (`{generation, digest}`); Touch ID follows in main.
 // - Every start refusal and every end has its own line: a problem the status names (an expiry, `key-changed`, …), the
 //   sign-in ending, an approval answered `stale` (it ended or its key changed before Touch ID) or `cancelled` with why
 //   (it ended while Touch ID was open). The person's own cancel at Touch ID says nothing and leaves Approve.
