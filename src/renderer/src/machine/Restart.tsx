@@ -45,7 +45,7 @@ export interface Restart {
 }
 
 /** `look`: reads the machine again, where it isn't as this page has it. */
-export function useRestart({ ref: machine, name }: MachineState, look: () => Promise<boolean>): Restart {
+export function useRestart({ ref: machine, name }: Pick<MachineState, 'ref' | 'name'>, look: () => Promise<boolean>): Restart {
   const [going, setGoing] = useState<RestartPress | null>(null);
   const [told, setTold] = useState<Told | null>(null);
   const [open, setOpen] = useState<Open | null>(null);

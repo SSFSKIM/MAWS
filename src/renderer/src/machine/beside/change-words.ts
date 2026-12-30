@@ -49,7 +49,7 @@ export const CHANGE = {
   older: (machine: string) => `To change it from here, ${machine} needs a newer MAWS.`,
   more: (name: string) => `More for ${name}`,
   chats: (machine: string) => `Chats that run on ${machine} may take this on while they run, other people’s too.`,
-  groups: (machine: string) => ({ added: 'Added', raised: 'Brought up to this Mac’s', otherwise: `On ${machine} it is otherwise. Tick what this Mac’s should replace`, asked: '' }),
+  groups: (machine: string) => ({ added: 'Added', raised: 'Brought up to this Mac’s', otherwise: `Different on ${machine}. Tick what to replace with this Mac’s`, asked: '' }),
   runs: 'Runs code there:',
   cancel: 'Cancel', close: 'Close', stop: 'Stop', stopping: 'Stopping…',
   going: (machine: string) => `Asking ${machine}…`,

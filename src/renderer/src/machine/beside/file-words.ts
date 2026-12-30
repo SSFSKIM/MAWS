@@ -92,6 +92,7 @@ export const FILES_REFUSED = (machine: string): Record<(typeof WHY_FILES)[number
   elsewhere: `A link on ${machine} leads to where MAWS doesn’t write, so it was left`,
   linked: `A part of it is a link on ${machine}, so it was left`,
   alias: `${machine} takes two names for the same file, so it was left`,
+  'too-large': 'Together, the files would make the skill too large to read',
   taken: `${machine} has something else of that name there`,
   disk: `It couldn’t be written on ${machine}, or what it had couldn’t be kept. Its disk may be full`,
   here: 'It changed on this Mac since you looked it over, so it wasn’t sent',

@@ -6,6 +6,7 @@ import { beside } from '@shared/customized/beside';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_TERMINALS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { twoSetups } from '../../../../../test/support/customized';
+import { MACHINE_RESTART_CAPABILITY } from '@shared/machine/restart';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useDialogs } from '../../sessions/dialogs';
 import { resetSpawnTargets, useRemoteSpawn } from '../../sessions/spawn-target';
@@ -153,6 +154,24 @@ describe('what is missing on it', () => {
     expect(row('sessions').queryByRole('button')).toBeNull();
     await past(61_000);
     expect(row('sessions').getByRole('button', { name: 'Restart…' })).toBeTruthy();
+  });
+
+  it('waits for stopped terminals before typing a setup line, and offers the repair first', async () => {
+    const out = { claude: { is: 'signed-out', looked: iso() } } as const;
+    roster(mini({ ...out, terminals: { is: 'down', why: 'stopped' } }, { capabilities: [...PEERS, MACHINE_RESTART_CAPABILITY] }));
+    sheet({ press: 'sign-in-claude' });
+    await past(50);
+    expect(pty.alive).toBe(false);
+    expect(button('Sign in…')).toBeNull();
+    replies.set('machines.stops', { answered: true, question: 'q', can: 'yes', stops: [], goesOn: [], known: { stops: true, goesOn: true } });
+    replies.set('machines.restart', { is: 'refused', why: 'unavailable' });
+    fireEvent.click(button('Restart terminals')!);
+    await past(50);
+    expect(document.querySelector('[data-machine-there] code')?.textContent).toBe('mawsd restart');
+    roster(mini(out));
+    await past(50);
+    expect(pty.alive).toBe(true);
+    expect(button('Restart terminals')).toBeNull();
   });
 
   it('gives the line to run there to one who can open no terminal there', () => {

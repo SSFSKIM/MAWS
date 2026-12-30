@@ -57,14 +57,19 @@ export class ApplyingFiles {
     const home = env.HOME || homedir();
     const where: Where = { home, folder: env.CLAUDE_CONFIG_DIR || join(home, '.claude'), platform: this.deps.platform ?? process.platform };
     if (where.folder !== folder) return { is: 'changed' };
-    void sweepReplaced(home, Date.now());
+    if (where.platform === 'linux') void sweepReplaced(home, Date.now());
     const halt = (): void => { if (stopped()) throw new No({ is: 'stopped' }); };
     try {
       const skill = item.do.startsWith('skill-');
       const id = skill ? 'skills/' + item.id : item.id;
       const initial = await lookingAt(where, key);
       if (!initial) throw new No(refused('elsewhere'));
-      if (await thereIs(initial.root)) await recover(initial.root, initial.where);
+      const pending = await thereIs(initial.root) ? await recover(initial.root, initial.where) : new Set<string>();
+      if (pending.size) {
+        const path = join(initial.root, id);
+        const parent = await initial.place(dirname(path));
+        if (pending.has(path) || (parent && typeof parent !== 'string' && pending.has(join(parent.real, basename(path))))) throw new No(refused('disk'));
+      }
       const look = async (): Promise<{ l: Looking; found: Found }> => {
         const l = await lookingAt(where, key); // a look has a bound of its own, so each is a new one
         if (l === null) throw new No(refused('elsewhere'));
@@ -80,6 +85,7 @@ export class ApplyingFiles {
       const wanted = item.do === 'skill-put' || item.do === 'text-put' ? await this.#read(item, bundle) : [];
 
       const first = await look();
+      if (first.found.is === 'there' && pending.has(first.found.real)) throw new No(refused('disk'));
       const existing = first.found.is === 'there' || first.found.is === 'other' ? await this.#entry(first.l, id, false) : null;
       judge(first);
       halt();
@@ -98,6 +104,8 @@ export class ApplyingFiles {
               halt();
               await this.#write(made, file.path, wanted[at]!, file.program === true, file.private === true);
             }
+            const merged = await first.l.files(made, ['skill', item.id], place);
+            if (typeof merged === 'string') throw new No(refused(merged === 'too-large' ? 'too-large' : 'disk'));
           } else if (item.do === 'text-put') {
             const mode = old ? (await lstat(place)).mode : undefined;
             const secret = item.private === true || isKeyFile(id) || isKeyFile(place);
@@ -114,9 +122,12 @@ export class ApplyingFiles {
           if (at === null || at.ino !== held.ino || at.dev !== held.dev) throw new No({ is: 'changed' });
         },
       });
-      const { l, found } = await look();
-      if (remove ? found.is !== 'absent' : found.is !== 'there' || !this.#same(l, item, found, wanted)) return { is: 'unknown' };
-      return { is: 'done', ...(kept !== null && { kept }) };
+      const saved = kept === null ? {} : { kept };
+      try {
+        const { l, found } = await look();
+        const done = remove ? found.is === 'absent' : found.is === 'there' && this.#same(l, item, found, wanted);
+        return { is: done ? 'done' : 'unknown', ...saved };
+      } catch { return { is: 'unknown', ...saved }; }
     } catch (error) {
       if (error instanceof Moved) return { is: 'changed' };
       return error instanceof No ? error.end : refused('disk');

@@ -284,7 +284,7 @@ export function registerApply(on: HostOn, deps: ApplyDeps): void {
     const l = await lookingAt({ home, folder: env.CLAUDE_CONFIG_DIR || join(home, '.claude'), platform: deps.platform ?? process.platform }, key);
     return l === null ? { is: 'unread' as const } : textOf(l, id, TEXT_MAX);
   });
-  void deps.captureEnv().then((env) => sweepReplaced(env.HOME || homedir(), Date.now())).catch(() => {});
+  if ((deps.platform ?? process.platform) === 'linux') void deps.captureEnv().then((env) => sweepReplaced(env.HOME || homedir(), Date.now())).catch(() => {});
   on('customization.applied', async () => {
     const env = await deps.captureEnv();
     deps.reloadAll(env.HOME || '/');
