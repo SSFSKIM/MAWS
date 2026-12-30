@@ -81,7 +81,7 @@ describe('QuestionCard', () => {
     const { onRetract, onDraft } = card({ ...CLASH, queued }, { live: false });
     expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.getByText('Keep the earlier sailing')).toBeTruthy();
-    expect(screen.getByText('Queued. The session is stopped and gets this when it resumes.')).toBeTruthy();
+    expect(screen.getByText('Queued. The session may start automatically to pick up your answer.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Take back' }));
     expect(onRetract).toHaveBeenCalledWith('page-1601a001');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));

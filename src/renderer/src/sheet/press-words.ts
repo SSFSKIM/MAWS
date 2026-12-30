@@ -93,7 +93,8 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
       else if (standing.state === 'unknown') cards.set(line.id, { key: line.key, answer, words: W.notKnown, takeBack: false, edit: false, again: press.key });
       else if ('receipt' in standing && standing.receipt.sheet === 'appended' && !Object.hasOwn(standing.verdicts, line.key) && !settling.has(line.id)) {
         const shown = open.get(line.id)!.queued?.key === line.key;
-        cards.set(line.id, { key: line.key, answer, words: queuedWords(standing.receipt, mac, live), takeBack: true, edit: shown, again: null });
+        const words = answer === 'dismiss' ? SHEET_WORDS.queuedWord : queuedWords(standing.receipt, mac, live);
+        cards.set(line.id, { key: line.key, answer, words, takeBack: true, edit: shown, again: null });
       }
     }
   }

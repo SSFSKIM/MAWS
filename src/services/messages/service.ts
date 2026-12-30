@@ -14,7 +14,7 @@ import { clickTarget, linkPaths } from '@shared/files/named';
 import type { DoorReply } from '@shared/inbox-store/source';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
 import { PAGE, putAway, spokeAt, takesReply, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessageReplied, type MessageReply, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type MessagesWithin, type ToldMessage, type ToldReply } from '@shared/messages/model';
-import { ownWords, replyWords } from '@shared/messages/reply-words';
+import { ownWords } from '@shared/messages/reply-words';
 import { QUIET_MS } from '@shared/triage/place';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
@@ -419,7 +419,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
     if (send === undefined) return { ok: false, why: WORDS.noWay };
     const reply: KeptReply = { key, message: keyOf(entry), session, text: text.trim(), at: now(), state: 'sending', why: null, readTo: record === null ? 0 : Math.max(0, spokeAt(record.person, readTo(record))) };
     index.replies.add(reply);
-    const { outcome, words, id } = await send(session, replyWords(entry, text)).catch((): SendOutcome => ({ outcome: 'unknown', words: '', id: null }));
+    const { outcome, words, id } = await send(session, reply.text).catch((): SendOutcome => ({ outcome: 'unknown', words: '', id: null }));
     if (outcome === 'refused') {
       index.replies.drop(key);
       return { ok: false, why: whyRefused(words) };

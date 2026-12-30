@@ -250,7 +250,7 @@ test.describe('the sheet on the cards screen', () => {
     const before = await gestures(phone);
     await card(page, 'q1').getByRole('radio', { name: 'Way 1a' }).click();
     await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
-    await expect(card(page, 'q1').getByText('Queued. The session is stopped and gets this when it resumes.')).toBeVisible({ timeout: 20_000 });
+    await expect(card(page, 'q1').getByText('Queued. The session may start automatically to pick up your answer.')).toBeVisible({ timeout: 20_000 });
     const [answer] = inboxOf(world.sheet.home, TERM_STOPPED);
     expect(answer).toMatchObject({ kind: 'answer', id: 'q1', by: 'desk' });
     expect(await gestures(phone)).toBe(before + 1);
@@ -286,7 +286,7 @@ test.describe('the sheet on the cards screen', () => {
     const before = await gestures(phone);
     await card(page, 'q2').getByRole('radio', { name: 'Way 2b' }).click();
     await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
-    await expect(card(page, 'q2').getByText('Queued. The session is stopped and gets this when it resumes.')).toBeVisible({ timeout: 20_000 });
+    await expect(card(page, 'q2').getByText('Queued. The session may start automatically to pick up your answer.')).toBeVisible({ timeout: 20_000 });
     expect(inboxOf(world.sheet.home, RUN_STOPPED)).toEqual([expect.objectContaining({ kind: 'answer', id: 'q2', picks: ['Way 2b'], by: 'desk' })]);
     expect(await gestures(phone)).toBe(before + 1);
   });
