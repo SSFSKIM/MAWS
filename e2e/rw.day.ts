@@ -159,6 +159,9 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
           await unchanged();
         }
         await shoot('02-both-ask');
+        const notices = page.locator('[data-toast-viewport] > li').filter({ hasText: /Bash:/ });
+        await expect(notices.first()).toBeVisible();
+        expect(await notices.evaluateAll(rows => rows.filter(r => r.scrollWidth > r.clientWidth + 1).length), 'approval words stay inside the toast').toBe(0);
         await b.request('session.answer', { appSessionId: app.id, requestId: 'rw-permission-' + app.ordinal, answer: { kind: 'permission', decision: 'allow', scope: 'once' } });
         await expect(asks(app)).toHaveCount(0, budget);
         expect(stage.reached(app, 'settled')).toBe(1);
