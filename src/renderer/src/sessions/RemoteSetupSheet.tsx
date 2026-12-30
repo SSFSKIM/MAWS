@@ -60,16 +60,17 @@ function TrustSetup({ request }: { request: Extract<SetupRequest, { kind: 'trust
     const { checkout } = target;
     if (checkout === null) return; // a refused Send had a place: only that place's trust is asked
     let live = true;
-    void checkTrust(target.machine, target.name, checkout).then((read) => {
-      if (!live) return;
+    void checkTrust(target.machine, target.name, checkout, target.folder?.binding).then((read) => {
+      if (!live || !showing(request)) return;
       if (read.ok) setTrust(read.trust);
       else setError(read.words);
     });
     return () => {
       live = false;
     };
-  }, [target]);
+  }, [request, target]);
   const accept = () => {
+    if (!showing(request)) return;
     useRemoteSpawn.getState().choose(request.tab, { ...target, trust: 'accepted' });
     closeDialog();
     request.then?.();

@@ -20,7 +20,10 @@ export const layoutDepartures: WindowStore = {
       const session = sessionOfSpace(space);
       if (tab === null) return session !== null && wordsLeftHere(session).length > 0;
       if (tab.kind === 'artifact') return artifactUnsaved({ surface: 'main', space, tabId: tab.id });
-      const entry = tab.kind === 'file' ? useViewer.getState().entries.get(documentOf(session, tab.id)) : undefined;
+      if (tab.kind !== 'file') return false;
+      const viewer = useViewer.getState();
+      if (session !== null && viewer.holdsEdit(session, tab.id)) return true;
+      const entry = viewer.entries.get(documentOf(session, tab.id));
       return entry !== undefined && (entry.dirty || entry.theirs !== null || entry.saving);
     });
     for (const machine of lost) toast({ level: 'info', text: REMOVED_WORDS(told.get(machine)!.name), actions: [], dismissible: true });

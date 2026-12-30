@@ -667,6 +667,13 @@ export const sessionsOn = (state: Held, machine: MachineRef): AppSessionId[] =>
  */
 export function withoutMachine<S extends Held>(state: S, machine: MachineRef, holds: (space: SpaceKey, tab: TabRef) => boolean): S {
   const goes = (key: SpaceKey) => (tab: TabRef): boolean => {
+    // Files can hold the very same remote file beside the chat. Its machine then lives in the
+    // tool's params, and its unsaved edits belong to the file's document, not the tool id.
+    if (tab.kind === 'tool' && tab.toolId === 'files') {
+      const params = state.panelParams[tab.id] as { file: string; machine?: string } | undefined;
+      if (params?.machine !== machine || !model.paramsHoldFile(params)) return false;
+      tab = model.toRef({ kind: 'file', path: normalizeLexically(params.file), line: null, machine, appSessionId: sessionOfSpace(key) });
+    }
     const session = sessionIn(tab);
     return (session === null ? 'machine' in tab && tab.machine === machine : machineOf(session) === machine) && !holds(key, tab);
   };
@@ -674,7 +681,7 @@ export function withoutMachine<S extends Held>(state: S, machine: MachineRef, ho
   for (const key of spaceKeys(next)) {
     next = writeMain(next, key, (main) => model.dropTabs(main, goes(key)));
     const refs = surfaceRefs(next, sessionOfSpace(key));
-    const left = refs.filter((ref) => ref.tab === undefined || !goes(key)(ref.tab));
+    const left = refs.filter((ref) => !goes(key)(toMain(ref)));
     if (left.length < refs.length) next = writeSide(next, key, left);
   }
   const { expandedProjects } = next.regions.sidebar;

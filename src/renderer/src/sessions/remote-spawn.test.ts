@@ -20,6 +20,7 @@ import { browser, resetBrowser } from '../tools/browser/store';
 import { browserTab } from '../test-support/browser';
 import { resetSpawnedHere, useSpawnedHere } from './spawned-here';
 import { firstSendPending, queueFirstSend, resetRemoteSpawn, sendFirstOnce, spawnOnMachine, lowered, SPAWN_WORDS, stricterMode, restoreHeldAttempts, spawnTargetOf, spawnUnconfirmed, takeFirstSend, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
+import { setChatReader } from './chat-member';
 
 const LOCAL_TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
 const KEY = 'repo:github.com/acme/app' as OrgKey;
@@ -113,6 +114,21 @@ describe('a spawn on another machine', () => {
     await mine.fake.reply('session.spawn', ok);
     await expect(mine.run).resolves.toEqual({ started: true, note: SPAWN_WORDS.lowered('mini') });
     expect((mine.fake.invoked('session.spawn') as { permission_mode: string }[]).map((input) => input.permission_mode)).toEqual(['auto', 'default']);
+  });
+
+  it('is asked no second time once another account reads here', async () => {
+    try {
+      const doc = docOf([paragraph(textNode('fix the build'))]);
+      const fake = fakeClient({ 'session.intent.discard': { leftover: null } });
+      const run = spawnOnMachine({ from: LOCAL_TAB, target, s: serializeDraft(doc, { sessionId: null, cwd: '' }), doc, intent: { model: null, effort: null, location: null }, mode: 'auto', own: 'auto' }, fake.client);
+      setChatReader('other');
+      await fake.fail('session.spawn', 'refused', 'internal', { refusal: 'ceiling' });
+      await expect(run).resolves.toEqual({ started: false, words: SPAWN_WORDS.cancelled, again: null });
+      expect(fake.invoked('session.spawn')).toHaveLength(1);
+    } finally {
+      setChatReader(undefined);
+      localStorage.clear(); // whose chat it was
+    }
   });
 
   it('a check on a start its machine took tells of that one: refused, nothing else is started by itself', async () => {

@@ -12,6 +12,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { ipc } from '../../ipc/client';
 import { placeKey, usePlace } from '../../ipc/place';
+import { useUnstartedFolder } from '../../panel/unstarted-folder';
 import { useSessionStanding } from '../../panel/session-standing';
 import type { PanelToolContext } from '../../panel/tool';
 import { useMachines } from '../../stores/machines';
@@ -64,7 +65,8 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   // What fills the tab while it has no terminal: why none can start, else that it is on its way. A tab told which folder
   // to start in needs no record of its session.
   const { cwd } = state.params;
-  const placed = cwd !== undefined && cwd !== '' && (state.owner ?? appSessionId) !== null;
+  const unmade = useUnstartedFolder(appSessionId); // RW9 F8: this Mac's, before the chat
+  const placed = unmade !== null || (cwd !== undefined && cwd !== '' && (state.owner ?? appSessionId) !== null);
   const lostTouch = state.params.there?.machine ?? place.machine;
   const pending: StandingState | null = id
     ? null
@@ -78,10 +80,10 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   useOffersBeside(appSessionId ?? ('' as AppSessionId), visible && said !== null && 'act' in said && said.act !== undefined); // RW9 F2: the line under the chat's heading leaves the press to this
 
   // A tab restored with no session starts its terminal in the first session shown, and one of a chat set to another
-  // machine once there is a folder to start in there.
+  // machine once there is a folder to start in there, or on this Mac once one is chosen.
   useEffect(() => {
     if (!id) ensureTerminal(state, { appSessionId, session });
-  }, [id, state, appSessionId, session, before]);
+  }, [id, state, appSessionId, session, before, unmade]);
 
   // RW9 F5: what kept a shell from starting on another machine is over: the machine is back, or the chat's folder there was
   // opened again. A tab whose shell never ran, or that couldn't be looked for, tries again by itself, once for each.
@@ -125,7 +127,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   // A shell can outlive both a change of machine and the chat becoming a session. Its path
   // may even be spelled exactly the same on the other machine.
   const elsewhere = info !== null && !neverRan(info) && info.machine !== place.machine;
-  const directory = place.at === 'folder' ? place.folder.path : gone === null ? shownDirectory : null;
+  const directory = place.at === 'folder' ? place.folder.path : (unmade ?? (gone === null ? shownDirectory : null));
   const moved = info !== null && !neverRan(info) && (elsewhere || (directory !== null && info.cwd !== directory));
   const destination = place.at === 'session' ? machineName(machines, place.machine, ipc.localMachine) : place.name;
 
@@ -203,13 +205,13 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
         </div>
       ) : null}
       {moved ? (
-        <div role="status" aria-label={place.at === 'session' ? 'worktree warning' : 'folder notice'} className={`${bar} text-fg`}>
+        <div role="status" aria-label={place.at === 'session' && unmade === null ? 'worktree warning' : 'folder notice'} className={`${bar} text-fg`}>
           <span className="min-w-0 [overflow-wrap:anywhere]">
             {TERMINAL.stillIn} <code className="font-mono">{info.cwd}</code>
             {elsewhere ? ` ${TERMINAL.on(remoteName ?? TERMINAL.thisMac)}` : ''}
             {directory !== null ? (
               <>
-                {place.at === 'session' ? '; the session now runs in' : TERMINAL.setTo} <code className="font-mono">{directory}</code>
+                {place.at === 'session' && unmade === null ? '; the session now runs in' : TERMINAL.setTo} <code className="font-mono">{directory}</code>
                 {elsewhere ? ` ${TERMINAL.on(destination)}` : ''}
               </>
             ) : null}.

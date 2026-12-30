@@ -30,6 +30,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { IpcError } from '@shared/ipc/errors';
+import { FOLDER_TRUST_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MawsBridge, ProjectRecord } from '@shared/ipc/schema';
 import type { FolderEntry } from '@shared/ipc/schema/machine';
 import { SPAWN_HOME_CAPABILITY } from '@shared/ipc/schema/session';
@@ -290,8 +291,14 @@ export async function listFolders(
   return result.ok ? { ok: true, page: result.value } : { ok: false, words: setupErrorWords(result.error, name) };
 }
 
-/** The folder's trust as the machine reads it. */
-export async function checkTrust(machine: MachineRef, name: string, directory: string, client: MawsBridge = ipc): Promise<{ ok: true; trust: TrustState } | { ok: false; words: string }> {
+/** Review the same folder Send names. Only an older peer or an unbound place uses the home-only setup read. */
+export async function checkTrust(machine: MachineRef, name: string, directory: string, binding?: string, client: MawsBridge = ipc): Promise<{ ok: true; trust: TrustState } | { ok: false; words: string }> {
+  if (binding !== undefined && useMachines.getState().machines.get(machine)?.capabilities?.includes(FOLDER_TRUST_CAPABILITY)) {
+    const result = await client.invoke('folder.trust', { binding }, { machine });
+    if (!result.ok) return { ok: false, words: setupErrorWords(result.error, name) };
+    if (result.value.status === 'refused') return folderRefusal(result.value.reason, name);
+    return { ok: true, trust: result.value.trust };
+  }
   const result = await client.invoke('session.trust.check', { directory }, { machine });
   return result.ok ? { ok: true, trust: result.value } : { ok: false, words: setupErrorWords(result.error, name) };
 }
@@ -310,14 +317,16 @@ export async function isProjectThere(target: SpawnTarget, client: MawsBridge = i
   return listed?.ok !== true || at(listed.value.projects);
 }
 
+function folderRefusal(reason: string, name: string): { ok: false; words: string } {
+  const { title, detail } = folderNotice(reasonOf(reason), name);
+  return { ok: false, words: detail === undefined ? title : `${title}. ${detail}` };
+}
+
 /** RW9 F1: opens a folder there for the chat (the sheet's Open); in words where the machine refuses. */
 export async function openFolderThere(machine: MachineRef, name: string, path: string, open: boolean, client: MawsBridge = ipc): Promise<{ ok: true; target: SpawnTarget; tools: boolean } | { ok: false; words: string }> {
   const result = await client.invoke('folder.open', { path, ...(open && { open: true as const }) }, { machine });
   if (!result.ok) return { ok: false, words: setupErrorWords(result.error, name) };
-  if (result.value.status === 'refused') {
-    const { title, detail } = folderNotice(reasonOf(result.value.reason), name);
-    return { ok: false, words: detail === undefined ? title : `${title}. ${detail}` };
-  }
+  if (result.value.status === 'refused') return folderRefusal(result.value.reason, name);
   const { path: real, id, binding, name: label, tools } = result.value;
   return { ok: true, tools, target: { machine, name, checkout: real, key: null, label, folder: { path: real, id, binding } } };
 }

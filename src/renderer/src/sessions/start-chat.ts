@@ -31,12 +31,12 @@ import { docOfDraft, draftOf, isEmptyDoc, liveDraftDoc } from '../composer/edito
 import { boxOf, giveBackWords, untilStored, watchAcceptedSends } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
-import { boxWords, withoutFiles } from '../intents/box-words';
+import { boxWords, withoutFiles, type BoxDoc } from '../intents/box-words';
 import { press } from '../intents/press';
 import { ipc } from '../ipc/client';
 import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { isRemoteLaneB, useRemoteLaneB } from '../lane-b/remote-session';
-import { draftHeldAs, keepsFilesHere, readRemoteDraft, saveRemoteDraft, tookRemoteDraft, whenKept } from '../lane-b/remote-drafts';
+import { draftHeldAs, readRemoteDraft, saveRemoteDraft, tookRemoteDraft, whenKept } from '../lane-b/remote-drafts';
 import { heldWords, sessionControls } from '../session/controls/controls-for';
 import { setStarting } from '../stores/composer';
 import { draftGone, intentOf, intentsListed, tellWords, useIntents } from '../stores/intents';
@@ -44,10 +44,10 @@ import { toast } from '../stores/notices';
 import { useHubAccess } from '../stores/hub-access';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
-import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { applyStart, followStarts, forgetStart, holdsWords, letGo, startOf, useStarts } from '../stores/starts';
 import { useTranscriptStore } from '../stores/transcript';
+import { chatVisible, onChatReader, sameChatReader } from './chat-member';
 import { intentWritesSettled, writingIntent } from './intent-writes';
 import { moveToSession } from './move-to-session';
 import { holdsSend, placeStateOf } from './place-state';
@@ -68,6 +68,7 @@ export const SHOWN_FIRST_MS = 1_000;
 const AGAIN_MS = 2_000;
 /** The files the New chat's intent keeps with a message on its way, at most: one request to this Mac's services has room for no more. */
 const WHOLE_MAX_BYTES = 32 * 1024 * 1024;
+export const fitsFirstMessage = (doc: ComposerDoc): boolean => attachmentsOf(doc).reduce((sum, { bytes }) => sum + bytes, 0) <= WHOLE_MAX_BYTES;
 export const UNSAVED_WORDS = 'Not started: your message couldn’t be saved on this Mac first';
 
 /** Whether the machine starts a chat in the folder that is open there, and answers for the chat before its first message. */
@@ -123,7 +124,8 @@ export interface ChatStartRequest {
 export async function startChat(request: ChatStartRequest, client: MawsBridge = ipc, instead?: 'default'): Promise<void> {
   const { from, target, doc, intent: drawn, keep } = request;
   const { machine, name, checkout, folder } = target;
-  if (checkout === null) return;
+  if (checkout === null || !chatVisible(from, true)) return;
+  const current = sameChatReader();
   const message = crypto.randomUUID();
   const start: ChatStart = { tab: from, machine, name, message, pressedAt: Date.now(), stands: 'going', asking: false, cut: false, session: null, why: null };
   const mine = () => startOf(from)?.message === message;
@@ -132,15 +134,16 @@ export async function startChat(request: ChatStartRequest, client: MawsBridge = 
   const version = new Date().toISOString();
   pressed.set(from, { message, doc, version });
   applyStart(start);
-  const whole = attachmentsOf(doc).reduce((sum, { bytes }) => sum + bytes, 0) <= WHOLE_MAX_BYTES;
+  const whole = fitsFirstMessage(doc);
   const kept = keep(draftOf(doc, version, { whole })).catch(() => ({ ok: false }));
   if (writingIntent(from)) await intentWritesSettled(from);
+  if (!current()) return;
   const stored = useSetup.getState().intents.get(from);
   const intent = stored ?? drawn;
   const mode = loweredTo(instead, stored?.permissionMode ?? request.mode);
   modes.set(message, mode);
   if (mode === instead) lowered.add(message);
-  else if (instead === undefined && lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void startChat(request, client, 'default') });
+  else if (instead === undefined && lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void (current() && startChat(request, client, 'default')) });
   let word: string | undefined;
   if (folder !== undefined) {
     const asked = await client.invoke('folder.entry', { binding: folder.binding }, { machine }).catch(() => null);
@@ -149,6 +152,7 @@ export async function startChat(request: ChatStartRequest, client: MawsBridge = 
     word = asked.value.word;
   }
   if (!(await kept).ok) return void ended({ from: 'link', reason: 'unsaid', words: UNSAVED_WORDS });
+  if (!current()) return;
   if (was && !useSetup.getState().intents.has(from)) return void (pressed.delete(from), forgetStart(from)); // discarded in another window meanwhile
   const spawn: SessionSpawnInput = {
     checkout: folder?.path ?? checkout, // the real path, which its machine compares; the other may be a link's
@@ -195,6 +199,7 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
   const from = start.tab as AppSessionId;
   const to = start.session as AppSessionId;
   const { message } = start;
+  const current = sameChatReader();
   const cut = () => startOf(from)?.cut !== false;
   const mine = pressed.get(from)?.message === message ? pressed.get(from)! : null;
   await until(() => useSessions.getState().records.has(to), [useSessions], RECORD_WAIT_MS);
@@ -206,14 +211,17 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
     if (cut() && useLayout.getState().shown !== from) await new Promise((resolve) => setTimeout(resolve, SHOWN_FIRST_MS));
   }
   await intentsListed(client);
-  const shown = mine === null ? undefined : liveDraftDoc(from);
+  if (!current()) return;
+  const shown = mine === null ? undefined : liveDraftDoc(from); // before the tab moves; another window's box may never have shown these words
   const taken = await client.invoke('intent.startTake', { tab: from });
+  if (!current()) return;
   if (!taken.ok || !taken.value.won) {
     // Main follows every started session. Its record here confirms the destination even while
     // another window retains the New chat as a backup (an attachment too large to store there).
     // Discard of that backup is also confirmation; a failed recovery leaves it in place.
     const confirmed = () => !start.cut || useSessions.getState().records.has(to) || !useSetup.getState().intents.has(from);
     await until(() => confirmed() || startOf(from) !== start, [useSetup, useStarts, useSessions]);
+    if (!current()) return;
     if (confirmed()) return moveToSession(from, to, client);
     const next = startOf(from); // main offers the same start again if the winning window closed
     if (next?.message === message) return moveIn(next, client);
@@ -226,8 +234,9 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
   if (mine === null && (!useSessions.getState().records.has(to) || !intentOf(message))) {
     let denied = 0;
     for (;;) {
+      if (!current() || startOf(from)?.message !== message) return;
       const read = await readRemoteDraft(client, to);
-      if (startOf(from)?.message !== message) return;
+      if (!current() || startOf(from)?.message !== message) return;
       if (read.ok) {
         recovered = read.value;
         break;
@@ -252,20 +261,23 @@ async function moveIn(start: ChatStart, client: MawsBridge): Promise<void> {
   if (!left && taken.value.sends && mine !== null) landed = await sendFirst(start, to, mine.doc, client);
   else {
     const doc = shown ?? (await wordsOf(from, mine));
+    if (!current()) return;
     const kept = left ? asMessage(client, to, message, doc, false) : doc === null || isEmptyDoc(doc) ? null : giveBack(client, to, lacking(recovered, doc), start.name, null);
     moveToSession(from, to, client);
     await kept;
   }
+  if (!current()) return;
   if (landed !== null) draftGone(client, to, landed);
   pressed.delete(from);
   // the New chat first: a run that finds the start without it has nothing left to do
   for (;;) {
+    if (!current()) return;
     const discarded = await client.invoke('session.intent.discard', { appSessionId: from });
     if (discarded.ok) break;
     console.warn('[sessions] the New chat was not discarded after its start', discarded.error.message);
     await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
   }
-  await over(from, client);
+  if (current()) await over(from, client);
 }
 
 async function over(tab: string, client: MawsBridge): Promise<void> {
@@ -325,21 +337,28 @@ const settled = (id: string): boolean => {
 async function asMessage(client: MawsBridge, to: AppSessionId, id: string, doc: ComposerDoc | null, store: boolean): Promise<void> {
   const record = intentOf(id);
   const ends = [until(() => settled(id), [useIntents])];
+  let off = () => {};
   if (record !== undefined && doc !== null && !settled(id)) {
     const words = record.less ? withoutFiles(doc) : doc;
-    if (record.text === null) void tellWords(client, id, boxWords(words));
+    // A box opened before recovery may have supplied only the files that fitted over the link.
+    const files = attachmentsOf(words).map(({ id }) => id);
+    const line = record.doc as BoxDoc | null;
+    const shown = new Set(line?.from === 'box' ? attachmentsOf(line.doc).map(({ id }) => id) : []);
+    if (record.text === null || files.some((file) => !shown.has(file))) void tellWords(client, id, boxWords(words));
     const { draft } = record;
     if (draft !== null) {
-      ends.push(new Promise((resolve) => whenKept(to, draft, () => !keepsFilesHere(to) && resolve())));
+      ends.push(new Promise((resolve) => (off = whenKept(to, draft, resolve, files))));
       if (store && draftHeldAs(to) === undefined) tookRemoteDraft(to, null); // the chat had no draft when it was sent: one from another device since stays, and is said
       if (store) void saveRemoteDraft(client, to, draftOf(words, draft, { whole: true }), () => {});
     }
   }
   await Promise.race(ends);
+  off();
 }
 
 /** The first message, to the chat: settles once its words are there for good. The version of its draft, where it landed before that was stored. */
 async function sendFirst(start: ChatStart, to: AppSessionId, doc: ComposerDoc, client: MawsBridge): Promise<string | null> {
+  const current = sameChatReader();
   const conversation = conversationOf(to);
   const cwd = runsWhere(to);
   const s = serializeDraft(doc, { sessionId: conversation, cwd, literal: true });
@@ -347,9 +366,10 @@ async function sendFirst(start: ChatStart, to: AppSessionId, doc: ComposerDoc, c
   const version = new Date().toISOString();
   const answer = await press(
     client,
-    { id: start.message, to, words: boxWords(doc, s.display), conversation, draft: { version, stored: false }, files: attachmentsOf(doc).length > 0, box: boxOf(client, to, doc, null) },
+    { id: start.message, to, words: boxWords(doc, s.display), conversation, draft: { version, stored: false }, files: attachmentsOf(doc).length > 0, box: { back: () => current() && boxOf(client, to, doc, null).back() } },
     controls === null ? async () => ({ disposition: 'refused', started: false, reason: heldWords(to) }) : goFromBox(client, controls, { appSessionId: to, s, doc, cwd }),
   );
+  if (!current()) return null;
   moveToSession(start.tab as AppSessionId, to, client);
   useTranscriptStore.getState().requestSendFollow(to);
   if (answer.line !== null) {
@@ -386,11 +406,12 @@ export function connectStarts(client: MawsBridge = ipc): () => void {
     for (const start of now.values()) {
       const tab = start.tab as AppSessionId;
       if (start.stands === 'started' && !moving.has(start.message)) {
+        const current = sameChatReader();
         moving.add(start.message);
         void moveIn(start, client)
-          .then(() => void (lowered.delete(start.message) && toast({ level: 'info', text: SPAWN_WORDS.lowered(start.name), actions: [], dismissible: true })))
+          .then(() => void (lowered.delete(start.message) && current() && toast({ level: 'info', text: SPAWN_WORDS.lowered(start.name), actions: [], dismissible: true })))
           .catch((error: unknown) => console.error('[sessions] a chat that started could not be brought in', error))
-          .finally(() => moving.delete(start.message));
+          .finally(() => current() && moving.delete(start.message));
       }
       if (before.get(tab) === start || start.stands !== 'not-started') continue;
       const mine = pressed.get(tab);
@@ -405,6 +426,13 @@ export function connectStarts(client: MawsBridge = ipc): () => void {
   };
   let was = useRemoteSpawn.getState().chosen;
   const offs = [
+    onChatReader(() => {
+      pressed.clear(); // a start that comes back later recovers its draft, never an automatic first Send
+      moving.clear();
+      modes.clear();
+      lowered.clear();
+      useUnsent.setState({ unsent: new Map() });
+    }),
     useStarts.subscribe((s, p) => void (s.starts !== p.starts && look(s.starts, p.starts))),
     // set elsewhere: what was said of the place before, and a start whose machine is away, are let go
     useRemoteSpawn.subscribe(({ chosen }) => {

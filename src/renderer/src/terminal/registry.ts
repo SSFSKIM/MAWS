@@ -353,6 +353,12 @@ export class TerminalRegistry {
     }
   }
 
+  // RW9 F8: one terminal on this Mac, of a chat that became a session on another machine: that session's from now on, as it runs.
+  give(id: TerminalId, session: AppSessionId): void {
+    const entry = this.entries.get(id);
+    if (entry !== undefined) this.update(entry, { appSessionId: session });
+  }
+
   // And the session has them on `machine` too, as that machine said. The tab's id and its pty stay.
   handedOver(chat: string, session: AppSessionId, machine: MachineRef): void {
     for (const entry of this.entries.values()) {

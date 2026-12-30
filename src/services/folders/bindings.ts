@@ -123,12 +123,16 @@ export class FolderBindings {
   /**
    * The one check before a tool acts on a folder no session is in. `repository`: the act is Git's, so the checkout must
    * be the one it was too. `start`: nothing of the folder is read, a terminal starts there, which it may in a home too.
+   * `trust`: inside home the setup card is already allowed even where tools aren't; elsewhere it gets no such exception.
    */
-  async check(text: string, by: FolderAsker, options: { repository?: boolean; start?: boolean } = {}): Promise<Checked> {
+  async check(text: string, by: FolderAsker, options: { repository?: boolean; start?: boolean; trust?: boolean } = {}): Promise<Checked> {
     const found = await this.#find(text, by);
     if ('refused' in found) return found;
     const { binding, path, anchor, id, opened } = found;
-    if (options.start !== true && (await this.#outOfReach(path, opened))) return { refused: 'out-of-reach' };
+    const setup = options.trust === true && within(path, this.where.home);
+    if (!setup && options.start !== true && (await this.#outOfReach(path, opened))) return { refused: 'out-of-reach' };
+    // The engine's reader normalizes the directory. That spelling must lead to this very folder too.
+    if (options.trust && path !== path.normalize('NFC') && !(await this.#still(path.normalize('NFC'), anchor)())) return { refused: 'replaced' };
     let repository: CheckedRepository | undefined;
     if (options.repository === true) {
       const now = await this.#placed(path, opened).catch(() => null);

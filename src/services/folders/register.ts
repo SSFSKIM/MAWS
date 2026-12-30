@@ -11,16 +11,20 @@ import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import { commands, FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk, type FolderAsker, type FolderRefused } from '@shared/ipc/schema/folder';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import { decodeBinding, idOf } from '@shared/machine/folder-statement';
+import { SetupReadRefused } from '@shared/machine/git-reads';
 import { readableInside, walk } from '@shared/machine/home-folders';
+import { setupReadsRefusal } from '@shared/machine/setup-reads';
 import type { ServicesBus } from '@shared/spine/bus';
 import { FolderMoved, type FilesService } from '../files/service';
 import type { GitService } from '../git/service';
+import { guardedTrust, type TrustReader } from '../machine/setup';
 import { createFolderGit, type FolderGitDeps } from './git';
 import { holdsProtected, type CheckedFolder, type FolderBindings, type Opened, type Refused } from './bindings';
 
 export interface FolderHandlerDeps {
   bus: Pick<ServicesBus, 'register' | 'emit' | 'onEmitted'>;
   bindings: FolderBindings;
+  sessions?: TrustReader;
   files: Pick<FilesService, 'listIn' | 'readIn' | 'writeIn' | 'saves' | 'watchIn' | 'unwatchIn' | 'release'>;
   git: FolderGitDeps['git'] & Pick<GitService, 'onPass'>;
 }
@@ -30,7 +34,7 @@ const refused = (reason: FolderReason): FolderRefused => ({ status: 'refused', r
 const opened = (answer: Opened | Refused) => ('refused' in answer ? refused(answer.refused) : { status: 'open' as const, ...answer });
 const invalid = (message: string) => new HostCommandError(ipcError('invalid_input', message));
 
-export function registerFolderHandlers({ bus, bindings, files, git: service }: FolderHandlerDeps): void {
+export function registerFolderHandlers({ bus, bindings, files, git: service, sessions }: FolderHandlerDeps): void {
   const { register } = bus;
   const git = createFolderGit({ bindings, git: service, emit: (change) => void bus.emit('folder.git.changed', change) }); // RW9 F4
   bus.onEmitted('git.changed', (change) => git.changed(change));
@@ -104,6 +108,23 @@ export function registerFolderHandlers({ bus, bindings, files, git: service }: F
     'folder.entry': async ({ binding }, by) => {
       const answer = await bindings.entry(binding, by);
       return 'refused' in answer ? refused(answer.refused) : { status: 'stands', word: answer.word };
+    },
+    'folder.trust': async ({ binding }, by) => {
+      const checked = await bindings.check(binding, by, { trust: true });
+      if ('refused' in checked) return refused(checked.refused);
+      if (!sessions) return refused('unreadable');
+      const { path, still } = checked.folder;
+      const opened = bindings.openedBy(by);
+      const why = await setupReadsRefusal(path, where, opened, { trustFiles: true });
+      if (why) return refused(why);
+      try {
+        const trust = await guardedTrust(sessions, path, where, opened, still);
+        const now = await bindings.check(binding, by, { trust: true });
+        return 'refused' in now ? refused(now.refused) : { status: 'read', trust };
+      } catch (error) {
+        if (error instanceof SetupReadRefused) return refused(error.reason);
+        throw error;
+      }
     },
     // a hold is the client's own, so it is given back whatever became of the folder or of the person's rights
     'folder.unwatch': async ({ binding, path }, _by, client) => {

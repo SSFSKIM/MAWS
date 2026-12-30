@@ -16,7 +16,7 @@ import { attachmentsOf, docOf, paragraph, textNode, type Attachment, type Compos
 import { draftOf, registerLiveDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { forgetSubmissions, STORED_LOOK_MS } from '../composer/editor/controller';
 import { folderStandingOf } from '../ipc/place';
-import { unsavedRemoteDraft } from '../lane-b/remote-drafts';
+import { loadRemoteDraft, unsavedRemoteDraft } from '../lane-b/remote-drafts';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { isStarting, useComposerStore } from '../stores/composer';
 import { applyIntent, followIntents, intentOf, resetIntents } from '../stores/intents';
@@ -32,6 +32,7 @@ import { listingKey, useFiles } from '../tools/code/files/store';
 import { treeOf, useTreeState } from '../tools/code/files/tree-state';
 import { resetRemoteSpawn, SPAWN_WORDS, useRemoteSpawn, type SpawnTarget } from './remote-spawn';
 import { resetSpawnedHere } from './spawned-here';
+import { setChatReader } from './chat-member';
 import { useSetup } from './store';
 import { connectStarts, modeOfStart, resetStarts, SHOWN_FIRST_MS, startChat, UNSAVED_WORDS, useUnsent } from './start-chat';
 
@@ -178,6 +179,22 @@ describe('the press', () => {
     main.say({ stands: 'started', session: CHAT });
     await pass(20_000);
     expect(JSON.stringify(useNotices.getState()), 'it started in the mode they chose').not.toContain(SPAWN_WORDS.lowered('mini'));
+  });
+
+  it('goes no second time for another account, and leaves it nothing of the first one’s', async () => {
+    const ceiling = { stands: 'not-started', why: { from: 'link', reason: 'ceiling' } } as const;
+    try {
+      void press({ mode: 'auto', own: 'auto' });
+      await pass();
+      setChatReader('other');
+      main.say(ceiling);
+      await pass();
+      expect(fake.invoked('intent.startChat')).toHaveLength(1);
+      expect(modeOfStart(main.start!.message)).toBeUndefined();
+    } finally {
+      setChatReader(undefined);
+      localStorage.clear(); // whose chat it was
+    }
   });
 
   it('names the folder by its real path, whatever link it was chosen through', async () => {
@@ -450,6 +467,86 @@ describe('after a quit', () => {
     void fake.fail('session.drafts.get', 'away', 'timeout');
     await pass(10_000);
     expect([shows(TAB), shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, false, true, false]);
+  });
+
+  it('accepts a later proof of files missing from the first read of the same revision', async () => {
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') }));
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    await load();
+    for (const files of [[], [pdf]]) {
+      const read = loadRemoteDraft(fake.client, CHAT, () => null);
+      await reply('session.drafts.get', draftOf(doc('read it', files), 'v9'));
+      expect(await read).toBeNull();
+      expect(main.order.includes('discard')).toBe(files.length > 0);
+    }
+  });
+
+  it('waits for an unanswered setup snapshot before offering a recovered message for Send again', async () => {
+    useSetup.setState({ loaded: false, intents: new Map() });
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    hasRecord();
+    main.say(left);
+    const read = loadRemoteDraft(fake.client, CHAT, () => null);
+    await reply('session.drafts.get', draftOf(doc('read it'), 'v9'));
+    expect.soft(intentOf(left.message)?.text).toBeNull();
+    useSetup.getState().applyIntents([intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') })]);
+    await pass(SHOWN_FIRST_MS + 10);
+    expect(await read).toBeNull();
+    expect(intentOf(left.message)?.doc).toMatchObject({ from: 'box', doc: { attrs: { attachments: [pdf] } } });
+  });
+
+  it('uses the chat’s copy once the setup snapshot confirms there is no original', async () => {
+    useSetup.setState({ loaded: false, intents: new Map() });
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    hasRecord();
+    main.say(left);
+    const read = loadRemoteDraft(fake.client, CHAT, () => null);
+    await reply('session.drafts.get', draftOf(doc('read it'), 'v9'));
+    useSetup.getState().applyIntents([]);
+    expect(await read).toBeNull();
+    expect(intentOf(left.message)?.text).toBe('read it');
+  });
+
+  it('does not offer Send again with a short copy while the New chat is still recovering', async () => {
+    useLayout.getState().goTo(CHAT); // the session's box opens first; a window showing New chat has first claim to recovery
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') }));
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    hasRecord();
+    main.say(left);
+    const read = loadRemoteDraft(fake.client, CHAT, () => null);
+    await reply('session.drafts.get', draftOf(doc('read it'), 'v9'));
+    expect(await read).toBeNull();
+    expect(main.taken).toBe(false);
+    expect(intentOf(left.message)?.text).toBeNull(); // no actionable copy, until the window that won the start restores it
+    await pass(SHOWN_FIRST_MS + 10);
+    expect(intentOf(left.message)?.doc).toMatchObject({ from: 'box', doc: { attrs: { attachments: [pdf] } } });
+  });
+
+  it.each(['box first', 'start first', 'kept on host', 'already uploaded'])('only lets go once the chat holds every first attachment (%s)', async (order) => {
+    const big = { ...pdf, id: 'a2', name: 'big.pdf', bytes: 6 * 1024 * 1024, data: 'A'.repeat(8 * 1024 * 1024) };
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read both', [pdf, big]), 'v1', { whole: true }) }));
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9', less: order === 'already uploaded' });
+    const loadBox = async () => {
+      const read = loadRemoteDraft(fake.client, CHAT, () => null);
+      const short = doc('read both', [pdf]);
+      if (order === 'kept on host') short.attrs = { ...short.attrs, withheldAttachments: [{ id: big.id, name: big.name }] };
+      await reply('session.drafts.get', { doc: short, updatedAt: 'v9' });
+      expect(await read).toBeNull();
+    };
+    if (order !== 'start first') await loadBox();
+    await load();
+    if (order === 'start first') await loadBox();
+    await pass();
+    const line = intentOf(left.message)!.doc as { doc: ComposerDoc };
+    const held = order === 'kept on host' || order === 'already uploaded';
+    expect.soft(main.order.includes('discard')).toBe(held);
+    expect(attachmentsOf(line.doc).map(({ id }) => id)).toEqual(order === 'already uploaded' ? [] : ['a1', 'a2']);
+    expect(fake.invoked('session.send')).toEqual([]);
+    if (!held) {
+      fake.intents.set(left.message, { stands: 'landed' });
+      await pass();
+      expect(main.order).toContain('discard');
+    }
   });
 
   it('sends nothing again where the message had left: its line has the words back, and the New chat goes once it has landed', async () => {
