@@ -48,7 +48,8 @@ async function play(carrier: 'relay' | 'direct', name: string, opts: Partial<Sce
     for (const dir of [aUserData, root]) rmSync(dir, { recursive: true, force: true });
   }
 }
-test('RW12: Send as the chosen project opens does not start in its replacement', async () => {
+
+for (const replaced of [true, false]) test(`RW12: Send as the chosen project opens ${replaced ? 'does not start in its replacement' : 'starts once without another press'}`, async () => {
   await play('relay', 'studio', {}, async (s, held) => {
     const { page, b, bHome, said } = s;
     const folder = join(bHome, 'studio');
@@ -76,14 +77,22 @@ test('RW12: Send as the chosen project opens does not start in its replacement',
     }, folder);
     await placeItem(page, 'studio').first().click({ timeout: 30_000 });
     await expect.poll(() => app.evaluate(() => 'releaseOpen' in globalThis), { timeout: 30_000 }).toBe(true);
-    s.ground.sh(`mv ${q(folder)} ${q(folder + '-before')}; cp -R ${q(folder + '-before')} ${q(folder)}`);
+    if (replaced) s.ground.sh(`mv ${q(folder)} ${q(folder + '-before')}; cp -R ${q(folder + '-before')} ${q(folder)}`);
     await composerOf(page).click();
     await page.keyboard.press('Enter');
     await expect(s.starting()).toBeVisible();
     await app.evaluate(() => (globalThis as { releaseOpen?: () => void }).releaseOpen!());
-    await quoting(expect(main(page).locator('[data-place-line="replaced"]')).toBeVisible({ timeout: 12_000 }), said);
-    await expect(composerOf(page)).toContainText('Only in the original.');
-    expect(await s.running()).toEqual([]);
+    if (replaced) {
+      await quoting(expect(main(page).locator('[data-place-line="replaced"]')).toBeVisible({ timeout: 12_000 }), said);
+      await expect(composerOf(page)).toContainText('Only in the original.');
+      expect(await s.running()).toEqual([]);
+    } else {
+      const chat = await s.session(0);
+      await s.moved(chat);
+      await quoting(expect.poll(() => s.written(chat), { timeout: 60_000 }).toEqual([expect.stringContaining('Only in the original.')]), said);
+      expect(await s.directory(chat)).toBe(folder);
+      expect(await s.running()).toHaveLength(1);
+    }
   });
 });
 
