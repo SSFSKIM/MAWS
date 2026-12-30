@@ -79,6 +79,7 @@ export interface EndpointServices {
    * The endpoint sends a remote device a command whose meaning a newer host changed only to a host that lists it.
    */
   wakeWaited?: import('@shared/host/op-waited').WakeWaited;
+  wakePressed?: import('@shared/host/op-waited').WakePressed; // RW10 G2
   engineHostLists(capability: string): boolean;
   /**
    * P5 O8 M7b (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §O): the project channel's journal in

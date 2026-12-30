@@ -96,7 +96,8 @@
 // asks). `stop()` takes no action more (`restart`) and waits up to STOP_WAIT_MS for those in flight.
 import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { WaitedLook, WakeWaited } from '@shared/host/op-waited';
+import type { WaitedLook, WakePressed, WakeWaited } from '@shared/host/op-waited';
+import { WAKES_FIRST, WAKING_SEND, type WakingWhy } from '@shared/sessions/waking'; // RW10 G2
 import type { CommandInput, PtySpawnPlacedInput } from '@shared/ipc/schema';
 import { FolderPlaceOutputSchema } from '@shared/ipc/schema/folder'; // RW9 F5
 import { OLDER_TERMINALS } from '@shared/ipc/schema/pty'; // RW9 F5
@@ -124,6 +125,7 @@ import { classFloor, prepareSheetStanding, refusedAs, type SheetKept, type Sheet
 import { SheetUnavailable, verifiedSheet } from './targets';
 
 export const STOP_WAIT_MS = 2000;
+const NEVER_KEPT = 1000;
 
 /**
  * `machine` acts whose sealed action the services' ledger does not keep: their args are bulk bytes (P5 O7 M4), or (P5 O8
@@ -143,6 +145,7 @@ export const ARTIFACT_OP = { name: 'host.artifactOp', predates: 'unknown_command
 export type ActionsContext = {
   standings?(): StandingContext;
   wakeWaited?: WakeWaited;
+  wakePressed?: WakePressed; // RW10 G2
   freshness: Freshness;
   own: EndpointActions;
   rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
@@ -251,6 +254,14 @@ export class Actions {
   // From receipt, before even the fingerprint, until the engine host has answered. A reseal never wakes twice.
   readonly #waking = new Map<string, ActMessage>();
 
+  /** RW10 G2: the ids a device was told never came: a copy of one that comes after all starts nothing. The ledger's own tombstone would refuse it only after the wake. */
+  readonly #never = new Set<string>();
+
+  neverCame(member: string, opId: string): void {
+    this.#never.add(`${member}\n${opId}`);
+    if (this.#never.size > NEVER_KEPT) this.#never.delete(this.#never.values().next().value!);
+  }
+
   waking(member: string, opId: string): boolean {
     return this.#waking.has(`${member}\n${opId}`);
   }
@@ -294,14 +305,15 @@ export class Actions {
       if (!this.ctx.leases.pendRun(channel, runId, artifactId)) return void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason: 'busy' });
       this.#pending.add(m);
     }
-    if (m.action.action === 'session.send.waited') {
+    if (WAKES_FIRST.has(m.action.action)) {
       const key = `${channel.member}\n${m.action.opId}`;
+      if (this.#never.has(key)) return this.refused(channel, m, 'tombstoned');
       if (this.#waking.has(key)) {
         channel.send({ t: 'ack', opId: m.action.opId, state: 'accepted' });
         channel.send(doneMessage(channel, m.action.opId, { state: 'in-progress' }));
         return;
       }
-      if (!this.ctx.standings?.().linked()) return this.refused(channel, m, 'unavailable');
+      if (m.action.action === 'session.send.waited' && !this.ctx.standings?.().linked()) return this.refused(channel, m, 'unavailable');
       this.#waking.set(key, m);
     }
     const fingerprinted = actionFingerprint(m.action).then(
@@ -377,6 +389,53 @@ export class Actions {
     this.#track(run);
   }
 
+  /** A copy of a send that was claimed already gets that one's result, whatever became of the session since; null: none was. */
+  async #saidBefore(channel: RemoteChannel, { opId, opCreated }: ActMessage['action'], fingerprint: string, dispatch: EndpointServices['dispatch']): Promise<unknown> {
+    const known = await dispatch('engine-host', 'host.opQuery', { opId, opCreated, tombstoneIfAbsent: false });
+    if (!known.ok || !isObject(known.value)) return { state: 'refused', reason: 'unavailable' };
+    const entry = known.value;
+    if (entry.state === 'expired') return { state: 'unknown', reason: 'expired' };
+    if (entry.state === 'done' || entry.state === 'in-progress') {
+      if (entry.member !== channel.member || entry.fingerprint !== fingerprint) return { state: 'refused', reason: 'op-conflict' };
+      return entry.state === 'done' ? outcomeOf(entry.outcome) : { state: 'in-progress' };
+    }
+    return entry.state === 'not-received' ? null : { state: 'refused', reason: 'unavailable' };
+  }
+
+  /**
+   * RW10 G2: a person's Send that starts the session (src/shared/sessions/waking.ts): the wake, then the words as the
+   * engine host's own `session.send`, claimed under this operation's id. Until that claim nothing of the words is kept
+   * here, so an end in between leaves an id that never came. A right taken away while it starts keeps the words back.
+   */
+  async #pressed(channel: RemoteChannel, { action }: ActMessage, decision: Granted, fingerprint: string, dispatch: EndpointServices['dispatch']): Promise<unknown> {
+    const { appSessionId, conversation, content, uploads, resume } = action.args as CommandInput<'session.send.waking'>;
+    const { opId, opCreated } = action;
+    const undelivered = (why: WakingWhy) => ({ state: 'done', result: { step: 'undelivered', why } });
+    const target = decision.target;
+    if (target?.lane !== 'B' || target.appSessionId !== appSessionId) return { state: 'refused', reason: 'unavailable' };
+    const said = await this.#saidBefore(channel, action, fingerprint, dispatch);
+    if (said !== null) return said;
+    if (target.session !== conversation) return undelivered('moved');
+    if (this.ctx.wakePressed === undefined) return undelivered('busy');
+    // what can be wrong with the message is found before anything starts for it
+    const read = await readSendUploads({ appSessionId, content, ...(uploads !== undefined && { uploads }) }, appSessionId, dispatch);
+    if (!read.ok) return { state: 'refused', reason: read.reason };
+    if (this.#stopping || decision.stands?.() === false) return undelivered('busy');
+    const kept = await this.ctx.wakePressed(appSessionId as AppSessionId, conversation, resume === true);
+    if (kept !== null) return { state: 'done', result: kept };
+    const status = await dispatch('engine-host', 'session.status', { appSessionId });
+    if (!status.ok || !isObject(status.value) || status.value.process !== 'ready' || typeof status.value.launchId !== 'string') return undelivered('busy');
+    const { launchId, engineSessionId } = status.value;
+    if (engineSessionId !== conversation) return undelivered('moved');
+    if (this.#stopping || decision.stands?.() === false) return undelivered('busy');
+    const answer = await dispatch('engine-host', 'host.op', {
+      opId, opCreated, member: channel.member, device: channel.device, fingerprint, name: 'session.send', context: { launchId, engineSessionId }, input: read.args,
+    });
+    if (!answer.ok) return { state: 'unknown', reason: answer.error.code };
+    this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+    return answered(answer.value);
+  }
+
   // The device named a point, not a launch: only after the wake do we have the context the host will claim.
   async #waited(channel: RemoteChannel, { action }: ActMessage, decision: Granted, fingerprint: string, dispatch: EndpointServices['dispatch']): Promise<unknown> {
     const input = action.args as CommandInput<'session.send.waited'>;
@@ -399,16 +458,9 @@ export class Actions {
         return until <= now || until > now + WAITS_MS + WAITS_SKEW_MS ? 'late' : null;
       };
     };
-    // A duplicate after the first attempt ended gets its own result, even if that message moved the conversation.
-    const known = await dispatch('engine-host', 'host.opQuery', { opId, opCreated, tombstoneIfAbsent: false });
-    if (!known.ok || !isObject(known.value)) return unavailable;
-    const entry = known.value;
-    if (entry.state === 'expired') return { state: 'unknown', reason: 'expired' };
-    if (entry.state === 'done' || entry.state === 'in-progress') {
-      if (entry.member !== channel.member || entry.fingerprint !== fingerprint) return { state: 'refused', reason: 'op-conflict' };
-      return entry.state === 'done' ? outcomeOf(entry.outcome) : { state: 'in-progress' };
-    }
-    if (entry.state !== 'not-received' || !this.ctx.engineHostLists?.(ENGINE_WAITED_SENDS_CAPABILITY)) return unavailable;
+    const said = await this.#saidBefore(channel, action, fingerprint, dispatch);
+    if (said !== null) return said;
+    if (!this.ctx.engineHostLists?.(ENGINE_WAITED_SENDS_CAPABILITY)) return unavailable;
     const initial = (await look())();
     if (initial) return notSent(initial);
     let status = await dispatch('engine-host', 'session.status', { appSessionId });
@@ -493,11 +545,12 @@ export class Actions {
     // it is asked whether it still stands before any branch, and taken again once when it moved
     // (P5 O7 M5a's milestone review). Nothing is awaited from here to a branch's `accept()` but its own work, after
     // which the lane B and artifact branches ask again.
-    if (action.action === 'session.send.waited') {
+    if (WAKES_FIRST.has(action.action)) {
+      if (action.action === WAKING_SEND && decision.stands?.() === false) return this.#again(m, refuse);
       accept();
       const release = this.#hold();
       try {
-        const outcome = await this.#waited(channel, m, decision, fingerprint, dispatch);
+        const outcome = await (action.action === WAKING_SEND ? this.#pressed(channel, m, decision, fingerprint, dispatch) : this.#waited(channel, m, decision, fingerprint, dispatch));
         if (!channel.closed) channel.send(doneMessage(channel, action.opId, outcome));
       } finally {
         this.#finishWake(channel, m);

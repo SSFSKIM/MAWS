@@ -257,6 +257,7 @@ export const OFFERS: Offers = {
     // Lane B's conversation, through the engine host's ledger (M7's `host.op`), and its reads (M8).
     'session.send': laneB('act'),
     'session.send.waited': laneB('act'),
+    'session.send.waking': laneB('act'), // RW10 G2
     'session.steer': laneB('act'),
     'session.interrupt': { ...laneB('act'), accepts: stopsUnboundOrOnATurn },
     'session.answer': { ...laneB('act'), accepts: answersWithoutMode },
