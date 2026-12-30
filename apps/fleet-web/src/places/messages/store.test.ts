@@ -98,19 +98,20 @@ it('a mark that did not take is sent again at the next look at its message, and 
   vi.useRealTimers();
 });
 
-it('a reply is signed for the session and the words its message showed when it was begun', async () => {
+it('signs only the person’s words for the session shown when they began writing', async () => {
   let held = [head([{ name: names[0] }], uuid(1)), text()];
   const { messages, press, move } = page(held, () => held);
   messages.show('p');
   const id = `${MAC}/${names[0]}`;
   messages.replies.begin(id);
-  messages.replies.write(id, 'Good.');
+  expect(messages.state().shown!.messages![0]!.replyMax).toBe(20_000);
+  messages.replies.write(id, 'Good.\n');
   held = [head([{ name: names[0] }], uuid(2)), text()];
   move();
   expect(messages.state().shown!.messages![0]).toMatchObject({ session: { id: uuid(2) }, writingTo: { moved: true } });
   messages.replies.send(id);
   await vi.waitFor(() => expect(messages.replies.draft(id)).toBeNull());
-  expect(press.mock.calls[0]![0]).toMatchObject({ machine: MAC, record: names[0], lines: [{ session: uuid(1), text: expect.stringMatching(/> Told\.\n\nGood\.$/) }] });
+  expect(press.mock.calls[0]![0]).toMatchObject({ machine: MAC, record: names[0], lines: [{ session: uuid(1), text: 'Good.' }] });
 });
 
 it('a refused reply stands under a later one until it is dismissed or sent again from its words, and only the door’s refusal says it did not go', async () => {
@@ -140,10 +141,11 @@ it('a cancelled reply’s words go back to the box for the message as it was dra
   const message = () => messages.state().shown!.messages![0]!;
   const reply = (key: string, words: string, standing: CopiedPress['standing']): CopiedPress => ({ key, record: names[0]!, recorded: AT, lines: replyPress(names[0]!, uuid(1), words).lines, standing });
   const cancelled = { ...answered, end: 'cancelled' } as const;
-  move([reply('press-0001', 'One.', { state: 'waiting' }), reply('press-0002', 'Two.', { state: 'waiting' })]);
+  const older = 'Reply to your message of 2026-12-26 09:00:\n> Told.\n\nOne.';
+  move([reply('press-0001', older, { state: 'waiting' }), reply('press-0002', 'Two.', { state: 'waiting' })]);
   cancelPress.mockImplementation(async () => {
     held = [held[0]!];
-    move([reply('press-0001', 'One.', cancelled), reply('press-0002', 'Two.', { state: 'waiting' })]);
+    move([reply('press-0001', older, cancelled), reply('press-0002', 'Two.', { state: 'waiting' })]);
     return cancelled;
   });
   const { id, sent } = message();
@@ -153,13 +155,13 @@ it('a cancelled reply’s words go back to the box for the message as it was dra
   expect(message()).toMatchObject({ coming: true, writingTo: { moved: false } });
   expect(message().replyMax).toBeGreaterThan(0);
 
-  cancelPress.mockImplementation(async () => (move([reply('press-0001', 'One.', cancelled), reply('press-0002', 'Two.', cancelled)]), cancelled));
+  cancelPress.mockImplementation(async () => (move([reply('press-0001', older, cancelled), reply('press-0002', 'Two.', cancelled)]), cancelled));
   messages.cancel(message(), two!);
   await vi.waitFor(() => expect(message().sent).toMatchObject([{ press: 'press-0002', text: 'Two.', standing: { is: 'cancelled' } }]));
   expect(messages.replies.draft(id)?.text).toBe('One.');
   messages.replies.send(id);
   await vi.waitFor(() => expect(press).toHaveBeenCalledOnce());
-  expect(press.mock.calls[0]![0].lines).toMatchObject([{ session: uuid(1), text: expect.stringMatching(/> Told\.\n\nOne\.$/) }]);
+  expect(press.mock.calls[0]![0].lines).toMatchObject([{ session: uuid(1), text: 'One.' }]);
 });
 
 it('reading everything on screen of a project with more unread than two pages hold leaves it on screen', () => {

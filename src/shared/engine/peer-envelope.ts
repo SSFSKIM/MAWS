@@ -187,8 +187,8 @@ function senderParts(frame: string): { alias: string; label: string } | null {
 
 /**
  * The text after sminos's receipt marker where it opens with one and a whole frame line follows; else the text. Read only
- * inside the engine's inbox envelope (`parsePeerMessage`), the one route a receipt's marker arrives by (board ticket 850):
- * any other text, a person's own prompt among them, keeps such a line as its words.
+ * inside the engine's inbox envelope (`parsePeerMessage`) or to recognise a delivery whose frame survives in the
+ * transcript. Any other text, a person's own prompt among them, keeps such a line as its words.
  */
 function withoutReceipt(text: string): string {
   const end = text.indexOf('\n');
@@ -196,6 +196,13 @@ function withoutReceipt(text: string): string {
   const rest = text.slice(end + 1);
   const next = rest.indexOf('\n');
   return next >= 0 && sminosFrameSender(rest.slice(0, next)) !== null ? rest : text;
+}
+
+/** A human delivery's whole opening line, where the supervisor or a hook kept the framed prompt as text. */
+export function hasHumanFrame(text: string): boolean {
+  const body = withoutReceipt(text);
+  const end = body.indexOf('\n');
+  return end > 0 && sminosFrameSender(body.slice(0, end)) === 'human';
 }
 
 /**
