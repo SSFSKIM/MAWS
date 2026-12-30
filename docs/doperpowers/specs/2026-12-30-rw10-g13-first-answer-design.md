@@ -8,105 +8,129 @@ Somebody opens a session to see what it is doing now. That takes the same time w
 
 ## The decision
 
-**The old part of an opening becomes sparse.** An opening is still a list of the launch's own events, in order, taken by the same reducers. From a place `from` on, it has every event, as today. Before `from`, it has only the events that still count now. The rest is paged when somebody goes there.
+**The old part of an opening becomes sparse.** An opening is still a list of the launch's own events, in order, taken by the same reducers. From a place `from` on, it has every event, as today. Before `from`, it has only the **witnesses**: the events that what is open now, or anything from `from` on, can't be read rightly without. The rest is paged when somebody goes there.
 
-Why events and not a summary of state: twelve or so readers fold a launch, each in its own way, and a summary would need a second form of each fold, on the host, kept equal to the first for ever. An event that still counts is folded by the code that folds it today. The rule for "still counts" is one table on the host, by kind of event, that doesn't compile when a kind is missing, like the light form's `RULES`. The window already has rows it folds and doesn't draw: the light ones whose content it hasn't read. The sparse part takes that same standing.
+**What makes an event a witness is one rule, not a list of cases.** Every event is *of* some things: a turn, a call, an agent or task, an ask, a sheet, a request, a block, a plugin, a peer. One table on the host says of which, by kind of event (`thingsOf`); it doesn't compile when a kind is missing, like the light form's `RULES`. The host keeps, for each thing, the places of the events that made it what it is. An answer carries, for every thing it names or that is open, all of those. So an end never comes without its beginning, an answer never without its question, and an agent never as started without the end it had.
 
-What was turned down: sending the rest behind the first paint (the bytes still grow with the conversation, on every opening, for rows nobody scrolls to); taking older pages from the transcript through X9 (a transcript's rows have other ids and lack what only the stream said, so the two can't be joined exactly inside a launch).
+Why events and not a summary of state: twelve or so readers fold a launch, each in its own way, and a summary would need a second form of each fold, on the host, kept equal to the first for ever.
+
+What was turned down: sending the rest behind the first paint (the bytes still grow with the conversation, on every opening, for rows nobody scrolls to); taking older pages of the launch from the transcript through X9 (a transcript's rows have other ids and lack what only the stream said, so the two can't be joined exactly inside a launch).
+
+It holds for this Mac's own sessions too: one path, and a long local conversation has the same page and memory costs.
 
 ## What crosses
 
-`session.opening` with `first: true` answers an opening with:
+`session.opening` asked with `first: true` answers one of three, and says which: `whole` (short launches, as today), `after` (what came since a place, as today), or `first`:
 
-- **`from`**: a place in the launch (row, place in the row). Every event from there to the end (`lastSeq`, `lastIdx`) is in it, light or whole by RW5's rules. Absent: the launch is all there, as today. It falls at the beginning of a turn, except where the newest turn alone passes the bound; then it falls inside it.
-- **the events before `from` that still count**, first in the list, in order, light. A reader tells them from the rest by their place.
-- **`short`**: the classes below of which not everything had room.
-- **`counts`**: whole numbers over the launch up to its end: agents and tasks by how they ended, auto-mode reviews and flags, blocked calls, prompts. The window goes on counting from live events. They are not touched when a page arrives.
+- **`from`**: every event from there to the end (`lastSeq`, `lastIdx`) is in it, light or whole by RW5's rules. It is a turn's beginning, except where the newest turn alone passes the bound.
+- **the witnesses**, first in the list, in order, light. Their place before `from` tells them apart.
+- **`short`**: of which sort not everything had room, with how many there are.
+- **`olderMessage`**: whether anything before `from`, in this launch or before it, holds a message to the person. Yes, no, or not known yet; then it is told once it is. It no longer hangs on the transcript's cursor.
+- **`build`**: the engine host's. Places are good for the build that gave them (below).
 
-`earlier` (the transcript before the launch) is absent when `from` is there: it isn't known yet and isn't waited for (today up to 50 ms of every opening).
+`earlier` (the transcript before the launch) is absent: it isn't waited for any more (up to 50 ms of every opening today).
 
-**The bound.** `FIRST_ANSWER_BYTES` = 384 KiB of JSON: up to 128 KiB of events that still count, the rest for the newest, of which 128 KiB may be whole as today. It fits one page of a remote snapshot (512 KiB), which packs it to about a tenth to a third. An event too large for its room stands as its head. Nothing else that grows with the launch comes down before the first paint: the newest content (`session.recentContent`) isn't asked with a first answer, since what that brings is what the 128 KiB whole already are; content past those is asked after the paint, as RW5's read ahead does.
+**The bound.** `FIRST_ANSWER_BYTES` = 384 KiB of JSON for the events: at most 128 KiB of witnesses, the rest for the newest, of which 128 KiB may be whole as today. Every kind has a smallest form of at most 2 KiB with all its ids, so an answer and every page always get past any one event. That includes MAWS's own question tools, which the light form never cuts today: a question that crosses cut is read whole before its card takes an answer. The app's own rows (side threads) come from `from`'s time on, at most 64 KiB, and the older ones with the pages of their time. So what comes before the paint is these two, and state that doesn't grow with the conversation.
 
-**Older pages.** `session.earlier {appSessionId, launchId, before, maxBytes}` answers the launch's events just before a place, light, complete, with their own `from`; at the launch's beginning it says so and gives the transcript's cursor (`earlier`, `olderMessage`) as an opening does today. A cursor is a place in the launch and nothing the host remembers. `null`: that launch isn't the one here. Cut content is read by `session.content`, as today.
+**The newest content** (`session.recentContent`) isn't asked with a first answer any more. It fills a first screen whose whole part went into few rows; that is read after the paint, as RW5's read ahead does, and measured as a time of its own (acceptance 1).
 
-## What still counts
+**Older pages.** `session.earlier {appSessionId, launchId, build, before, maxBytes}` answers the launch's events just before a place, with their own `from`, and the witnesses *that part* needs. The newest of them come with their content, up to 256 KiB, so that a screen takes one exchange. At the launch's beginning it says so and gives the transcript's cursor as an opening does today, placed by all of the launch's messages, which the host holds. A page's place is in the launch and nothing the host remembers; the transcript's cursor behind it stays as RW4 made it.
 
-Kept as of the opening's end, not as of `from`: an agent that began before `from` and ended after it isn't kept, and its end, of an agent the window doesn't know, changes nothing about the present. In order of what gives way last:
+**The tally** is one more part beside `status`, `queue` and `pendingItems`, replaced whole when it changes: agents and tasks by how they ended, auto-mode reviews and flags, blocked calls, prompts. The window never counts on from it: whether an agent that starts is new or one that had failed is known to the host alone.
 
-| Class | Kept | Most |
+## What is open
+
+As of the opening's end. In order of what gives way last:
+
+| Sort | Things | Most |
 |---|---|---|
-| The open turn | its start and its prompt | 1 |
-| What waits | requests, plans, questions, dialogs not answered; open asks and open sheet questions; prompts written and not begun | 100 |
-| Work under way | calls without a result, with a child agent's; agents, tasks and workflows not ended: what started them, their newest progress | 500 |
-| The branch | the target of every rewind that is itself after `from`, so that what it took back is hidden | those |
-| Now | newest `session.init`, state, working folder; each plugin's status line and last log, the newest pane list, load issues already told | 64 plugins |
-| Standing | jobs not deleted (the call and its result); blocked calls not approved since; the newest list of teammates | 100 each |
-| What the person last did | the newest prompt a person wrote, the newest turn a person asked for, the last message to the person (which also decides the view) | 1 each |
-| Names | what started an agent, and the newest message of a peer, for names used from `from` on or by anything kept | 200 |
-| Made | the newest call for each file written, each artifact and deliverable | 300 |
+| Turns | the open one; one stopped whose end hasn't come | all |
+| What waits | requests, plans, questions, dialogs; asks and sheet questions; prompts written and not begun | 100 |
+| Work | calls without a result, a child agent's too; agents, tasks and workflows not ended, and those ended since a person last asked something | 500 |
+| Now | the newest state, folder and init; each plugin's status line and last log, the newest pane list, load issues told | 64 plugins |
+| Standing | jobs not deleted; blocked calls not approved since; the newest list of teammates | 100 each |
+| What the person last did | the newest prompt a person wrote, the newest turn a person asked for, the last message to the person | 1 each |
+| Names | the start of an agent and the newest message of a peer named by anything in the answer | 200 |
 
-A kept event of a turn that is over brings the turn's start and end, so nobody takes that turn for one at work. A class past its number or the room keeps its newest and is named in `short`. In 13 real conversations of 30 to 887 MB (counted, not read) the largest numbers were 553 agents, 24 jobs, 215 files and 15 denials over a whole conversation, so in practice only "Made" gives way.
+In 13 real conversations of 30 to 887 MB (counted, not read) the largest numbers were 553 agents and 24 jobs over a whole conversation, so in practice nothing gives way.
 
-**Not in it, because nothing folds them from the launch:** the mode, model, effort, usage and context, the queue, and the task checklist. They come beside the opening (`status`, `queue`, `pendingItems`, `catalog`) or from the digest and the task files, each whole as it is now, and stay so.
+**Not in it, because nothing folds them from the launch:** the mode, model, effort, usage and context, the queue, and the task checklist (the plan). They come beside the opening, or from the digest and the task files, each whole as it is now, and stay so.
 
-**How the host keeps it.** One table, `Standing`, beside the light form, takes each event once, as it passes, live or in the fold of an adopted launch's journal. It holds the place of what counts by what it is of (a call's id, an agent's, a plugin's name) and lets go at what ends it: a result, an end, an answer, a newer one, a retraction. What an opening costs is then its own size: the newest events from the end of the held list, and the table. No journal and no walk of the launch.
+**How the host keeps it.** Each event is entered once, as it passes, live or in the fold of an adopted launch's journal: its place under each of its things, and the thing opened or closed. Nothing is deleted. A rewind marks the turns it hides, a retraction or supersession the messages it takes back, and "the newest" is the newest not marked, so what was replaced by something taken back is found again. An opening looks up: the newest events from the end of the held list, the open things, the things those name. No journal, no walk of the launch.
 
-**What takes something back.** A rewind or retraction that comes live and names something before `from` that the window doesn't hold: the window asks for a first answer anew, in which the host has already settled it.
+## What takes something back
+
+A rewind, a retraction or a supersession can bring back what only the host knows. So in a launch with `from`, the window doesn't settle a live rewind or retraction by itself: it asks for a first answer anew, what is drawn staying until it is there. A supersession is settled in the window when all it names is past `from`, and asked about otherwise. The same goes for main's copy.
 
 ## How the parts meet
 
-Inside a launch every event has one place (row, place in the row), given once and the same after an engine host starts again, because it comes from the journal. The parts are cut by place and nothing else:
+Inside a launch every event has one place (row, place in the row), given once, by the journal. The parts are cut by place and nothing else.
 
 - **Pages and the first answer:** a page ends just before the `from` it was asked with. Together they are the launch without a gap.
-- **Kept events and pages:** a page brings a kept event again. It is the same event, with the same id; the window has it once, now with its neighbours.
-- **The first answer and live events:** made in one step of the host at one end, as today. Batches heard before hold only what it tells; those after, only what it doesn't.
-- **A lost link:** the reader asks with where it stands. What came since, when that is within the bound, comes as today, event by event or in one telling. When it is more, a first answer comes instead, and the window starts again from it. It doesn't patch: nothing it held is mixed with an answer that has a gap to it. The reader's place, if they were reading above, is found again by its message.
-- **The engine host starts again:** same launch, same places, so the window's place, its pages and its cursors hold. The table is made again in the same fold that makes the light form.
+- **Witnesses and pages:** a page brings a witness again as itself, same id; the window has it once, now with its neighbours. Until then it is folded and never drawn, never counted, and never a row the far window can join at.
+- **The first answer and live events:** made in one step of the host, as today. Batches heard before hold only what it tells; those after, only what it doesn't.
+- **An end whose beginning isn't here** (live, from a turn long gone) ends nothing. Today the reducer takes such an end for the current turn's; in a launch with `from` it may not.
+- **A lost link:** the reader asks with where it stands. What came since, when it is within the bound, comes as today. When it is more, a first answer comes instead and the window starts again from it; nothing it held is mixed with an answer that has a gap to it. The place of someone reading above is found again by its message.
+- **The engine host starts again:** same launch and, for the same build, the same places: places, pages and cursors hold. Another build may make other events of the same rows, so an ask with another `build` is answered with a first answer.
+- **The other end can't do it any more** (a machine went back a version while a window was open): the reader drops what is sparse and opens as with an older machine.
 - **Another launch:** a page or a content read answers `null`, and the window opens the new one.
-- **The launch and the transcript before it:** RW4's seam, unchanged, asked when paging reaches the launch's beginning.
-- **X9's far window** is another thing beside the launch and stays so. A place the present holds is gone to in the present; any other opens far. Reading on, the far window meets the present where P4 says, by messages, which works at any `from`. Nothing walks the present back to a message any more, when the host has X9.
+- **X9's far window** stays a thing beside the launch. A place the present holds and draws is gone to there; any other opens far. Nothing walks the present back to a message any more, when the host has X9.
 
 ## What a reader may rely on
 
-A telling gains a fourth `how` beside `live`, `missed` and `whole`: **`now`**, a launch with `from`. A reader that doesn't say what it does with it doesn't compile.
+A telling gains a fourth `how` beside `live`, `missed` and `whole`: **`first`**. A reader that doesn't say what it does with it doesn't compile. A page is told as `more`: everything the window now holds of the launch, in order, live events included, folded afresh in place of what was. One holder a session in the window does the merging. Nobody folds an older event after a newer one.
 
-- Folding a `now` telling gives the same present as folding the whole launch: what is open, at work, waiting, hidden, named and shown now.
-- Something absent before `from` is not known to be absent. It may not be said to be gone, zero, or undelivered.
-- **A reader waiting for word of something it knows by id** (a relay, a sent prompt) and that finds nothing asks for pages back to where it last heard, and only then says so.
-- **A list over the whole launch** (the prompts to rewind to, ended agents, files, sources) shows what it has, takes its number from `counts` where there is one, and says that earlier ones aren't loaded, with the way to load them. The rewind list loads them while it is open.
-- **Pages** are told as `more`: everything the window now holds of the launch, in order, live events included. A reader folds that afresh in place of what it had. No reader folds an older event after a newer one. One holder a session in the window does the merging, for all readers.
-- Main's copy of another machine's launch, from which it opens further windows, holds the same sparse form and answers by the same function. It is never told as whole.
+- Folding a `first` telling gives the present the whole launch would give: what is open, at work, waiting, hidden, named and shown now. Where `short` names a sort, its reader says how many more there are.
+- **What is absent before `from` isn't known to be absent.** It may not be said to be gone, zero or undelivered. A reader waiting for word of something it knows by id (a relay, a sent prompt) asks for pages back to where it last heard, and only then says so.
+- **A turn that `from` cuts is partial** until it is paged through its start, whether or not any text in it is cut. Its line says when it began and what the engine measured, and withholds what is added up over its events, as RW5's partial line does. An act on the whole turn (copy it, review its files) reads it through first.
+
+**What takes the whole conversation**, and what it does with a part:
+
+| | With the first pull request |
+|---|---|
+| Find in the conversation | As today with older pages: matches in what is loaded, and "Search earlier messages", which pages back. It is offered whenever `from` is there. G4's Find, which asks the host, replaces the walk and lands next |
+| The prompts to rewind to | Loads back to the launch's beginning while it is open, and says that it does |
+| Stepping from prompt to prompt, ↑ recall | Stepping pages back at the top as today; recall has the history list already |
+| Fork, edit and resend, rewind | By the message's id, on the host; not by what is loaded |
+| Ended agents, sources, files and documents made | What is loaded, the number from the tally where it has one, and "Earlier ones aren't loaded" with a way to load them |
+| A saved copy of a session | Says from where it holds it, as it does for text left out |
+
+The build looks for more of these before it starts (whatever reads the store's turns outside the transcript's view) and adds them here.
+
+## Scrolling up
+
+It is what people do most after opening. Above the first whole row stands "Loading earlier work", as today. The page is asked while the reader is still two screens below it. When it comes, the row under the reader's eyes stays where it is, though rows appear above it and between it and what was a witness; a turn that was cut grows upwards only.
 
 ## Older peers
 
-Capabilities, not numbers: `engine.first-answer` for the host, `rl2.first-answer` for the endpoint, which offers it when the host does.
+Capabilities, not numbers: `engine.first-answer` for the host, `rl2.first-answer` for the endpoint, which offers it when the host does. Every hop has to say it.
 
-- **Newer app, older machine:** it isn't asked for `first`; opening is as today, its cliff included, and says "still reading" as today.
-- **Older app, newer machine:** it doesn't say `first` and gets the whole light form, or `null` past the bound, as today. It never sees `from`.
-- An answer without `from` is a whole one, always.
+- **Newer app, older machine:** isn't asked for `first`; opens as today, its cliff included.
+- **Older app, newer machine:** doesn't say `first`, and gets the whole light form, or `null` past the bound, as today. It never sees `from`.
 
 ## Memory
 
-- **Host:** the light form stays in memory as today: about 10% of an ordinary launch and 20% of a dense one, 29 MB at 300 MB (up to twice that as strings). The table adds less than 1 MB. The second pull request moves light events older than the newest 4 MiB to a file with an index by place, which makes a session's memory constant too.
-- **Main and the window:** bounded by the first answer, what came live since, and what somebody paged in. Today it is the whole light form in each.
+- **Host:** the light form stays in memory as today: about 10% of an ordinary launch and 20% of a dense one, 29 MB at 300 MB (up to twice that as strings). The table of places adds a few MB at 300 MB. The second pull request moves light events older than the newest 4 MiB to a file; the places and message ids stay in memory and are stated.
+- **Main and the window:** the first answer, what came live since, and what somebody paged in. Today it is the whole light form in each.
 
 ## In two pull requests
 
-1. **The first answer.** The contract, the host's table and pages, the endpoint and main, every reader's `now` and `more`, transcript paging. It removes the cliff and most of the growth.
-2. **The rest of the time and memory.** What the page draws before it is seen, the first opening after the app's launch (twice the ordinary one today), the light form's older part on disk. Cut by the per-stage figures taken after the first.
+1. **The first answer:** the contract, the host's table, pages and tally, the endpoint and main, every reader's `first` and `more`, paging. It removes the cliff and most of the growth.
+2. **The rest of the time and memory:** what the page draws before it is seen, the first opening after the app's launch (twice the ordinary one today), the light form's older part on disk, documents made in the tally. Cut by the per-stage figures taken after the first.
 
 ## Acceptance
 
-On the rig of G4's baseline (hosted Macs, 100 Mbit/s, 40 ms, 20 openings a cell), press to newest work on screen, over both routes:
+On the rig of G4's baseline (hosted Macs, 100 Mbit/s, 40 ms, 20 a cell), over both routes:
 
-1. 3, 30 and 300 MB in one launch, medians within 100 ms of each other, ordinary and dense. Ordinary 30 and 300 MB at one round trip + 300 ms or within 100 ms of it after the first pull request; the first opening after the app's launch included after the second.
-2. The answer's JSON never passes `FIRST_ANSWER_BYTES`, for any launch: tested over generated ones, with one turn of 300 MB, a thousand agents at work and a prompt of 9 MB. What comes down before the paint is the same at 30 and 300 MB within 10%.
-3. **The same present:** for generated launches, cut at every place, the fold of a first answer equals the whole launch's for every reader above, and still does after every later event and after every page. This extends RW5's test, which holds the light form to the same.
-4. Nothing lost or twice: with batches, pages, a dropped link (short and long) and an engine host that starts again falling in every order, the window's launch equals the host's from its `from` on.
-5. Each way of "Older peers", against a peer of today's build.
-6. The host's work for one opening is the same at 3 and 300 MB (counted: events touched), and a session's memory at 300 MB is stated.
+1. **Opening.** 3, 30 and 300 MB in one launch, press to newest work on screen: medians within 100 ms of each other, ordinary and dense; ordinary 30 and 300 MB at one round trip + 300 ms or within 100 ms of it. The first opening after the app's launch is held to it after the second pull request. A first screen filled with whole rows is measured beside it and doesn't grow either.
+2. **Paging back.** The next screen of older work within one round trip + 300 ms of the ask at the median, the same at 3, 30 and 300 MB and as far back as somebody goes; the row under the reader's eyes doesn't move by a pixel when it comes.
+3. **The bound.** The events never pass `FIRST_ANSWER_BYTES`: generated launches, with one turn of 300 MB, a thousand agents at work, a prompt of 9 MB, a question of a megabyte. What comes down before the paint is the same at 30 and 300 MB within 10%.
+4. **The same present.** Launches generated from every real event kind (the generator fails when a kind has no case), cut at every place: the fold of a first answer equals the whole launch's for every reader, and still does after every later event, live rewind and retraction, and page. Where `short` isn't empty, nothing false is said. **Each rule of the table is taken out once, and the test fails**; that run is kept with the test.
+5. **The seams.** Batches, pages, a dropped link (short and long), an engine host that starts again (same build and another) and a machine that goes back a version, falling in every order: the window's launch equals the host's from its `from` on, nothing lost or twice.
+6. Each way of "Older peers", against a peer of today's build.
+7. The host's work for one opening is the same at 3 and 300 MB, counted in events touched. A session's memory at 300 MB is stated.
 
 ## Known limits
 
 - An engine host that starts again reads the launch's journal once before it can answer, as today. Opening in those seconds waits.
-- A launch that was opened stays loaded as far as it was paged until its tab closes.
+- What was paged in stays in the window until its tab closes.
