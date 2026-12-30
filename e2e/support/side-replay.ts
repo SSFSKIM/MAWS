@@ -145,7 +145,7 @@ export class SideJournal {
     const recorded = swapped(frameOf(ECHOED, 26), swap) as Frame & { message: Frame };
     // a streamed message has an id of its own, so its deltas join it and no earlier reply of the journal (whose
     // recorded id the unstreamed replies share)
-    const assistant = deltas.length === 0 ? recorded : { ...recorded, message: { ...recorded.message, id: `msg_e2e${this.uuid().replace(/-/g, '')}` } };
+    const assistant = deltas.length === 0 && this.launch === 0 ? recorded : { ...recorded, message: { ...recorded.message, id: `msg_e2e${this.uuid().replace(/-/g, '')}` } };
     if (deltas.length > 0) {
       const stream = (event: Frame) => this.push('in', { type: 'stream_event', event, session_id: this.sessionId, parent_tool_use_id: null, uuid: this.uuid() });
       stream({ type: 'message_start', message: { ...assistant.message, content: [], stop_reason: null } });
