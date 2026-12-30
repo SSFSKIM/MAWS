@@ -78,6 +78,24 @@ describe('the seam’s life', () => {
     expect(scene.logs.join('\n')).not.toContain('s3cret');
   });
 
+  it('its parts (RW11 H1): looked at without a host started, and told once the engine host’s ends for good', async () => {
+    const ran: string[] = [];
+    const { endpoint, daemon } = await started({ restartBackoffMs: [1, 1, 1], machineParts: { home: '/nowhere', run: async (path: string) => (ran.push(path), { status: 1, stdout: '' }), shell: { read: async () => ({ PATH: '' }), answered: () => true } } });
+    const parts = endpoint.s.parts!;
+    expect(parts.now()).toMatchObject({ maws: { version: daemon.build?.version ?? expect.any(String) }, chats: { is: 'ok' }, terminals: { is: 'ok' } });
+    for (let i = 0; i < 3; i += 1) expect(await parts.check()).toMatchObject({ claude: { is: 'missing' } });
+    expect(ran).toEqual([]);
+    expect(scene.spawn).not.toHaveBeenCalled();
+    expect([daemon.hosts.parked('engine-host'), daemon.hosts.parked('pty-host')]).toEqual([true, true]);
+    const told: string[] = [];
+    parts.onChange(() => void told.push(parts.now().chats.is));
+    scene.engineSpawn = null; // nothing ever answers on its socket
+    void endpoint.s.dispatch('engine-host', 'engine.ping', undefined);
+    await until(() => parts.now().chats.is === 'down', 20_000);
+    expect(parts.now()).toMatchObject({ chats: { is: 'down' }, terminals: { is: 'ok' } });
+    expect(told.at(-1)).toBe('down');
+  }, 30_000);
+
   it('the local door (P5 O8 M6b, M4b): machine.sock’s endpoint.local.act, endpoint.local.call and endpoint.local.grants reach the module’s door; the endpoint’s own dispatch is refused them; no door answers unavailable', async () => {
     const acts: unknown[] = [];
     const calls: unknown[][] = [];
