@@ -99,6 +99,8 @@ Terminals that run on in an older service are learned of from this call alone, a
 
 **Where there is no link over SSH.** Linux: the machine's own install line, typed and not run, in a terminal there that the person sees; H2 owns the terminal and the line. Without the right to a terminal, or on a machine whose MAWS has none to give, the line with a copy of it. A Mac: "MAWS on M is updated at M: install the newer MAWS there and open it." No button.
 
+The question is read first, and its press opens the terminal. The line is the install script's with `update` as its third word, so it asks for no code and ends once the new build runs. What came of it is the build the machine names afterwards, never the terminal's text. Main holds no record of such a run: the sheet alone says that the machine is silent because MAWS restarts there, and the page behind it says what it says of any machine whose link dropped.
+
 ## A silent machine that is linked over SSH
 
 **[binding — nothing is claimed before it was looked at]** Silence doesn't say whether the service is down. So the press is "Look over SSH…", beside Try now. It changes nothing by itself. It finds one of these and offers one press for it:
