@@ -1,0 +1,60 @@
+// The terminal of a machine's setup, in its row: the emulator, what the person is to do now, and why there is none.
+import { useEffect, useRef, useState } from 'react';
+import { useStore } from 'zustand';
+import type { MachineRef } from '@shared/machine/ref';
+import { useTerminals } from '../../stores/terminals';
+import { terminals } from '../../terminal/registry';
+import { useLinkWords } from '../../app/machine-mark';
+import { TEXT_ACTION } from '../../settings-tab/parts';
+import { READY } from './copy';
+import { useSetupRuns } from './run';
+
+export function SetupTerminal({ machine, name }: { machine: MachineRef; name: string }) {
+  const run = useStore(useSetupRuns, (s) => s.runs.get(machine));
+  const id = run?.terminal;
+  const info = useTerminals((s) => (id === undefined ? undefined : s.terminals.find((terminal) => terminal.id === id)));
+  const away = useLinkWords(machine, name);
+  const surface = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (id === undefined) return;
+    terminals.mount(id, surface.current!, { focus: true });
+    return () => terminals.unmount(id);
+  }, [id]);
+  if (run === undefined) return null;
+  const never = info?.status === 'exited' && info.error !== null;
+  return (
+    <div className="mt-2 flex flex-col gap-1.5" data-setup-terminal={run.at}>
+      <div className={`relative h-44 overflow-hidden rounded-sm border border-border bg-[var(--term-bg)] ${never ? 'hidden' : ''}`}>
+        <div ref={surface} className="absolute inset-0 isolate overflow-hidden p-1.5" />
+        {away !== null && <p role="status" className="absolute inset-x-0 bottom-0 m-0 border-t border-border bg-bg-raised px-2 py-1 text-fg-muted">{away}</p>}
+      </div>
+      {never && (
+        <p role="alert" className="m-0 text-warning">
+          {info.error}{' '}
+          <button type="button" className={TEXT_ACTION} onClick={() => void terminals.respawn(info.id).catch(() => {})}>{READY.tryAgain}</button>
+        </p>
+      )}
+      {run.at === 'untyped' && <Line words={READY.paste} line={run.line} />}
+      {!never && <p className="m-0 text-fg-muted">{run.press === 'sign-in-claude' ? READY.signIn(name) : READY.terminal(name)}</p>}
+    </div>
+  );
+}
+
+/** A line to run there by hand, with a copy of it. */
+export function Line({ words, line }: { words: string; line: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1_500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className="mt-1 flex flex-col gap-1" data-setup-line="">
+      <p className="m-0 text-fg-muted">{words}</p>
+      <div className="flex min-w-0 items-start gap-2">
+        <code className="min-w-0 flex-1 rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono text-fg select-all [overflow-wrap:anywhere]">{line}</code>
+        <button type="button" className={TEXT_ACTION} onClick={() => void navigator.clipboard.writeText(line).then(() => setCopied(true), () => {})}>{copied ? READY.copied : READY.copy}</button>
+      </div>
+    </div>
+  );
+}
