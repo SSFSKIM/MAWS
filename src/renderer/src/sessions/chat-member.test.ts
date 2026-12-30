@@ -1,0 +1,209 @@
+// The chat is a local setup intent, but the place, the draft and the recovery of its first message are the member's.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { ChatStart } from '@shared/ipc/schema/intent';
+import { addressOf } from '@shared/machine/address';
+import { fakeClient } from '../../../../test/support/fake-client';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { docOf, paragraph, textNode } from '../composer/editor/doc';
+import { draftOf } from '../composer/editor/drafts';
+import { serializeDraft } from '../composer/editor/serialize';
+import { draftNameOf } from '../sidebar/drafts';
+import { connectHubAccess, useHubAccess } from '../stores/hub-access';
+import { followIntents, intentOf, linesOf, resetIntents, useIntents } from '../stores/intents';
+import { storedLayout, useLayout } from '../stores/layout';
+import { useSessions } from '../stores/sessions';
+import { startOf } from '../stores/starts';
+import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
+import { heldFiles } from '../tools/code/files/tabs';
+import { spawnOnMachine } from './remote-spawn';
+import { connectReaderGrades } from './share/reader-connect';
+import { connectElsewhere, resetSpawnTargets, useRemoteSpawn } from './spawn-target';
+import { connectStarts, resetStarts, SHOWN_FIRST_MS } from './start-chat';
+import { useSetup } from './store';
+
+const TAB = addressOf(TEST_MACHINE, 'new-secret' as AppSessionId);
+const HERE = addressOf(TEST_MACHINE, 'new-here' as AppSessionId);
+const CHAT = addressOf(OTHER_MACHINE, 'app-secret' as AppSessionId);
+const folder = { path: '/private/plan', binding: 'f1.plan', id: 'plan' };
+const elsewhere = { machine: OTHER_MACHINE, name: 'studio', checkout: folder.path, key: null, folder };
+const kept = intent({ appSessionId: TAB, elsewhere, draft: draftOf(docOf([paragraph(textNode('private draft'))]), 'v1') });
+const start: ChatStart = { tab: TAB, machine: OTHER_MACHINE, name: 'studio', message: 'first', pressedAt: 1, stands: 'started', asking: false, cut: true, session: CHAT, why: null };
+const offs: (() => void)[] = [];
+let fake: ReturnType<typeof fakeClient>;
+function windowOpened(disk = new Map<string, unknown>()) {
+  useLayout.setState(useLayout.getInitialState(), true);
+  useSessions.setState({ member: null, records: new Map() });
+  useHubAccess.setState(useHubAccess.getInitialState(), true);
+  resetSetupStore();
+  resetSpawnTargets();
+  resetStarts();
+  resetIntents();
+  fake = fakeClient({
+    'layout.list': { keys: [...disk.keys()] },
+    'layout.get': ({ key }: { key: string }) => ({ value: disk.get(key) ?? null }),
+    'layout.commit': undefined,
+    'intent.starts': { starts: [] },
+    'intent.startTake': { won: true, sends: false },
+  });
+  offs.push(connectHubAccess(fake.client), connectReaderGrades(() => {}), connectElsewhere(), followIntents(fake.client), connectStarts(fake.client));
+}
+const close = () => offs.splice(0).forEach((off) => off());
+const enter = (member: string, org = 'one') => {
+  fake.event('org.changed', { state: 'development', org, member, device: 'here' });
+  useSessions.setState({ member });
+};
+const hydrate = () => useLayout.getState().hydrate(fake.client, (id) => useSetup.getState().intents.has(id));
+const leaveChat = async () => {
+  enter('a');
+  await hydrate();
+  putIntent(intent({ appSessionId: TAB }));
+  useRemoteSpawn.getState().choose(TAB, elsewhere);
+  putIntent(kept);
+  const layout = useLayout.getState();
+  layout.openSession(TAB);
+  layout.openTab({ kind: 'file', path: '/private/plan/secret.txt', appSessionId: TAB, machine: OTHER_MACHINE, line: null });
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  return storedLayout(useLayout.getState());
+};
+const view = () => [draftNameOf(TAB), heldFiles(useLayout.getState()), useRemoteSpawn.getState().chosen.get(TAB), startOf(TAB)];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  windowOpened();
+});
+afterEach(() => {
+  close();
+  localStorage.clear();
+  vi.useRealTimers();
+});
+
+it('takes the whole space and draft out of the next member’s view, even when a late patch answers, and keeps the draft for its writer', async () => {
+  await leaveChat();
+  putIntent(intent({ appSessionId: HERE }));
+  enter('b');
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  putIntent({ ...kept, updatedAt: 'later' });
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  expect(useSetup.getState().intents.has(HERE)).toBe(true);
+  enter('a');
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+});
+
+it.each(['b', 'a'] as const)('after a cold start, shows nothing before the identity or to %s of another org, and moves no recovered words', async (member) => {
+  const disk = await leaveChat();
+  close();
+  windowOpened(disk);
+  useSetup.getState().applyIntents([kept]);
+  fake.event('intent.startChanged', { start });
+  await hydrate();
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  enter(member, 'two');
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  expect(fake.invoked('intent.startTake')).toEqual([]);
+  enter('a');
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  expect(startOf(TAB)?.message).toBe('first');
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+});
+
+it.each([false, true])('gives a pre-update chat to the first signed-in member once (already signed in: %s)', async (signedIn) => {
+  const disk = await leaveChat();
+  close();
+  localStorage.clear(); // the old build kept the intent, layout and start without the account
+  windowOpened(disk);
+  if (signedIn) enter('first');
+  useSetup.getState().applyIntents([kept]);
+  fake.event('intent.startChanged', { start });
+  await hydrate();
+  if (!signedIn) {
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(view()).toEqual([null, [], undefined, undefined]);
+    expect(fake.invoked('intent.startTake')).toEqual([]);
+    enter('first');
+  }
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+  expect(startOf(TAB)?.message).toBe('first');
+  const keptByFirst = storedLayout(useLayout.getState());
+  close();
+  windowOpened(keptByFirst);
+  enter('second');
+  useSetup.getState().applyIntents([kept]);
+  fake.event('intent.startChanged', { start });
+  await hydrate();
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  enter('first');
+  expect(draftNameOf(TAB)?.words).toBe('private draft');
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+});
+
+it('keeps a first message on its writer’s line only, even between discarding the intent and retiring the start', async () => {
+  await leaveChat();
+  const id = start.message;
+  fake.event('intent.startChanged', { start });
+  fake.intents.add({ id, to: CHAT, text: 'private words', doc: { body: 'private file' }, stands: 'unknown' });
+  await vi.advanceTimersByTimeAsync(310);
+  expect(linesOf(useIntents.getState(), CHAT)).toHaveLength(1);
+  useSetup.getState().applyIntentChanged({ appSessionId: TAB, intent: null });
+  enter('b');
+  fake.intents.set(id, { stands: 'not-sent' });
+  expect(startOf(TAB)).toBeUndefined();
+  expect(intentOf(id)).toBeUndefined();
+  expect(linesOf(useIntents.getState(), CHAT)).toHaveLength(0);
+  enter('a');
+  expect(intentOf(id)).toMatchObject({ text: 'private words', doc: { body: 'private file' }, stands: 'not-sent' });
+  fake.event('intent.startGone', { tab: TAB });
+  enter('b');
+  expect(intentOf(id)).toBeUndefined();
+  fake.event('intent.gone', { id });
+  enter('a');
+  expect(intentOf(id)).toBeUndefined();
+});
+
+it('withholds an unlabelled layout on a failed first setup read until the first member arrives', async () => {
+  const disk = await leaveChat();
+  close();
+  localStorage.clear();
+  windowOpened(disk);
+  useSetup.setState({ loaded: false });
+  await useLayout.getState().hydrate(fake.client, () => true); // the daemon is restarting: unknown local tabs may exist
+  expect(heldFiles(useLayout.getState())).toHaveLength(0);
+  useSetup.getState().applyIntents([kept]);
+  enter('first');
+  expect(heldFiles(useLayout.getState())).toHaveLength(1);
+});
+
+it('cannot reveal another member’s parked layout when that chat is discarded in a different window', async () => {
+  await leaveChat();
+  enter('b');
+  useSetup.getState().applyIntentChanged({ appSessionId: TAB, intent: null });
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  enter('a');
+  expect(view()).toEqual([null, [], undefined, undefined]);
+});
+
+it('takes no legacy spawn result into another member’s window', async () => {
+  await leaveChat();
+  const doc = docOf([paragraph(textNode('private draft'))]);
+  const result = spawnOnMachine({ from: TAB, target: elsewhere, doc, s: serializeDraft(doc, { sessionId: null, cwd: '' }), intent: kept, mode: 'default' }, fake.client);
+  enter('b');
+  void fake.reply('session.spawn', { status: 'ok', appSessionId: CHAT });
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+  expect(fake.invoked('session.intent.discard')).toEqual([]);
+  expect(fake.invoked('browser.tabs.handOver')).toEqual([]);
+  expect(view()).toEqual([null, [], undefined, undefined]);
+});
+
+it('stops recovery when the member changes while the chat is being found', async () => {
+  await leaveChat();
+  fake.event('intent.startChanged', { start });
+  await vi.advanceTimersByTimeAsync(1);
+  enter('b');
+  await vi.advanceTimersByTimeAsync(4000 + SHOWN_FIRST_MS);
+  expect(fake.invoked('intent.startTake')).toEqual([]);
+  expect(fake.invoked('session.intent.discard')).toEqual([]);
+});

@@ -13,6 +13,7 @@
 import { create } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
+import { forgetWriter, lineVisible, onChatReader } from '../sessions/chat-member';
 import { LINE_AFTER_MS } from '@shared/intent/words';
 
 export interface IntentsStore {
@@ -26,6 +27,8 @@ export const useIntents = create<IntentsStore>()(empty);
 
 /** The presses of this window: their box or field says when their line stands. */
 const mine = new Set<string>();
+// A New chat's first message may still have a line in an otherwise shared session.
+const withheld = new Map<string, Intent>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 let listing: Promise<void> | null = null;
 /** Records first heard of without their document, which the list then has. */
@@ -39,6 +42,7 @@ export function resetIntents(): void {
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
   mine.clear();
+  withheld.clear();
   inPart.clear();
   docless.clear();
   handing.clear();
@@ -66,6 +70,10 @@ export function standLine(id: string): void {
 }
 
 export function applyIntent(intent: Intent): void {
+  if (!lineVisible(intent.id)) {
+    withheld.set(intent.id, intent);
+    return;
+  }
   useIntents.setState((s) => ({
     intents: new Map(s.intents).set(intent.id, intent),
     ...(s.tooLate.has(intent.id) && intent.stands !== 'out' && { tooLate: without(s.tooLate, intent.id) }),
@@ -104,7 +112,7 @@ function applyList(intents: readonly Intent[], changedSince: ReadonlySet<string>
   for (const intent of intents) {
     if (changedSince.has(intent.id)) {
       // an event since says it newer, or that it is gone; its document, where that left it out, is here
-      const now = intentOf(intent.id);
+      const now = intentOf(intent.id) ?? withheld.get(intent.id);
       if (docless.delete(intent.id) && now !== undefined) applyIntent({ ...now, doc: intent.doc });
       continue;
     }
@@ -118,14 +126,27 @@ export function followIntents(client: MawsBridge): () => void {
   const since = new Set<string>();
   let on = true;
   const offs = [
+    onChatReader(() => {
+      for (const [id, intent] of useIntents.getState().intents) if (!lineVisible(id)) {
+        withheld.set(id, intent);
+        forgetIntent(id);
+      }
+      for (const [id, intent] of withheld) if (lineVisible(id)) {
+        withheld.delete(id);
+        applyIntent(intent);
+        standLine(id);
+      }
+    }),
     client.on('intent.changed', ({ intent, sameDoc }) => {
       since.add(intent.id);
-      const held = intentOf(intent.id);
+      const held = intentOf(intent.id) ?? withheld.get(intent.id);
       if (sameDoc && held === undefined) docless.add(intent.id);
       applyIntent(sameDoc && held !== undefined ? { ...intent, doc: held.doc } : intent);
     }),
     client.on('intent.gone', ({ id }) => {
       since.add(id);
+      forgetWriter(id);
+      withheld.delete(id);
       forgetIntent(id);
     }),
   ];

@@ -7,7 +7,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { forgetGivenBack } from '../composer/editor/controller';
 import { resetRemoteDrafts } from '../composer/editor/drafts';
 import { ipc } from '../ipc/client';
-import { folderStandingOf, forgetFolders, sayFolder } from '../ipc/place';
+import { forgetFolders, sayFolder } from '../ipc/place';
 import { queryClient } from '../ipc/query';
 import { forgetTerminalRecords } from '../lane-a/terminal-records';
 import { useRemoteSpawn } from '../sessions/spawn-target';
@@ -97,12 +97,9 @@ export function forgetUnsent(): void {
   const here = <K extends string, T>(map: ReadonlyMap<K, T>, idOf: (key: K) => string = (key) => key): Map<K, T> => new Map([...map].filter(([key]) => !elsewhere(idOf(key))));
   useAttention.setState((s) => ({ textDrafts: here(s.textDrafts), elicitationDrafts: here(s.elicitationDrafts), questions: here(s.questions, (incarnation) => (JSON.parse(incarnation) as string[])[0]!) }));
   useSheets.setState((s) => ({ memories: here(s.memories) }));
-  // RW9 F1: and of a folder there a New chat of theirs is set to: what was read of it, and which it is. The chat stays set to
-  // that machine, with no place there: it is not to start on this Mac instead
+  // The reader connection has already withheld their New chats. Clear the files and edits, not their saved choice.
   const there = (at: MachineRef | null) => at !== null && at !== ipc.localMachine;
   useViewer.getState().forget((id, at) => elsewhere(id) || there(at), '', true);
   useFiles.getState().forget((id, at) => !elsewhere(id) && there(at));
-  for (const [tab, { machine, name, folder }] of useRemoteSpawn.getState().chosen)
-    if (folder !== undefined || folderStandingOf(tab) !== null) useRemoteSpawn.getState().choose(tab, { machine, name, checkout: null, key: null });
   forgetFolders();
 }

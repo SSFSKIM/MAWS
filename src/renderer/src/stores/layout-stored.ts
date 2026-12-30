@@ -5,7 +5,7 @@
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Destination, LayoutKey } from '@shared/ipc/schema/layout';
 import type { LayoutState } from './layout';
-import { spaceValues } from './spaces-stored';
+import { spaceStoreKey, spaceValues } from './spaces-stored';
 
 export type Entry = { key: LayoutKey; value: unknown };
 
@@ -24,7 +24,9 @@ export const openProjectOf = (page: Destination | null): string | null => (page?
 export function storedLayout(state: LayoutState): Map<LayoutKey, unknown> {
   const { destination: page } = state;
   const project = openProjectOf(page);
-  return spaceValues(state)
+  const values = spaceValues(state);
+  for (const [id, space] of state.withheldSpaces) values.set(spaceStoreKey(id), space);
+  return values
     .set('regions', state.regions)
     .set('cards.open', { version: 1, open: state.cardsOpen })
     .set('destination', page === null ? null : { version: 1, destination: page.kind === 'projects' ? { kind: 'projects' } : page })

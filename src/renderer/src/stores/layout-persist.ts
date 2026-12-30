@@ -16,7 +16,7 @@ export const LAYOUT_WRITE_DELAY_MS = 250;
 
 // What of the state is stored; anything else (a drag, the dialog) schedules nothing.
 const STORED: readonly (keyof LayoutState)[] = [
-  'regions', 'shown', 'main', 'spaces', 'recent', 'mainPins', 'panelPinned', 'panelBySession', 'panelHome', 'panelActiveNoSession', 'panelParams', 'panelSurfaces', 'panelGroups', 'panelWidths', 'cardsOpen', 'destination',
+  'regions', 'shown', 'main', 'spaces', 'withheldSpaces', 'recent', 'mainPins', 'panelPinned', 'panelBySession', 'panelHome', 'panelActiveNoSession', 'panelParams', 'panelSurfaces', 'panelGroups', 'panelWidths', 'cardsOpen', 'destination',
 ];
 
 const running = new Map<typeof useLayout, (key: LayoutKey) => void>();

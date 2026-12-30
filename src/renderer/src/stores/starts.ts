@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ChatStart } from '@shared/ipc/schema/intent';
+import { endStart, hearStart, onChatReader } from '../sessions/chat-member';
 
 export const useStarts = create<{ starts: ReadonlyMap<string, ChatStart> }>()(() => ({ starts: new Map() }));
 
@@ -34,21 +35,31 @@ export const holdsWords = (start: ChatStart | null | undefined): boolean => star
 /** Main's starts followed from now on; the returned function ends it. */
 export function followStarts(client: MawsBridge): () => void {
   const since = new Set<string>();
+  const all = new Map<string, ChatStart>();
+  const hear = (start: ChatStart) => {
+    all.set(start.tab, start);
+    if (hearStart(start.tab, start.message)) applyStart(start);
+  };
   let on = true;
   const offs = [
+    onChatReader(() => {
+      useStarts.setState({ starts: new Map([...all].filter(([tab, start]) => hearStart(tab, start.message))) });
+    }),
     client.on('intent.startChanged', ({ start }) => {
       since.add(start.tab);
-      applyStart(start);
+      hear(start);
     }),
     client.on('intent.startGone', ({ tab }) => {
       since.add(tab);
+      all.delete(tab);
+      endStart(tab);
       forgetStart(tab);
     }),
   ];
   void client.invoke('intent.starts', undefined).then((result) => {
     if (!on) return;
     if (!result.ok) return console.warn('[sessions] the chats that are starting could not be read', result.error.message);
-    for (const start of result.value.starts) if (!since.has(start.tab)) applyStart(start);
+    for (const start of result.value.starts) if (!since.has(start.tab)) hear(start);
   });
   return () => {
     on = false;

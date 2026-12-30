@@ -348,16 +348,16 @@ describe('a file whose chat is set somewhere else since', () => {
     expect(items()).toEqual([]);
   });
 
-  it('goes with its member, and the place they chose', async () => {
+  it('forgets the previous member’s files without erasing their saved choice', async () => {
     await shown();
     act(() => void openFile(A, '/r/there.txt', null));
     await waitFor(() => expect(entry(THERE)?.text).toBe('studio\n'));
+    const before = main.callsOf('session.intent.patch').length;
     act(() => forgetUnsent());
     await settle();
     expect(entry(THERE)?.text).toBe('');
     expect(items()).toEqual([]);
-    expect(useRemoteSpawn.getState().chosen.get(A)).toEqual({ machine: OTHER_MACHINE, name: 'studio', checkout: null, key: null }); // still that machine, never this Mac
-    expect(main.callsOf('session.intent.patch').at(-1)).toMatchObject({ patch: { elsewhere: { checkout: null } } });
+    expect(main.callsOf('session.intent.patch')).toHaveLength(before); // the reader connection withholds the chat itself
   });
 });
 
