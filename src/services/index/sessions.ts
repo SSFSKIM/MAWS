@@ -113,6 +113,7 @@ interface SessionRow {
   person_facts?: string | null; // an added column: `PersonFacts` with the size and mtime it was read at, JSON
   pull_requests?: string | null; // an added column: the pull requests it created, JSON
   read_ahead?: string | null; // an added column: the record's `readAhead`, JSON
+  only_session_id?: string | null; // RW10 X8 (an added column): the only engine session it ever had; '' once it had another, null where that isn't known
   described_session_id?: string | null; // board 940 (an added column): the transcript the facts describe, while not the engine id's
 }
 
@@ -319,6 +320,7 @@ function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = [], hel
     ...mawsToolsOfRow(row), // board ticket 421
     ...factsOf(row), // UX wave U8c-2: each fact only while its stamp is the row's size and mtime
     ...(continuedFrom.length > 0 && { continuedFrom: [...continuedFrom] }), // board 940
+    ...(runsAsOf(row) !== null && { describes: row.described_session_id as SessionId }), // RW10 X8
     ...personOf(row),
     ...pullRequestsOf(row),
     ...readAheadOf(row),
@@ -611,7 +613,7 @@ export class SessionStore {
       if (!existing) {
         const appId = randomUUID() as AppSessionId;
         const now = new Date().toISOString();
-        this.db.insert('sessions', { app_id: appId, engine_session_id: summary.sessionId, ...facts, created_at: now, updated_at: now });
+        this.db.insert('sessions', { app_id: appId, engine_session_id: summary.sessionId, only_session_id: summary.sessionId, ...facts, created_at: now, updated_at: now });
         this.changed(appId, 'discovered');
         this.bindingChanged(appId);
         if (projectId !== null) this.projects.sessionPresenceChanged();
@@ -887,6 +889,7 @@ export class SessionStore {
       this.db.insert('sessions', {
         app_id: init.appId,
         engine_session_id: init.sessionId,
+        only_session_id: init.sessionId,
         directory: '',
         title_override: JSON.stringify({ text: init.title, source: 'tool' }),
         kind: 'replay',
@@ -1440,6 +1443,7 @@ export class SessionStore {
       if (stored !== next) changed[key] = next;
     }
     if (Object.keys(changed).length === 0) return false;
+    if (changed.engine_session_id !== undefined) changed.only_session_id = existing.engine_session_id === null && existing.only_session_id == null ? changed.engine_session_id : '';
     this.db.update('sessions', 'app_id', existing.app_id, { ...changed, updated_at: new Date().toISOString() });
     Object.assign(existing, changed);
     return true;
@@ -1449,6 +1453,14 @@ export class SessionStore {
     const row = this.db.get<SessionRow>('SELECT * FROM sessions WHERE app_id = ?', appId);
     if (!row) throw new Error(`unknown app session: ${appId}`);
     return row;
+  }
+
+  /**
+   * RW10 X8: the engine session whatever is kept under the record (a mark, a name the person gave it) is of, or null where
+   * the record has had several, or was made before this was kept, so nobody can say.
+   */
+  onlySession(appId: AppSessionId): SessionId | null {
+    return this.db.get<{ only: SessionId }>('SELECT only_session_id AS only FROM sessions WHERE app_id = ? AND only_session_id = engine_session_id', appId)?.only ?? null;
   }
 
   // not `require`: the services bundle guard reads every `require(` call as a module load (P5 O3-C M4)

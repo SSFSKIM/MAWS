@@ -169,6 +169,9 @@ export const ENDPOINT_CAPABILITIES = [
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
+  // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
+  // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
+  'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW10 G7 (docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md): a session's owner reads what became of the
   // messages it sent (`session.fates`), and hears that it changed on the session's `checkout` feed where the device listed
   // it too (`Endpoint.fatesListed`).

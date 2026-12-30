@@ -15,6 +15,7 @@ import { requestKind } from './answers';
 export interface LaneAEntry {
   item: AttentionItem;
   request: SessionEvent;
+  launch?: string; // RW10 X8: the launch that raised it, set by the spine's list; absent where its bridge names none
 }
 
 const record = (value: unknown): Record<string, unknown> => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
