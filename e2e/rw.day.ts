@@ -9,7 +9,7 @@ import { startProducer } from '../test/support/rw/x2';
 import { findBar, findField, pickTranscriptRow } from './support/find';
 import { menu } from './support/menu';
 import { invoke, machineOf } from './support/remote-page';
-import { sidebarOf, waitingRow } from './support/sidebar';
+import { listHeading, sidebarOf, waitingRow } from './support/sidebar';
 import { approve, create, main, message, primary } from './support/rw/app-session';
 import { atRest } from './support/rw/rest';
 import { isolated } from './support/rw/source';
@@ -18,7 +18,9 @@ import { TwoMachines, type Session } from './support/rw/two-machines';
 import { openWarm } from './support/rw/warm';
 
 const arm = process.env.RW_DAY ?? 'current';
+if (!['before', 'old-host', 'old-app', 'current'].includes(arm)) throw new Error('unknown RW_DAY ' + arm);
 const prior = arm === 'before';
+if (prior && process.env.RW_REST !== '1') throw new Error('before compares ten quiet minutes; set RW_REST=1');
 const budget = { timeout: 60_000 };
 
 for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + carrier, async () => {
@@ -41,7 +43,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
     }, { ...input, attach: producer });
     const { b } = stage;
     const shoot = async (step: string) => {
-      console.log('RW_DAY', arm, carrier, step);
+      console.log('RW_DAY', process.platform, arm, carrier, step);
       await stage.page.screenshot({ path: join(out, step + '.png') });
     };
     const up = () => expect.poll(async () => {
@@ -161,6 +163,8 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
           console.log('RW_DAY request', s.lane, Date.now() - from);
           await unchanged();
         }
+        const needs = listHeading(page, 'Needs attention');
+        await expect(needs).toHaveAccessibleName('Needs attention, 2');
         await shoot('02-both-ask');
         const notices = page.locator('[data-toast-viewport] > li').filter({ hasText: /Bash:/ });
         await expect(notices.first()).toBeVisible();
@@ -176,6 +180,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         await expect(asks(terminal)).toHaveCount(0, budget);
         expect(await stage.waits(terminal)).toBe(0);
         expect(await stage.openInA(terminal)).toBe(false);
+        await expect(needs).toHaveAccessibleName('Needs attention, 0', budget);
         await shoot('03-answered-elsewhere');
 
         // Follow two much older conversations while the rest remain as they were. The real bridge
@@ -207,6 +212,19 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
           await palette.getByRole('option').click();
           await expect(past.locator('[data-landed]').filter({ hasText: query })).toBeInViewport(budget);
           await shoot(lane + '-landed');
+          const scroller = past.locator('[data-transcript-scroller]');
+          const height = () => scroller.evaluate(el => el.scrollHeight);
+          const initial = await height();
+          await scroller.hover();
+          const from = Date.now();
+          await expect.poll(async () => {
+            await page.mouse.wheel(0, 30_000);
+            return height();
+          }, budget).toBeGreaterThan(initial + 1000);
+          console.log('RW_DAY next page', lane, Date.now() - from);
+          const shown = await scroller.locator('[data-row-id]').evaluateAll(rows => rows.map(r => r.getAttribute('data-row-id')));
+          expect(shown.length).toBeGreaterThan(0);
+          expect(new Set(shown).size).toBe(shown.length);
           await past.getByRole('button', { name: /Back to now/ }).click();
         }
         const next = remote[8]!;

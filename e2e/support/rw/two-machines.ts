@@ -11,7 +11,7 @@ import { prepareApp } from '../../../test/support/rw/app-host';
 import { record } from '../../../test/support/rw/observation';
 import { NativeRoute } from '../../../test/support/rw/route';
 import type { Producer } from '../../../test/support/rw/x2';
-import { launchMaws, type MawsLaunch } from '../launch';
+import { launchMaws, quitForRestart, type MawsLaunch } from '../launch';
 import { linkOf } from '../remote-latency-page';
 import { startRemoteScene, type RemoteScene } from '../remote-scene';
 import { showView } from '../sidebar';
@@ -120,15 +120,9 @@ export class TwoMachines {
   /** The window closed as a person closes the app, or the process killed. */
   async endApp(how: 'quit' | 'kill'): Promise<void> {
     const { app } = this.a;
+    if (how === 'quit') return quitForRestart(app);
     const child = app.process();
     const gone = new Promise<void>((done) => child.once('exit', () => done()));
-    if (how === 'quit') {
-      // A detached mawsd can keep Playwright's output pipe open on Linux, as in launch.ts.
-      if (process.platform !== 'linux') return app.close();
-      await Promise.all([gone, Promise.race([app.close(), gone])]);
-      expect(child.exitCode).toBe(0);
-      return;
-    }
     child.kill('SIGKILL');
     await gone;
   }
