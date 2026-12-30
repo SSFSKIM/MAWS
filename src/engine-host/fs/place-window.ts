@@ -1,7 +1,7 @@
 // The bounded part of X9. An edge names a gap in a branch, optionally inside its next event's
 // text. At the very end it is still a gap, so asking after it again can read new work.
 import type { SessionEvent } from '@shared/graph/events';
-import { pieceText, withPieceText, type HistoryAnswer, type HistoryEdge, type HistoryStretch } from '@shared/graph/history-place';
+import { ENDED_HISTORY, pieceText, withPieceText, type HistoryAnswer, type HistoryEdge, type HistoryStretch } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { HistoryWindowInput } from '@shared/ipc/schema/history';
 import { jsonFloor } from './follow-index';
@@ -68,7 +68,10 @@ function withoutPayload(event: SessionEvent): SessionEvent | null {
 }
 
 export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask: HistoryWindowInput, conversation: SessionId, appSessionId: AppSessionId | null): Promise<HistoryAnswer> {
-  const { from, maxBytes } = ask;
+  const { from } = ask;
+  const session = { is: 'there', appSessionId } as const;
+  // Only the endpoint can say it ended, after this page was made.
+  const maxBytes = ask.maxBytes - Math.max(0, bytes(ENDED_HISTORY) - bytes(session));
   const { positions, mark, turns } = list;
   const n = positions.length;
   const stale = { is: 'stale' } as const;
@@ -96,7 +99,7 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
     is: 'window', conversation, branch: mark, events: [],
     before: start.at === 0 && !start.offset ? null : encode(mark, start),
     after: encode(mark, end), end: end.at === n,
-    session: { is: 'there', appSessionId },
+    session,
   });
   let at: number;
   let offset = 0;

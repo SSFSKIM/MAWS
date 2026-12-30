@@ -12,7 +12,7 @@
 import { machineNameKey, standingCertMachines } from 'org-protocol';
 import type { Ownership } from './rl10/ownership';
 import type { EndpointState } from './state/store';
-import { kept, oneOwner } from './state/owner-note';
+import { kept, oneOwner, ownerNoteOnDisk } from './state/owner-note';
 import { isLaneAItem } from '@shared/attention/lane-a-item';
 import type { SessionRank } from '@shared/ipc/grades';
 import type { LaneASession, SessionRanks } from './authorize';
@@ -27,6 +27,8 @@ export async function theirsAlone(state: EndpointState, member: string, now: num
   const { enrollment, org, ownerNote } = state;
   if (!org?.head || !enrollment || enrollment.state !== 'org-listed' || !ownerNote || ownerNote === 'shared' ||
       ownerNote.org !== org.org || enrollment.org !== org.org || ownerNote.owner !== member) return () => false;
+  const durable = ownerNoteOnDisk(state.dir);
+  if (!durable || durable === 'shared' || durable.owner !== member || durable.org !== org.org) return () => false;
   const head = org.head.state;
   const certificates = { ...org.certificates, certs: [...org.certificates.certs] };
   if (enrollment.cert && !certificates.certs.some(c => c.sig.value === enrollment.cert!.sig.value)) certificates.certs.push(enrollment.cert);

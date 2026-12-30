@@ -235,6 +235,15 @@ describe('history.window', () => {
     stop();
   });
 
+  it('leaves room for an ended heading even in a full middle piece', async () => {
+    const { page, stop } = setup(new MemoryFileReader(lines(user('u', null, 'x'.repeat(99000)))));
+    let piece = await page(place('u'));
+    for (let i = 0; i < 4; i++) piece = await page(after(piece));
+    const session = { is: 'ended', at: null, title: null };
+    expect(Buffer.byteLength(JSON.stringify({ ...piece, session }))).toBeLessThanOrEqual(8192);
+    stop();
+  });
+
   it('opens on an edge inside a long prompt with words on both sides, but not on another reading', async () => {
     const file = new MemoryFileReader(lines(user('a', null, 'a'.repeat(70000))));
     const { page, ask, stop } = setup(file);

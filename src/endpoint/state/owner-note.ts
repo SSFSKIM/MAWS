@@ -10,7 +10,7 @@ const FILE = 'owner-note.json';
 const Shape = z.union([z.literal('shared'), z.strictObject({ org: z.string().min(1), owner: z.string().min(1) })]);
 export type OwnerNote = z.infer<typeof Shape> | null;
 
-function held(dir: string): OwnerNote {
+export function ownerNoteOnDisk(dir: string): OwnerNote {
   try {
     const text = readPrivateText(join(dir, FILE));
     return text === null ? null : Shape.parse(JSON.parse(text));
@@ -47,7 +47,7 @@ export function oneOwner(org: OrgFile, ref: string, seen: SignedOrgState[], enro
 
 /** Called in the same synchronous step, before writing a state that could lose evidence. */
 export function rememberOwner(dir: string, enrollment: EnrollmentFile | null, org: OrgFile | null, states?: SignedOrgState[]): OwnerNote {
-  const before = held(dir);
+  const before = ownerNoteOnDisk(dir);
   if (before === 'shared' || !enrollment) return before;
   const owner = org?.head && org.org === enrollment.org ? oneOwner(org, enrollment.ref, states ?? kept(org), enrollment) : null;
   if ((before && before.org !== enrollment.org) || owner === false || (owner && before && before.owner !== owner)) {

@@ -40,13 +40,33 @@ async function setup(owners: Owners = [A], org = 'test', certificate = false, pa
   state.setOrg({ version: 1, org, pinned: { roots: one.state.root.keys, recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
   const view = new EndpointOrg(state, { log: () => {} });
   expect((await view.adopt([one,two], [])).adopted).toBe(2);
-  return { state, view, one, two, key, a, recovery, ref, cert };
+  return { state, view, one, two, key, a, recovery, ref, cert, delegation };
 }
 
 const alone = async (member = A) => (await theirsAlone(EndpointState.open(dir), member, now))();
 it.each([[A], [A,B], ['org']] as string[][])('only a sole member, not an org even with one admin (%s)', async (...owners: string[]) => {
   await setup(owners[0] === 'org' ? 'org' : owners);
   expect(await alone()).toBe(owners.length === 1 && owners[0] === A);
+});
+
+it('requires the same sole owner throughout retained states of a machine that launched this conversation', async () => {
+  const { state, view, two, a } = await setup();
+  const key = await generateSigningKey();
+  const ref = mintRef();
+  const three = await successor(two, [a], s => {
+    s.machines.push({ name: 'other', ref, pub: key.pub, owners: [A] });
+    s.machineNames.push({ name: 'other', ref });
+  });
+  expect((await view.adopt([three], [])).adopted).toBe(1);
+  const first = await theirsAlone(state, A, now);
+  expect(first('other')).toBe(true);
+  expect(first('unknown')).toBe(false);
+  const four = await successor(three, [a], s => { s.machines[1]!.owners = [A,B]; });
+  const five = await successor(four, [a], s => { s.machines[1]!.owners = [A]; });
+  expect((await view.adopt([four,five], [])).adopted).toBe(2);
+  expect(first('other')).toBe(false);
+  expect((await theirsAlone(state, A, now))('other')).toBe(false);
+  expect(await alone()).toBe(true);
 });
 
 it('keeps a second owner who appeared and left inside one catch-up, before pruning', async () => {
@@ -83,25 +103,26 @@ it.each([{ owner: B, org: 'test' }, { owner: A, org: 'another' }])('remembers ac
 });
 
 it('an unreadable note fails closed without disabling the endpoint', async () => {
-  await setup();
+  const { state } = await setup();
   writeFileSync(join(dir, 'owner-note.json'), '{broken', { mode: 0o600 });
+  expect((await theirsAlone(state, A, now))()).toBe(false);
   expect(EndpointState.open(dir).refusing).toBeNull();
   expect(await alone()).toBe(false);
 });
 
-it('a certificate alone can say yes, and a second owner need not move the head', async () => {
-  const { view, two, a, cert } = await setup([A], 'test', true);
+it('a second certificate under the same head can take away the claim, and the delegation can add an owner', async () => {
+  const { view, two, a, cert, delegation } = await setup([A], 'test', true);
   expect(await alone()).toBe(true);
   const other = await generateSigningKey();
-  const d = memberId();
-  const three = await successor(two, [a], s => {
-    s.delegations.push({ id: d, prefix: 'other-', pub: other.pub, owners: [B], expires: iso(now + 86400000), maxUses: 10, offlineRevokeS: 0 });
-  });
-  expect((await view.adopt([three], [])).adopted).toBe(1);
-  const another = await signRecord(SIGNING_DOMAINS.machineCert, { ...cert.body, delegation: d, name: 'other-vm' }, other.privateKey, other.pub);
-  const sync = (certs: typeof cert[]) => view.sync(async () => ({ head: three, chain: [], transitions: [], certificates: { certs, retirements: [] }, more: false }));
+  const another = await signRecord(SIGNING_DOMAINS.machineCert, { ...cert.body, pub: other.pub, use: 2 }, delegation.privateKey, delegation.pub);
+  const sync = (certs: typeof cert[]) => view.sync(async () => ({ head: two, chain: [], transitions: [], certificates: { certs, retirements: [] }, more: false }));
   await sync([cert, another]);
+  expect(await alone()).toBe(false);
   await sync([cert]);
+  expect(await alone()).toBe(true);
+  const three = await successor(two, [a], s => { s.delegations[0]!.owners = [A,B]; });
+  const four = await successor(three, [a], s => { s.delegations[0]!.owners = [A]; });
+  expect((await view.adopt([three, four], [])).adopted).toBe(2);
   expect(await alone()).toBe(false);
 });
 

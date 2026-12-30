@@ -2,7 +2,7 @@
 // successful, empty answer. No per-id asynchronous work (not even a status call) before admission.
 import { setTimeout as wait } from 'node:timers/promises';
 import { packMessage, type CallMessage } from 'org-protocol';
-import { HistoryAnswerSchema, HistoryFindAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
+import { ENDED_HISTORY, HistoryAnswerSchema, HistoryFindAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
 import { ENGINE_PLACES_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY } from '@shared/host/socket-protocol';
 import { HistoryWindowInputSchema, HistoryFindInputSchema } from '@shared/ipc/schema/history';
 import type { SessionRanks } from './authorize';
@@ -115,7 +115,7 @@ export async function sendHistory(
     if (answer.is === 'window') {
       if (answer.conversation !== conversation || answer.session.is !== 'there' ||
           answer.events.some(e => e.sessionId !== conversation || e.agentId !== (ask.agent ?? null))) return refuse();
-      if (!target) answer.session = { is: 'ended', at: null, title: null };
+      if (!target) answer.session = ENDED_HISTORY;
       else if (target.lane === 'A') answer.session.appSessionId = null;
       else if (answer.session.appSessionId !== null && answer.session.appSessionId !== target.appSessionId) return refuse();
     }
