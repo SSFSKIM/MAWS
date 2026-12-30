@@ -19,7 +19,7 @@ export const commands = [
   'session.setVisible', 'session.launchMode', 'session.appEvents', 'session.history.list', 'session.history.append', 'session.trust.check',
   'session.forget', 'session.create', 'session.intent.get', 'session.intent.list', 'session.intent.patch',
   'session.intent.release', 'session.intent.discard', 'session.intent.resolveWorktree', 'session.start',
-  'session.fork', 'session.archiveOlder', 'session.archive', 'session.takeOverPane' /* W14 */, 'session.takeOver' /* W7 */, 'session.delete', 'session.rename', 'session.revealPath',
+  'session.fork', 'session.archiveOlder', 'session.archive', 'session.takeOverPane' /* W14 */, 'session.takeOver' /* W7 */, 'session.delete', 'session.addDirectory', 'session.rename', 'session.revealPath',
   'session.deletions.list', 'session.deletions.keep', 'session.deletions.preview', 'session.projects.addFolder' /* New chat */,
   // R2: the engine's remote surface
   'session.ui.render', 'session.ui.press', 'session.ui.input', 'session.ui.select', 'session.ui.focus', 'session.ui.scroll',
@@ -31,7 +31,7 @@ export const commands = [
   // P2-C end
   // P2-A start (2026-10-09)
   'session.observedFacts',
-  'session.acquire', 'session.addDirectory',
+  'session.acquire',
   // P2-A end
   'session.recentTurns', // P2-D (2026-10-09): the resume chooser's preview read
   'session.setKeep', // P5 O2 M2: the owner's Keep running mark
