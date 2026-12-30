@@ -76,6 +76,39 @@ describe('history.window', () => {
     live.stop();
   });
 
+  it('a longer rewrite under the same inode is not treated as an append to old cached words', async () => {
+    const file = new MemoryFileReader(lines(user('a', null, 'short')));
+    const client = setup(file);
+    const first = await client.page(last);
+    file.rewrite(lines(user('a', null, 'a much longer version')));
+    expect(await client.ask(after(first))).toEqual({ is: 'stale' });
+    expect((await client.page(last)).events.map(pieceText).filter(Boolean)).toEqual(['a much longer version']);
+    client.stop();
+  });
+
+  it('an edge has expired after the reading is released; it does not begin a new reading', async () => {
+    const file = new MemoryFileReader(lines(user('a', null)));
+    const first = setup(file);
+    const end = await first.page(last);
+    first.stop();
+    const restarted = setup(file);
+    file.ranges.length = 0;
+    expect(await restarted.read(after(end))).toEqual({ is: 'stale' });
+    expect(file.ranges).toEqual([]);
+    restarted.stop();
+  });
+
+  it('a flip out of and back into a compacted branch restores its preceding history', async () => {
+    const file = new MemoryFileReader(lines(user('a', null), user('b', 'a'), compact('compact'), user('c', 'compact')));
+    const client = setup(file);
+    expect(messages(await client.page(last))).toEqual(['a', 'b', 'c']);
+    file.append(lines(user('other', 'a')));
+    expect(messages(await client.page(last))).toEqual(['a', 'other']);
+    file.append(lines(user('after', 'c')));
+    expect(messages(await client.page(last))).toEqual(['a', 'b', 'c', 'after']);
+    client.stop();
+  });
+
   it('keeps compaction history, cuts it on a return before the boundary, drops replaced messages but not their replacements', async () => {
     const file = new MemoryFileReader(lines(user('a',null), assistant('b','a','old'),
       { type: 'system', subtype: 'model_refusal_fallback', uuid: 'cut', parentUuid: 'b', retractedMessageUuids: ['b'] },

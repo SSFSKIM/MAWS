@@ -4,7 +4,7 @@
 import type { HistoryAnswer } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { HistoryWindowInput } from '@shared/ipc/schema/history';
-import type { FileReader, FileStat } from './chain-follower';
+import { lineFingerprint, type FileReader, type FileStat } from './chain-follower';
 import { QuietFollow, type Follow, type FollowOptions } from './follow';
 import { HistoryBranch } from './history-branch';
 import { placeWindow } from './place-window';
@@ -23,6 +23,7 @@ type Lease = {
   follow: Follow;
   owned: boolean;
   branch?: HistoryBranch;
+  tail?: { end: number; hash: number };
   used: number;
   timer?: NodeJS.Timeout;
 };
@@ -32,6 +33,14 @@ const cleaned = { is: 'gone', why: 'cleaned' } as const;
 const stale = { is: 'stale' } as const;
 const unavailable = { is: 'unavailable' } as const;
 const grows = (old: FileStat, now: FileStat) => sameStat(old, now) || (sameFile(old, now) && now.size > old.size);
+
+// A rewrite in place that grew can look exactly like an append to stat. Check a bounded
+// overlap at the former end as well, including when all the requested events are cached.
+async function tailHash(reader: FileReader, end: number) {
+  const size = Math.min(4096, end);
+  const bytes = await reader.read(end - size, size);
+  return bytes.length === size ? lineFingerprint(bytes) : -1;
+}
 
 export class Places {
   private readonly leases = new Map<string, Lease>();
@@ -71,6 +80,7 @@ export class Places {
       if (lease) this.drop(path, lease);
       return cleaned;
     }
+    if ('branch' in ask.from && lease?.branch?.mark !== ask.from.branch) return stale;
     lease ??= this.start(file, stat);
     const { follow } = lease;
     clearTimeout(lease.timer);
@@ -88,11 +98,21 @@ export class Places {
       let source = follow.forPlaces;
       const old = source?.follower.foldedFile;
       if (!source || !old || !grows(old, stat)) return restart();
+      const tail = lease.tail;
+      if (tail && tail.end < stat.size && await tailHash(reader, tail.end) !== tail.hash) {
+        if (!lease.owned) void source.follower.invalidate(source.follower.epoch);
+        return restart();
+      }
       if (old.size !== stat.size) {
         if (follow.rest !== 'awake') await follow.wake();
         else await follow.poke();
         source = follow.forPlaces;
         if (!source || (source.follower.foldedFile?.size ?? -1) < stat.size) return restart();
+      }
+      if (!tail || tail.end !== stat.size) {
+        const hash = await tailHash(reader, stat.size);
+        if (hash < 0) return restart();
+        lease.tail = { end: stat.size, hash };
       }
       if (!lease.branch?.extend()) lease.branch = new HistoryBranch(source);
       const branch = lease.branch;

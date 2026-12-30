@@ -25,12 +25,14 @@ export class HistoryBranch {
     // A retraction written by the engine or a supersession hides earlier messages only while
     // the replacing event itself stands. Branch retractions (no source) are the follower's own
     // account of a cut, not permanent bans on a UUID: a branch may flip back.
+    const before = follower.compactedBefore(index);
+    const retained = (uuid: MessageUuid, p: number) => before.has(uuid) ? p < before.get(uuid)! : follower.retains(uuid);
     const latest = new Map<MessageUuid, number>();
     let previous: MessageUuid | null = null;
     for (let p = index.occurrences - 1; p >= 0; p--) {
       const uuid = index.sourceOf(p);
       const fields = index.fields(p);
-      if (uuid === null || follower.retains(uuid)) {
+      if (uuid === null || retained(uuid, p)) {
         if (uuid !== null) {
           if (previous !== uuid && latest.has(uuid)) continue;
           latest.set(uuid, p);
@@ -45,12 +47,12 @@ export class HistoryBranch {
     for (let p = 0; p < index.occurrences; p++) {
       const fields = index.fields(p);
       const uuid = index.sourceOf(p);
-      if (uuid !== null) beside = (latest.get(uuid) ?? Infinity) <= p && !this.replaced.has(uuid);
+      if (uuid !== null) beside = (latest.get(uuid) ?? Infinity) <= p && p < (before.get(uuid) ?? Infinity) && !this.replaced.has(uuid);
       if (fields.kind === 'boundary.rewind') {
         const rewind = index.decode(p, null);
         if (rewind.kind === 'boundary.rewind' && rewind.precedingAssistantUuid !== null) {
           const anchor = rewind.precedingAssistantUuid;
-          beside = follower.retains(anchor) && (latest.get(anchor) ?? p) <= p;
+          beside = retained(anchor, p) && (latest.get(anchor) ?? p) <= p;
         }
       }
       if (uuid === null && fields.kind === 'boundary.retraction') continue;

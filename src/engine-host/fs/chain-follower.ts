@@ -234,6 +234,7 @@ class FollowerCore {
   leaf: MessageUuid | null = null;
   private leafKey = NO_KEY; // the leaf's key number, beside it (`setLeaf`)
   readonly emitted = new Set<MessageUuid>();
+  readonly prior = new Map<number, Int32Array>(); // compaction root → the branch just before it (row numbers)
   cuts = 0; // X9: even a cut with no boundary (an anchor before a reply) changes the reading
   rewind: RewindState = null;
   skippedLines = 0;
@@ -275,6 +276,7 @@ class FollowerCore {
       this.onChain = state.onChain;
       this.setLeaf(state.leaf, this.row(state.leaf));
       this.emitted = state.emitted;
+      this.prior = state.prior;
       this.rewind = state.rewind;
       this.groups = state.groups;
       this.facts = state.facts;
@@ -527,8 +529,11 @@ class FollowerCore {
   }
 
   private restart(record: TranscriptRecord, uuid: MessageUuid, id: number): void {
+    const prior = new Int32Array(this.chain.length);
+    this.prior.set(id, prior);
+    let i = 0;
     for (const member of this.chain) {
-      this.rows.archive(this.row(member));
+      prior[i++] = this.row(member);
       this.emitted.delete(member);
     }
     this.chain = [];
@@ -609,10 +614,7 @@ class FollowerCore {
       this.held = true;
       return;
     }
-    if (removed.length > 0) {
-      this.cuts++;
-      if (removed.length === this.chain.length) rows.abandonFrom(rows.offsetOf(this.row(newChain[0]!)));
-    }
+    if (removed.length > 0) this.cuts++;
     const terminal = !silentSwap && this.rewind === null ? this.terminalRewind(record, parent) : null;
     for (const member of removed) {
       // A silent local-history swap leaves these events visible. Keep their delivery identity if the
@@ -1375,7 +1377,24 @@ export class ChainFollower {
   // X9: an occurrence belongs to the current history only while its source still stands. A compaction
   // changes what the model sees, not what the person sees.
   retains(uuid: MessageUuid): boolean {
-    return this.core.emitted.has(uuid) || this.core.rows.compacted(this.core.row(uuid));
+    return this.core.emitted.has(uuid);
+  }
+
+  // A flip can leave and later rejoin a compacted branch. Only the compacted stretches
+  // preceding THIS root belong, as delivered before each compaction (not a later rejoin).
+  compactedBefore(index: TranscriptIndex): Map<MessageUuid, number> {
+    const { rows, prior, chain } = this.core;
+    const ends = new Map<MessageUuid, number>();
+    let root = rows.find(chain[0] ?? null);
+    for (let n = 0; n < prior.size; n++) {
+      const segment = prior.get(root);
+      if (!segment) break;
+      const end = index.position(rows.keys.uuidOf(root));
+      if (end === undefined) throw new Error('compaction with no delivery');
+      for (const id of segment) ends.set(rows.keys.uuidOf(id), end);
+      root = segment[0]!;
+    }
+    return ends;
   }
 
   get cuts(): number {
@@ -1488,7 +1507,7 @@ export class ChainFollower {
     let uuidStrings = 0;
     for (const uuid of core.chain) uuidStrings += oneByteString(uuid.length);
     for (const uuid of core.emitted) if (!core.onChain.has(uuid)) uuidStrings += oneByteString(uuid.length);
-    const resolverBytes = objectBytes(24) + arrayBytes(core.chain.length) + setBytes(core.onChain.size) + setBytes(core.emitted.size) + setBytes(core.diverged.size) + uuidStrings
+    const resolverBytes = objectBytes(26) + roughBytes(core.prior) + arrayBytes(core.chain.length) + setBytes(core.onChain.size) + setBytes(core.emitted.size) + setBytes(core.diverged.size) + uuidStrings
       + bufferBytes(this.deliveryCounts.byteLength) + mapBytes(this.manyDeliveries.size) + mapBytes(this.deliveries.size) + bufferBytes(core.partial.length) + roughBytes(core.ctx, ['subagents']) + roughBytes(core.rewind) + roughBytes(core.gap);
     return { rows: core.rows.size, rowBytes: this.keys.bytes() + core.rows.bytes(), resolverBytes };
   }

@@ -524,7 +524,6 @@ export const ROW_OWN = 1 << 11;
 const DELIVERY_SHIFT = 12; // two bits: 0 none, 1 tail, 2 interleave
 const TOOL_SOURCE_PARENT = 1 << 14; // its sourceToolAssistantUuid is its parent (a tool result's usual shape), kept as this bit
 const DELIVERIES = [null, 'tail', 'interleave'] as const;
-const COMPACTED = 1 << 15; // on the branch at a compaction: out of the model context, still in history
 const TYPE_SHIFT = 16;
 
 // The record types every transcript has, numbered first so the resolver's tests of them are a comparison of numbers
@@ -629,21 +628,6 @@ export class RowTable {
 
   flag(id: number, flag: number): boolean {
     return (this.flagWord[id]! & flag) !== 0;
-  }
-
-  compacted(id: number): boolean {
-    return this.flag(id, COMPACTED);
-  }
-
-  archive(id: number): void {
-    this.flagWord[id] = this.flagWord[id]! | COMPACTED;
-  }
-
-  // Crossing a compaction back to a former root replaces that stretch (the follower redelivers the new ancestry).
-  abandonFrom(offset: number): void {
-    for (let id = 0; id < this.keys.size; id++) {
-      if (this.compacted(id) && this.offsetOf(id) >= offset) this.flagWord[id] = this.flagWord[id]! & ~COMPACTED;
-    }
   }
 
   delivery(id: number): Skeleton['delivery'] {
