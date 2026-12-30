@@ -228,7 +228,7 @@ export function closeSetup(machine: MachineRef, { keep = false } = {}): Promise<
   });
 }
 
-/** Opens a terminal there with the line typed, in the place of the one that was in sight, but not of one found or begun since. */
+/** Opens a terminal there with the line typed, in the place of the one that was in sight, but not of one found or begun since, nor of one in which something runs. */
 export function beginRun(machine: MachineRef, press: Press, line: string): Promise<void> {
   const setup = setups.get(machine);
   if (setup === undefined) return Promise.resolve();
@@ -236,7 +236,7 @@ export function beginRun(machine: MachineRef, press: Press, line: string): Promi
   const seen = runOn(machine)?.terminal;
   return inTurn(machine, async () => {
     const stale = () => setup.closed || setup.latest !== begin || !holds.has(machine);
-    if (stale() || runOn(machine)?.terminal !== seen || !(await endNow(machine)) || stale()) return;
+    if (stale() || runOn(machine)?.terminal !== seen || runOn(machine)?.at === 'running' || !(await endNow(machine)) || stale()) return;
     const terminal = terminals.open({ appSessionId: addressOf(ipc.localMachine, word()) as AppSessionId, holder: holderOn(machine), label: press, cwd: '~' });
     change(machine, { press, line, terminal, at: 'starting', endedAt: null, closing: null });
     follow(machine, terminal);

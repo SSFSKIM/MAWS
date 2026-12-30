@@ -34,31 +34,8 @@ import { machineFailure, type Enrollment, type Identity, type Installed, type Ma
 /** The bound on the login shell's Claude Code lookup, in seconds. */
 const LOOKUP_S = 10;
 
-export const PROBE_SCRIPT = String.raw`probe() {
-  say() { printf '%s=%s\n' "$1" "$2"; }
-  ${UNIT_FACTS_SH}
-  os=$(uname -s 2>/dev/null)
-  say os "$os"
-  say arch "$(uname -m 2>/dev/null)"
-  say user "$(id -un 2>/dev/null)"
-  case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
-  if [ "$os" = Darwin ]; then profile="$HOME/Library/Application Support/MAWS"; else profile="$config/MAWS"; fi
-  nl='
-'
-  case "$HOME$profile" in *"$nl"*|*"'"*) say unusual_path yes; return 0 ;; esac
-  shell=$SHELL
-  [ -n "$shell" ] || shell=/bin/sh
-  case "$shell" in csh|tcsh|*/csh|*/tcsh) case "$HOME$profile" in *!*) say unusual_path bang; return 0 ;; esac ;; esac
-  say home "$HOME"
-  if [ -d "$HOME" ] && [ -w "$HOME" ]; then say home_writable yes; else say home_writable no; fi
-  say free_kb "$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
-  say profile "$profile"
-  wrapper="$profile/mawsd/bin/mawsd"
-  if [ -f "$wrapper" ] && [ -x "$wrapper" ]; then say wrapper "$wrapper"; fi
-  if [ -f "$profile/machine.json" ]; then
-    say identity_ref "$(sed -n 's/.*"ref"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' "$profile/machine.json" | head -n 1)"
-  fi
-  claude=no
+// Whether Claude Code is there, for what an add says of it: it may take the login shell's ten seconds.
+const CLAUDE_SH = String.raw`  claude=no
   if [ -x "$HOME/.local/bin/claude" ] || command -v claude >/dev/null 2>&1; then
     claude=yes
   else
@@ -82,7 +59,39 @@ export const PROBE_SCRIPT = String.raw`probe() {
     kill -9 "-$lookup" 2>/dev/null
     if [ "$code" -eq 0 ]; then claude=yes; elif [ "$code" -gt 128 ]; then claude=unknown; fi # ended by a signal: the bound
   fi
-  say claude "$claude"
+  say claude "$claude"`;
+
+/** What a release's own node prints of its package.json, for `identityOf`. */
+export const IDENTITY_JS = 'let m = null; try { m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).mawsd ?? null; } catch {} process.stdout.write(JSON.stringify(m))';
+
+/** The script: `more` prints further lines of its own (../upkeep/look.ts), with `say`, `$os`, `$config`, `$profile` and `$current` given. */
+export const probeScript = ({ claude = '', more = '' }: { claude?: string; more?: string } = {}): string => String.raw`probe() {
+  say() { printf '%s=%s\n' "$1" "$2"; }
+  ${UNIT_FACTS_SH}
+  os=$(uname -s 2>/dev/null)
+  say os "$os"
+  say arch "$(uname -m 2>/dev/null)"
+  say user "$(id -un 2>/dev/null)"
+  case "$XDG_CONFIG_HOME" in /*) config=$XDG_CONFIG_HOME ;; *) config=$HOME/.config ;; esac
+  if [ "$os" = Darwin ]; then profile="$HOME/Library/Application Support/MAWS"; else profile="$config/MAWS"; fi
+  nl='
+'
+  case "$HOME$profile" in *"$nl"*|*"'"*) say unusual_path yes; return 0 ;; esac
+  shell=$SHELL
+  [ -n "$shell" ] || shell=/bin/sh
+  case "$shell" in csh|tcsh|*/csh|*/tcsh) case "$HOME$profile" in *!*) say unusual_path bang; return 0 ;; esac ;; esac
+  say home "$HOME"
+  if [ -d "$HOME" ] && [ -w "$HOME" ]; then say home_writable yes; else say home_writable no; fi
+  say free_kb "$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+  say profile "$profile"
+  current="$HOME/.local/share/maws/mawsd/current"
+  wrapper="$profile/mawsd/bin/mawsd"
+  if [ -f "$wrapper" ] && [ -x "$wrapper" ]; then say wrapper "$wrapper"; fi
+  if [ -f "$profile/machine.json" ]; then
+    say identity_ref "$(sed -n 's/.*"ref"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]*\)".*/\1/p' "$profile/machine.json" | head -n 1)"
+  fi
+${claude}
+${more}
   [ "$os" = Linux ] || return 0
   bits=$(getconf LONG_BIT 2>/dev/null)
   say long_bit "$bits"
@@ -114,10 +123,9 @@ export const PROBE_SCRIPT = String.raw`probe() {
     say user_manager no
   fi
   linger=$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null) && say linger "$linger"
-  current="$HOME/.local/share/maws/mawsd/current"
   if [ -L "$current" ]; then
     say installed link
-    identity=$("$current/runtime/bin/node" -e 'let m = null; try { m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).mawsd ?? null; } catch {} process.stdout.write(JSON.stringify(m))' "$current/package.json" 2>/dev/null) && say installed_identity "$identity"
+    identity=$("$current/runtime/bin/node" -e '${IDENTITY_JS}' "$current/package.json" 2>/dev/null) && say installed_identity "$identity"
   elif [ -e "$current" ]; then
     say installed other
   else
@@ -128,6 +136,7 @@ export const PROBE_SCRIPT = String.raw`probe() {
 probe </dev/null
 exit 0
 `;
+export const PROBE_SCRIPT = probeScript({ claude: CLAUDE_SH });
 
 const SHA = /^[0-9a-f]{40}$/;
 const REF = /^[A-Za-z0-9_-]{16,64}$/; // MachineRefSchema's shape (src/shared/machine/ref.ts)
@@ -148,7 +157,7 @@ const UNUSUAL: Readonly<Record<string, string>> = {
 };
 const yesNo = (value: string | undefined): boolean | null => (value === 'yes' ? true : value === 'no' ? false : null);
 
-function identityOf(json: string | undefined): Identity | null {
+export function identityOf(json: string | undefined): Identity | null {
   if (json === undefined) return null;
   let mawsd: unknown;
   try {

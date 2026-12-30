@@ -423,6 +423,16 @@ export async function collectConsoleErrors(page: Page): Promise<() => string[]> 
 // and exits within milliseconds; one still running then is named and the removal goes ahead.
 const SHELL_EXIT_MS = 5_000;
 
+/** Quit the window between launches of one profile, leaving its daemon alive. On Linux that daemon
+ * can keep Playwright's output pipe open; require a clean process exit, not the pipe closing. */
+export async function quitForRestart(app: ElectronApplication): Promise<void> {
+  if (process.platform !== 'linux') return app.close();
+  const child = app.process();
+  const gone = new Promise<void>((done) => child.once('exit', () => done()));
+  await Promise.all([gone, Promise.race([app.close(), gone])]);
+  if (child.exitCode !== 0) throw new Error(`MAWS did not quit cleanly: ${child.exitCode ?? child.signalCode}`);
+}
+
 // `close()` waits for the app to exit; if it fails, the process is killed so no Electron outlives the test, and the
 // failure is still thrown, since an app that will not close is itself a defect.
 async function closeOrKill(app: ElectronApplication, child: ReturnType<ElectronApplication['process']>): Promise<void> {

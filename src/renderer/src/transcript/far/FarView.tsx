@@ -13,11 +13,13 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { Mark } from '../../ui/Mark';
 import { QuietSpinner } from '../../ui/spinner';
 import { VOLATILE } from '../../lane-a/view/keep-place';
+import { silentWords } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { ipcLoadSpillOver } from '../source/ipc';
 import { jobRef } from '../../tools/agents/model/task-graph';
 import { openInlineLog, openLog } from '../../tools/agents/log/LogTool';
+import { linkWordsNow, useLinkWords } from '../../app/machine-mark';
 import { machineFor } from '../../ipc/machine';
 import { nameOfRow } from '../model/keys';
 import { messageOf } from '../model/said';
@@ -234,7 +236,8 @@ export function EndedAgent({ tab, machine, conversation, agent }: { tab: AppSess
         const timer = setTimeout(() => void ask(), 500);
         stop = () => clearTimeout(timer);
       } else if (heard.is === 'away') {
-        show(FAR.away(nameOfMachine(machine)));
+        const name = nameOfMachine(machine);
+        show(FAR.away(linkWordsNow(machine, name) ?? silentWords(name)));
         stop = historyHost().back(machine, () => void ask());
       } else if (heard.is === 'window') {
         // A non-exact ask can resolve to the host's verified continuation. Page the identity it admitted.
@@ -259,9 +262,10 @@ function ChildHistory({ tab, window }: { tab: AppSessionId; window: FarWindow })
   const actions = useHistoryActions(tab, tab, window, false, true);
   const state = useStore(window.state);
   const machine = nameOfMachine(window.machine);
+  const link = useLinkWords(window.machine as MachineRef, machine);
   return (
     <ResultWindow.Provider value={window}>
-      {(state.lost || state.away) && <p role="status">{state.lost ? noPlaceWords(state.lost, machine) : FAR.away(machine)}</p>}
+      {(state.lost || state.away) && <p role="status">{state.lost ? noPlaceWords(state.lost, machine) : FAR.away(link ?? silentWords(machine))}</p>}
       <Transcript source={window} place={window.key} variant="child" actions={actions} acts="none" atRest browserActivity={false} className="min-h-0 flex-1"
         handle={list} history={{ foot: state.loadingNewer ? <QuietSpinner label={FAR.loading} /> : null }} />
     </ResultWindow.Provider>
@@ -312,6 +316,7 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
   const promptAuthor = usePromptAuthor(session);
   const now = useSessions(() => (session === null ? null : conversationIn(session)));
   const machine = nameOfMachine(window.machine);
+  const link = useLinkWords(window.machine as MachineRef, machine);
   const ended = state.session.is === 'ended';
   const presents = !ended && session !== null && window.held.conversation === now && window.machine === machineFor(session); // the present is of the same conversation, on the same machine, and lives
   const { list, apart } = useHistoryReader(tab, window, landing, root, presents && !agent);
@@ -322,7 +327,7 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
   const over = state.session.is === 'ended' && !other ? state.session : null; // of a session's earlier conversation, that it isn't this one says more
   const heading = agent ? FAR.headingAgent(shown.title) : other ? FAR.headingOther : over !== null || session === null ? FAR.headingEnded(over?.title ?? null) : FAR.heading;
   const where = over !== null ? FAR.ended(over.at === null ? null : formatDate(Date.parse(over.at)), machine) : session === null || window.machine !== machineFor(session) ? FAR.on(machine) : null;
-  const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(machine) : null;
+  const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(link ?? silentWords(machine)) : null;
   const foot = (
     <div className="far-foot thread-column">
       {!agent && state.end && (other || apart) ? (

@@ -20,13 +20,12 @@ import { ORG } from '../settings-tab/copy';
 import { Disclosure, useDisclosed } from '../settings-tab/org/parts';
 import { INPUT, TEXT_ACTION } from '../settings-tab/parts';
 import { useSshAdd } from '../stores/ssh-add';
-import { SPINNER } from '../ui/spinner';
 import { ADD, failureWords, leftWords, megabytes, pendingWords } from './copy';
 import { Question } from './Question';
 import { startRun, unanswered } from './start';
+import { StepMark } from './StepMark';
 
 type Status = NonNullable<SshAddStatus>;
-type Mark = Status['steps'][number]['state'];
 
 /** Try again: the start sent again, the sheet moving on to the run main started; the refusal's lines, or null. */
 type Retry = (input: SshAddStartInput) => Promise<readonly string[] | null>;
@@ -90,10 +89,8 @@ function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: S
   return { status: shown ?? last, own: mine, retry, replacing, dismiss };
 }
 
-/** The start Try again sends: the run's own, as main says it was started (an add's host, an update's machine). */
-function againOf(status: Status): SshAddStartInput {
-  return 'machine' in status.target ? { machine: status.target.machine, purpose: 'update' } : { target: status.target, purpose: 'add' };
-}
+/** The start Try again sends: the run's own, by the host as main says it was started. */
+const againOf = ({ target }: Status): SshAddStartInput => ({ target });
 
 export function RunSheet({ chat, run }: { chat: AddMachineChat | null; run: number | null }) {
   const { status, own, retry, replacing, dismiss } = useOwnRun(run, chat);
@@ -183,7 +180,7 @@ function Drawn({ status, own, chat, retry, replacing, dismiss }: { status: Statu
     setRefused(null);
     const again = againOf(status);
     // RW11 H3: pressed on a card that offers it, the start also ends the enrollment in its way
-    void retry(failure !== null && failure !== undefined && failure.canEnd.length > 0 && again.purpose === 'add' ? { ...again, end: failure.canEnd } : again).then(setRefused);
+    void retry(failure !== null && failure !== undefined && failure.canEnd.length > 0 ? { ...again, end: failure.canEnd } : again).then(setRefused);
   };
 
   const live = status.step !== 'failed' && status.step !== 'done';
@@ -199,7 +196,7 @@ function Drawn({ status, own, chat, retry, replacing, dismiss }: { status: Statu
             ? { submit: failure.canEnd.length > 0 ? ADD.endAndGoOn : ADD.tryAgain, can: !replacing, act: tryAgain, cancel: ADD.close }
             : { submit: undefined, can: false, act: () => {}, cancel: ADD.cancel };
 
-  const title = status.purpose === 'update' ? ADD.updateTitle(host) : ADD.addTitle(host);
+  const title = ADD.addTitle(host);
   const steps = (
     <ol aria-label={title} className="m-0 flex list-none flex-col gap-1.5 p-0">
       {status.steps.map((step) => (
@@ -256,22 +253,11 @@ function Drawn({ status, own, chat, retry, replacing, dismiss }: { status: Statu
           )}
           {status.keys !== null && <KeysMatch keys={status.keys} />}
           {status.step === 'approving' && <p className="m-0 text-fg-muted">{ORG.pairDurable}</p>}
-          {outcome !== null && <Outcome outcome={outcome} host={host} />}
+          {outcome !== null && <Outcome outcome={outcome} />}
         </div>
       </SheetForm>
       {live && status.prompt !== null && <Question key={status.prompt.id} run={run} host={host} title={title} prompt={status.prompt} />}
     </Sheet>
-  );
-}
-
-/** A step's mark, by shape as well as tone: a ring waiting, the spinner running, a check done, a cross failed. */
-function StepMark({ state }: { state: Mark }) {
-  if (state === 'running') return <span aria-hidden className={SPINNER} />;
-  if (state === 'waiting') return <span aria-hidden className="inline-block size-3 shrink-0 rounded-full border border-border-strong" />;
-  return (
-    <span aria-hidden className={`inline-flex size-3 shrink-0 items-center justify-center text-ui-sm leading-none ${state === 'done' ? 'text-success' : 'text-danger'}`}>
-      {state === 'done' ? '✓' : '✕'}
-    </span>
   );
 }
 
@@ -345,14 +331,11 @@ function KeysMatch({ keys }: { keys: NonNullable<Status['keys']> }) {
 }
 
 /** How the run ended well, where the last step (ReadySheet) isn't it: §13's ends, and A34's done (pending). */
-function Outcome({ outcome, host }: { outcome: Exclude<NonNullable<Status['outcome']>, { kind: 'added' | 'already' }>; host: string }) {
-  const lines: string[] = [];
-  if (outcome.kind === 'pending') lines.push(...pendingWords(outcome.waits));
-  else lines.push(outcome.kind === 'current' ? ADD.current(host) : ADD.updated(host));
+function Outcome({ outcome }: { outcome: Exclude<NonNullable<Status['outcome']>, { kind: 'added' | 'already' }> }) {
   return (
     <div role="status" className="flex flex-col gap-2">
       <div className="flex flex-col">
-        {lines.map((line, i) => (
+        {pendingWords(outcome.waits).map((line, i) => (
           <p key={line} className={`m-0 ${i === 0 ? 'text-fg' : 'text-fg-muted'}`}>
             {line}
           </p>

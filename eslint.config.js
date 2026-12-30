@@ -437,7 +437,7 @@ module.exports = defineConfig(
   // the endpoint's own harness (test/endpoint/sub-harness.ts, its org fixtures) and pins its timing to the endpoint's
   // constants, so its suites reach inside the module as the module's own suites do. Only suites: the link's code doesn't.
   {
-    files: ['src/main/machines/remote/*.test.ts', 'src/main/org/*.test.ts', 'src/main/keep/*.test.ts'] /* RW6: whose what is kept is, over an org's signed state */,
+    files: ['src/main/machines/remote/*.test.ts', 'src/main/org/*.test.ts', 'src/main/keep/*.test.ts' /* RW6: whose what is kept is, over an org's signed state */, 'src/main/upkeep/run.fake.ts' /* RW11 H5: who may update another machine, over the same */],
     rules: { 'no-restricted-imports': ['error', { patterns: YJS_PATTERNS }] },
   },
   {

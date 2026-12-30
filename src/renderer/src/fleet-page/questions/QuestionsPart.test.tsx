@@ -2,7 +2,7 @@
 // another, and a question on no sheet, whose words are never lost and whose fate is said as it is known.
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId, ProjectId, RequestId, ToolUseId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, ProjectId, RequestId, ToolUseId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import { sheetItemsOf } from '@shared/attention/sheet-item';
 import { addressOf } from '@shared/machine/address';
@@ -89,6 +89,23 @@ async function opened() {
 }
 
 describe('the sessions’ sheets', () => {
+  it('says of questions on a machine that is away why it is: that it doesn’t answer, or what is done to it from here', async () => {
+    const mini = { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: T, generation: 1 } as const;
+    const said = () => [...document.querySelectorAll('p')].map((line) => line.textContent).filter((line) => line.includes('more waits'));
+    attention();
+    act(() => useMachines.getState().applyRoster([LOCAL, mini]));
+    const there = addressOf(OTHER_MACHINE, 'far' as AppSessionId);
+    act(() => {
+      useSessions.setState({ listed: new Map([[there, { ...remoteRow(OTHER_MACHINE, 'far'), appId: there } as never]]) });
+      useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [{ ...item(there, 'permission', T), id: addressOf(OTHER_MACHINE, 'one' as AttentionId) }], greyed: true } as never);
+    });
+    await opened();
+    await waitFor(() => expect(new Set(said())).toEqual(new Set(['1 more waits on mini, which doesn’t answer.'])));
+    const upkeep = { act: 'update', at: new Date().toISOString(), to: null, stands: 'going', build: null, quiet: null, until: null } as const;
+    act(() => useMachines.getState().applyRoster([LOCAL, { ...mini, upkeep }]));
+    await waitFor(() => expect(new Set(said())).toEqual(new Set(['1 more waits on mini, which is being updated.'])));
+  });
+
   it('goes from one session’s to the next’s by keys, and after a Send', async () => {
     attention(...BOTH());
     await opened();

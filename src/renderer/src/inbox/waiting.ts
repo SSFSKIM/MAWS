@@ -41,7 +41,7 @@ import { INBOX } from './copy';
 import { byWait, filerFor, type Filer, type InboxProject, type OnMac, type StoppedItem, type TaskItem, type WaitingItem } from './model';
 
 /** Requests only a Mac that is offline could take: on no list and in no count, and said in one line. */
-export interface Away { mac: string; n: number }
+export interface Away { ref: MachineRef; mac: string; n: number }
 /** A task's project: the one it was assigned in, else its session's. Null, one whose words did not come here, names neither. */
 export type TaskFiler = (task: BoardTask | null, on: MachineRef) => InboxProject;
 export interface InboxWaiting { items: readonly WaitingItem[]; away: readonly Away[]; filer: Filer; ofTask: TaskFiler }
@@ -210,7 +210,7 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     return { kind: 'stopped', id: `stopped:${id}`, project: projectOf(id), count: 1, mac: onMac(refOf(id)), session: id, title: titleOf(id) };
   }
 
-  return { items: items.sort(byWait), away: [...away].map(([ref, n]) => ({ mac: machineName(machines, ref, local), n })), filer, ofTask };
+  return { items: items.sort(byWait), away: [...away].map(([ref, n]) => ({ ref, mac: machineName(machines, ref, local), n })), filer, ofTask };
 }
 
 const EMPTY: InboxRead = { reported: null, items: [], away: [], filer: { ofRow: () => 'chats', ofSminos: () => 'chats', knows: () => false, ofPlace: () => 'chats' }, ofTask: () => 'chats' };

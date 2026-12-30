@@ -13,6 +13,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import type { DropRetryResult, GrantsView, OrgView } from '@shared/ipc/schema/org';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
+import { useUpkeep } from '../../stores/upkeep';
 import { accessibleText } from '../../test-support/accessible-text';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
 import { ANA, BEN, CAT, ME, MINI, ROOT, VIEW, VM, emit, emitGrants, found, grantsOf, group, renderSection, resetHarness, row, sent, signing, viewWith, foot, findFoot, menuItems } from './test-support';
@@ -60,6 +61,39 @@ describe('Settings › Org: Machines (M4a)', () => {
     emit(signing(ROOT, { head: { version: 13, issued: new Date().toISOString() } }));
     await vi.waitFor(() => expect(sent('org.view')).toHaveLength(reads + 1));
     expect(row('mini').querySelector('[data-machine-state]')).toBeNull();
+  });
+});
+
+// RW11 H5: main's offers, and the question the machine's page asks too.
+describe('Settings › Org: a machine’s MAWS updated from its row', () => {
+  const FROM = { version: '1.21.3', commit: '0f1e2d3c4b5a' };
+  const TO = { version: '1.24.0', commit: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678' };
+  const way = { by: 'ssh', host: 'mini' } as const;
+  afterEach(() => useUpkeep.setState({ offers: [], runs: [] }));
+
+  it('Update MAWS… is there while main offers it over SSH, asks before anything is begun, and says beside the row why it can’t ask', async () => {
+    let answer: unknown = { answered: false, why: 'unread' };
+    renderSection(signing(ROOT), { 'ssh.upkeep.ask': () => answer });
+    await found('mini');
+    machinesChanged([linked(MINI, 'up'), linked(VM, 'up')]);
+    expect(within(row('mini')).queryByRole('button', { name: 'Update MAWS…' })).toBeNull();
+    act(() => useUpkeep.setState({ offers: [{ machine: MINI, update: { from: FROM, to: TO, way }, look: null }, { machine: VM, update: { from: FROM, to: TO, way: { by: 'there' } }, look: null }] }));
+    expect(within(row('build-vm')).queryByRole('button', { name: 'Update MAWS…' })).toBeNull(); // a press there helps nothing
+    fireEvent.click(within(row('mini')).getByRole('button', { name: 'Update MAWS…' }));
+    expect(await within(row('mini')).findByText('What this needs to know of mini isn’t read yet. Try again in a moment.')).toBeTruthy();
+    answer = { answered: true, question: 'q1', facts: { from: FROM, to: TO, way, ends: null, asOf: '2026-10-28T11:59:00.000Z' } };
+    fireEvent.click(within(row('mini')).getByRole('button', { name: 'Update MAWS…' }));
+    expect(await screen.findByRole('dialog', { name: 'Update MAWS on mini?' })).toBeTruthy();
+    expect([sent('ssh.add.start'), sent('ssh.upkeep.begin')]).toEqual([[], []]);
+  });
+
+  it('a machine being updated says so beside its name', async () => {
+    renderSection(signing(ROOT));
+    await found('mini');
+    for (const state of ['down', 'connecting'] as const) {
+      machinesChanged([{ ...linked(MINI, state), since: '2026-10-28T11:59:58.000Z', upkeep: { act: 'update', at: '2026-10-28T11:58:00.000Z', to: TO, stands: 'going', build: null, quiet: null, until: null } }]);
+      expect(row('mini').querySelector('[data-machine-state]')?.textContent, state).toBe('Being updated');
+    }
   });
 });
 

@@ -80,21 +80,26 @@ Terminals that run on in an older service are learned of from this call alone, a
 
 **[binding]** The question comes first, with from what to what and by which way. Then the run, and the page tells it.
 
-- *The build asked for* is this app's own. It is fixed when the question is asked, and so are the machine's binding and what it ran.
-- *The right.* Offered to who may manage the machine as it says now. Where it can't say, being silent or older, to its owners by the org's state. Where neither gives it, no button.
+- *The build asked for* is this app's own. It is fixed when the question is asked, and so are the machine's binding and what it ran. Main holds the question, and takes it back when the person, their right or the machine's key is another: what it showed is shown no longer, and it is asked anew for who is here then. The machine's silence takes nothing back.
+- *The right.* Offered to who may manage the machine as it says now. Where it can't say, being silent or older, to its owners by the org's state. The right the channel itself came with counts besides: without `machine-admin` there it is refused, though the machine hasn't said so yet. A machine that said it removed this device is asked nothing, whatever this Mac's copy of the org's state holds. Where none gives it, no button.
 - *The confirmation* is the device's step-up over an action that names the machine, its key and the build. It is checked here and not sent: an older or a stopped MAWS there couldn't take it.
 - *The machine.* Over SSH its ref and its key are read before anything changes and compared with the org's state, also while MAWS doesn't run there, from what lies on its disk. Another key is another machine: refused, nothing changed.
-- *The last look is made on the machine.* The release that arrives brings its own installer, which is told what was confirmed: ref, key, profile, unit and the build that ran. Holding the lock it compares them again, directly before the flip, and refuses `changed` with nothing touched. What this Mac alone knows, the right and that the same person is signed in, it reads again before it lets go of the last piece of the copy; without that piece nothing there begins.
-- *It ends or it never will.* The installer flips nothing once ten minutes have passed since it began, so an old build after that time is an answer.
+- *The last look is made on the machine.* The release that arrives brings its own installer, which is told what was confirmed: ref, key, profile, unit and the build that ran. Holding the lock it compares them again, directly before the flip, and refuses `changed` with nothing touched. An update that ended between the flip and the restart is completed through the same look: what is there, what runs, the time and the room. What this Mac alone knows, the right and that the same person is signed in, it reads again before it lets go of the last piece of the copy; without that piece nothing there begins.
+- *It ends or it never will.* The installer flips nothing once ten minutes have passed since the machine began to wait for the last piece, its unpacking included, by the machine's own running and not its clock. So an old build after twelve minutes from the last piece is an answer.
+- *The restart* is waited for as long as the service manager may take to stop one that hangs and start the next. While its job is under way, or the manager doesn't say that it isn't, nothing is put back; where the wait ends before it, it isn't known. One that failed may have stopped the old process: the old release is current again, is started, and counts once it has lived for three seconds. Where nothing runs then, that is what is said.
+- *Room* is judged once what ended attempts left is cleared: copies while the installs' lock is held, and upload folders that no process there names.
 - *What stops* is `machine.stops {of: 'update'}`. A machine that can't answer it: "What this stops isn't known". Terminals and chats go on; the drawings' stopped terminal is not what happens.
-- *Written down* before SSH opens: the binding, both builds, the time, and the last step reached. After a quit the page says when it was asked and that MAWS closed before it ended. The new build at the next channel settles it. The old one settles nothing before those ten minutes are over: it isn't known, and it may still be going on. It is never begun again by itself.
-- *The result* is the machine, up, naming that build. The command's end alone is "It is in, and M hasn't answered since". Another build than the one asked for is told by its number.
+- *Written down* before SSH opens: the binding, both builds, the time, and the last step reached. After a quit the page says when it was asked and that MAWS closed before it ended. Before the last piece of the copy went, that is an end too: nothing began there and nothing will, so it is told as closed and not as unknown. An end without an answer after it, the installer killed, say, leaves the record open: the run says that it was broken off, and the machine's word or its time settles it. A press after one that is open keeps the first one's record until its own last piece goes. The new build at the next channel settles it. The old one settles nothing before those ten minutes are over: it isn't known, and it may still be going on. It is never begun again by itself.
+- *Whose it is.* A run is shown, answered and stopped only under the binding it was begun with. Where another is there, one that can still be stopped is; one that can't goes on unseen, and its record waits for its own.
+- *The result* is the machine, up, naming that build, version and commit by one handshake. A machine that answers and names no build is told as that. The command's end alone is "The update … is installed, and M hasn't answered since". Another build than the one asked for is told by its number.
 - *Two people:* the installer decides under the lock. The build asked for runs already: nothing is restarted, and the second is told that it is up to date. It lies there and doesn't run yet: this one completes it. Another build than the one that was confirmed runs: refused `changed`, and the question is asked anew.
 - *What was read a moment ago* is what the question shows, "as of" then. An agent's page opened since is not asked about again: it is an agent's, and opens again.
 - *Afterwards* chats take the new build at a quiet moment by themselves, and terminals stay on the older one until they end. The sheet says both beforehand, always, whether or not any run.
 - The terminal service counts every shell, those opened before a chat too, so none is taken for empty.
 
-**Where there is no link over SSH.** Linux: the machine's own install line, typed and not run, in a terminal there that the person sees; H2 owns the terminal and the line. Without the right to a terminal, or on a machine whose MAWS has none to give, the line with a copy of it. A Mac: "MAWS on M is updated at M: install the newer MAWS there and open it." No button.
+**Where there is no link over SSH.** Linux: the machine's own install line, typed and not run, in a terminal there that the person sees; H2 owns the terminal and the line. Without the right to a terminal, or on a machine whose MAWS has none to give, or whose terminals are known to be down, or where one couldn't be opened, the line with a copy of it. A machine that never said what it is gets the Mac's sentence and the line both, in the same question. A Mac: "MAWS on M is updated at M: install the newer MAWS there and open it." No button.
+
+The question is read first, and its press opens the terminal; main is asked again before each time the line is typed. Another task that runs in the machine's setup terminal is named and left to itself, and the update waits for its end. The line is the install script's with `update` as its third word, so it asks for no code and ends once the new build runs. A second one leaves alone a service that runs that very release. What came of it is the build the machine names afterwards, never the terminal's text. Main holds no record of such a run: the sheet alone says that the machine is silent because MAWS restarts there, and the page behind it says what it says of any machine whose link dropped.
 
 ## A silent machine that is linked over SSH
 
@@ -106,17 +111,19 @@ Terminals that run on in an older service are learned of from this call alone, a
 | Another machine or another key there | what is at that address isn't M | – |
 | Its service is there and isn't running, by the system's own word | MAWS isn't running on M | Start it |
 | Its service runs and doesn't answer in time, asked without waking anything | MAWS on M doesn't answer | Restart it; says that the machine's connections drop and agents' browser pages end |
-| It runs and answers | MAWS runs on M. What is in the way is between the two | – |
-| It is older (Linux), and one of the two rows above it | the same, and which it is | Update |
+| It runs and answers | MAWS runs on M. What is in the way is between this Mac and M | – |
+| It is older (Linux), whichever of these three it is | the same, and that the version there is older; of one that runs and answers, that an update doesn't change what is in the way | Update, in place of Start or Restart; also where it answers, since the ordinary offer needs the link |
 | There is no such service, or it couldn't be told | what couldn't be told, and what to do there | – |
 
 - **[binding]** *Start only starts.* It does nothing to one that runs by then, so two people who start it start it once. *Restart* names the process that was seen not to answer; another one there is left alone, and the look is made again.
-- Both are fixed lines of the system's own service manager for the unit whose profile was checked in the same step. Chats and terminals there stay.
+- Both are fixed lines of the system's own service manager for the unit whose profile was checked in the same step (`systemctl --user`; on a Mac `launchctl kickstart`, with `-k` for the restart, which is launchd's own way to end what it starts again). Chats and terminals there stay.
+- What the line goes by is read while a lock there is held, on Linux the installs' own, on a Mac one beside the profile: the unit's profile, the process, and last the ref and the key.
+- Only the daemon's own word says that it answers or doesn't. A command that didn't run, or a process the system can't name, is a service that couldn't be told.
 - The right, the confirmation, the comparing of the machine and the record are an update's. The result is the machine, up, with another start of its `mawsd` than the last one known; its build proves nothing here.
 
 ## One place for the words
 
-`condition.ts` takes what is under way for a machine, handed over with its state, so that every surface says "being updated" or "restarting" for it. Only an update restarts `mawsd` and with it the link, so only for an update does no surface say "doesn't answer" of the silence it made. A machine that is silent after a restart of a part is told as any silent one, with when the restart was asked for beneath. That lasts until the result, and no longer than five minutes; then the machine is told as it is. The presses `restart-chats`, `restart-terminals` and `update-maws` stay on the faults they mend and leave those of the table's "none"; two names are new, `end-older-terminals` and `look-over-ssh`.
+`condition.ts` takes what is under way for a machine, handed over with its state, so that every surface says "being updated" or "restarting" for it. Only an update restarts `mawsd` and with it the link, so only for an update does no surface say "doesn't answer" of the silence it made. A machine that is silent after a restart of a part is told as any silent one, with when the restart was asked for beneath. It is said while the run goes on, and from when it could begin there until the result, for no longer than five minutes; then the machine is told as it is. Once the run was broken off, or MAWS here closed in the middle, a machine that answers is told as it is, and only its silence as an update's. It is said of a machine that was silent before too, since what a look offers begins on one that is, and "starting" beside the two for a start. The bodies that speak for the hub's copy of a machine (the board's list and the question sheet, which Fleet Web draws too) know the hub's word alone and go on saying that it doesn't answer. The presses `restart-chats`, `restart-terminals` and `update-maws` stay on the faults they mend and leave those of the table's "none"; two names are new, `end-older-terminals` and `look-over-ssh`.
 
 ## Older on either side
 
@@ -165,7 +172,7 @@ A kill of a part that doesn't answer; an update a host fetches for itself; an up
 ## Progress
 
 - [x] M1: the restart, played in the real app against a real `mawsd` on Linux
-- [ ] M2
+- [x] M2: the update, the look, the start and the restart over SSH, played in the real app against a real Linux system; a Mac's part is written as `e2e/daemon-service.spec.ts` and waits for a hosted Mac
 
 ## Outcomes & Retrospective
 
@@ -181,4 +188,20 @@ What building it changed here:
 
 Not played: a machine that reboots in the middle, an engine host killed during a handover, a cut between an act's arrival and its claim, a chat that can't be taken up again, a Mac as the host. The last starts its parts by the same code; launchd knows `mawsd` alone, which a restart never touches.
 
-**M2.** Pending.
+**M2, the update, and what goes over SSH.** An older machine is updated from its page, over SSH or in a terminal there, and says itself what it runs then; a silent one is looked at, and started, restarted or updated where that helps. `e2e/machine-update.spec.ts` plays it in the app against a Linux system of its own, with a user manager, an sshd and two builds of MAWS. The old "Update mawsd" of the machine list went with it.
+
+What building it changed here:
+
+- The question is main's and not the window's: each has a name, and is taken back when the person, their right or the machine's key changes.
+- The installer says what runs after a restart that failed. Before, it put the release back and said that the old one runs on, whether or not anything ran.
+- A second install of the build that runs leaves the service alone. An install line that is run to cure a hanging service of that very build no longer restarts it; it names the command that does.
+- Whoever has no link gets the same question before the line, a machine that never said what it is too.
+- A machine that answers isn't called "being updated" once the update was broken off.
+
+Left as it is:
+
+- An update in a terminal there has no record in main: the page behind its sheet says what it says of any machine whose link dropped.
+- Sentences made in main, for a file or a terminal of the machine, still say that it doesn't answer while it is updated.
+- An update whose question said that the build there isn't known takes any older build that runs.
+
+Not played: a Mac as the host (look, start and restart name launchd's one label of the account, so only a Mac that never had MAWS can show it), a machine that reboots in the middle of an update, and a home without `/proc/uptime`.

@@ -14,7 +14,8 @@
 // (units/unit.ts's `apply`: written when changed, loaded, the daemon restarted when a loaded unit changed, or when
 // `current` now names another release). On Linux the release is activated as one transition: a failure after `current`
 // flipped (the wrapper, the unit, its restart) puts `current` back, as a failed unit transition puts its file back, so a
-// retry sees the flip again and completes it; only once it is active are older releases pruned. Idempotent.
+// retry sees the flip again and completes it, and what ran before is made sure to run (`runsAsked`); only once it is active
+// are older releases pruned. Idempotent.
 // An uninstall unloads the unit (which ends `mawsd`; the hosts and their sessions keep running, and the next app
 // connects to the engine host in either shape), removes its file, the wrappers and the links that are ours.
 //
@@ -29,8 +30,9 @@
 // `ifNewer` compares the pack's identity with the installed release's under that lock (release.ts's `ifNewer`) and
 // refuses what it would downgrade or cannot order, changing nothing; `unprivileged` reaches the systemd unit's
 // lingering step, which then never tries sudo.
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, rmSync, statfsSync, symlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { UPDATE_ROOM_BYTES, type Confirmed } from '@shared/daemon/confirmed';
 import { DAEMON_FILES } from '@shared/daemon/files';
 import { defaultProfileDir } from '@shared/daemon/profile';
 import { readUnitLines, UNIT_PROFILE_SCRIPT, unitProfileOf, unitProfileRefusal } from '@shared/daemon/unit-profile';
@@ -39,15 +41,22 @@ import { makePrivateDirectory } from '@shared/host/private-listen';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import type { MachineRef } from '@shared/machine/ref';
 import { flockFile, LockTimeout, type FileLock } from './file-lock';
-import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type IfNewerDecision, type InstalledBuild, type InstalledRelease, type Pack, type ReleaseFlip } from './release';
+import { InstallRefusal } from './refusal';
+import { ifNewer, installedBuild, installRelease, packOf, pruneReleases, releaseIdentity, releaseProgram, releasesRoot, restoreCurrent, type InstalledBuild, type InstalledRelease, type Pack, type ReleaseFlip } from './release';
+import { lastLook, reloadOwn, runningRelease, type LookDeps } from './update';
 import { launchdUnit } from './units/launchd';
-import { systemdUnit } from './units/systemd';
-import { DEFAULT_LABEL, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
+import { mainPid, systemdUnit } from './units/systemd';
+import { DEFAULT_LABEL, LingerError, NotRunningError, UnderWayError, UnitError, writeWhole, type Unit, type UnitChange, type UnitDeps, type UnitProgram, type UnitSpec } from './units/unit';
 
 export interface InstallDeps extends UnitDeps {
   platform: NodeJS.Platform;
   lock?: FileLock; // the install lock (flock(1) unless a test gives its own); taken only by a Linux pack install
   notice?(line: string): void; // a line for the person running the install (the command line's stderr)
+  // RW11 H5: what an update looks at, unless a test says it
+  now?: LookDeps['now'];
+  exeOf?: LookDeps['exeOf'];
+  uptime?: LookDeps['uptime'];
+  free?(dir: string): number;
 }
 
 export const INSTALL_LOCK = 'install.lock'; // beside the releases (release.ts's releasesRoot); never removed, a lock is on the file
@@ -55,15 +64,7 @@ export const INSTALL_LOCK = 'install.lock'; // beside the releases (release.ts's
 // `--if-newer` refused the pack: the installed release is newer, cannot be ordered against it, or has no identity
 const IF_NEWER_LOCK_MS = 120_000; // board ticket 934: how long --if-newer waits for another install's lock
 
-export class InstallRefusal extends UnitError {
-  constructor(
-    readonly reason: Exclude<IfNewerDecision, 'install' | 'same'> | 'busy' | 'other-profile',
-    message: string,
-  ) {
-    super(message);
-    this.name = 'InstallRefusal';
-  }
-}
+export { InstallRefusal };
 
 // The environment variable the wrapper names its profile's label in; read only for MAWS_USER_DATA's own profile.
 export const LABEL_ENV = 'MAWS_MAWSD_LABEL';
@@ -132,6 +133,8 @@ export interface InstallOptions {
   delegationId?: string;
   ifNewer?: boolean; // board ticket 934: install the pack only over no release or an older one (A27)
   unprivileged?: boolean; // board ticket 934: never sudo, lingering included
+  confirmed?: Confirmed; // RW11 H5: an update asked for on another Mac, with what was confirmed there (update.ts); with `ifNewer`
+  since?: number; // and when this machine began to wait for the last piece of the release: seconds of its own running
 }
 
 // Residue 21: the canonical unit never runs code from a working checkout. Under the default profile's label, a Mac's
@@ -166,7 +169,10 @@ export async function installDaemon(options: InstallOptions, deps: InstallDeps):
   const unpackaged = unpackagedProgram({ label, profileDir: options.profileDir, program: options.program }, deps.platform);
   if (unpackaged !== null) throw new UnitError(`refusing to install ${unit.name} for a build that is not packaged: ${unpackaged}`);
   const pack: Pack | null = deps.platform === 'linux' && label === DEFAULT_LABEL ? packOf(options.program.entry) : null;
+  if (options.confirmed !== undefined && (pack === null || releaseIdentity(pack.root)?.sha !== options.confirmed.asked)) throw new UnitError(`--update: ${pack?.release ?? options.program.entry} is not the build that was asked for`);
   if (pack === null) return activate(options, deps, unit, null);
+  // its ten minutes began with the wait for the last piece, else here, before the wait for the lock
+  const look = options.confirmed === undefined ? null : lastLook(options.confirmed, options.profileDir, unit, deps, options.since);
 
   mkdirSync(releasesRoot(deps.home), { recursive: true });
   // board ticket 934: --if-newer is the app's install over SSH, whose remote command lives on when its channel closes
@@ -180,7 +186,11 @@ export async function installDaemon(options: InstallOptions, deps: InstallDeps):
     throw error;
   }
   try {
-    return await activate(options, deps, unit, pack);
+    return await activate(options, deps, unit, pack, look);
+  } catch (error) {
+    // the release that was current is current again (activate's rollback)
+    if (look !== null && (error as NodeJS.ErrnoException).code === 'ENOSPC') throw new InstallRefusal('no-room', `--update: ${(error as Error).message}; the installed release stays`);
+    throw error;
   } finally {
     release();
   }
@@ -188,8 +198,13 @@ export async function installDaemon(options: InstallOptions, deps: InstallDeps):
 
 // The install itself, under the lock when it has a pack: the comparison `--if-newer` asks for, then the release, the
 // profile, the wrappers and the unit, activated as one transition.
-async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, pack: Pack | null): Promise<InstallResult> {
+async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, pack: Pack | null, look: ReturnType<typeof lastLook> | null = null): Promise<InstallResult> {
   const { profileDir, label, delegationId } = options;
+  const spec: UnitSpec = { label, profileDir, program: pack === null ? options.program : releaseProgram(deps.home) };
+  if (look !== null) {
+    if (look() === 'runs') return upToDate(options, deps, unit);
+    reloadOwn(unit, unit.render(spec), deps);
+  }
   const installed = pack !== null && options.ifNewer ? installedBuild(deps.home) : null;
   const decision = pack !== null && installed !== null ? ifNewer(releaseIdentity(pack.root), installed) : 'install';
   if (decision !== 'install' && decision !== 'same') throw refusal(decision, pack!, installed!);
@@ -198,16 +213,7 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   // here, by the probe's own script and rule (src/shared/daemon/unit-profile.ts), before anything changes; whatever is not
   // established is refused, changing nothing. A user manager that does not answer is refused as no-user-manager (exit 2),
   // here too: the unit it would run cannot be established, and nothing is to change before that is known
-  if (pack !== null && options.ifNewer) {
-    const read = deps.run('sh', ['-c', UNIT_PROFILE_SCRIPT]);
-    const { values, unreadables } = readUnitLines(read.stdout);
-    if (read.status === 0 && values.get('user_manager') !== 'yes') throw new UnitError('--if-newer: systemctl --user reached no user manager, so mawsd.service cannot be established; nothing was changed', 2);
-    const refused =
-      read.status !== 0
-        ? { why: `mawsd.service's profile could not be read: the check exited ${read.status ?? 'on a signal'}${read.stderr.trim() === '' ? '' : `: ${read.stderr.trim()}`}` }
-        : unitProfileRefusal(unitProfileOf(values, unreadables), profileDir);
-    if (refused !== null) throw new InstallRefusal('other-profile', `--if-newer: ${refused.why}, not ${profileDir}; nothing was changed`);
-  }
+  if (pack !== null && options.ifNewer) established(deps, profileDir);
 
   mkdirSync(profileDir, { recursive: true, mode: 0o700 });
   makePrivateDirectory(join(profileDir, DAEMON_FILES.dir));
@@ -215,30 +221,33 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   const ignoredDelegationId = delegationId !== undefined && ref !== null && !ref.startsWith(`${delegationId}_`) ? delegationId : null;
   // `same`: the installed release stays current, whatever this pack's content; the unit is made sure to run it (below)
   const kept = decision === 'same' && installed?.state === 'identified' ? installed.release : null;
-  const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home);
-  const spec: UnitSpec = { label, profileDir, program: pack === null ? options.program : releaseProgram(deps.home) };
+  if (look !== null && kept !== null && flipping(deps, profileDir, look) === 'runs') return upToDate(options, deps, unit);
+  const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home, look === null ? {} : { flipping: () => void flipping(deps, profileDir, look), uncopied: (error) => uncopied(deps, profileDir, error) });
 
   const wrapper = wrapperPath(profileDir);
   const mawsWrapper = wrapperPath(profileDir, 'maws');
   const unitWasInstalled = existsSync(unit.file);
-  let linked: InstallResult['linked'];
-  let mawsLinked: InstallResult['linked'];
+  let linked: InstallResult['linked'] = null;
+  let mawsLinked: InstallResult['linked'] = null;
   let change: UnitChange;
+  let ran: number | null = null; // the process that ran before
   try {
+    ran = pack === null ? null : mainPid(deps.run, unit.name);
     mkdirSync(dirname(wrapper), { recursive: true, mode: 0o700 });
     writeWhole(wrapper, wrapperText(spec), 0o700);
     writeWhole(mawsWrapper, wrapperText(spec, 'maws'), 0o700);
     const linking = isDefaultProfile(profileDir, deps.platform, deps.env, deps.home);
     linked = linking ? link(join(deps.home, '.local', 'bin'), wrapper, 'mawsd') : null;
     mawsLinked = linking ? link(join(deps.home, '.local', 'bin'), mawsWrapper, 'maws') : null;
-    // the unit runs `current`, which now names another release, or (board ticket 934) `same`: the app asks only when the
-    // daemon it read runs another build, as one an interrupted flip left on the release before does. Restarted unless this
-    // apply brought up a fresh process (it started one that did not run, or restarted a changed unit); enabling a unit
-    // that runs disabled starts none. Its hosts and sessions keep running (KillMode=process)
+    // the unit runs `current`, which now names another release, or (board ticket 934) `same`: an interrupted flip left the
+    // daemon on the release before, unless it runs this very one, which another install has restarted since anybody looked
+    // (RW11 H5) and nobody restarts again. Restarted unless this apply brought up a fresh process (it started one that did
+    // not run, or restarted a changed unit); enabling a unit that runs disabled starts none. Its hosts and sessions keep
+    // running (KillMode=process)
     const wasRunning = flip !== null && unit.running();
     const applied = await unit.apply(unit.render(spec));
     change = applied.change;
-    if (wasRunning && !applied.fresh && (flip!.flipped || kept !== null)) {
+    if (wasRunning && !applied.fresh && (flip!.flipped || (kept !== null && runningRelease(unit, deps) !== kept))) {
       unit.restart();
       change = 'updated';
     }
@@ -247,14 +256,96 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
     // command line runs `current` through the wrapper, so it stays. With a unit file, an unreachable manager may be a
     // passing one whose lingering daemon still runs the previous release: put it back, so the retry restarts the unit.
     const noManagerEver = error instanceof UnitError && error.code === 2 && !unitWasInstalled;
-    if (flip?.flipped && !noManagerEver) restoreCurrent(deps.home, flip.previous);
-    throw error;
+    if (flip?.flipped && !noManagerEver && !(error instanceof UnderWayError)) restoreCurrent(deps.home, flip.previous);
+    if (flip === null || noManagerEver || !(await runsAsked(error, flip, ran, unit, deps))) throw error;
+    change = 'updated';
   }
   const release = flip === null ? null : { ...flip, pruned: pruneReleases(deps.home) };
   return { unit, change, wrapper, linked, maws: { wrapper: mawsWrapper, linked: mawsLinked }, ref, ignoredDelegationId, release };
 }
 
-function refusal(reason: Exclude<InstallRefusal['reason'], 'busy' | 'other-profile'>, pack: Pack, installed: InstalledBuild): InstallRefusal {
+// RW11 H5: what runs once an activation failed and `current` is back, for the failure says that what ran before runs. A
+// restart that fails may have stopped the old process and started none, and a `current` put back starts nothing: so it is
+// started here, and counts once it has lived a while, for one that ends at once is tried again and again. One that didn't run
+// before isn't started. False: the failure stands as it is. True: what was started is the release asked for, whose flip an
+// earlier install had made. Anything else is thrown in the failure's place.
+const LIVES_MS = 3_000;
+async function runsAsked(error: unknown, flip: ReleaseFlip, ran: number | null, unit: Unit, deps: InstallDeps): Promise<boolean> {
+  // nobody knows, or the error says itself what is in the way, and came before anything was stopped
+  const code = (error as { code?: unknown }).code;
+  if (error instanceof UnderWayError || error instanceof LingerError || code === 2 || code === 'ENOSPC') return false;
+  const why = (error as Error).message;
+  const pid = () => {
+    const now = mainPid(deps.run, unit.name);
+    if (now === null || ran === null) throw new UnderWayError(`${why}; what runs now could not be told`);
+    return now;
+  };
+  let now = pid();
+  if (now !== 0 && now === ran) return false; // it never stopped
+  if (now === 0 && ran !== 0) {
+    try {
+      unit.start();
+    } catch (again) {
+      if (again instanceof UnderWayError) throw again;
+    }
+    now = pid();
+  }
+  // one that ended may be followed by one that stays: the manager tries again
+  for (let looks = 0, was = -1; now !== 0 && now !== was; looks++) {
+    if (looks === 3) throw new UnderWayError(`${why}; mawsd ends and is started again`);
+    await deps.sleep(LIVES_MS);
+    [was, now] = [now, pid()];
+  }
+  if (now === 0) throw new NotRunningError(`${why}; mawsd doesn’t run now`);
+  let runs: ReturnType<typeof runningRelease> = 'elsewhere';
+  try {
+    runs = runningRelease(unit, deps);
+  } catch {
+    // told below
+  }
+  if (runs !== (flip.flipped ? flip.previous : flip.release)) throw new UnderWayError(`${why}; which release runs now could not be told`);
+  return !flip.flipped;
+}
+
+// The canonical unit is this profile's, as the probe reads it; anything else is refused, changing nothing.
+function established(deps: InstallDeps, profileDir: string): void {
+  const read = deps.run('sh', ['-c', UNIT_PROFILE_SCRIPT]);
+  const { values, unreadables } = readUnitLines(read.stdout);
+  if (read.status === 0 && values.get('user_manager') !== 'yes') throw new UnitError('--if-newer: systemctl --user reached no user manager, so mawsd.service cannot be established; nothing was changed', 2);
+  const refused =
+    read.status !== 0
+      ? { why: `mawsd.service's profile could not be read: the check exited ${read.status ?? 'on a signal'}${read.stderr.trim() === '' ? '' : `: ${read.stderr.trim()}`}` }
+      : unitProfileRefusal(unitProfileOf(values, unreadables), profileDir);
+  if (refused !== null) throw new InstallRefusal('other-profile', `--if-newer: ${refused.why}, not ${profileDir}; nothing was changed`);
+}
+
+const roomFor = (deps: InstallDeps, profileDir: string): number => {
+  const free = deps.free ?? ((dir: string) => { const { bavail, bsize } = statfsSync(dir); return bavail * bsize; });
+  return Math.min(free(releasesRoot(deps.home)), free(profileDir));
+};
+
+// A copy that filled the disk: Node's cpSync says EIO of it, or another code, so the room that is left tells it.
+function uncopied(deps: InstallDeps, profileDir: string, error: unknown): void {
+  const room = roomFor(deps, profileDir);
+  if (room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: the copy failed (${(error as Error).message}) with ${room} bytes left; the installed release stays`);
+}
+
+// RW11 H5: the release lies there whole, and the next thing is the flip, or the restart that an ended one still owes.
+function flipping(deps: InstallDeps, profileDir: string, look: ReturnType<typeof lastLook>): ReturnType<typeof look> {
+  established(deps, profileDir);
+  const room = roomFor(deps, profileDir);
+  const stands = look();
+  if (stands !== 'runs' && room < UPDATE_ROOM_BYTES) throw new InstallRefusal('no-room', `--update: ${room} bytes are left beside the release, and ${UPDATE_ROOM_BYTES} are needed; nothing was changed`);
+  return stands;
+}
+
+// The build asked for runs: somebody else's update was first, and nothing is restarted for this one.
+function upToDate({ profileDir }: InstallOptions, deps: InstallDeps, unit: Unit): InstallResult {
+  const runs = runningRelease(unit, deps)!;
+  return { unit, change: 'unchanged', wrapper: wrapperPath(profileDir), linked: null, maws: { wrapper: wrapperPath(profileDir, 'maws'), linked: null }, ref: null, ignoredDelegationId: null, release: { release: runs, previous: runs, flipped: false, pruned: [] } };
+}
+
+function refusal(reason: 'newer' | 'incomparable' | 'unknown-release', pack: Pack, installed: InstalledBuild): InstallRefusal {
   const named = installed.state === 'absent' ? 'none' : installed.release;
   const why = {
     newer: `the installed release ${named} is newer than ${pack.release}`,

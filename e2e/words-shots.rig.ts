@@ -55,7 +55,7 @@
 //   WORDS_OUT=$HOME/maws-words/t815 pnpm shots:words -g "board 815"
 //
 // Board ticket 934 (Add machine over SSH) added three launches and the `add-machine-` scenes: the picker, the run sheet
-// at its steps and ends, ssh's questions and the Update mawsd marks, for the owner's first sight of them; no before. Alone:
+// at its steps and ends and ssh's questions, for the owner's first sight of them; no before. Alone:
 //
 //   WORDS_OUT=$HOME/maws-words/add-machine WORDS_ONLY='add-machine-*' pnpm shots:words
 //
@@ -118,9 +118,8 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { startModelStub } from './support/model-stub';
 import { showView, sidebarRow } from './support/sidebar';
-import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, GPU_1_REF, makeSshAddScene, memberRegistry, OLD_BUILD, SCENE_BUILD, sceneOrg, SSH_CHANGED_KEY, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene'; // board ticket 934's launches
+import { BUILD_BOX_REF, freshLinuxHost, GPU_1_REF, makeSshAddScene, memberRegistry, SCENE_BUILD, sceneOrg, SSH_CHANGED_KEY, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene'; // board ticket 934's launches
 import { ADD, failureWords, pendingWords } from '../src/renderer/src/machines-add/copy'; // board ticket 934's launches
-import { LINKS_FILE } from '../src/main/ssh-add/links'; // board ticket 934's launches
 
 const OUT = process.env.WORDS_OUT ?? '';
 const ONLY = process.env.WORDS_ONLY ? new Set(process.env.WORDS_ONLY.split(',')) : null;
@@ -9697,25 +9696,23 @@ test('the machine menu: This Mac and Remote machine, the machines with a greyed 
 
 // ======================================================================================================================
 // Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M6 and M7's "The
-// owner's pictures") added the `add-machine-` scenes: the picker, the run sheet at each of its steps and ends, ssh's
-// questions, and the Update mawsd marks, for the owner's first sight of them. Master has no such window, so the scenes
-// have no before. Three launches, one alone:
+// owner's pictures") added the `add-machine-` scenes: the picker, the run sheet at each of its steps and ends, and ssh's
+// questions, for the owner's first sight of them. Master has no such window, so the scenes
+// have no before. Two launches, one alone:
 //
 //   WORDS_OUT=$HOME/maws-words/add-machine WORDS_ONLY='add-machine-*' pnpm shots:words
 //
 // Each launch is a harness build's main over the Org page's fixture, beside the SSH run's scene (src/main/ssh-add/
 // e2e-scene.ts, e2e/support/ssh-add-scene.ts): a fake `ssh` that plays the host each scene stages (its questions, its
 // facts, its mawsd, a hold that keeps the run at a step) and a scripted enrollment, read again at each start. The first
-// launch is an admin whose Mac signs, with no machine added over SSH yet; the second has build-box added on an older
-// build, for the update; the third a member, over the registry fixture, whose chip shows because a machine is up. Hosts
-// are the scene's own (build-box, gpu-1, gpu-2, jump-1); the picker lists the scene's scratch ~/.ssh/config. Each scene
+// launch is an admin whose Mac signs, with no machine added over SSH yet; the second a member, over the registry fixture,
+// whose chip shows because a machine is up. Hosts are the scene's own (build-box, gpu-1, gpu-2, jump-1); the picker lists the scene's scratch ~/.ssh/config. Each scene
 // stages its own host, so WORDS_ONLY=<id> runs any one alone. Order matters in the first launch: build-box stays
 // un-added until add-machine-done (then its row is an enrolled machine), and add-machine-done-pending, which leaves a
 // signed state in the signer's slot, is last. add-machine-keys-match holds its approval open and releases it after its
 // capture, so its run ends.
 // ======================================================================================================================
 const SA_ADD = ['add-machine-picker', 'add-machine-picker-search', 'add-machine-picker-empty', 'add-machine-picker-org', 'add-machine-typed', 'add-machine-typed-refused', 'add-machine-connecting', 'add-machine-host-key', 'add-machine-host-key-not-kept', 'add-machine-host-key-jump', 'add-machine-password', 'add-machine-password-again', 'add-machine-passphrase', 'add-machine-challenge', 'add-machine-ready-install', 'add-machine-ready-no-claude', 'add-machine-ready-enroll', 'add-machine-name-refused', 'add-machine-installing', 'add-machine-keys-match', 'add-machine-approve-again', 'add-machine-failed-unreachable', 'add-machine-failed-host-key-changed', 'add-machine-failed-unsupported', 'add-machine-failed-linger', 'add-machine-failed-keys-mismatch', 'add-machine-failed-no-key', 'add-machine-failed-left', 'add-machine-done-no-claude', 'add-machine-already', 'add-machine-done', 'add-machine-done-pending'];
-const SA_UPDATE = ['add-machine-org-row-update', 'add-machine-update', 'add-machine-updated'];
 const SA_MEMBER = ['add-machine-menu-greyed'];
 const SA_FOLDERS = ['machines-add', 'composer/frame', 'settings-tab/org', 'stores'];
 const sa = (meta: Omit<Meta, 'round' | 'folders'>): Meta => ({ ...meta, folders: SA_FOLDERS, round: 'sa' });
@@ -9730,7 +9727,7 @@ const saMatch = (host: FakeHost, over: Partial<SceneEnroll> = {}): SceneEnroll =
 // another machine of the scene: its alias's evaluation and its own ref and key
 const saOther = (alias: 'gpu-1' | 'gpu-2' | 'jump-1', ref: string, keyId: string, over: Partial<FakeHost> = {}): FakeHost => saQuiet({ evaluation: SA_EVALUATION(`${alias}.example.com`), ref, keyId, ...over });
 
-test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questions and the Update mawsd marks', async () => {
+test('board 934: Add machine over SSH, the picker, the run sheet and ssh’s questions', async () => {
   test.setTimeout(1_200_000);
   const harnessBuilt = existsSync(join(REPO_ROOT, 'out/renderer/harness.html'));
   const picker = (page: Page) => page.getByRole('dialog', { name: ADD.pickerTitle, exact: true });
@@ -10004,49 +10001,7 @@ test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questi
     }
   }
 
-  // ---- launch 2: build-box added over SSH on an older build --------------------------------------------------------
-  if (SA_UPDATE.some(wanted)) {
-    let scene: SshAddScene | null = null;
-    let maws: MawsLaunch | null = null;
-    try {
-      if (!harnessBuilt) throw new Error('the SSH run’s scene needs the harness build’s main (scripts/e2e-build.sh harness)');
-      const root = join(SCRATCH, 'add-machine-update');
-      rmSync(root, { recursive: true, force: true });
-      const userData = join(root, 'profile');
-      mkdirSync(userData, { recursive: true });
-      const old = OLD_BUILD.sha.slice(0, 9);
-      const host = saQuiet({ mawsd: { ref: BUILD_BOX_REF, running: true, commit: old, installed: { sha: OLD_BUILD.sha, order: OLD_BUILD.order }, keys: { enrollment: 'org-listed', name: 'build-box', org: 'e2e-org', ref: BUILD_BOX_REF, delegated: false, keyId: BUILD_BOX_KEY } }, install: { ok: true, change: 'replaced' } });
-      scene = await makeSshAddScene(join(root, 'scene'), { host, org: sceneOrg({ local: readOrMintMachineRef(userData), buildBox: true }), enroll: null, machines: [{ ref: BUILD_BOX_REF, build: `0.0.0+${old}` }] });
-      writeFileSync(join(userData, LINKS_FILE), JSON.stringify(buildBoxLink()));
-      maws = await launchMaws({ userData, env: BASE_ENV(scene.env) });
-      const { app, page } = maws;
-      await size(maws);
-      await light(page);
-      const row = () => page.locator(`#org-machine-${BUILD_BOX_REF}`);
-
-      await shot(page, sa({ id: 'add-machine-org-row-update', title: 'Settings › Org, a machine with Update mawsd', how: 'Settings › Org, Machines, build-box (added over SSH, on an older build)', state: 'build-box’s row with its visible Update mawsd' }), async () => {
-        await settingsAt(app, page, 'org');
-        await row().evaluate((el) => el.scrollIntoView({ block: 'center' }));
-      }, { check: () => inView(row().getByRole('button', { name: ADD.update, exact: true }), 'Update mawsd'), after: () => closeOverlays(page) });
-
-      await shot(page, sa({ id: 'add-machine-update', title: 'Add a machine, a host to update', how: 'New chat, the machine chip, Remote machine ›, Add machine…', state: 'build-box’s row: Enrolled as build-box, and Update mawsd on its line' }), async () => {
-        await fromMenu(app, page);
-      }, { check: () => inView(hostRow(page, 'build-box').getByRole('option', { name: ADD.update, exact: true }), 'Update mawsd'), after: () => closeOverlays(page) });
-
-      await shot(page, sa({ id: 'add-machine-updated', title: 'Update mawsd on build-box, done', how: 'As add-machine-update, Update mawsd', state: 'Updated mawsd on build-box.; Done' }), async () => {
-        await fromMenu(app, page);
-        await hostRow(page, 'build-box').getByRole('option', { name: ADD.update, exact: true }).click();
-        await atStep(page, 'done');
-      }, { check: () => inView(sheet(page).getByText(ADD.updated('build-box'), { exact: true }), 'Updated'), after: () => closeOverlays(page) });
-    } catch (error) {
-      launchStopped('board 934’s update launch', SA_UPDATE, error);
-    } finally {
-      await maws?.cleanup();
-      await scene?.close();
-    }
-  }
-
-  // ---- launch 3: a member, a machine up --------------------------------------------------------------------------
+  // ---- launch 2: a member, a machine up --------------------------------------------------------------------------
   if (SA_MEMBER.some(wanted)) {
     let maws: MawsLaunch | null = null;
     try {

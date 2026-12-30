@@ -14,6 +14,7 @@ import type { CommandInput, MawsBridge } from '@shared/ipc/schema';
 import { HOME_CHECKOUT } from '@shared/ipc/schema/session';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import type { MachineRef } from '@shared/machine/ref';
+import { silentWordsNow } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { forgetRepository } from '../ipc/git-at';
 import { elsewhereFor, folderStandingOf, forgetFolders, opensFolders, reasonOf, sayFolder, type FolderStanding } from '../ipc/place';
@@ -94,7 +95,7 @@ export async function checkToStart(tab: AppSessionId, target: SpawnTarget, clien
   }
   const now = useRemoteSpawn.getState().chosen.get(tab);
   if (now === undefined || !samePlace(now, target) || now.folder?.binding !== folder.binding) return 'changed'; // set elsewhere meanwhile
-  if (result === null || !result.ok) return { ok: false, words: folderNotice('unreached', target.name).title, retry: true };
+  if (result === null || !result.ok) return { ok: false, words: folderNotice('unreached', target.name, silentWordsNow(target.machine, target.name)).title, retry: true };
   if (result.value.status === 'refused') {
     const reason = reasonOf(result.value.reason);
     sayFolder(tab, target, { at: 'refused', reason });

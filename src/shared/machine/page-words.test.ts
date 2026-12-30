@@ -5,6 +5,7 @@ import type { MachineSaid, MachineState } from '../ipc/schema/machines';
 import { conditionOf, type LinkWhy } from './condition';
 import { checkedAt, checkedWords, headOf, versionsOf, worksOf } from './page-words';
 import type { MachineRef } from './ref';
+import type { Upkeep } from './update';
 import { MACHINE_SAYS_CAPABILITY, NEEDS, type MachineFacts, type MachineMay, type Part, type PartSays } from './says';
 
 const NOW = new Date(2026, 11, 30, 10, 41).getTime();
@@ -93,6 +94,31 @@ describe('the head of a machine’s page', () => {
   it('says it is on its way there', () => {
     expect(heads(machine({ ...DOWN, state: 'connecting' })).words).toBe('Connecting to studio…');
     expect(heads(machine({ ...DOWN, since: ago(1_000) })).words).toBe('Reconnecting to studio…');
+  });
+});
+
+describe('the head while an update, a start or a restart over SSH is under way', () => {
+  const upkeep = (more: Partial<Upkeep>): Pick<MachineState, 'upkeep'> => ({ upkeep: { act: 'update', at: ago(120_000), to: null, stands: 'going', build: null, quiet: null, until: null, ...more } });
+  const STOPS_FOR_A_MOMENT = 'studio stops answering for a moment while MAWS restarts there, and this page says when it is back.';
+
+  it('says that it is, when it was asked for, and that the machine serves on until then', () => {
+    expect(heads(machine(upkeep({})))).toEqual({ words: 'studio is being updated', more: ['You asked for it at 10:39 AM.', 'Until MAWS restarts there, it goes on as before.'] });
+  });
+  it('says of the silence it makes that it is the update’s, and nothing of why else a machine is silent', () => {
+    for (const since of [30_000, 90_000]) expect(heads(machine({ ...DOWN, since: ago(since), ...upkeep({ quiet: ago(100_000) }) }))).toEqual({ words: 'studio is being updated', more: ['You asked for it at 10:39 AM.', STOPS_FOR_A_MOMENT] });
+    expect(heads(machine({ ...DOWN, since: ago(90_000), ...upkeep({ quiet: ago(100_000), stands: 'in' }) })).more, 'when it was asked for is said with what became of it').toEqual([STOPS_FOR_A_MOMENT]);
+  });
+  it('of a silent machine that is started: what is done, and when the page says more', () => {
+    expect(heads(machine({ ...DOWN, ...upkeep({ act: 'start' }) }))).toEqual({ words: 'MAWS on studio is starting', more: ['You asked for it at 10:39 AM.', 'This page says when studio answers.'] });
+  });
+  it('of one that was silent before an update: nothing of a moment’s silence', () => {
+    for (const quiet of [null, ago(100_000)]) expect(heads(machine({ ...DOWN, ...upkeep({ quiet }) })).more).toEqual(['You asked for it at 10:39 AM.', 'This page says when studio answers.']);
+  });
+  it('keeps what else is in the way', () => {
+    expect(heads(machine(upkeep({}), { facts: facts({ chats: { is: 'down', why: 'stopped' } }) })).more.at(-1)).toBe('The part of MAWS that runs chats on studio has stopped.');
+  });
+  it('and once five minutes have passed the machine is told as it is', () => {
+    expect(heads(machine({ ...DOWN, ...upkeep({ quiet: ago(300_000), stands: 'in' }) })).words).toBe('studio doesn’t answer');
   });
 });
 
