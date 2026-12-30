@@ -5,8 +5,8 @@
 // side signs the transcript of both ephemeral keys, both nonces and every identity field with its long-term key, and
 // MACs its own identity under a key derived from the shared secret: the signature proves who, the MAC this exchange.
 //
-//     h1 (device → endpoint)  { t, protocol, build, capabilities, org, machine, member, device, clientClass, stateVersion, e, n }
-//     h2 (endpoint → device)  { t, protocol, build, capabilities, stateVersion, keyId, e, n, states?, transitions?, sig, mac }
+//     h1 (device → endpoint)  { t, protocol, build, capabilities, moreCapabilities?, org, machine, member, device, clientClass, stateVersion, e, n }
+//     h2 (endpoint → device)  { t, protocol, build, capabilities, moreCapabilities?, stateVersion, keyId, e, n, states?, transitions?, sig, mac }
 //     h3 (device → endpoint)  { t, states?, transitions?, sig, mac }
 //
 //     sig(h2) = Sign(machine key, { role: 'machine', h1, h2: h2 without sig and mac })
@@ -183,13 +183,23 @@ async function macVerifies(key: Uint8Array<ArrayBuffer>, input: Uint8Array<Array
 type Fields = Record<string, unknown>;
 type Protocol = { major: number; minor: number };
 type Page = { states?: SignedOrgState[]; transitions?: Signed<RootTransition>[] };
-type H1 = { t: 'h1'; protocol: Protocol; build: string; capabilities: string[]; org: string; machine: string; member: string; device: string; clientClass: DeviceClass; stateVersion: number; e: B64; n: B64 };
-type H2 = Page & { t: 'h2'; protocol: Protocol; build: string; capabilities: string[]; stateVersion: number; keyId: string; e: B64; n: B64; sig: Sig; mac: B64 };
+type Names = { capabilities: string[]; moreCapabilities?: string[] };
+type H1 = Names & { t: 'h1'; protocol: Protocol; build: string; org: string; machine: string; member: string; device: string; clientClass: DeviceClass; stateVersion: number; e: B64; n: B64 };
+type H2 = Page & Names & { t: 'h2'; protocol: Protocol; build: string; stateVersion: number; keyId: string; e: B64; n: B64; sig: Sig; mac: B64 };
 type H3 = Page & { t: 'h3'; sig: Sig; mac: B64 };
 
 const isText = (v: unknown, max = 256): v is string => typeof v === 'string' && v !== '' && v.length <= max;
 const isProtocol = (v: unknown): v is Protocol => isObject(v) && isCount(v.major) && isCount(v.minor);
-const isCapabilities = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 64 && v.every((c) => isText(c, 64));
+/** The most names `capabilities` holds: a build that doesn't read `moreCapabilities` refuses a longer list, and with it the channel. */
+export const CAPABILITIES_MAX = 64;
+const isNames = (v: unknown, most: number): v is string[] => Array.isArray(v) && v.length <= most && v.every((c) => isText(c, 64));
+const isListed = (v: Fields) => isNames(v.capabilities, CAPABILITIES_MAX) && (v.moreCapabilities === undefined || isNames(v.moreCapabilities, 1024));
+/**
+ * A side's capabilities as its `h1` or `h2` carries them: the first 64 where every build reads them, the rest in a field
+ * an older build passes over and still signs (OX1). So a side lists first the names such a build may know.
+ */
+const listed = (names: readonly string[]): Names => ({ capabilities: names.slice(0, CAPABILITIES_MAX), ...(names.length > CAPABILITIES_MAX && { moreCapabilities: names.slice(CAPABILITIES_MAX) }) });
+const namesOf = (h: Names): string[] => [...h.capabilities, ...(h.moreCapabilities ?? [])];
 const isPage = (v: Fields) => (v.states === undefined || Array.isArray(v.states)) && (v.transitions === undefined || Array.isArray(v.transitions));
 const isMac = (v: unknown): v is B64 => isBase64urlOf(v, 32);
 
@@ -200,7 +210,7 @@ function isH1(v: unknown): v is H1 {
     v.t === 'h1' &&
     isProtocol(v.protocol) &&
     isText(v.build) &&
-    isCapabilities(v.capabilities) &&
+    isListed(v) &&
     isText(v.org) &&
     isMachineRef(v.machine) &&
     typeof v.member === 'string' &&
@@ -219,7 +229,7 @@ function isH2(v: unknown): v is H2 {
     v.t === 'h2' &&
     isProtocol(v.protocol) &&
     isText(v.build) &&
-    isCapabilities(v.capabilities) &&
+    isListed(v) &&
     isCount(v.stateVersion) &&
     isBase64urlOf(v.keyId, 16) &&
     isPublicKey(v.e) &&
@@ -307,7 +317,7 @@ export async function openChannel(io: ByteDuplex, me: DeviceIdentity, org: OrgVi
       t: 'h1',
       protocol: { ...(options.protocol ?? RL2_PROTOCOL) },
       build: me.build,
-      capabilities: me.capabilities,
+      ...listed(me.capabilities),
       org: me.org,
       machine: options.machine,
       member: me.member,
@@ -347,7 +357,7 @@ export async function openChannel(io: ByteDuplex, me: DeviceIdentity, org: OrgVi
     io.send(encoded({ ...h3bare, sig, mac }));
 
     const clock = () => now().getTime();
-    const peer: PeerInfo = { protocol: h2.protocol, build: h2.build, capabilities: h2.capabilities, stateVersion: h2.stateVersion };
+    const peer: PeerInfo = { protocol: h2.protocol, build: h2.build, capabilities: namesOf(h2), stateVersion: h2.stateVersion };
     const channel = new SealedChannel(io, inbox, new FrameSealer(secrets.i2r, { now: clock }), new FrameOpener(secrets.r2i), secrets.channelId, peer, me.capabilities);
     try {
       await channel.whenFirst(timeoutMs);
@@ -383,7 +393,7 @@ export async function acceptChannel(io: ByteDuplex, me: MachineIdentity, org: Or
       t: 'h2',
       protocol: { ...(options.protocol ?? RL2_PROTOCOL) },
       build: me.build,
-      capabilities: me.capabilities,
+      ...listed(me.capabilities),
       stateVersion: start.version,
       keyId: await keyId(me.key.pub),
       e: ephemeral.pub,
@@ -405,7 +415,7 @@ export async function acceptChannel(io: ByteDuplex, me: MachineIdentity, org: Or
     if (!isH3(h3)) throw new ChannelError('malformed');
     await org.advance(h3.states ?? [], h3.transitions ?? []);
     const head = org.head().state;
-    const channel = () => new SealedChannel(io, inbox, new FrameSealer(secrets.r2i, { now: clock }), new FrameOpener(secrets.i2r), secrets.channelId, { protocol: h1.protocol, build: h1.build, capabilities: h1.capabilities, stateVersion: h1.stateVersion }, me.capabilities);
+    const channel = () => new SealedChannel(io, inbox, new FrameSealer(secrets.r2i, { now: clock }), new FrameOpener(secrets.i2r), secrets.channelId, { protocol: h1.protocol, build: h1.build, capabilities: namesOf(h1), stateVersion: h1.stateVersion }, me.capabilities);
     if (head.revoked.some((r) => r.keyId === h3.sig.kid)) throw new ChannelError('revoked');
     const device = head.members.find((m) => m.id === h1.member)?.devices.find((d) => d.id === h1.device);
     // A head below the device's that doesn't hold the device as it signed (no entry, or an older one: another class or

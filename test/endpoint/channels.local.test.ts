@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
 import { base64urlEncode, generateSigningKey, memoryOrgView, keyId, verifyEndpointRecord, NO_CERTIFICATES, type OrgState, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey, type MachineEndpoint } from 'desk-hub/protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
 import type { InterfaceTable } from '../../src/endpoint/tailnet';
@@ -17,6 +17,15 @@ import { channelSuite, type SuiteContext } from './channel-suite';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, credentials, ORG, startMiniflareHub, type LocalHub } from './miniflare-hub';
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
+
+/** What the endpoint lists of itself and whose handshake it runs; the suite's `lists` sets both. */
+const says = vi.hoisted(() => ({ names: [] as string[], older: false }));
+vi.mock('../../src/endpoint/capabilities', () => ({ ENDPOINT_CAPABILITIES: says.names }));
+vi.mock('org-protocol', async (original) => {
+  const today = await original<typeof import('org-protocol')>();
+  const older = await import('../../apps/org-protocol/test-support/older/channel-1.47.js');
+  return { ...today, acceptChannel: (...args: Parameters<typeof today.acceptChannel>) => (says.older ? older : today).acceptChannel(...args) };
+});
 
 const TAILNET = '100.101.102.103';
 const v4 = (address: string): NetworkInterfaceInfo => ({ address, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null });
@@ -127,6 +136,10 @@ const base = (): Omit<SuiteContext, 'carrier' | 'dial'> => ({
   chain: () => [...chain],
   next,
   publish,
+  lists(names, build = 'today') {
+    says.names.splice(0, Infinity, ...names);
+    says.older = build === 'older';
+  },
 });
 
 channelSuite('over the hub’s multiplex', () => ({ ...base(), carrier: 'relayed', dial: () => relay.dial() }));
