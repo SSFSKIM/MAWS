@@ -33,6 +33,7 @@ import { registeredActions } from '../../transcript/view/registry';
 import { openSideThread } from '../actions';
 import { SIDE_COPY } from '../copy';
 import { useRemoteOpening } from '../../lane-b/remote-connect'; // RW10 G10
+import { useRemoteLaneBState } from '../../lane-b/remote-session';
 import { hostedInSidePane, useSidePane } from '../store';
 import type { CardFrame } from './CardHost';
 import { useDeliveredReplies } from './delivered'; // P2-F L121
@@ -105,8 +106,7 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
   const waiting = record === null;
   const blocked = waiting || held;
   // RW10 G10: a thread on another machine says itself why it can't be shown, once its machine gave none to show
-  const elsewhere = useRemoteOpening(child);
-  const unopened = waiting && elsewhere.ended;
+  const unopened = useRemoteLaneBState(child)?.stream === 'ended' && waiting;
   // the word cut (P432, P442): the wait is the echo's spinner, so the field keeps its own placeholder meanwhile
   const placeholder = held && needs !== null ? needs.text : COPY.replyPlaceholder;
   return (
@@ -115,16 +115,7 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
         {!started && (echo !== null ? <Echo text={echo} waits={!unopened} /> : waiting && !unopened && <QuietSpinner label={COPY.starting} className="mx-2.5 my-1 self-end" />)}
         {record !== null && <TranscriptSlot appSessionId={child} startAt={startAt} presentation="local" actions={actions} className="min-h-0 flex-1" />}
       </div>
-      {unopened && (
-        <div role="status" data-thread-unopened="" className="flex flex-wrap items-center gap-2 text-ui-sm text-fg-muted">
-          <span className="min-w-0 flex-1 break-words">{elsewhere.words}</span>
-          {elsewhere.retry !== null && (
-            <button type="button" className={SECONDARY} onClick={elsewhere.retry}>
-              {COPY.openAgain}
-            </button>
-          )}
-        </div>
-      )}
+      {unopened && <Unopened child={child} />}
       {setupCard?.kind === 'trust' ? (
         <section aria-label="Trust this folder?" data-needs-you="setup-card" className="rounded-sm border border-warning px-2 py-1">
           <TrustCard trust={setupCard.trust} busy={setupBusy}
@@ -195,6 +186,21 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
         </div>
       )}
     </>
+  );
+}
+
+// RW10 G10: why a thread on another machine isn't shown, and another try at that same thread.
+function Unopened({ child }: { child: AppSessionId }) {
+  const { words, retry } = useRemoteOpening(child);
+  return (
+    <div role="status" data-thread-unopened="" className="flex flex-wrap items-center gap-2 text-ui-sm text-fg-muted">
+      <span className="min-w-0 flex-1 break-words">{words}</span>
+      {retry !== null && (
+        <button type="button" className={SECONDARY} onClick={retry}>
+          {COPY.openAgain}
+        </button>
+      )}
+    </div>
   );
 }
 

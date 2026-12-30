@@ -211,7 +211,7 @@ for (const carrier of ['direct', 'relay'] as const) {
         await picture('again');
         await hideSideColumn(page);
         await expect.poll(async () => [await held(thread), await held(taken)], { timeout: LINGER_MS + 20_000 }).toEqual([false, false]);
-        expect(await held(app)).toBe(true);
+        expect(await letGo(app)).toBe(0);
       });
 
       if (carrier === 'direct') await test.step('B from before: it says to update it, and the comment goes to the chat', async () => {

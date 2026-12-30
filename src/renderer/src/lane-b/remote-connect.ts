@@ -54,13 +54,13 @@ export function useRemotePaneOpening(appSessionId: AppSessionId): void {
 export const retryRemoteSession = (): void => writeAgain('main.tabs');
 
 /** What a pane says of a session whose record main hasn't read there yet, or couldn't: main's reason, and another try once it gave up, unless the machine removed this device. */
-export function useRemoteOpening(appSessionId: AppSessionId): { words: string; retry: (() => void) | null; ended: boolean } {
+export function useRemoteOpening(appSessionId: AppSessionId): { words: string; retry: (() => void) | null } {
   const state = useRemoteLaneBState(appSessionId);
   const machine = useMachineMark(appSessionId).name;
   const ended = state?.stream === 'ended';
   // board 525: main's refused read on a session the member owns is the machine not placing it yet (one word for both)
   const reason = state?.reason === READ_REFUSED ? (ended ? `${machine} can’t place this session` : null) : (state?.reason ?? null);
-  return { words: reason ?? `Opening on ${machine}…`, retry: ended && state.link.refusal === null ? retryRemoteSession : null, ended };
+  return { words: reason ?? `Opening on ${machine}…`, retry: ended && state.link.refusal === null ? retryRemoteSession : null };
 }
 
 export function connectRemoteLaneB(client: MawsBridge = ipc): () => void {
