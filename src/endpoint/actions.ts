@@ -122,7 +122,7 @@ import { OFFERS, type Offers } from './offers';
 import type { RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
-import type { SessionSafe } from './session-safe';
+import { sendArtifactAnswer, SESSION_NAMING, type SessionSafe } from './session-safe';
 import { outcomeAsSeen } from './sheet-handover';
 import { classFloor, prepareSheetStanding, refusedAs, type SheetKept, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
 import { SheetUnavailable, verifiedSheet } from './targets';
@@ -809,8 +809,10 @@ export class Actions {
         else if (answer.error.code === ARTIFACT_OP.predates) this.ctx.log(`endpoint: the engine host predates \`${ARTIFACT_OP.name}\`: \`${action.action}\` refused unavailable until it is replaced`);
         const outcome = answer.ok ? answered(answer.value) : answer.error.code === ARTIFACT_OP.predates ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         const told = (await this.#sessionSafe(who.member, action.action, outcome, dispatch))(); // taken, sent or not
-        const lost = isSpaceWrite(action.action) && decision.stands?.() === false;
-        if (!channel.closed) channel.send(doneMessage(channel, action.opId, lost ? { state: 'unknown', reason: 'owners-only' } : told));
+        if (channel.closed) return;
+        const message = doneMessage(channel, action.opId, told);
+        if (decision.stands && (isSpaceWrite(action.action) || SESSION_NAMING.has(action.action))) sendArtifactAnswer(channel, message, decision.stands);
+        else channel.send(message);
       } finally {
         release();
       }

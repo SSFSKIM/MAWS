@@ -8,7 +8,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Action } from 'org-protocol';
+import type { Action, ByteDuplex } from 'org-protocol';
+import { dialDirect } from './carriers';
+import { successor } from './org-fixtures';
 import { OwnProjects } from '../../src/endpoint/projects';
 import { NO_PROJECTS_KEPT } from '../../src/endpoint/state/store';
 import { Index } from '../../src/services/index/index';
@@ -98,6 +100,52 @@ describe('Spaces and a chat’s To-human switch', () => {
     for (const [linkedDir, reason] of [[outside, 'outside-home'], ['~/link', 'symlink-escape'], ['~/Desktop', 'protected']] as const)
       expect(await act(a, await stepped(f, a, 'spaces.update', { spaceId, linkedDir }))).toBe(reason);
     expect(f.host.artifactRuns).toHaveLength(4);
+  });
+
+  it('checks ownership again when a Space write and its recovered answer leave the paced queue', async () => {
+    const f = await startEndpoint(org, started);
+    const pending: (() => void)[] = [];
+    let hold = false;
+    const dial = async (): Promise<ByteDuplex> => {
+      const io = await dialDirect(`ws://127.0.0.1:${f.port()}`);
+      return {
+        send: bytes => io.send(bytes), close: reason => io.close(reason), onClose: gone => io.onClose?.(gone),
+        onBytes: read => io.onBytes(bytes => hold ? pending.push(() => read(bytes)) : read(bytes)),
+      };
+    };
+    const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.paced'], dial });
+    const space = { id: '01000000-0000-4000-8000-000000000001', name: 'Private', createdAt: 1, linkedDir: '/private/' + 'x'.repeat(5000) };
+    f.host.handlers.set('spaces.create', () => ({ space }));
+    f.spine.handle('library.spaces', () => ({ spaces: [{ ...space, count: 1, linkedDir: 'x'.repeat(256 * 1024) }] }));
+    // Hold acknowledgements of a large read. Observe both replies entering the real scheduler before changing owners.
+    const queued = new Set<string>();
+    const execute = f.endpoint.actions.execute.bind(f.endpoint.actions);
+    f.endpoint.actions.execute = (channel, m, decision) => {
+      const send = channel.send.bind(channel);
+      channel.send = (message, as) => {
+        if (message.t === 'done' || message.t === 'queried') queued.add(message.t);
+        return send(message, as);
+      };
+      execute(channel, m, decision);
+    };
+    const change = await stepped(f, a, 'spaces.create', { name: space.name });
+    hold = true;
+    // Fill the live window too, including the allowance past bulk traffic.
+    await a.channel.send({ t: 'call', id: 'fill', name: 'library.spaces', input: null, as: 'live' });
+    await until(() => pending.length >= 2, 'the read under way');
+    await a.channel.send({ t: 'act', action: change });
+    await until(() => queued.has('done'), 'the write’s answer queued');
+    await a.channel.send({ t: 'query', opId: change.opId, opCreated: change.opCreated, executor: 'engine-host' });
+    await until(() => queued.has('queried'), 'the recovered answer queued');
+    const next = await successor(f.chain.at(-1)!, [org.a1], state => { state.machines[0]!.owners = [org.B]; });
+    expect(await f.endpoint.parts!.org.adopt([next], [])).toMatchObject({ adopted: 1 });
+    hold = false;
+    for (const resume of pending) resume();
+    expect(code(await waitFor(a, m => m.t === 'result' && m.id === 'fill', 'the large read'))).toBe('ok');
+    const recovered = await waitFor(a, m => m.t === 'queried' && m.opId === change.opId, 'the query answer');
+    expect.soft(await done(a, change)).toMatchObject({ state: 'unknown' });
+    expect.soft(recovered.state).toBe('unavailable');
+    expect(recovered).not.toHaveProperty('outcome');
   });
 
   it('withholds the library even from an administrator of an organization-owned machine', async () => {

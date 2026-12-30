@@ -21,7 +21,8 @@
 // Known limits, the architect's (2026-11-01): an artifact's bytes (`artifacts.attributions`' map, `artifacts.versionState`'s
 // document, the document stream) keep the sessions' ids their provenance carries, opaque but comparable across artifacts;
 // and an `artifacts.changed {change: 'linked'}` a hidden session caused says when some session touched the artifact.
-import { WITHHELD_SESSION } from 'org-protocol';
+import { WITHHELD_SESSION, type DoneMessage, type QueriedMessage } from 'org-protocol';
+import type { RemoteChannel } from './channels';
 import type { SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
 import { placeRecorded, recordedPlacement, type Placement } from './targets';
@@ -123,6 +124,24 @@ export function namedSessions(name: string, output: unknown): string[] {
   const named = new Set<string>();
   projectSessions(name, output, (id) => (named.add(id), true), false);
   return [...named];
+}
+
+// A large reply can wait behind other traffic. Its projection must still be valid at the first byte.
+export function sendArtifactAnswer(channel: RemoteChannel, message: DoneMessage | QueriedMessage, stands: () => boolean): void {
+  const { opId } = message;
+  channel.send(message, {
+    flow: `${message.t}:${opId}`, as: 'live',
+    start() {
+      try {
+        if (stands()) return true;
+      } catch { /* no proof, no private answer */ }
+      // Let the scheduler drop the original before sending its replacement.
+      queueMicrotask(() => channel.send(message.t === 'done'
+        ? { t: 'done', opId, outcome: { state: 'unknown', reason: 'unavailable' } }
+        : { t: 'queried', opId, state: 'unavailable' }));
+      return false;
+    },
+  });
 }
 
 export type SessionSafeContext = {
