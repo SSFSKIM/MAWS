@@ -137,7 +137,7 @@ export function createUpload({ sessions, start, roots, git, mint = uploadId, log
     if (separated) return refused(`${separated.name} has a path separator`);
     const decided = await baseOf(id, directories, start);
     if ('refusal' in decided) return refused(`${decided.refusal}, so nothing was saved`);
-    const { base, check } = decided; // the one base of this call, whatever the record says later in it
+    const { base } = decided; // the one base of this call, whatever the record says later in it
     const root = rootOf(base, id);
     // P5 O7 M8: nothing written (the record, the exclude, a file) where no open can be confirmed to follow no link
     try {
@@ -147,10 +147,12 @@ export function createUpload({ sessions, start, roots, git, mint = uploadId, log
       throw error;
     }
     try {
-      roots.record(id, root, decided.anchor);
+      const refreshed = roots.record(id, root, decided.anchor);
+      if (refreshed) decided.check = refreshed;
     } catch (error) {
       return refused(`the upload could not be recorded (${errorText(error)}), so nothing was saved`);
     }
+    const { check } = decided;
     try {
       if (!(await excludeUploads(base, git, check))) log(`${id}: no repository; uploads are not excluded from git`);
     } catch (error) {

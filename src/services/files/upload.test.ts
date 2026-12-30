@@ -296,6 +296,24 @@ describe('the upload roots’ record and its sweep', () => {
     expect(readFileSync(other, 'utf8')).toBe('not ours');
   });
 
+  it('sweeps a later upload into the new working folder once the start is over', async () => {
+    const home = dir();
+    const path = join(home, 'start');
+    mkdirSync(path);
+    const anchor = readAnchor(path)!;
+    let now = Date.now();
+    const roots = uploadRootsOf(join(home, 'uploads.json'), { now: () => now, log: () => {} });
+    const first = upload({ directory: path, roots, start: async () => ({ path, anchor }) });
+    expect(await first.run(input(file('a.txt', TEXT)))).toMatchObject({ status: 'ok' });
+    renameSync(path, join(home, 'before'));
+    mkdirSync(path);
+    const later = upload({ directory: path, roots });
+    expect(await later.run(input(file('b.txt', TEXT)))).toMatchObject({ status: 'ok' });
+    now += 25 * 3600_000;
+    expect(roots.sweep()).toBe(1);
+    expect(existsSync(rootIn(path))).toBe(false);
+  });
+
   it('logs a sweep that removed roots, and one that threw, and keeps its schedule', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'] });
     const log = vi.fn<(line: string) => void>();

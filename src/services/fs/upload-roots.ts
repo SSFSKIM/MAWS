@@ -30,7 +30,7 @@ import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { UPLOAD_KEPT_MS } from '@shared/ipc/schema/files';
 import type { Anchor } from '@shared/machine/registry';
 import { NotARepositoryError, type GitRun } from '../git/runner';
-import { anchorOf } from '../index/anchor';
+import { anchorOf, readAnchor } from '../index/anchor';
 import { confirmOpenedSync, LinkOnTheWay, NO_LINK, OPENS_CONFIRMED, walkSync, WALKED } from './no-link';
 
 export const UPLOADS = ['.claude', 'desk-uploads'] as const; // under the working directory; the session's directory below
@@ -517,16 +517,18 @@ export async function excludeUploads(base: string, git: GitRun, check?: Check): 
 // ---- the records ------------------------------------------------------------------------------------------------------
 type Root = { path: string; session: string; at: string; start?: Anchor; run?: string };
 const run = uploadId();
+const baseOfRoot = (root: string) => dirname(dirname(dirname(root)));
 
 // A record can outlive its folder. Never remove a replacement's files, including old staged parts of an active root.
 function sweepCheck(root: Root): Check | undefined {
   if (!root.start) return undefined;
   if (root.start.birth === '0' && root.run !== run) return () => { throw new Unsafe('the starting folder can’t be confirmed after restart'); };
-  return checkStart(dirname(dirname(dirname(root.path))), root.start);
+  return checkStart(baseOfRoot(root.path), root.start);
 }
 
 export interface UploadRecords {
-  record(session: string, root: string, start?: Anchor): void; // before anything is written under it; throws when it can't be kept
+  // Before any write. A refreshed proof returns its check for the write to use too.
+  record(session: string, root: string, start?: Anchor): void | Check;
   sweep(): number; // the roots no upload went to for a day removed, and their records: how many (one refused stays)
 }
 
@@ -551,9 +553,19 @@ export function uploadRecords(file: string, owned: OwnedFiles, { now = Date.now,
   return {
     record(session, root, start) {
       const roots = read();
-      // A later upload in the conversation refreshes this same root; don't forget what the sweep must check.
-      const proof = start ? { start, ...(start.birth === '0' && { run }) } : roots.find((r) => r.path === root && r.session === session);
-      write([...roots.filter((r) => r.path !== root), { ...proof, path: root, session, at: new Date(now()).toISOString() }]);
+      // Once the conversation has begun, another upload at this path can be in a different working folder.
+      // Keep checking the sweep, against the folder this upload will use rather than the first one's.
+      let check: Check | undefined;
+      if (!start && roots.some((r) => r.path === root && r.session === session && r.start)) {
+        const base = baseOfRoot(root);
+        const current = readAnchor(base);
+        if (!current) throw new Unsafe('the working folder can’t be confirmed');
+        start = current;
+        check = checkStart(base, current);
+        check();
+      }
+      write([...roots.filter((r) => r.path !== root), { path: root, session, at: new Date(now()).toISOString(), ...(start && { start }), ...(start?.birth === '0' && { run }) }]);
+      return check;
     },
     sweep() {
       const roots = read();
