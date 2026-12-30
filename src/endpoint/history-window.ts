@@ -1,10 +1,11 @@
 // X9: the index says where the words are, not who may read them. Each refusal is the same
 // successful, empty answer. No per-id asynchronous work (not even a status call) before admission.
+import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { packMessage, type CallMessage } from 'org-protocol';
 import { HistoryAnswerSchema, HistoryFindAnswerSchema, type HistoryOf } from '@shared/graph/history-place';
-import { ENGINE_PLACES_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY } from '@shared/host/socket-protocol';
-import { HistoryWindowInputSchema, HistoryFindInputSchema } from '@shared/ipc/schema/history';
+import { ENGINE_PLACES_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_RESULTS_CAPABILITY } from '@shared/host/socket-protocol';
+import { HistoryWindowInputSchema, HistoryFindInputSchema, ResultReadSchema, ResultAnswerSchema } from '@shared/ipc/schema/history';
 import type { SessionRanks } from './authorize';
 import { writeBytes } from './bytes';
 import type { CallsContext } from './calls';
@@ -91,8 +92,11 @@ export async function sendHistory(
   let active: string | undefined;
   try {
     const find = m.name === 'history.find';
-    const capability = find ? ENGINE_PLACES_FIND_CAPABILITY : ENGINE_PLACES_CAPABILITY;
-    const ask = (find ? HistoryFindInputSchema : HistoryWindowInputSchema).parse(m.input);
+    const resultRead = m.name === 'history.result';
+    const capability = resultRead ? ENGINE_RESULTS_CAPABILITY : find ? ENGINE_PLACES_FIND_CAPABILITY : ENGINE_PLACES_CAPABILITY;
+    const ask = (resultRead ? ResultReadSchema : find ? HistoryFindInputSchema : HistoryWindowInputSchema).parse(m.input);
+    const state = ctx.standings?.org();
+    const enrollment = resultRead && state ? await ctx.standings!.enrollments.word(state.org, channel.member, state.machine) : null;
     // A machine at rest has let its index go, which names the app sessions: taken up for every ask alike, whatever it names
     if (!ctx.sheetBindings.ready()) await askSheetSession(undefined, dispatch).catch(() => null);
     const first = await ctx.ranks(channel.member, true);
@@ -100,6 +104,7 @@ export async function sendHistory(
     const admission = admit(ctx, channel, decision, ask.of, first, capability);
     if (!admission) return refuse();
     const { target, session: conversation } = admission;
+    if ('item' in ask && (!enrollment || ask.of.conversation !== conversation)) return refuse();
     const current = (ranks: SessionRanks) => admit(ctx, channel, decision, ask.of, ranks, capability)?.stamp === admission.stamp;
     const ids = [conversation];
     if ('conversation' in ask.of && ask.of.conversation !== conversation) ids.push(ask.of.conversation);
@@ -120,13 +125,35 @@ export async function sendHistory(
       original = await ended(ctx, ids, channel.member, first, dispatch);
       if (!original?.current() || moved || !current(first)) return refuse();
     }
+    const bound = (version: string) => {
+      const key = createHash('sha256').update(JSON.stringify([enrollment, channel.member, channel.device, conversation, target, original?.stamp, ask.agent, 'item' in ask && [ask.branch, ask.item], version])).digest('base64url');
+      return `${key}.${version}`;
+    };
+    const raw = 'item' in ask ? ask.version?.slice(44) : undefined;
+    if (raw !== undefined && ('item' in ask && (!raw || bound(raw) !== ask.version))) return refuse();
+    if ('results' in ask && !ctx.engineHostOffers(ENGINE_RESULTS_CAPABILITY)) delete ask.results;
     // A device never chooses the heading, even when it asked for one explicitly.
     const input = { ...ask, of: { conversation, exact: true as const } }; // authorized, so never the one it went on in; the peer's own `of` stays here
     if ('ended' in input) delete input.ended;
     if (!target && 'maxBytes' in input) input.ended = true;
-    const read = await dispatch('engine-host', find ? 'history.find' : 'history.window', input);
+    const read = 'item' in ask
+      ? await dispatch('engine-host', 'history.result', { ...ask, version: raw })
+      : await dispatch('engine-host', find ? 'history.find' : 'history.window', input);
     if (!read.ok) return refuse();
-    let answer = (find ? HistoryFindAnswerSchema : HistoryAnswerSchema).parse(read.value);
+    let answer = 'item' in ask ? ResultAnswerSchema.parse(read.value) : (find ? HistoryFindAnswerSchema : HistoryAnswerSchema).parse(read.value);
+    // The cursor of a reading expires on release or host restart. Resolve this exact occurrence on
+    // the current branch, never an index position. Its original reader, request and byte version still
+    // bind the continuation, and the host still requires membership in the active branch.
+    if ('item' in ask && ask.branch && answer.is === 'stale' && (raw || ask.item.is !== 'event' || ask.item.digest)) {
+      if (moved || !current(first) || (original && !original.current())) return refuse();
+      const renewed = await dispatch('engine-host', 'history.result', { ...ask, branch: undefined, version: raw });
+      if (!renewed.ok) return refuse();
+      answer = ResultAnswerSchema.parse(renewed.value);
+    }
+    if ('item' in ask && answer.is === 'part') {
+      if (raw !== undefined && raw !== answer.version) answer = { is: 'changed' };
+      else answer.version = bound(answer.version);
+    }
     if (answer.is === 'searched' && (answer.conversation !== conversation || (answer.match && answer.match.conversation !== conversation))) return refuse();
     if (answer.is === 'window') {
       if (answer.conversation !== conversation ||
@@ -144,6 +171,7 @@ export async function sendHistory(
     const output = writeBytes(channel, answer);
     const bytes = Buffer.byteLength(JSON.stringify(output));
     if ('maxBytes' in ask && bytes > ask.maxBytes) return refuse();
+    if ('item' in ask && bytes > 4 * 1024 ** 2 - 65536) return refuse();
     const result = { t: 'result' as const, id: m.id, ok: true as const, output };
     const prepared = bytes > 65536 && channel.capabilities.includes('rl2.light-opening') ? await packMessage(result) : result;
     if (moved || !first.current() || (original && !original.current())) return refuse();

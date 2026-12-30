@@ -92,16 +92,16 @@ describe('a long transcript is read in windows', () => {
   describe('within a byte budget', () => {
     const answerBytes = (page: object) => Buffer.byteLength(JSON.stringify({ ...page, lastSeq: 0 })); // as ipc.ts answers it
     // Every page from the newest back under `maxBytes`, oldest first, and those that left an event out.
-    async function boundedPages(fs: FsService, maxBytes: number) {
+    async function boundedPages(fs: FsService, maxBytes: number, refs = false) {
       const pages: SessionEvent[][] = [];
       const omitted: { page: number; omitted: NonNullable<Awaited<ReturnType<FsService['eventsSnapshot']>>['omitted']>; cursor: EventId | undefined }[] = [];
-      let page = await fs.eventsSnapshot(APP, null, { maxBytes });
+      let page = await fs.eventsSnapshot(APP, null, { maxBytes, ...(refs && { results: true as const }) });
       for (let n = 0; ; n++) {
         expect(answerBytes(page), `page ${n}`).toBeLessThanOrEqual(maxBytes);
         pages.unshift(page.events);
         if (page.omitted) omitted.push({ page: n, omitted: page.omitted, cursor: page.earlier });
         if (page.earlier === undefined) break;
-        page = await fs.eventsSnapshot(APP, null, { before: page.earlier, maxBytes });
+        page = await fs.eventsSnapshot(APP, null, { before: page.earlier, maxBytes, ...(refs && { results: true as const }) });
       }
       return { pages, whole: pages.flat(), omitted };
     }
@@ -138,6 +138,8 @@ describe('a long transcript is read in windows', () => {
       const { whole, omitted } = await boundedPages(fs, maxBytes);
       const left = unbounded.find((event) => event.kind === 'assistant.block.complete' && event.block.type === 'text' && event.block.text === big)!;
       expect(omitted).toEqual([{ page: expect.any(Number), omitted: { events: 1, bytes: Buffer.byteLength(JSON.stringify(left)), seq: null }, cursor: left.id }]);
+      const refs = await boundedPages(fs, maxBytes, true);
+      expect(refs.omitted[0]!.omitted).toMatchObject({ items: [{ conversation: SESSION, event: left.id, kind: left.kind, at: left.at }] });
       expect(ids(whole)).toEqual(ids(unbounded.filter((event) => event !== left))); // everything else, in order, once
     });
 

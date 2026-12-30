@@ -531,7 +531,7 @@ export class Calls {
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
     const dispatch: EndpointServices['dispatch'] = (owner, name, input) => (owner === 'machine' && READER_ROUTED.has(name) && decision.stands?.() === false ? Promise.reject(new DecisionMoved()) : asReader(owner, name, input));
-    if ((m.name === 'history.window' || m.name === 'history.find') && row?.executor === 'endpoint') {
+    if ((m.name === 'history.window' || m.name === 'history.find' || m.name === 'history.result') && row?.executor === 'endpoint') {
       const heard = new Map<string, Placement[]>();
       this.#heard.add(heard);
       void sendHistory(this.ctx, channel, m, decision, dispatch, heard, this.#finds).finally(() => this.#heard.delete(heard));

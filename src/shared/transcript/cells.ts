@@ -137,7 +137,8 @@ export function isImageResult(result: Event<'tool.result'> | null): boolean {
 function spillOf(result: Event<'tool.result'> | null): Spill | null {
   if (!result?.spillPath) return null;
   const size = record(result.structured).persistedOutputSize;
-  return { path: result.spillPath, bytes: typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size : null, state: 'not_loaded', content: null };
+  const ref = { of: { conversation: result.sessionId }, ...(result.agentId && { agent: result.agentId }), item: { is: 'spill' as const, toolUseId: result.toolUseId } };
+  return { path: result.spillPath, ref, bytes: typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size : null, state: 'not_loaded', content: null };
 }
 
 const EXIT_CODE = /[Ee]xit code:? (\d+)/;

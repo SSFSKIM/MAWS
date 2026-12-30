@@ -13,6 +13,8 @@ export interface Stretch {
   /** The events whose text is held in part, and which part. */
   pieces: ReadonlyMap<EventId, HistoryPiece>;
   omitted: ReadonlyMap<EventId, number>;
+  pictures: ReadonlyMap<EventId, number>;
+  digests: ReadonlyMap<EventId, string>;
   before: HistoryEdge | null;
   after: HistoryEdge | null;
   end: boolean;
@@ -47,6 +49,8 @@ export function stretchOf(answer: HistoryStretch): Stretch {
     conversation, branch, before, after, end, session,
     events: once(answer.events),
     pieces: new Map((answer.pieces ?? []).filter((piece) => !isWhole(piece)).map((piece) => [piece.event, piece])),
+    digests: new Map((answer.omitted ?? []).flatMap(({ event, digest }) => digest === undefined ? [] : [[event, digest] as const])),
+    pictures: new Map((answer.omitted ?? []).flatMap(({ event, picture }) => picture === undefined ? [] : [[event, picture] as const])),
     omitted: new Map((answer.omitted ?? []).map(({ event, bytes }) => [event, bytes])),
   };
 }
@@ -76,7 +80,9 @@ export function join(held: Stretch, side: Side, asked: HistoryEdge, answer: Hist
     is: 'joined', added, text: changed.size > 0,
     stretch: {
       ...held, events, pieces, session: given.session,
-      omitted: given.omitted.size === 0 ? held.omitted : new Map([...held.omitted, ...given.omitted]),
+      digests: given.digests.size === 0 ? held.digests : new Map([...given.digests, ...held.digests]),
+      pictures: given.pictures.size === 0 ? held.pictures : new Map([...held.pictures, ...given.pictures]),
+      omitted: given.omitted.size === 0 ? held.omitted : new Map([...held.omitted, ...[...given.omitted].filter(([id]) => !has.has(id))]),
       // nothing past it yet: the edge stays good for what is written next
       ...(side === 'before' ? { before: given.before } : { after: given.after ?? held.after, end: given.end || given.after === null }),
     },

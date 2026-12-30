@@ -422,6 +422,12 @@ export function transcript(base: { sessionId: string; cwd: string; start: number
 
 // A `width` × `height` PNG of one colour (8-bit RGB), so a drawn attachment is visible in the evidence shots.
 export function solidPng(width: number, height: number, rgb: [number, number, number]): Buffer {
+  const line = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => rgb).flat())]);
+  return rgbPng(width, height, Buffer.concat(Array.from({ length: height }, () => line)));
+}
+
+// RGB scanlines, each prefixed by its filter byte.
+export function rgbPng(width: number, height: number, pixels: Buffer): Buffer {
   const chunk = (type: string, data: Buffer) => {
     const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
     const length = Buffer.alloc(4);
@@ -435,7 +441,5 @@ export function solidPng(width: number, height: number, rgb: [number, number, nu
   header.writeUInt32BE(height, 4);
   header[8] = 8; // bit depth
   header[9] = 2; // RGB
-  const line = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => rgb).flat())]);
-  const pixels = Buffer.concat(Array.from({ length: height }, () => line));
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))]);
 }

@@ -16,7 +16,9 @@
 // Whether it is driven is the port's to say (a non-null `turn()`), whatever engine status MAWS kept from an earlier run
 // of the session: that status is not live while a terminal holds it.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { AppSessionId, TaskId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId, TaskId } from '@shared/graph/ids';
+import { bareOf, isAddress, machineOf } from '@shared/machine/address';
+import { ipc } from '../../../ipc/client';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
 import { Standing } from '../../../ui/standing';
 import type { Job } from 'desk-hub/protocol';
@@ -27,7 +29,7 @@ import { BACKGROUND_COPY } from '../copy';
 import { openLog } from '../log/LogTool';
 import { BackgroundIcon } from '../marks';
 import { elapsedOf } from '../model/elapsed';
-import { backgroundDone, backgroundRunning, doneByKind, emptyGraph, type TaskGraph, type TaskNode } from '../model/task-graph';
+import { backgroundDone, backgroundRunning, doneByKind, emptyGraph, jobRef, type TaskGraph, type TaskNode } from '../model/task-graph';
 import { resolveRun, runView, type PhaseSelection } from '../model/workflow-run'; // E7
 import { useTaskGraph } from '../store';
 import { SLOW_TICK_MS, STOP_DOUBT_MS, useTicker } from '../subagents/shared';
@@ -281,7 +283,7 @@ function ListView({ appSessionId, handle, snapshot, own, ctx }: ViewProps) {
   const stopping = own ? snapshot.stoppingJobs : NO_JOBS;
   // What the sections read: the graph of a session live here; else its workflows (a run read from disk) with the jobs
   // its terminal's transcript gives, the graph's shells and monitors being known only while it runs here.
-  const source = useMemo(() => (live ? graph : withJobs(graph, jobs ?? [], stopping)), [live, graph, jobs, stopping]);
+  const source = useMemo(() => (live ? graph : withJobs(graph, jobs ?? [], stopping, appSessionId)), [live, graph, jobs, stopping, appSessionId]);
   const running = backgroundRunning(source);
   const done = backgroundDone(source);
   const onStop = jobs !== null && !live ? handle.stopJob : handle.stop;
@@ -331,7 +333,11 @@ function ListView({ appSessionId, handle, snapshot, own, ctx }: ViewProps) {
     const common = { node, selected: selected === node.taskId, stopError: stopErrors.get(node.taskId) ?? null };
     if (node.kind === 'workflow') return <WorkflowCard key={key} {...common} view={runView(node, null, now)} live={live} phasesCanArrive={ctx.status !== null || driven || (!runsRead && runsError === null)} phasesReadError={runsError} onOpen={handle.openRun} onStop={handle.stop} />;
     const task = { ...common, now, stopDoubt: doubted.has(node.taskId), onStop, stopGap };
-    if (node.kind === 'shell') return <ShellRow key={key} {...task} kindMark onOutput={live ? (path) => openLog(appSessionId, path, node.description) : null} />; // a lane A job's tail is remote-only
+    if (node.kind === 'shell') {
+      const ref = machineOf(appSessionId) !== ipc.localMachine ? jobRef(node) : undefined;
+      const show = () => openLog(appSessionId, node.outputFile, node.description, ref);
+      return <ShellRow key={key} {...task} kindMark byRef={!!ref} onOutput={live || ref ? show : null} />;
+    }
     if (node.kind === 'monitor') return <MonitorRow key={key} {...task} kindMark />;
     return <OtherTaskRow key={key} {...task} kindMark />;
   };
@@ -374,9 +380,11 @@ function ListView({ appSessionId, handle, snapshot, own, ctx }: ViewProps) {
 // the Background tasks card lists through it too, so one rule merges and orders what the card and the panel read.
 const NO_JOBS: ReadonlySet<string> = new Set();
 const startMs = (n: TaskNode) => (n.startedAt === null ? Infinity : Date.parse(n.startedAt));
-export function withJobs(graph: TaskGraph, jobs: readonly Job[], stopping: ReadonlySet<string>): TaskGraph {
+export function withJobs(graph: TaskGraph, jobs: readonly Job[], stopping: ReadonlySet<string>, session: AppSessionId): TaskGraph {
+  // Only a remote terminal's address is the engine conversation. An app task takes it from its own event.
+  const conversation = isAddress(session) && machineOf(session) !== ipc.localMachine ? bareOf<string>(session) as SessionId : null;
   const flows = graph.order.map((taskId) => graph.tasks.get(taskId)!).filter((n) => n.kind === 'workflow');
-  const mark = (n: TaskNode): TaskNode => (n.status === 'running' && stopping.has(n.taskId) ? { ...n, stopping: true } : n);
+  const mark = (n: TaskNode): TaskNode => ({ ...n, stopping: n.status === 'running' && stopping.has(n.taskId), ...(conversation && { conversation }) });
   const nodes = [...flows, ...jobs.map((job) => mark(taskNodeOf(job)))].sort((a, b) => startMs(a) - startMs(b) || 0);
   const merged = emptyGraph();
   for (const node of nodes) {

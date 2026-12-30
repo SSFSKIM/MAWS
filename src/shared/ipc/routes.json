@@ -498,6 +498,7 @@
   "git.worktree.remove",
   "git.worktree.status",
   "history.find",
+  "history.result",
   "history.window",
   "host.op",
   "machine.folders.list",

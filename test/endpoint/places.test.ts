@@ -50,6 +50,57 @@ async function start() {
   return { f, index, remote, calls, grant };
 }
 
+it('renews an expired window at the same occurrence and never joins bytes from its replacement', async () => {
+  const { f, remote, grant } = await start();
+  grant();
+  const command = 'history.result';
+  const read = async (version?: string) => {
+    const id = 'part' + ++n;
+    await remote.channel.send({ t: 'call', name: command, id, input: { of: { conversation: 'e' }, branch: 'expired', item: { is: 'event', event: 'original', digest: 'a'.repeat(64) }, length: 4, offset: version ? 4 : 0, ...(version && { version }) } });
+    return (await waitFor(remote, m => m.t === 'result' && m.id === id, command)).output;
+  };
+  let body = 'original';
+  f.host.reads.set(command, (input) => {
+    const { branch, item, version } = input as { branch?: string; item: { event: string }; version?: string };
+    if (branch) return { is: 'stale' };
+    if (item.event !== 'original' || (item as { digest?: string }).digest !== 'a'.repeat(64)) return { is: 'gone', why: 'absent' };
+    return { is: 'part', bytes: 8, offset: version ? 4 : 0, length: 4, content: version ? 'tail' : 'head', truncated: !version, version: body };
+  });
+  const first = await read() as { version: string };
+  expect(first).toMatchObject({ is: 'part', content: 'head' });
+  expect(await read(first.version)).toMatchObject({ is: 'part', content: 'tail', version: first.version });
+  body = 'different';
+  expect(await read(first.version)).toEqual({ is: 'changed' });
+});
+
+it('authorizes every result part on its exact conversation, through publication, without following a handoff', async () => {
+  const { f, remote, index, grant } = await start();
+  const command = 'history.result';
+  const read = async (conversation: string, version?: string) => {
+    const id = 'part' + ++n;
+    await remote.channel.send({ t: 'call', name: command, id, input: { of: { conversation }, item: { is: 'spill', toolUseId: 't' }, length: 4, offset: version ? 4 : 0, ...(version && { version }) } });
+    return (await waitFor(remote, m => m.t === 'result' && m.id === id, command)).output;
+  };
+  const calls = () => f.host.calls.filter(c => c.name === command);
+  f.host.reads.set(command, () => ({ is: 'part', bytes: 8, offset: 0, length: 4, content: 'head', truncated: true, version: 'file1' }));
+  expect(await read('e')).toEqual(unavailable);
+  grant();
+  index.set('old', { appSessionId: 'app', engineSessionId: 'e', continuedFrom: ['old'] });
+  expect(await read('old')).toEqual(unavailable);
+  expect(calls()).toHaveLength(0);
+  const first = await read('e') as { version: string };
+  expect(first).toMatchObject({ is: 'part', content: 'head' });
+  expect(first.version).not.toBe('file1');
+  f.host.hold(command);
+  const part = read('e', first.version);
+  await until(() => calls().length === 2, 'a continuation reached the host');
+  f.records.set({ session: 'e', lane: 'B', owners: [org.A], access: 'private' }, 'app');
+  f.host.release(command);
+  expect(await part).toEqual(unavailable);
+  expect(await read('e', first.version)).toEqual(unavailable);
+  expect(calls()).toHaveLength(2);
+});
+
 it('admits only one Find per device and conversation; rechecks view and the engine at the send', async () => {
   const { f, remote, grant } = await start();
   const search = 'history.find';

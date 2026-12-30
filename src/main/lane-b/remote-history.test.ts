@@ -90,7 +90,7 @@ describe('readEventsInPages within a byte budget', () => {
         const end = input.before === undefined ? all.length : all.findIndex((e) => e.id === input.before);
         let start = end;
         while (start > 0 && size(all.slice(start - 1, end)) <= bound) start--;
-        if (start === end && end > 0) return { ok: true, output: { events: [], lastSeq: 0, complete: true, earlier: all[end - 1].id, omitted: { events: 1, bytes: size(all[end - 1]), seq: null } } };
+        if (start === end && end > 0) return { ok: true, output: { events: [], lastSeq: 0, complete: true, earlier: all[end - 1].id, omitted: { events: 1, bytes: size(all[end - 1]), seq: null, ...(input.results === true && { items: [{ conversation: 'c1', event: all[end - 1].id, kind: 'user.message', at: all[end - 1].at }] }) } } };
         return { ok: true, output: { events: all.slice(start, end), lastSeq: 0, complete: true, ...(start > 0 && { earlier: all[start].id }) } };
       }
       const rows = source.rows!.filter((row) => input.afterSeq === null || row[0].seq! > (input.afterSeq as number));
@@ -109,6 +109,14 @@ describe('readEventsInPages within a byte budget', () => {
 
   const within = (link: FakeLink, input: Record<string, unknown>) =>
     readEventsInPages(link, input, { launch: () => 'L1', gap: () => {}, tooLarge: () => {}, log: () => {}, budget: true, pageBytes: 4096 });
+
+  it('keeps consecutive omitted disk references in transcript order only on a peer offering them', async () => {
+    const transcript = [...disk(4), ...[1, 2].map(i => ({ ...event(i, 0, 'z'.repeat(6000), false), id: 'large' + i } as unknown as SessionEvent))];
+    const { link } = budgeted({ transcript });
+    link.peers.push('rl2.results');
+    const answer = await within(link, { appSessionId: APP, afterSeq: null, limit: null });
+    expect(answer).toMatchObject({ ok: true, value: { omitted: { items: [{ event: 'large1' }, { event: 'large2' }] } } });
+  });
 
   it('reads on past a transcript item alone over the budget, answering the rows before it and saying what was left out', async () => {
     const transcript = [...disk(4), { ...event(9, 0, 'z'.repeat(6000), false), id: `${APP}:disk:big` } as unknown as SessionEvent];

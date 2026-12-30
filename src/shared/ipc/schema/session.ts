@@ -121,7 +121,9 @@ export type LaunchResult = z.infer<typeof LaunchResultSchema>;
 // row of a live launch (its `seq`, its `events`). Such a page carries no events, and its cursor moves past what it left
 // out (`earlier` for a window, `lastSeq` for a live page), so the next page goes on beyond it.
 export const EVENTS_MIN_BYTES = 4096; // the least `maxBytes`: an answer's envelope and cursor always fit
-export const EventsOmittedSchema = z.strictObject({ events: z.number().int().positive(), bytes: z.number().int().positive(), seq: z.number().int().nullable() });
+export const OmittedItemSchema = z.strictObject({ conversation: SessionIdSchema, event: EventIdSchema, kind: z.enum(['user.message', 'assistant.block.complete', 'tool.use', 'tool.result', 'subagent.started']), at: z.string() });
+export type OmittedItem = z.infer<typeof OmittedItemSchema>;
+export const EventsOmittedSchema = z.strictObject({ events: z.number().int().positive(), bytes: z.number().int().positive(), seq: z.number().int().nullable(), items: z.array(OmittedItemSchema).max(32).optional() });
 // 2026-11-24, tail-first (minor 63): `provisional`, a newest window the engine host read from the transcript's end while
 // its read from the start runs, answered only to a read that asked for one; that read's `fs.followState` `following`
 // says the window it then answers is there.
@@ -192,7 +194,7 @@ const c3Commands = {
   // reaches what it left out, so a reader behind a bounded channel pages every window within it.
   // 2026-11-24, tail-first (minor 63): `provisional`, a newest window read from the transcript's end will do while the
   // engine host reads it from the start (a disk-backed session's newest, unbounded window; ignored otherwise)
-  'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional() }), EventsSnapshotSchema),
+  'session.events': host(input({ afterSeq: z.number().int().nullable(), limit: z.number().int().positive().nullable(), before: EventIdSchema.optional(), agentId: AgentIdSchema.optional(), seek: MessageUuidSchema.optional(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).optional(), provisional: z.literal(true).optional(), results: z.literal(true).optional() }), EventsSnapshotSchema),
   // RW5: a live launch's opening; null where there is none to give (no live stream here, or a light form that is not
   // whole, or past `OPENING_MAX_BYTES`), and `session.events` answers as ever. `after`, where the asker stands in the
   // launch it names: it is answered with what came since, or, that launch over, with the one here. `session.content`, the whole events of that launch after `after` up to
