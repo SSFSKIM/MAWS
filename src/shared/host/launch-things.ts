@@ -1,0 +1,458 @@
+// RW10 G13. The index stores references into LightLaunch, never events. A thing's
+// places are its changes, not all the events that mention it: a child's tool calls
+// need its start, but reading that start doesn't bring the child's entire transcript.
+import { carriedOf, sheetDeliveriesOf } from '../engine/arrival-schema';
+import { readPersonsContent } from '../engine/arrival';
+import { blockedCallOf, blockedKey } from '../engine/blocked-call';
+import { parseCronResult } from '../engine/cron-result';
+import { handbackOf } from '../engine/handback';
+import { isInterruptionMarker, isLocalCommand } from '../engine/prompt-kind';
+import type { EventKind, SessionEvent } from '../graph/events';
+import type { EventId } from '../graph/ids';
+import type { LaunchTally, OpeningShort } from '../ipc/schema/session';
+import { isMessageTool } from '../owner/message-call';
+import { parseSheetResult } from '../sheet/call';
+import { ASYNC_RESULT, SHEET_TOOL } from '../sheet/form';
+
+type Event<K extends EventKind> = Extract<SessionEvent, { kind: K }>;
+type Relation = string | null;
+const call = (id: unknown): Relation => typeof id === 'string' ? 'c:' + id : null;
+const task = (id: unknown): Relation => typeof id === 'string' ? 't:' + id : null;
+const message = (id: unknown): Relation => typeof id === 'string' ? 'm:' + id : null;
+const sheet = (id: string) => 's:' + id;
+const request = (e: { requestId: string; toolUseId?: string | null }) => ['r:' + e.requestId, call(e.toolUseId)];
+const ask = (e: { askId: string; toolUseId: string | null }) => ['a:' + e.askId, call(e.toolUseId)];
+const child = (e: { taskId: string; toolUseId?: string | null }) => [task(e.taskId), call(e.toolUseId)];
+const hook = (e: { hookId: string }) => ['h:' + e.hookId];
+const block = (e: { parentToolUseId: string | null; apiMessageId: string | null; blockIndex: number }) =>
+  e.apiMessageId === null ? null : 'b:' + e.parentToolUseId + ':' + e.apiMessageId + ':' + e.blockIndex;
+const object = (value: unknown): Record<string, unknown> => typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
+
+function references(e: Event<'user.message'>): Relation[] {
+  const keys = [message(e.messageUuid), ...(e.joined ?? []).map(message)];
+  if (!e.isSynthetic) for (const { read } of readPersonsContent(e.content).envelopes) keys.push(call(read.askId), 'a:' + read.askId);
+  if (e.origin === 'peer' && e.agentId === null) keys.push(task(handbackOf(e.content)?.taskId));
+  for (const entry of carriedOf(e.arrival)) {
+    if (entry.class === 'answer') keys.push(call(entry.call));
+    if (entry.class === 'task') keys.push(task(entry.taskId), call(entry.toolUseId));
+  }
+  for (const delivery of sheetDeliveriesOf(e.arrival)) {
+    for (const { id } of delivery.answered) keys.push(sheet(id));
+    for (const id of delivery.dismissed) keys.push(sheet(id));
+  }
+  return keys;
+}
+
+// null: no relationship beyond the enclosing turn and lane. Relations carried
+// in a tool's reply also depend on the tool's name (result, below).
+export const thingsOf: { readonly [K in EventKind]: ((e: Event<K>) => Relation[]) | null } = {
+  'session.started': null, 'session.init': null, 'session.state': null, 'session.commands': null,
+  'turn.started': (e) => [message(e.userMessageUuid)],
+  'turn.ended': (e) => e.userMessageUuids.map(message),
+  'command.lifecycle': (e) => [message(e.commandUuid)],
+  'assistant.block.delta': (e) => [block(e), call(e.toolUseId)],
+  'assistant.block.complete': (e) => [block(e), message(e.messageUuid), e.block.type === 'tool_use' ? call(e.block.id) : null, ...e.supersedes.map(message)],
+  'user.message': references,
+  'tool.use': (e) => [call(e.toolUseId), message(e.messageUuid)],
+  'tool.safeguard': (e) => [call(e.toolUseId)],
+  'tool.result': (e) => [call(e.toolUseId), message(e.messageUuid), task(object(e.structured).backgroundTaskId)],
+  'tool.progress': (e) => [call(e.toolUseId), task(e.taskId)],
+  'tool.summary': (e) => e.toolUseIds.map(call),
+  'hook.started': hook, 'hook.finished': hook, 'hook.callback_requested': request, 'hook.callback_resolved': request,
+  'permission.requested': request, 'permission.resolved': request, 'question.requested': request, 'question.answered': request,
+  'plan.requested': request, 'plan.resolved': request, 'dialog.requested': request, 'dialog.resolved': request,
+  'elicitation.requested': request, 'elicitation.resolved': request,
+  'subagent.started': child, 'subagent.progress': child, 'subagent.finished': child,
+  'subagent.message': (e) => [task(e.fromAgentId), task(e.toAgentId)],
+  'task.started': child, 'task.updated': child, 'task.notification': child,
+  'tasks.snapshot': (e) => e.tasks.map((t) => task(t.taskId)),
+  'workflow.progress': child,
+  'boundary.compaction': null, 'boundary.reset': null,
+  'boundary.retraction': (e) => e.retractedMessageUuids.map(message),
+  'boundary.rewind': (e) => [message(e.targetMessageUuid)],
+  'usage.sample': null, 'context.sample': null,
+  'error.raised': (e) => [call(e.toolUseId), task(e.taskId), e.requestId && 'r:' + e.requestId],
+  'api.retry': null, 'session.reconnect': null, 'notice.posted': null, 'process.exited': null,
+  'plugin.toast': null, 'plugin.status': null, 'plugin.log': null, 'plugin.invalidate': null, 'plugin.load_issue': null,
+  'plugin.panes': null, 'plugin.scroll': null, 'plugin.focus': null, 'plugin.ask': null,
+  'frame.unknown': null,
+  'maws.ask.opened': ask, 'maws.ask.answered': ask, 'maws.ask.cancelled': ask,
+  'maws.delivery.file': request, 'maws.pane.shown': request, 'maws.delivery.artifact': request, 'maws.browser.action': request,
+  'side.thread.opened': (e) => ['side:' + e.childAppSessionId],
+  'side.thread.summarised': (e) => ['side:' + e.childAppSessionId],
+  'peer.message': (e) => [message(e.messageUuid)],
+  'queue.transition': (e) => [message(e.messageUuid)],
+};
+
+export interface Indexed {
+  id: EventId;
+  seq: number | null;
+  json: string | null;
+  order: number;
+  turn?: Turn;
+  keys?: string[];
+  named?: string[];
+  taken?: Indexed;
+  start?: boolean;
+}
+interface Turn {
+  edges: Indexed[];
+  human: boolean;
+  hidden?: Indexed;
+}
+const limits = { turns: Infinity, waits: 100, work: 500, now: 64, jobs: 100, blocked: 100, teammates: 100, last: 3, names: 200 };
+type Sort = keyof typeof limits;
+type Status = keyof LaunchTally['agents'];
+const counts = () => ({ running: 0, completed: 0, failed: 0, stopped: 0, exited: 0, unknown: 0 });
+const visible = (p: Indexed) => !p.taken && !p.turn?.hidden;
+type Change = { at: Indexed; key: string; sort: Sort; remove: boolean };
+
+export class LaunchThings {
+  private readonly places = new Map<string, Indexed[]>();
+  private readonly open = new Map<Sort, Map<string, Indexed>>();
+  private readonly history: Change[] = [];
+  private readonly names = new Map<string, Indexed>();
+  private readonly turns: Turn[] = [];
+  private readonly prompts = new Map<string, Indexed>();
+  private readonly messages: Indexed[] = [];
+  private readonly statuses = new Map<string, { group: 'agents' | 'tasks'; status: Status }>();
+  private readonly totals = { agents: counts(), tasks: counts(), reviews: { evaluated: 0, flagged: 0 } };
+  private readonly verdicts = new Map<string, string>();
+  private readonly ended = new Set<string>();
+  private readonly calls = new Map<string, Indexed>();
+  private readonly grants = new Map<string, string[]>();
+  private current?: Turn;
+  private stopped?: Turn;
+  private promptCount = 0;
+  private firstMessage?: Indexed;
+
+  private group(sort: Sort): Map<string, Indexed> {
+    let found = this.open.get(sort);
+    if (!found) this.open.set(sort, (found = new Map()));
+    return found;
+  }
+
+  // Only the facts a revision can uncover need a history. A take-back pays for
+  // restoring them once, never a later opening or page.
+  private change(at: Indexed, sort: Sort, key: string, remove = false): void {
+    this.history.push({ at, key, sort, remove });
+    if (visible(at)) this.set(at, sort, key, remove);
+  }
+
+  private set(at: Indexed, sort: Sort, key: string, remove = false): void {
+    const things = this.group(sort);
+    if (remove) things.delete(key);
+    else things.set(key, at);
+  }
+
+  private revise(): void {
+    for (const { key, sort } of this.history) this.group(sort).delete(key);
+    for (const { at, key, sort, remove } of this.history) if (visible(at)) this.set(at, sort, key, remove);
+    this.promptCount = 0;
+    for (const p of this.prompts.values()) if (visible(p)) ++this.promptCount;
+    this.firstMessage = this.messages.find(visible);
+  }
+
+  private link(at: Indexed, key: string): void {
+    (at.keys ??= []).push(key);
+    const list = this.places.get(key);
+    if (list) list.push(at);
+    else this.places.set(key, [at]);
+  }
+
+  private status(at: Indexed, id: string, status: Status, agent?: boolean): void {
+    const old = this.statuses.get(id);
+    if (agent === undefined && !old) return;
+    const group = agent === undefined ? old!.group : agent ? 'agents' : 'tasks';
+    if (old) --this.totals[old.group][old.status];
+    ++this.totals[group][status];
+    this.statuses.set(id, { group, status });
+    this.set(at, 'work', 't:' + id);
+    if (status === 'running') this.ended.delete(id);
+    else this.ended.add(id);
+  }
+
+  private review(id: string, verdict: string): void {
+    const was = this.verdicts.get(id);
+    if (was === verdict || verdict === 'not_evaluated') return;
+    if (was === 'flagged') --this.totals.reviews.flagged;
+    if (was && was !== 'skipped') --this.totals.reviews.evaluated;
+    if (verdict === 'flagged') ++this.totals.reviews.flagged;
+    if (verdict !== 'skipped') ++this.totals.reviews.evaluated;
+    this.verdicts.set(id, verdict);
+  }
+
+  tally(launchId: string): LaunchTally {
+    return { launchId, agents: { ...this.totals.agents }, tasks: { ...this.totals.tasks }, reviews: { ...this.totals.reviews }, prompts: this.promptCount, blocked: this.group('blocked').size };
+  }
+
+  messageBefore(place: Indexed): boolean {
+    return this.firstMessage !== undefined && this.firstMessage.order < place.order;
+  }
+
+  add(e: SessionEvent, p: Indexed): void {
+    const keys = thingsOf[e.kind]?.(e as never) ?? [];
+    for (const key of keys) if (key !== null) this.link(p, key);
+    if (e.parentToolUseId !== null) (p.named ??= []).push('c:' + e.parentToolUseId);
+    if (e.agentId !== null) (p.named ??= []).push('t:' + e.agentId);
+    if ('parentTaskId' in e && e.parentTaskId) (p.named ??= []).push('t:' + e.parentTaskId);
+    if (e.parentToolUseId === null) p.turn = this.current;
+    switch (e.kind) {
+      case 'session.started': case 'session.init': case 'session.state': case 'plugin.panes': case 'process.exited': case 'session.reconnect':
+        this.set(p, 'now', e.kind);
+        if (e.kind === 'process.exited') {
+          for (const [id, old] of this.statuses) if (old.status === 'running') this.status(p, id, 'exited');
+          this.group('turns').clear();
+          this.group('waits').clear();
+          for (const key of this.group('work').keys()) if (key.startsWith('c:')) this.group('work').delete(key);
+          this.current = undefined;
+        }
+        break;
+      case 'plugin.log': case 'plugin.status':
+        this.set(p, 'now', e.kind + ':' + e.plugin); break;
+      case 'plugin.load_issue': {
+        const key = e.plugin + ':' + e.level + ':' + e.message;
+        if (!this.group('now').has(key)) this.set(p, 'now', key);
+        break;
+      }
+      case 'turn.started': {
+        if (e.parentToolUseId !== null) break;
+        const id = e.userMessageUuid;
+        const prompt = id ? this.prompts.get(id) : undefined;
+        if (id) this.began(p, id);
+        if (this.current && prompt && !prompt.turn) {
+          prompt.turn = p.turn = this.current;
+          this.current.edges.push(p);
+          break;
+        }
+        const turn: Turn = { edges: [p], human: e.origin === null || e.origin === 'human' || e.origin === 'peer' };
+        this.turns.push(turn);
+        this.current = p.turn = turn;
+        if (prompt) prompt.turn = turn;
+        this.set(p, 'turns', 'running');
+        (prompt ?? p).start = true;
+        if (turn.human) {
+          for (const ended of this.ended) this.group('work').delete('t:' + ended);
+          this.ended.clear();
+        }
+        break;
+      }
+      case 'turn.ended': {
+        if (e.isEchoReceipt || e.parentToolUseId !== null) break;
+        const turn = e.userMessageUuids.map((id) => this.places.get('m:' + id)?.find((q) => q !== p && q.turn)?.turn).find(Boolean)
+          ?? (e.userMessageUuids.length === 0 ? this.current ?? this.stopped : undefined);
+        p.turn = turn;
+        if (!turn) break;
+        turn.edges.push(p);
+        if (this.current === turn) {
+          this.current = undefined;
+          this.group('turns').delete('running');
+        }
+        if (this.stopped === turn) {
+          this.stopped = undefined;
+          this.group('turns').delete('stopped');
+        }
+        if (turn.human) this.change(p, 'last', 'asked');
+        break;
+      }
+      case 'command.lifecycle':
+        if (e.state === 'started') {
+          this.began(p, e.commandUuid);
+          const prompt = this.prompts.get(e.commandUuid);
+          if (prompt && this.current) prompt.turn = this.current;
+        } else if (e.state !== 'queued') this.group('waits').delete('m:' + e.commandUuid);
+        break;
+      case 'user.message': this.user(e, p); break;
+      case 'tool.use': {
+        this.calls.set(e.toolUseId, p);
+        this.change(p, 'work', 'c:' + e.toolUseId);
+        if (e.parentToolUseId === null && isMessageTool(e.toolName)) {
+          this.change(p, 'last', 'message');
+          this.messages.push(p);
+          this.firstMessage ??= p;
+        }
+        const { to, name } = object(e.input);
+        if (e.toolName === 'Agent' || e.toolName === 'Task') {
+          if (typeof name === 'string') this.names.set(name, p);
+        }
+        if (e.toolName === 'SendMessage' || e.toolName === 'MessageAgent') {
+          for (const who of Array.isArray(to) ? to : [to]) if (typeof who === 'string') (p.named ??= []).push(who);
+        }
+        break;
+      }
+      case 'tool.result': this.result(e, p); break;
+      case 'tool.safeguard': this.review(e.toolUseId, e.verdict); break;
+      case 'maws.ask.opened': this.change(p, 'waits', 'a:' + e.askId); break;
+      case 'maws.ask.answered': case 'maws.ask.cancelled': this.change(p, 'waits', 'a:' + e.askId, true); break;
+      case 'permission.requested': case 'question.requested': case 'plan.requested': case 'dialog.requested': case 'elicitation.requested':
+        this.change(p, 'waits', 'r:' + e.requestId); break;
+      case 'permission.resolved': case 'question.answered': case 'plan.resolved': case 'dialog.resolved': case 'elicitation.resolved':
+        this.change(p, 'waits', 'r:' + e.requestId, true); break;
+      case 'task.started': case 'subagent.started':
+        this.status(p, e.taskId, 'running', e.kind === 'subagent.started' || e.taskType === 'local_agent' || e.taskType === 'subagent');
+        this.names.set(e.taskId, p);
+        break;
+      case 'tasks.snapshot':
+        for (const t of e.tasks) if (!this.statuses.has(t.taskId)) this.status(p, t.taskId, 'running', t.taskType === 'local_agent' || t.taskType === 'subagent');
+        break;
+      case 'subagent.progress': case 'workflow.progress':
+        if (!this.statuses.has(e.taskId)) this.status(p, e.taskId, 'running', e.kind === 'subagent.progress');
+        break;
+      case 'task.notification': case 'subagent.finished': this.status(p, e.taskId, e.status); break;
+      case 'task.updated': {
+        const status = e.patch.status;
+        if (status === 'completed' || status === 'failed' || status === 'stopped' || status === 'running') this.status(p, e.taskId, status);
+        if (status === 'killed' || status === 'pending') this.status(p, e.taskId, status === 'killed' ? 'stopped' : 'running');
+        break;
+      }
+      case 'peer.message': if (e.fromName) this.names.set(e.from, p); break;
+      case 'boundary.rewind': {
+        const turn = this.places.get('m:' + e.targetMessageUuid)?.find((q) => q !== p && q.turn)?.turn;
+        if (!turn || turn.hidden) break;
+        for (const t of this.turns.splice(this.turns.indexOf(turn))) t.hidden = p;
+        if (this.current?.hidden) {
+          this.current = undefined;
+          this.group('turns').delete('running');
+        }
+        this.revise();
+        break;
+      }
+      case 'boundary.retraction': case 'assistant.block.complete': {
+        const ids = e.kind === 'boundary.retraction' ? e.retractedMessageUuids : e.supersedes;
+        for (const id of ids) for (const q of this.places.get('m:' + id) ?? []) if (q !== p) q.taken = p;
+        if (ids.length) this.revise();
+        break;
+      }
+    }
+  }
+
+  private began(p: Indexed, uuid: string): void {
+    this.group('waits').delete('m:' + uuid);
+    for (const key of this.grants.get(uuid) ?? []) this.change(p, 'blocked', key, true);
+  }
+
+  private user(e: Event<'user.message'>, p: Indexed): void {
+    for (const key of p.keys ?? []) if (key.startsWith('a:') || key.startsWith('s:') || key.startsWith('c:')) this.change(p, 'waits', key, true);
+    if (e.isSynthetic || e.parentToolUseId !== null || e.bash || e.origin === 'bash_echo' || isLocalCommand(e.origin, e.content)) return;
+    if (isInterruptionMarker(e.origin, e.content)) {
+      if (this.current) {
+        this.current.edges.push(p);
+        this.stopped = this.current;
+        this.current = undefined;
+        this.group('turns').delete('running');
+        this.set(p, 'turns', 'stopped');
+        if (this.stopped.human) this.change(p, 'last', 'asked');
+      }
+      return;
+    }
+    const id = e.messageUuid ?? e.id;
+    if (this.prompts.has(id)) return;
+    const started = this.places.get('m:' + id)?.find((q) => q !== p && q.turn)?.turn;
+    p.turn = started;
+    if (!started) this.set(p, 'waits', 'm:' + id);
+    if (e.origin !== null && e.origin !== 'human') return;
+    this.prompts.set(id, p);
+    ++this.promptCount;
+    this.change(p, 'last', 'prompt');
+    const grants = carriedOf(e.arrival).flatMap((v) => v.class === 'consent' ? [blockedKey(v)] : []);
+    if (grants.length) this.grants.set(id, grants);
+  }
+
+  private result(e: Event<'tool.result'>, p: Indexed): void {
+    this.review(e.toolUseId, e.safeguard);
+    this.change(p, 'work', 'c:' + e.toolUseId, true);
+    const use = this.calls.get(e.toolUseId);
+    if (!use?.json) return;
+    const { toolName, input } = JSON.parse(use.json) as Event<'tool.use'>;
+    if (e.denial === 'automode-blocked') {
+      const blocked = blockedCallOf(toolName, input);
+      if (blocked) this.change(use, 'blocked', blockedKey(blocked));
+    }
+    if (e.isError || e.parentToolUseId !== null) return;
+    if (toolName === 'ListAgents') this.change(use, 'teammates', 'listing');
+    if (toolName === 'CronDelete' && typeof object(input).id === 'string') this.change(use, 'jobs', String(object(input).id), true);
+    if (toolName !== SHEET_TOOL && toolName !== 'CronCreate' && toolName !== 'mcp__maws__ask') return;
+    const text = typeof e.content === 'string' ? e.content : e.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    if (toolName === 'CronCreate') {
+      const id = parseCronResult(text)?.id ?? object(e.structured).id;
+      if (typeof id === 'string') this.change(use, 'jobs', id);
+    } else if (toolName === SHEET_TOOL) {
+      if (text.split('\n', 1)[0] === ASYNC_RESULT) this.change(use, 'waits', 'c:' + e.toolUseId);
+      const result = parseSheetResult(text);
+      if (result?.form !== 'sentences') return;
+      for (const { id } of [...result.added, ...result.revised]) {
+        this.link(p, sheet(id));
+        this.change(use, 'waits', sheet(id));
+      }
+      for (const id of result.withdrew) {
+        this.link(p, sheet(id));
+        this.change(use, 'waits', sheet(id), true);
+      }
+    } else {
+      try {
+        if (object(JSON.parse(text)).status !== 'asked') this.change(p, 'waits', 'a:' + e.toolUseId, true);
+      } catch { /* Not the ask tool's answer. */ }
+    }
+  }
+
+  // Traverse each connected witness set atomically. No half of a failed task can
+  // appear as a running one. A missing sort stays explicit, including on a page.
+  witnesses<T extends Indexed>(part: readonly T[], includeOpen: boolean, bytes: number, cost: (event: T) => number): { events: T[]; short: OpeningShort } {
+    const first = part[0]!.order;
+    const kept = new Set<Indexed>();
+    const done = new Set<string>();
+    const short: OpeningShort = {};
+    const named = new Set<string>();
+    let work = bytes + part.length * 10;
+    const take = (root: Indexed): boolean => {
+      const queue = [root];
+      const next = new Set<Indexed>();
+      const links = new Set<string>();
+      let need = 0;
+      while (queue.length > 0) {
+        const p = queue.pop()!;
+        if (!p.json || kept.has(p) || next.has(p) || (p !== root && p.order >= first)) continue;
+        if (--work < 0) return false;
+        next.add(p);
+        if (p.order < first && (need += cost(p as T)) > bytes) return false;
+        if (p.turn) {
+          for (const edge of p.turn.edges) if (edge.order < first) queue.push(edge);
+          if (p.turn.hidden) queue.push(p.turn.hidden);
+        }
+        if (p.taken) queue.push(p.taken);
+        for (const key of p.keys ?? []) {
+          if (done.has(key) || links.has(key)) continue;
+          links.add(key);
+          const places = this.places.get(key)!;
+          for (const q of places) {
+            if (q.order >= first) break;
+            if (--work < 0) return false;
+            queue.push(q);
+          }
+        }
+        for (const key of p.named ?? []) {
+          if (named.size >= limits.names && !named.has(key)) { short.names = named.size + 1; continue; }
+          named.add(key);
+          const who = this.names.get(key) ?? this.places.get(key)?.[0];
+          if (who) queue.push(who);
+        }
+      }
+      bytes -= need;
+      for (const p of next) kept.add(p);
+      for (const key of links) done.add(key);
+      return true;
+    };
+    if (includeOpen) {
+      for (const sort of Object.keys(limits) as Sort[]) {
+        const open = this.group(sort);
+        let n = 0;
+        for (const p of open.values()) {
+          if (++n > limits[sort] || work <= 0) { short[sort] = open.size; break; }
+          if (p.order < first && !take(p)) short[sort] = open.size;
+        }
+      }
+    }
+    for (const p of part) if (!take(p)) short.work ??= Math.max(1, this.group('work').size);
+    return { events: [...kept].filter((p) => p.order < first).sort((a, b) => a.order - b.order) as T[], short };
+  }
+}

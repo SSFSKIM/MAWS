@@ -491,3 +491,89 @@ export function launchOf(seed: number, { acts = 60, huge = 4000 }: { acts?: numb
   if (!exited && chance(0.3)) exit();
   return events;
 }
+
+// One launch with every member of X1. Insertion order matters: an answer arrives after
+// the call, a late progress report after a different turn started, and so on. The total
+// map and the schema check catch a new kind and an obsolete specimen respectively.
+export function everyKind(): SessionEvent[] {
+  const hook = { hookId: 'hook', hookEvent: 'PreToolUse', hookName: 'check' };
+  const request = { requestId: 'request', toolUseId: 'call' };
+  const ask = { askId: 'ask', toolUseId: 'ask' };
+  const task = { taskId: 'work', toolUseId: 'task-call' };
+  const agent = { taskId: 'agent' };
+  const maws = { requestId: 'maws', toolUseId: 'maws' };
+  const cases: Record<EventKind, Payload> = {
+    'session.started': { cwd: '/start', engineVersion: null, resumedFrom: null, forked: false },
+    'session.init': { cwd: '/current', model: 'm', permissionMode: 'default', tools: [], slashCommands: [], agents: [], skills: [], plugins: [], mcpServers: [], capabilities: [], engineVersion: '1', outputStyle: null },
+    'session.state': { state: 'running' }, 'session.commands': { commands: [] },
+    'user.message': { messageUuid: 'human', content: 'Please check', origin: 'human', isReplay: false, isSynthetic: false, bash: null },
+    'command.lifecycle': { commandUuid: 'human', state: 'started' },
+    'turn.started': { userMessageUuid: 'human', origin: 'human' },
+    'assistant.block.delta': { apiMessageId: 'api', blockIndex: 0, blockType: 'text', textDelta: 'Some', thinkingDelta: null, inputJsonDelta: null, userMessageUuid: 'human' },
+    'assistant.block.complete': { apiMessageId: 'api', blockIndex: 0, messageUuid: 'reply', block: { type: 'text', text: 'Some work' }, model: 'm', supersedes: [], aborted: false, userMessageUuids: ['human'] },
+    'tool.use': { toolUseId: 'call', toolName: 'Bash', input: { command: 'echo hi' }, apiMessageId: 'api', messageUuid: 'use' },
+    'hook.started': hook,
+    'hook.callback_requested': { requestId: 'cb', callbackId: 'callback', hookEvent: 'PreToolUse', toolUseId: 'call', input: {} },
+    'hook.callback_resolved': { requestId: 'cb', callbackId: 'callback', response: {} },
+    'hook.finished': { ...hook, outcome: 'success', exitCode: 0, stdout: '', stderr: '' },
+    'permission.requested': { ...request, toolName: 'Bash', displayName: null, input: {}, description: null, decisionReasonType: null, suggestions: [], blockedPath: null },
+    'permission.resolved': { ...request, behavior: 'allow', message: null, updatedInput: null, updatedPermissions: [], resolvedBy: 'user' },
+    'tool.progress': { toolUseId: 'call', toolName: 'Bash', elapsedSeconds: 1, taskId: null, heartbeat: false },
+    'tool.safeguard': { toolUseId: 'call', verdict: 'flagged', lane: 'server' },
+    'tool.result': { toolUseId: 'call', content: 'hi', isError: false, structured: {}, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid: 'result' },
+    'tool.summary': { toolUseIds: ['call'], summary: 'Read' },
+    'question.requested': { requestId: 'q', toolUseId: 'question', questions: [] },
+    'question.answered': { requestId: 'q', toolUseId: 'question', answers: {} },
+    'plan.requested': { requestId: 'p', toolUseId: 'plan', plan: 'the plan', input: {} },
+    'plan.resolved': { requestId: 'p', toolUseId: 'plan', outcome: 'implement', feedback: null },
+    'dialog.requested': { requestId: 'd', dialogKind: 'dialog', payload: {}, toolUseId: null },
+    'dialog.resolved': { requestId: 'd', behavior: 'completed', result: {} },
+    'elicitation.requested': { requestId: 'e', mcpServerName: 'server', elicitationId: 'form', mode: 'form', payload: {} },
+    'elicitation.resolved': { requestId: 'e', action: 'accept', content: {} },
+    'subagent.started': { ...agent, toolUseId: 'agent-call', description: 'Reader', subagentType: null, isBackground: true, spawnDepth: 1, prompt: 'Read' },
+    'subagent.progress': { ...agent, description: 'Reading', usage: { totalTokens: 12, toolUses: 1, durationMs: 300 }, lastToolName: 'Read', summary: null },
+    'subagent.message': { direction: 'from_child', fromAgentId: 'agent', toAgentId: null, text: 'report' },
+    'task.started': { ...task, taskType: 'local_workflow', description: 'Work', isBackground: true, workflowName: 'Job' },
+    'tasks.snapshot': { tasks: [{ taskId: 'work', taskType: 'local_workflow', description: 'Work', ambient: false }] },
+    'workflow.progress': { taskId: 'work', workflowName: 'Job', progress: [] },
+    'task.updated': { taskId: 'work', patch: { description: 'Updated' } },
+    'maws.ask.opened': { ...ask, requestId: 'open', title: 'Question', context: null, blocking: false, questions: [] },
+    'maws.ask.answered': { ...ask, answers: [], delivery: 'steer' },
+    'maws.ask.cancelled': { askId: 'withdrawn', toolUseId: null, reason: 'withdrawn' },
+    'maws.delivery.file': { ...maws, deliverables: [], caption: null, urgency: 'normal' },
+    'maws.pane.shown': { ...maws, pane: 'file', target: null, opened: null, error: null },
+    'maws.delivery.artifact': { ...maws, action: 'create', artifactId: 'notes', deliverableId: 'id', version: 1, title: 'Notes' },
+    'maws.browser.action': { ...maws, tool: 'browser_tabs', action: 'list', tabId: null, target: null, url: null, title: null, ms: 10, deliverableId: null, error: null, waitedFor: null, waitedMs: null },
+    'peer.message': { messageUuid: 'peer', from: 'peer', fromSession: null, fromName: 'Alex', fromMode: null, fromPlugin: null, hopChain: [], text: 'Hello', midTurn: true, lineage: 'peer', replyable: true },
+    'side.thread.opened': { childAppSessionId: 'child', childEngineSessionId: null, anchor: null, openedBy: 'btw' },
+    'side.thread.summarised': { childAppSessionId: 'child', text: 'Done', isError: false, turns: 1 },
+    'plugin.toast': { plugin: 'plugin', text: 'Notice', timeoutMs: 4000 },
+    'plugin.status': { plugin: 'plugin', text: 'Working' },
+    'plugin.log': { plugin: 'plugin', text: 'Running' },
+    'plugin.load_issue': { plugin: 'plugin', message: 'Missing', level: 'warning' },
+    'plugin.invalidate': { event: 'event' },
+    'plugin.panes': { panes: [], shownId: null, focusedId: null, focusRequestedId: null },
+    'plugin.scroll': { component: 'component', instanceId: 'instance', offset: 1, followEnd: false },
+    'plugin.focus': { component: 'component', instanceId: 'instance', plugin: 'plugin', key: 'key' },
+    'plugin.ask': { requestId: 'ephemeral', ask: 'prompt_read', plugin: 'plugin', text: null, mode: null },
+    'error.raised': { scope: 'task', message: 'Issue', code: null, toolUseId: null, taskId: 'work', requestId: null },
+    'api.retry': { attempt: 1, maxRetries: 3, retryDelayMs: 500, errorStatus: 503, error: 'busy' },
+    'notice.posted': { level: 'info', text: 'Info', key: null },
+    'frame.unknown': { frameType: 'unknown', subtype: null },
+    'queue.transition': { action: 'release', queueId: 'queue', messageUuid: 'waiting', reason: null },
+    'boundary.compaction': { trigger: 'auto', preTokens: 15, postTokens: 8, logicalParentUuid: 'reply', historical: false },
+    'boundary.retraction': { retractedMessageUuids: ['reply'], reason: 'fallback', fallbackModel: null },
+    'turn.ended': { result: 'success', isError: false, terminalReason: null, resultText: null, durationMs: 2000, numTurns: 1, costUsd: 1, usage: USAGE, permissionDenials: [], errors: [], userMessageUuids: ['human'], origin: 'human', resultIndex: 1, isEchoReceipt: false },
+    'usage.sample': { costUsd: 1, usage: USAGE, modelUsage: {}, source: 'result' },
+    'context.sample': { totalTokens: 22, maxTokens: 100, percentage: 22, autoCompactThreshold: null, isAutoCompactEnabled: true, model: 'm' },
+    'subagent.finished': { ...agent, status: 'completed', summary: 'Read', outputFile: null, reason: null },
+    'task.notification': { ...task, status: 'failed', summary: 'Failed', outputFile: null, reason: null },
+    'boundary.rewind': { targetMessageUuid: 'human', precedingAssistantUuid: null, prefillText: 'Again' },
+    'boundary.reset': { newConversationId: 'next', trigger: 'clear' },
+    'session.reconnect': { phase: 'reconnected', attempt: 1, maxAttempts: 1, trigger: 'host_restart', reason: null },
+    'process.exited': { code: 0, signal: null, reason: 'quit', lostAttentionCount: 0, budget: null },
+  };
+  return Object.entries(cases).map(([kind, payload], n) => SessionEventSchema.parse({
+    id: `app:launch:${n + 1}:0`, sessionId: 'session', at: new Date(1_800_000_000_000 + n * 200).toISOString(), seq: n + 1, ...MAIN, kind, ...payload,
+  }));
+}

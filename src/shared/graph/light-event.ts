@@ -350,3 +350,46 @@ export function lightOf(event: SessionEvent, { calledBy = null, head = LIGHT_HEA
   }
   return cuts.length === 0 ? event : ({ ...event, ...changed, light: cuts } as LightEvent);
 }
+
+/**
+ * The last resort for one event that otherwise stops a page. Keep scalar identities and
+ * the typed shell. An entire list that doesn't fit (including a list of references) has
+ * a cut at its own key, never a prefix that looks complete. No scalar id is abbreviated:
+ * null means even the identities alone don't fit, and the page counts an omission.
+ */
+export function smallestOf(event: OpeningEvent): OpeningEvent | null {
+  const fits = (e: OpeningEvent) => utf8Length(JSON.stringify(marksApart([e]))) <= SMALLEST_EVENT_BYTES;
+  if (fits(event)) return event;
+  const base = isLight(event) ? unmarked(event) : event;
+  const fields = { ...base } as Record<string, unknown>;
+  const cuts = new Map(isLight(event) ? event.light : []);
+  const replace = (key: string, value: unknown) => {
+    const was = fields[key];
+    if (was === undefined || was === null || was === value) return;
+    const length = typeof was === 'string' || Array.isArray(was) ? was.length : JSON.stringify(was).length;
+    if (!length) return;
+    for (const at of cuts.keys()) if (at.startsWith(key + '.')) cuts.delete(at);
+    cuts.set(key, cuts.get(key) ?? length);
+    fields[key] = value;
+  };
+  const answer = (): LightEvent => ({ ...fields, light: [...cuts] }) as LightEvent;
+  // Long text, an arbitrary tool payload and the content block that repeats it. Keep
+  // the block's type and call id even when the input consists of a million small fields.
+  for (const [key, value] of Object.entries(fields)) {
+    if (typeof value === 'string' && value.length > 96 && !/(?:[iI]d|Uuid|^at|^kind|^toolName|^plugin)$/.test(key)) replace(key, headOf(value, 96));
+  }
+  if (cuts.size && fits(answer())) return answer();
+  for (const key of ['input', 'updatedInput', 'structured', 'response', 'payload', 'progress', 'modelUsage', 'answers', 'result']) {
+    if (typeof fields[key] === 'object') replace(key, Array.isArray(fields[key]) ? [] : {});
+  }
+  if (base.kind === 'assistant.block.complete') {
+    const { type, id, name } = base.block;
+    replace('block', { type, ...(id !== undefined && { id }), ...(name !== undefined && { name }) });
+  }
+  if (base.kind === 'task.updated') replace('patch', { status: base.patch.status });
+  if (base.kind === 'user.message' && base.bash !== null) replace('bash', null);
+  if (base.kind === 'maws.pane.shown') replace('opened', null);
+  if (cuts.size && fits(answer())) return answer();
+  for (const [key, value] of Object.entries(fields)) if (Array.isArray(value) && value.length > 0) replace(key, []);
+  return cuts.size && fits(answer()) ? answer() : null;
+}

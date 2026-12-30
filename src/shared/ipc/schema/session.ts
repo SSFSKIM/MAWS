@@ -137,10 +137,11 @@ export type EventsSnapshot = z.infer<typeof EventsSnapshotSchema>;
 // `text`: a whole launch as one text, in place of `events` and `light` (then empty), so that who passes it on reads none of
 // it; its reader spells it out (`spelled`, src/shared/graph/light-event.ts) before the events are checked.
 export const LaunchPlaceSchema = z.strictObject({ seq: z.number().int().nonnegative(), idx: z.number().int().min(-1) });
-// RW10 G13: a count is the number of things of that sort, not the number left out. Absence
+// RW10 G13: a count is the number of things of that sort, not the number left out.
+// 'omitted' alone counts events skipped because even their scalar ids alone exceed the bound. Absence
 // before 'from' is never evidence against a thing, even when all the open things fit.
 const count = z.number().int().nonnegative();
-const ShortSchema = z.strictObject({ turns: count, waits: count, work: count, now: count, jobs: count, blocked: count, teammates: count, last: count, names: count }).partial();
+const ShortSchema = z.strictObject({ turns: count, waits: count, work: count, now: count, jobs: count, blocked: count, teammates: count, last: count, names: count, omitted: count }).partial();
 export type OpeningShort = z.infer<typeof ShortSchema>;
 const outcomes = z.strictObject({ running: count, completed: count, failed: count, stopped: count, exited: count, unknown: count });
 /** Replaced whole, never added to by a reader. Tasks excludes agents. */
