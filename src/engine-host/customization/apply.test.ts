@@ -247,7 +247,7 @@ describe('what somebody does there in between', () => {
   });
 
   it('one that is turned on is given what it lacks in the same item', async () => {
-    state.marketplaces[0]!.plugins[0] = plugin('code-review', state.installed[0]!.version, { userConfig: { region: { type: 'string', title: 'Region' } } });
+    state.marketplaces[0]!.plugins[0] = plugin('code-review', state.installed[0]!.version!, { userConfig: { region: { type: 'string', title: 'Region' } } });
     state.installed[0]!.enabled = false;
     expect(await act({ do: 'plugin-on', id, was: (await shown()).plugin(id), values: { region: 'eu' } })).toEqual({ is: 'done' });
     expect([state.installed[0]!.enabled, state.options?.[id]]).toEqual([true, { region: 'eu' }]);
