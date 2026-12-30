@@ -41,7 +41,7 @@ export function startIntents(deps: IntentsDeps): { book: IntentBook; departures:
   const book = new IntentBook({
     store,
     way: wayTo(deps.local, { ...deps.remote, now }, here, new LedgerNames(here)),
-    ...(deps.waits !== undefined && { waits: messagesKept({ ...deps.waits, remote: deps.remote.remote, local: deps.local, now }) }),
+    ...(deps.waits !== undefined && { waits: messagesKept({ ...deps.waits, remote: deps.remote.remote, local: deps.local }) }),
     pinned: (id) => starts.names(id), // RW9 F6
     changed: (intent) => {
       const { id, doc } = intent;
