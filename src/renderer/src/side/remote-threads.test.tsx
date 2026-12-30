@@ -91,7 +91,7 @@ describe('what the window tells main it draws', () => {
     act(() => showCardThread(CHAT, ONE));
     expect(told()).toEqual([[ONE]]);
     act(() => hideCardThread(ONE));
-    act(() => showCardThread(at('here'), at('here-thread')));
+    act(() => showCardThread(at('here' as AppSessionId), at('here-thread' as AppSessionId)));
     expect(told()).toEqual([[ONE], []]);
     off();
   });

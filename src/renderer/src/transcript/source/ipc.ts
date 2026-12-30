@@ -616,9 +616,8 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
   const readHistory = async (subscription: Subscription | null): Promise<{ answer: Pick<CommandOutput<'session.events'>, 'events' | 'earlier' | 'olderMessage' | 'cronHistory' | 'provisional'>; app: SessionEvent[] }> => {
     const machine = machineOf(appSessionId);
     // RW4: another machine's app events are asked beside its history, not after it, which would cost the open a second
-    // round trip. No stream brings another machine's app events, so one posted between the two answers draws at the
-    // next hydration, as one posted after the open does; an answer older than the history's by a re-ask's step is
-    // asked for again. Main asks a failed one again itself, so its last word stands, and is waited for.
+    // round trip. One posted between the two answers comes on the session's stream, as one posted after the open does;
+    // an answer older than the history's by a re-ask's step is asked for again. Main asks a failed one again itself, so its last word stands, and is waited for.
     const askedAt = generationOf(machine);
     const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).then((result) => ({ result, at: performance.now() })).catch(() => null);
     const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
