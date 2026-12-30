@@ -1164,6 +1164,7 @@ export class Endpoint implements EndpointModule {
     };
     // RW11 H5: what a press on this machine's page would stop, and the press (machine-restart.ts)
     this.restarts = new MachineRestart({
+      customizing: () => customizer.running(),
       renew: () => this.#services?.renew ?? null,
       ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
       closed: () => this.#closedToActs(),

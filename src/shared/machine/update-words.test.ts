@@ -18,6 +18,7 @@ const facts = (more: Partial<UpdateFacts> = {}): UpdateFacts => ({ from: OLD, to
 const ask = (more: Partial<UpdateFacts> = {}, found?: Found['is']) => updateQuestion('studio', facts(more), NOW, found);
 const LATER = 'Chats take the new version by themselves at a quiet moment. Terminals stay in the older one until they end.';
 const DROPS = 'Connections to studio and its forwarded ports drop for a moment.';
+const SETUP = 'Any list of setup changes still running there stops.';
 const OTHERS = 'Other people’s work there may be interrupted.';
 
 describe('the question before an update', () => {
@@ -39,7 +40,7 @@ describe('the question before an update', () => {
 
   it('says of each fact that wasn’t told that it isn’t known, and claims nothing in its place', () => {
     expect(ask({ from: null }).lead).toBe('To 1.24.0, the same as on this Mac. Which version runs there now isn’t known. It goes over SSH, to dev@build-box.');
-    expect(ask({ ends: null })).toMatchObject({ stops: ['What this stops isn’t known.', DROPS, OTHERS], goesOn: ['Chats and terminals.', LATER] });
+    expect(ask({ ends: null })).toMatchObject({ stops: ['What this stops isn’t known.', DROPS, SETUP, OTHERS], goesOn: ['Chats and terminals.', LATER] });
     expect(ask({ ends: { stops: [], goesOn: [], known: { stops: false, goesOn: false } } })).toMatchObject({ stops: ['What this stops isn’t known.', DROPS, OTHERS], goesOn: ['Chats and terminals.', LATER] });
     expect(ask({ ends: { stops: [page], goesOn: [session], known: { stops: false, goesOn: false } } })).toMatchObject({ stops: ['What else stops isn’t known.', DROPS, OTHERS], goesOn: ['There may be more that isn’t known here.', LATER] });
   });
@@ -69,7 +70,7 @@ describe('the question before an update', () => {
   });
 
   it('of a restart: what drops, and that chats and terminals go on', () => {
-    expect(restartQuestion('studio')).toEqual({ title: 'Restart MAWS on studio?', lead: null, stops: [DROPS, 'Pages agents have open there close.', OTHERS], goesOn: ['Chats and terminals.'], asOf: null, act: 'Restart MAWS' });
+    expect(restartQuestion('studio')).toEqual({ title: 'Restart MAWS on studio?', lead: null, stops: [DROPS, 'Pages agents have open there close.', SETUP, OTHERS], goesOn: ['Chats and terminals.'], asOf: null, act: 'Restart MAWS' });
   });
 });
 

@@ -45,6 +45,18 @@ describe('the question of an update', () => {
     expect(w.called).toEqual([{ of: 'update', chats: ['c1'] }]);
     expect(w.opens).toBe(0);
   });
+  it('an active setup list on the machine refuses an update, even if it started during the copy', async () => {
+    w = await world();
+    w.app();
+    const running = { ok: false, error: { code: 'setup-running', message: '' } } as const;
+    w.stops = running;
+    expect.soft(await w.runs.ask(M)).toEqual({ answered: false, why: 'setup-running' });
+    w.stops = null;
+    w.fetching = async () => { w.stops = running; };
+    await w.update();
+    expect(await w.ended()).toMatchObject({ is: 'refused', why: 'setup-running' });
+    expect(w.installs()).toEqual([]);
+  });
   it('of a machine that can’t say what it stops, or what it is: neither is known', async () => {
     w = await world({ state: { capabilities: ['rl2.streams'], build: '0.24.0+1234567890ab', said: undefined } });
     w.app();
@@ -98,6 +110,8 @@ describe('a question that is open', () => {
     w.app();
     const question = await asks();
     expect([await w.runs.begin(M, question), await w.runs.begin(M, question)]).toEqual([{ is: 'begun', run: null }, { is: 'begun', run: null }]);
+    w.stops = { ok: false, error: { code: 'setup-running' } };
+    await expect(w.runs.begin(M, question)).resolves.toEqual({ is: 'refused', why: 'setup-running' });
     w.says(SILENT);
     expect(w.withdrawn, 'its silence is its restart').toEqual([]);
     expect([w.prompts, w.opens, existsSync(w.file)]).toEqual([[], 0, false]);

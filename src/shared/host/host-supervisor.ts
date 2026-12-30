@@ -293,6 +293,7 @@ export const HANDOVER_SENT_WAIT_MS = 5_000;
 // stale completion has no call left to settle). An allowlist, pinned against the command table
 // (test/endpoint/drain-replies.test.ts).
 export const DRAIN_REPLIES: ReadonlySet<string> = new Set(['maws.pane.answer', 'maws.artifact.captured', 'maws.artifact.exported', 'maws.artifact.datasetRefreshed', 'artifacts.datasetRefreshRequest']);
+const SETUP_ITEMS: ReadonlySet<string> = new Set(['customization.apply', 'customization.applyConnector', 'customization.applyFiles', 'customization.applySettings']);
 const HANDOVER_SENT_POLL_MS = 10;
 // RW11 H5: how often a host that is to hand over at its next quiet moment is asked whether it has come: it says so by
 // itself on a link that carries its events, and an older host's carries none while no app is attached
@@ -997,7 +998,10 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
   // taken back into the handover at once, whatever its build: asked again (the host's drain is armed once), it leaves
   // ready, new work is held for the successor and its close is the replacement's. A relayed host is the relay's.
   function heardStatus(host: Host, status: SupervisorStatus, from: MainPort): void {
-    const inFlight = status.holder?.inFlight;
+    // An earlier status can cross our request, and an older engine host counts only chat tools. Its answer to the
+    // item prompts a fresh look below. Leave it serving meanwhile: a sign-in can still need a browser callback.
+    const setup = host.updatePending && [...host.pending.values()].some((p) => p.sent && SETUP_ITEMS.has(p.name));
+    const inFlight = setup && !status.holder?.inFlight ? 1 : status.holder?.inFlight;
     const tool = status.holder?.tool;
     if (host.handover?.state === 'draining' && from === host.draining && inFlight !== undefined) return setHandover(host, { state: 'draining', inFlight, ...(tool !== undefined && { tool }) });
     if (from !== host.port || status.pid !== host.state.pid) return;
@@ -1113,6 +1117,11 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     }
     if (record?.t === 'res' && typeof record.id === 'string') {
       const pending = host.pending.get(record.id);
+      if (pending && SETUP_ITEMS.has(pending.name) && host.updatePending && host.port === from) {
+        void dispatch(host.owner, 'host.supervisorStatus', undefined).then((answer) => {
+          if (answer.ok) heardStatus(host, answer.value as SupervisorStatus, from);
+        });
+      }
       if (pending?.raw) {
         clearTimeout(pending.timer);
         host.pending.delete(record.id);
@@ -1359,7 +1368,8 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
       // fix wave 3d: a deliberate stop while a drain's link is down (its close told, its exit not yet judged) is held for
       // that process as a completion is: sent if it is met again (D61(4)); fix wave 3e: failed once it is known gone, never
       // left to the successor, whose adoption a stop-all before its reservations would break (the caller retries)
-      const drainStop = name === 'host.stopAll' && !host.port && host.draining ? host.routes.route(null, [host.draining]) : undefined;
+      // The setup item's Stop and browser callback too: it may be the very thing the drain waits for.
+      const drainStop = (name === 'host.stopAll' || name === 'customization.applyStop' || name === 'customization.applyVisit') && !host.port && host.draining ? host.routes.route(null, [host.draining]) : undefined;
       const bound = completion ?? drainStop;
       const issuer = bound && 'hold' in bound ? bound.hold : null; // fix wave 3: bound to its raiser
       const pending: Pending = { name, resolve, raw: forwarded?.raw ?? null, timer, request: message, sent: false, client: asker, ...forwardedAs(forwarded?.client ?? null), issuer };

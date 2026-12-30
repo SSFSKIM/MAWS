@@ -63,7 +63,7 @@ const EndsSchema = z.strictObject({ stops: NamedSchema, goesOn: NamedSchema, kno
 const FactsSchema = z.strictObject({ from: BuildSchema.nullable(), to: BuildSchema, way: WaySchema, ends: EndsSchema.nullable(), asOf: z.string() });
 export type UpdateFacts = z.infer<typeof FactsSchema>;
 
-export const ASK_REFUSALS = [...BARRED, 'not-older', 'busy', 'unread'] as const; // `unread`: who is here, or the machine's keys, can't be told yet
+export const ASK_REFUSALS = [...BARRED, 'not-older', 'busy', 'setup-running', 'unread'] as const; // `unread`: who is here, or the machine's keys, can't be told yet
 /** `question`: what `begin` names; null: a Mac, which is updated at it and is asked nothing. */
 export const UpdateAskedSchema = z.discriminatedUnion('answered', [
   z.strictObject({ answered: z.literal(true), question: z.string().nullable(), facts: FactsSchema }),
@@ -127,6 +127,7 @@ export const UPKEEP_REFUSALS = [
   'newer', 'incomparable', 'unknown-release',
   'unsupported', 'old-glibc', 'no-user-manager', 'other-profile', 'unusual-home', 'linger', // as ../ipc/schema/ssh's failures have them, with their values
   'no-pack', 'download', 'damaged', 'no-room', 'copy', // `no-room`: `n`, the megabytes it needs, where that is known
+  'setup-running', // a list of changes that restarting MAWS would interrupt
   'busy', // another install, or another start, holds the machine
   'late', // it took too long there, and gave up
   'install', // it failed there, and what ran before runs
@@ -168,7 +169,7 @@ export type UpkeepRun = z.infer<typeof UpkeepRunSchema>;
 export const UpkeepStatusSchema = z.strictObject({ offers: z.array(UpkeepOfferSchema), runs: z.array(UpkeepRunSchema) });
 export type UpkeepStatus = z.infer<typeof UpkeepStatusSchema>;
 
-export const BEGIN_REFUSALS = [...BARRED, 'rebound', 'changed', 'busy', 'no-link', 'not-confirmed', 'unwritten'] as const; // `changed`: the question isn't held any more; `not-confirmed`: the step-up was cancelled or can't be asked for; `unwritten`: this Mac couldn't write it down, so it wasn't begun
+export const BEGIN_REFUSALS = [...BARRED, 'rebound', 'changed', 'busy', 'setup-running', 'no-link', 'not-confirmed', 'unwritten'] as const; // `changed`: the question isn't held any more; `not-confirmed`: the step-up was cancelled or can't be asked for; `unwritten`: this Mac couldn't write it down, so it wasn't begun
 export const BegunSchema = z.discriminatedUnion('is', [z.strictObject({ is: z.literal('begun'), run: runId.nullable() }), z.strictObject({ is: z.literal('refused'), why: z.enum(BEGIN_REFUSALS) })]);
 /** `run` null: the line may be typed there now, which is the window's to do. */
 export type Begun = z.infer<typeof BegunSchema>;

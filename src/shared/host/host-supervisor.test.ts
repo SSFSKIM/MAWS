@@ -703,6 +703,10 @@ describe('renew', () => {
       register: (on) => {
         on('host.supervisorStatus', async () => calls(fake, held.inFlight) as never);
         on('host.interest', () => held.slow());
+        on('customization.applyConnector', async () => {
+          await held.slow();
+          return { is: 'done' as const };
+        });
         on('host.handover', async () => {
           held.asked++;
           if (held.fail) throw new Error('no drain here');
@@ -810,6 +814,40 @@ describe('renew', () => {
     if (when === 'when quiet') expect(seen).toEqual([]);
     rmSync(ledger);
     await until(() => fake.emit('host.supervisorStatus', { ...calls(fake, 0), rows: 7 } as never));
+    await until(() => held.asked === 1);
+  });
+
+  it('a setup sign-in still takes its browser callback and Stop on the draining link', async () => {
+    const { supervisor } = await engine({
+      register(on) {
+        on('host.handover', async () => ({ state: 'deferred' as const, inFlight: 1 }));
+        on('customization.applyVisit', async () => ({ visit: { url: 'https://example.test', back: 'http://localhost/' } }));
+        on('customization.applyStop', async () => ({ stopped: true }));
+      },
+    });
+    await supervisor.handover('engine-host', 0);
+    expect(state(supervisor)).toBe('restarting');
+    const input = { op: 'list', at: 0 };
+    await expect(supervisor.forward('engine-host', { name: 'customization.applyVisit', input })).resolves.toMatchObject({ ok: true, value: { visit: { url: 'https://example.test' } } });
+    await expect(supervisor.forward('engine-host', { name: 'customization.applyStop', input })).resolves.toMatchObject({ ok: true, value: { stopped: true } });
+  });
+
+  it('a quiet status from an older host cannot overtake a setup item already sent to it', async () => {
+    const { fake, supervisor, held } = await engine({ buildId: 'an-older-build' }, 1);
+    await until(() => fake.emit('host.supervisorStatus', calls(fake, 1) as never));
+    await until(() => supervisor.handoverState('engine-host')?.state === 'waiting');
+    let release!: () => void;
+    held.slow = () => new Promise<void>((resolve) => { release = resolve; });
+    const item = supervisor.forward('engine-host', { name: 'customization.applyConnector', input: { op: 'list', at: 0, key: 'c'.repeat(64), folder: '/home/me/.claude', item: { do: 'connector-signin', id: 'reports', was: 'w'.repeat(22) } } });
+    await until(() => !!release);
+    held.inFlight = 0;
+    fake.emit('host.supervisorStatus', calls(fake, 0) as never);
+    // The status was read before this ping's answer. The sign-in still needs the old host.
+    const answer = ping(supervisor);
+    await expect(answer).resolves.toMatchObject({ ok: true, value: { pid: fake.pid } });
+    expect(state(supervisor)).toBe('ready');
+    release();
+    await expect(item).resolves.toMatchObject({ ok: true });
     await until(() => held.asked === 1);
   });
 

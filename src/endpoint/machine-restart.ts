@@ -16,6 +16,7 @@ import type { EffectResult } from './endpoint-actions';
 import type { HeldSession } from './record-policy';
 
 export interface MachineRestartContext {
+  customizing(): boolean;
   renew(): MachineRenew | null; // null: a mawsd that gives none, which has nothing to press
   /** The member's rights and standing now; what is asked of it once it isn't `current` is refused. */
   ranks(member: string): Promise<SessionRanks>;
@@ -69,6 +70,8 @@ export class MachineRestart {
       if (!may()) return { ok: false, code: 'grade' };
       const closed = this.#ctx.closed();
       if (closed !== null) return { ok: false, code: closed };
+      // Only member owners may hear about setup, even when another manager can restart this machine.
+      if (input.of !== 'terminals' && ranks.ownsItself?.() && this.#ctx.customizing()) return { ok: false, code: 'setup-running' };
       const visible = this.#visible(ranks);
       const output = this.#answer(input, ranks, renew, held, visible);
       // The ranks' stamp covers grants, not session records or their placement. The paced link may wait
@@ -107,6 +110,7 @@ export class MachineRestart {
     const fault = this.#fault(part, renew);
     if (fault === null || !shown(held, ranks)) return refused('changed');
     if (busy()) return refused('busy');
+    if (part === 'chats' && ranks.ownsItself?.() && this.#ctx.customizing()) return refused('setup-running');
     this.#out.add(part);
     try {
       if (part === 'chats') {

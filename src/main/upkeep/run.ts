@@ -265,10 +265,13 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
   /** From here the machine does it by itself. Everything is asked once more, and the step is on the disk, before it may. */
   async function letGo(run: Live, record: OpenRecord, under: string): Promise<void> {
     const { machine } = run.told;
+    // Another device may have begun a list since the question, even while we copied the release.
+    const setup = run.told.act !== 'start' && (await endsOf(machine)) === 'setup-running';
     const barred = await mayPress(machine, deps);
     if (barred !== null) throw new Refused(barred);
     if ((await deps.boundAt(machine)) !== under) throw new Refused('rebound');
     if (run.stop.signal.aborted) throw new Refused('stopped');
+    if (setup) throw new Refused('setup-running');
     written(record, 'let-go');
     set(run, { stoppable: false });
   }
@@ -409,10 +412,11 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
   }
 
   /** What an update there stops, by the machine's own word; null: it can't say. */
-  async function endsOf(machine: MachineRef, chats: readonly string[] | undefined): Promise<UpdateFacts['ends']> {
+  async function endsOf(machine: MachineRef, chats?: readonly string[]): Promise<UpdateFacts['ends'] | 'setup-running'> {
     const link = deps.remote(machine);
     if (link?.peerCapabilities()?.includes(MACHINE_RESTART_CAPABILITY) !== true) return null;
     const answer = await link.call(MACHINE_STOPS_CALL, { of: 'update', ...(chats !== undefined && chats.length > 0 && { chats: [...chats] }) }, { oneChannel: true, timeoutMs: STOPS_MS }).catch(() => null);
+    if (answer?.ok === false && answer.error.code === 'setup-running') return 'setup-running';
     const read = StopsSchema.safeParse(answer?.ok === true ? answer.output : null);
     return read.success ? { stops: read.data.stops.map(namedOf), goesOn: read.data.goesOn.map(namedOf), known: read.data.known } : null;
   }
@@ -440,6 +444,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
       if (since !== null) return { answered: false, why: since };
       if ((await deps.boundAt(machine)) !== under) return { answered: false, why: 'unread' };
       if (busy()) return { answered: false, why: 'busy' };
+      if (ends === 'setup-running') return { answered: false, why: ends };
       const question = way.by === 'there' ? null : hold(way.by === 'ssh' ? { machine, under, act: 'update', from } : { machine, under, act: 'there' });
       return { answered: true, question, facts: { from, to, way, ends, asOf: new Date(now()).toISOString() } };
     },
@@ -475,7 +480,10 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
         const barred = await barring();
         if (barred !== null) return barred;
         if (!held()) return refused('changed');
-        if (question.act === 'there' || link === null) return { is: 'begun', run: null };
+        if (question.act === 'there' || link === null) {
+          const setup = (await endsOf(machine)) === 'setup-running';
+          return (await barring()) ?? (!held() ? refused('changed') : setup ? refused('setup-running') : { is: 'begun', run: null });
+        }
         const { act } = question;
         const signedIn = deps.session.current();
         const keys = await keysOf(deps.session, machine, now());

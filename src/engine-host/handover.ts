@@ -7,6 +7,8 @@
 // during a deferral can still take every row back and stop it. Nothing is ever forced: a call that runs on keeps the
 // drain open, and `host.handover` answers `deferred` meanwhile.
 
+import type { Applying } from './customization/apply';
+
 // What the drain needs of a frozen row (EngineSession's).
 export interface DrainingRow {
   inFlightThroughDelivery(): number;
@@ -24,12 +26,14 @@ export class HandoverDrain {
   constructor(
     private readonly rows: readonly DrainingRow[],
     // `detached` (P5 O16 M3c fix wave 2): every row's detach has ended, after the settle
-    private readonly opts: { log: (line: string) => void; settled: () => void; detached?: () => void; storeStopped?: Promise<void> },
+    private readonly opts: { log: (line: string) => void; settled: () => void; detached?: () => void; storeStopped?: Promise<void>; setup?: Pick<Applying, 'busy' | 'freeze'> },
   ) {
     // SB-17: stop at the freeze, even without a hosted row. No detach (or successor's purge) can overtake
     // the bounded drain of the old host's writer. A deferred handover never reopens that writer.
     const waits = rows.map((row) => row.drained());
     if (opts.storeStopped) waits.push(opts.storeStopped);
+    const item = opts.setup?.freeze();
+    if (item) waits.push(item);
     this.draining = waits.length;
     for (const wait of waits) {
       void wait.then(() => {
@@ -46,7 +50,7 @@ export class HandoverDrain {
 
   // The calls the drain still waits for, over every row.
   inFlight(): number {
-    return this.rows.reduce((sum, row) => sum + row.inFlightThroughDelivery(), 0);
+    return this.rows.reduce((sum, row) => sum + row.inFlightThroughDelivery(), this.opts.setup?.busy() ? 1 : 0);
   }
 
   // P5 O16 M3c fix wave 2 (D63): the tool of the first call the drain still waits for, null when none
