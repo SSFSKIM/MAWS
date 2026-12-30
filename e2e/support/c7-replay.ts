@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
-import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { launchDefaults } from '../../src/shared/composer/launch-defaults';
 import { REPO_ROOT } from './launch';
@@ -121,7 +121,7 @@ export function longLaunchJournal(dir: string, name: string, turns: number, larg
 // RW10 G13: a launch of more than one first answer (FIRST_ANSWER_BYTES) and several pages before it: `turns` finished
 // turns of `calls` short commands, then the engine's answer to a rewind to the message of turn `rewindTo`. `phrase` is
 // said in the first turn alone.
-export interface DenseLaunch { path: string; prompts: string[]; phrase: string; rewound: MessageUuid; seen: MessageUuid }
+export interface DenseLaunch { path: string; prompts: string[]; phrase: string }
 export function denseLaunchJournal(dir: string, name: string, turns: number, calls: number, rewindTo: number): DenseLaunch {
   const journal = humanTurns();
   const text = rowsOf('spikes/protocol-probe/fixtures/pass2/bash-context-echoed.jsonl').find((r) => r.seq === 26)!.frame as { message: Record<string, unknown>; timestamp: string };
@@ -145,12 +145,12 @@ export function denseLaunchJournal(dir: string, name: string, turns: number, cal
     const paragraphs = Array.from({ length: 6 }, (_, n) => `Part ${n + 1} of shard ${k}: the blocks were read in order, each compared with the index and with the copy kept beside it, and the few that had been written twice hold the same bytes both times.`);
     journal.turn(k, { content, work: [...work, says({ type: 'text', text: `**Shard ${k} is sound.**${k === 1 ? ` It is where ${phrase} is kept.` : ''}\n\n${paragraphs.join('\n\n')}` })] });
   }
-  const [rewound, seen] = [journal.uuidOf(rewindTo) as MessageUuid, journal.uuidOf(turns) as MessageUuid];
+  const [rewound, seen] = [journal.uuidOf(rewindTo), journal.uuidOf(turns)];
   const requestId = '40000000-0000-4000-8000-000000000002';
   journal.push('out', { type: 'control_request', request_id: requestId, request: { subtype: 'rewind_conversation', target_message_uuid: rewound, last_seen_user_message_uuid: seen, interrupt_if_running: false } });
   journal.push('in', { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { rewound: true, targetMessageUuid: rewound, prefillText: prompts[rewindTo - 1], precedingAssistantUuid: null } } });
   journal.turn(turns + 1);
-  return { path: writeJournal(dir, name, journal.rows), prompts, phrase, rewound, seen };
+  return { path: writeJournal(dir, name, journal.rows), prompts, phrase };
 }
 
 function writeJournal(dir: string, name: string, rows: Row[]): string {

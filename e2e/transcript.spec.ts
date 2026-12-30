@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test as base, type ConsoleMessage, type Locator, type Page } from '@playwright/test';
 import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/renderer/src/harness/api';
+import type { MessageUuid } from '../src/shared/graph/ids';
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
@@ -2261,12 +2262,14 @@ test('a launch longer than one answer opens at its end and is read back a page a
       const { page, pane, maws } = s;
       const [back, sought] = [s.ids[0]!, s.ids[1]!];
       const journals = [back, sought].map((_, n) => denseLaunchJournal(scratch.root, `rw10-dense-${n}`, TURNS, 40, REWIND_TO));
-      await Promise.all([back, sought].map(async (id, n) => {
+      const written = await Promise.all([back, sought].map(async (id, n) => {
+        const uuids: MessageUuid[] = [];
         await launchReady(page, id, journals[n]!.path, { cwd: s.repo });
         for (const content of journals[n]!.prompts) {
-          value(await invoke(page, 'session.send', { appSessionId: id, content }));
+          uuids.push(value(await invoke(page, 'session.send', { appSessionId: id, content })).messageUuid!);
           await idle(s, id);
         }
+        return uuids;
       }));
 
       await maws.app.evaluate(({ ipcMain }) => {
@@ -2338,7 +2341,7 @@ test('a launch longer than one answer opens at its end and is read back a page a
       await show(s, sought);
       await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toBeVisible();
       await expect(prompt(REWIND_TO)).toHaveCount(0);
-      expect(value(await invoke(page, 'session.rewind', { appSessionId: sought, targetMessageUuid: journals[1]!.rewound, lastSeenMessageUuid: journals[1]!.seen, files: false }))).toMatchObject({ rewound: true });
+      expect(value(await invoke(page, 'session.rewind', { appSessionId: sought, targetMessageUuid: written[1]![REWIND_TO - 1]!, lastSeenMessageUuid: written[1]!.at(-1)!, files: false }))).toMatchObject({ rewound: true });
       await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toHaveCount(0);
       await expect(pane.getByText(`Shard ${REWIND_TO - 1} is sound.`)).toBeVisible({ timeout: 20_000 });
       value(await invoke(page, 'session.send', { appSessionId: sought, content: 'turn 17' }));
