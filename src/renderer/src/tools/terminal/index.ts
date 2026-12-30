@@ -14,7 +14,7 @@ import { panelHost } from '../../panel/host';
 import type { PanelTool, PanelToolInit } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
 import { placeOf } from '../../ipc/place';
-import { nowOf } from '../../sessions/became';
+import { becameOf, nowOf } from '../../sessions/became';
 import { holderThere, newHolder, outlivesItsChat, settle, thereOf, type TerminalsThere } from '../../terminal/before-chat';
 import { sessionHolder, type Holder } from '../../terminal/machine';
 import { endedBefore, endThere } from '../../terminal/owed-ends';
@@ -39,6 +39,7 @@ export interface TerminalTabUi {
   confirmed: boolean;
   closeError: string | null;
   terminalId: TerminalId | null; // null until the tab has a session and a directory to start in
+  lostOn?: MachineRef; // the previous shell's machine, even if its replacement starts elsewhere
   lostAtQuit: boolean; // E10: the tab's previous shell closed when MAWS quit; its line shows until dismissed
   rested: boolean; // that shell was let go while its session was archived, not at a quit (`rest`)
   adopting: boolean; // P5 O7 M3: a restored tab is still looking for its shell on another machine
@@ -333,10 +334,13 @@ export function ensureTerminal(state: TerminalTabState, shown: { appSessionId: A
   const kept = state.params.there ?? (holder !== null && holder.chat !== null ? { machine: holder.machine, chat: holder.chat } : undefined);
   keep(state, adopted?.cwd ?? cwd, kept);
   terminals.keepWith(terminalId, ({ machine, chat, cwd: now }) => {
-    const { there } = state.params;
-    keep(state, now, chat !== null ? { machine, chat } : there?.session !== undefined && outlivesItsChat(state.instanceId) ? { ...there, machine } : undefined);
+    const there = thereOf(useLayout.getState().panelParams[state.instanceId]);
+    if (chat !== null) {
+      const session = there?.session ?? becameOf(chat);
+      keep(state, now, { machine, chat, ...(session && { session }) });
+    } else keep(state, now, there?.session !== undefined && outlivesItsChat(state.instanceId) ? { ...there, machine } : undefined);
   });
-  state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, rested: rested.delete(state.instanceId) } : { terminalId });
+  state.ui.setState(lostAtQuit ? { terminalId, lostAtQuit, lostOn: holder?.machine, rested: rested.delete(state.instanceId) } : { terminalId });
   return terminalId;
 }
 

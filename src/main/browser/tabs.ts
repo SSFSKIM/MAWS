@@ -488,7 +488,9 @@ export class TabStore {
     this.selected.delete(from);
     this.markSession(from);
     for (const entry of moving) {
-      entry.tab = { ...entry.tab, appSessionId: to };
+      // Earlier tabs can still mean this Mac by omission. Make that explicit before changing their session.
+      const machine = entry.tab.machine ?? this.deps.machineOf?.(from);
+      entry.tab = { ...entry.tab, appSessionId: to, ...(machine !== undefined && { machine }) };
       this.changed(entry);
     }
     if (selected != null && this.selected.get(to) == null) this.setSelected(to, selected);
@@ -558,6 +560,28 @@ export class TabStore {
   }
 
   // ---- pages of another machine (RW9 F5) -------------------------------------------------------------------------------
+
+  // The same ref may name a different machine now. A URL can carry a private path or a sign-in
+  // code just as page state can carry the person's words. Neither goes to the new enrollment.
+  retire(partition: string, machine: MachineRef): void {
+    for (const entry of this.all()) {
+      const { tab, view } = entry;
+      entry.typedIn = entry.typedIn.filter((past) => past.storage !== partition);
+      if (entry.storage === partition || (tab.machine === machine && isLoopbackLink(tab.url))) {
+        entry.unseen = null;
+        this.suspend(tab.tabId);
+        this.update(tab.tabId, { url: '', title: '', favicon: null, failed: null, suspended: false });
+      } else if (tab.machine === machine) {
+        // Back from a site, including after an unseen suspension, must not replay a machine address.
+        entry.crossing = null;
+        if (entry.unseen?.history?.entries.some(({ url }) => isLoopbackLink(url))) entry.unseen = null;
+        if (view && !view.webContents.isDestroyed() && view.webContents.navigationHistory.getAllEntries().some(({ url }) => isLoopbackLink(url))) {
+          view.webContents.navigationHistory.clear();
+          this.update(tab.tabId, { canGoBack: false, canGoForward: false });
+        }
+      }
+    }
+  }
 
   // The tab's page goes to `url`, which belongs in another partition than its view: a new view there, the tab's history
   // behind it. A form's post (`load`) keeps its body and loses that history: Electron restores no body.

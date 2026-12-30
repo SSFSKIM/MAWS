@@ -404,7 +404,7 @@ describe('after a quit', () => {
     await load();
     void fake.fail('session.drafts.get', 'away', 'timeout');
     await pass(10_000);
-    expect([shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, true, false]);
+    expect([shows(TAB), shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, false, true, false]);
   });
 
   it('sends nothing again where the message had left: its line has the words back, and the New chat goes once it has landed', async () => {
@@ -425,7 +425,7 @@ describe('after a quit', () => {
     expect([main.start, main.order.includes('discard')]).toEqual([null, true]);
   });
 
-  it('leaves the New chat the person’s where its machine says it has no such chat, and only then', async () => {
+  it.each(['unknown', 'grade'])('leaves the New chat the person’s where its machine says it has no such chat (%s)', async (why) => {
     useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
     offs.forEach((off) => off());
     resetStarts();
@@ -433,12 +433,45 @@ describe('after a quit', () => {
     offs = [followIntents(fake.client), connectStarts(fake.client)];
     await pass(5_000);
     expect(main.start).not.toBeNull();
-    for (let i = 0; i < 3; i++) {
+    if (why === 'grade') {
+      for (let i = 0; i < 3; i++) {
+        void fake.fail('session.drafts.get', 'refused grade', 'internal', { refusal: 'grade' });
+        await pass(2_100);
+      }
+    } else {
       void fake.fail('session.drafts.get', 'unknown app session: app-9');
-      await pass(2_100);
+      await pass();
     }
     expect([main.start, main.order.includes('discard'), useUnsent.getState().unsent.size]).toEqual([null, false, 0]);
     expect(isStarting(useComposerStore.getState(), TAB)).toBe(false);
+    expect([shows(TAB), shows(CHAT), useRemoteSpawn.getState().chosen.get(TAB)]).toEqual([true, false, target]);
+    expect(fake.invoked('browser.tabs.handOver')).toEqual([]);
+  });
+
+  it('waits out a grade refused while the new session is still being placed', async () => {
+    useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
+    main.say(left);
+    await pass(5_000);
+    void fake.fail('session.drafts.get', 'refused grade', 'internal', { refusal: 'grade' });
+    await pass(2_100);
+    expect(main.start).not.toBeNull();
+    expect(shows(TAB)).toBe(true);
+    await reply('session.drafts.get', null);
+    expect(shows(CHAT)).toBe(true);
+  });
+
+  it('does not take three failed reads for a vanished chat', async () => {
+    useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
+    main.say(left);
+    await pass(5_000);
+    for (let i = 0; i < 3; i++) {
+      void fake.fail('session.drafts.get', 'temporary read failure');
+      await pass(2_100);
+    }
+    expect(main.start).not.toBeNull();
+    expect(shows(TAB)).toBe(true);
+    await reply('session.drafts.get', null);
+    expect(shows(CHAT)).toBe(true);
   });
 
   it('puts them there once, though the last run ended before it could say so', async () => {

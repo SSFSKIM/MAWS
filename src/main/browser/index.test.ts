@@ -12,7 +12,7 @@ import { contextOf } from '../../../test/support/fake-page';
 const fakes = await vi.hoisted(async () => {
   const { EventEmitter } = await import('node:events');
   const webContents = () => {
-    const history = { canGoBack: () => false, canGoForward: () => false, getActiveIndex: () => 0, getEntryAtIndex: () => ({ title: '' }) };
+    const history = { getAllEntries: () => [], canGoBack: () => false, canGoForward: () => false, getActiveIndex: () => 0, getEntryAtIndex: () => ({ title: '' }) };
     return Object.assign(new EventEmitter(), {
       setWebRTCIPHandlingPolicy: () => {}, // P3-F1
       debugger: new EventEmitter(), // attached by nothing here
@@ -21,6 +21,7 @@ const fakes = await vi.hoisted(async () => {
       close: () => {},
       isDestroyed: () => false,
       isFocused: () => false,
+      isCurrentlyAudible: () => false,
       isLoading: () => false,
       getURL: () => 'https://a.test/',
       getZoomFactor: () => 1,
@@ -421,6 +422,54 @@ describe('startBrowser: a session on another machine', () => {
     ]);
     l.browser.stop();
     expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toMatchObject({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
+  });
+
+  it('keeps this Mac as the localhost of a web tab after Send and a restart', async () => {
+    const l = lab();
+    l.browser.store.handOver(A, R_KEY as AppSessionId);
+    l.browser.stop();
+    const { readTabsFile } = await import('./persist');
+    const { withMachines } = await import('./forwarded');
+    const restored = withMachines(readTabsFile(l.file).file, LOCAL, () => OTHER);
+    expect(restored.tabs.find((tab) => tab.tabId === 'b_aaaaaaaaaaaa')?.machine).toBe(LOCAL);
+  });
+
+  it('never resumes an unseen page of a retired enrollment or keeps its private address', async () => {
+    const l = lab();
+    const { store } = l.browser;
+    const { tabId } = FORWARDED;
+    l.settled([OTHER, 'mine']);
+    store.load(tabId, PAGE);
+    Object.assign(store.require(tabId).view!.webContents.navigationHistory, { getAllEntries: () => [{ url: PAGE, title: 'Dev' }] });
+    store.navigationCommitted(tabId, { url: PAGE, canGoBack: false, canGoForward: false });
+    store.loadStopped(tabId, { canGoBack: false, canGoForward: false });
+    expect(await store.suspendUnseen(tabId, 0)).toBe(true);
+    l.settled([OTHER, 'enrolled anew']);
+    expect(store.resume(tabId)).toBe(false);
+    expect(store.require(tabId).unseen).toBeNull();
+    expect(store.require(tabId).tab.url).toBe('');
+    l.browser.stop();
+    expect(readFileSync(l.file, 'utf8')).not.toContain('?q=1');
+  });
+
+  it('clears Back to a retired machine without closing the web page in front', () => {
+    const l = lab();
+    const { store } = l.browser;
+    const { tabId } = FORWARDED;
+    l.settled([OTHER, 'mine']);
+    store.load(tabId, PAGE);
+    store.suspend(tabId);
+    const url = 'https://a.test/';
+    store.load(tabId, url);
+    const { view } = store.require(tabId);
+    const clear = vi.fn();
+    Object.assign(view!.webContents.navigationHistory, { getAllEntries: () => [{ url: PAGE, title: 'Dev' }, { url, title: 'Site' }], clear });
+    store.navigationCommitted(tabId, { url, canGoBack: true, canGoForward: false });
+    l.settled([OTHER, 'enrolled anew']);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(store.require(tabId).view).toBe(view);
+    expect(store.require(tabId).tab).toMatchObject({ url, canGoBack: false });
+    l.browser.stop();
   });
 
   it('forgets what was visited on a machine with what its pages stored: when it goes, and at a start what one before left', async () => {

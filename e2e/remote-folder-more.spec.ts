@@ -4,6 +4,7 @@
 // large transfer. Run by hand, after scripts/e2e-build.sh plain:
 //   MAWS_REMOTE_E2E=1 npx playwright test e2e/remote-folder-more.spec.ts
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,9 @@ import { expect, test } from '@playwright/test';
 import { NativeRoute } from '../test/support/rw/route';
 import { deskAt } from './support/remote-desk';
 import { q, startScene, type Ground, type Held, type SceneOptions } from './support/remote-folder';
-import { composerOf, invoke, linesWith, newChatInNoProject, quietPort, quoting } from './support/remote-page';
+import type { MachineRef } from '../src/shared/machine/ref';
+import { startProfileDaemon, type ProfileDaemon } from './support/profile-daemon';
+import { chooseMachine, composerOf, invoke, linesWith, machineOf, newChatInNoProject, placeItem, projectChip, quietPort, quoting } from './support/remote-page';
 import { B_NAME } from './support/remote-scene';
 import { showProjectList } from './support/sidebar';
 
@@ -107,6 +110,116 @@ test('the right to B taken away with everything open: each tool ends and says it
     await d.is('here');
     await d.save();
     await d.saved('typed on A\nfirst line\n');
+  });
+});
+
+// Three profiles on one computer: Studio and B can even have the same absolute path.
+for (const way of ['relay', 'direct'] as const) {
+  test(`F9: a terminal on Studio and a web tab of this Mac through Send on B, a restart and a new shell, ${way}`, async () => {
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'f9-')));
+    const requireFirst = join(scratch, 'web.cjs');
+    writeFileSync(requireFirst, "require('electron').app.commandLine.appendSwitch('host-resolver-rules', 'MAP site.test 127.0.0.1');\n");
+    const port = await quietPort();
+    const asked: string[] = [];
+    const site = createServer((req, res) => { asked.push(req.url!); res.end('A page'); });
+    const peers: ProfileDaemon[] = [];
+    try {
+      await new Promise<void>((resolve, reject) => site.once('error', reject).listen(port, '127.0.0.1', resolve));
+      const peer: SceneOptions['peer'] = async (org, dir) => {
+        const host = await startProfileDaemon({ userData: join(scratch, 'studio'), env: { HOME: join(dir, '..', 'b-home'), MAWS_MACHINE_NAME: 'Studio', MAWS_ENDPOINT_DIRECT: '0' } });
+        peers.push(host);
+        await org.enroll('Studio', (code) => host.cli(['enroll', '--name', 'Studio', '--wait', '60', '--json'], code + '\n'));
+        return (await host.request<{ ref: MachineRef }>('machine.identity')).ref;
+      };
+      await play(way, 'project', { peer, requireFirst, shots: 'rw9-f9' }, async (s, held) => {
+        const d = deskAt(s, held, 'project', port, 0);
+        const { page } = s;
+        await newChatInNoProject(page);
+        await d.browse(`http://site.test:${port}/web`);
+        await expect.poll(() => asked).toContain('/web');
+        await expect.poll(async () => (await machineOf(page, s.scene.silent!))?.state, { timeout: 60_000 }).toBe('up');
+        await chooseMachine(page, 'Studio');
+        const folder = async (machine: string, name: string) => {
+          await projectChip(page, null).click();
+          await placeItem(page, 'Open folder').click();
+          const sheet = page.getByRole('dialog', { name: `Open a folder on ${machine}` });
+          await sheet.getByRole('list', { name: `Folders on ${machine}` }).getByRole('button', { name, exact: true }).click();
+          await sheet.getByRole('button', { name: 'Open', exact: true }).click();
+          await expect(projectChip(page, name)).toBeVisible();
+        };
+        await folder('Studio', way === 'direct' ? 'project' : 'start-repo');
+        await d.prompted();
+        const pid = await d.pid();
+        await page.getByRole('button', { name: 'Machine Studio' }).click();
+        await page.getByRole('menu', { name: 'Choose a machine' }).getByRole('menuitem', { name: 'Studio', exact: true }).click();
+        await page.getByRole('menu', { name: 'Machines' }).getByRole('menuitemradio', { name: B_NAME, exact: true }).click();
+        await folder(B_NAME, 'project');
+        await s.write('Go on here.');
+        await page.keyboard.press('Enter');
+        const app = await s.session(0);
+        await s.moved(app);
+        await d.show('terminal');
+        const notice = () => d.tool('terminal').getByRole('status', { name: 'worktree warning' });
+        await expect(notice()).toContainText('on Studio');
+        await expect(notice()).toContainText('on B');
+        expect(await d.pid()).toBe(pid);
+        await s.shot('terminal-on-studio');
+        await held.a!.cleanup();
+        held.a = null;
+        await s.launch();
+        await s.moved(app);
+        expect(await d.pid()).toBe(pid);
+        await expect(notice()).toContainText('on Studio');
+        await d.shell('exit');
+        await d.tool('terminal').getByRole('button', { name: 'New terminal', exact: true }).click();
+        await d.prompted();
+        const after = await d.pid();
+        expect((await s.b.request<{ ptys: { appSessionId: string; pid: number; cwd: string }[] }>('pty.list')).ptys).toContainEqual(expect.objectContaining({ appSessionId: app, pid: Number(after), cwd: d.folder }));
+        await expect(notice()).toHaveCount(0);
+        const tab = async () => (await invoke<{ tabs: { machine: string; url: string }[] }>(s.page, 'browser.tabs.list', { appSessionId: app }, s.b.ref)).tabs[0];
+        expect(await tab()).toMatchObject({ url: `http://site.test:${port}/web`, machine: await s.page.evaluate(() => window.maws.localMachine) });
+        await d.browse(`localhost:${port}/local`);
+        await expect.poll(() => asked).toContain('/local');
+        await expect(d.tool('browser').locator('[data-forward-mark]')).toContainText('this Mac', { ignoreCase: true });
+        await s.shot('browser-on-this-mac');
+      });
+    } finally {
+      site.close();
+      site.closeAllConnections();
+      for (const host of peers) await host.stop();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+}
+
+test('F9: a machine’s unseen page does not follow its address to new owners', async () => {
+  await play('relay', 'unseen', { appEnv: { MAWS_E2E_BROWSER_IDLE_SUSPEND_MS: '100' }, shots: 'rw9-f9' }, async (s, held) => {
+    const d = deskAt(s, held, 'unseen', await quietPort(), await quietPort());
+    await s.openFolder('unseen');
+    await d.prompted();
+    await d.serve();
+    await d.browse();
+    await d.page('the original page');
+    const before = d.asks();
+    await d.show('terminal');
+    const tab = async () => (await invoke<{ tabs: { suspended: boolean; url: string }[] }>(s.page, 'browser.tabs.list', {})).tabs[0];
+    await expect.poll(async () => (await tab())?.suspended, { timeout: 60_000 }).toBe(true);
+    await s.scene.org.amend('B has another owner as well', (state) => {
+      state.members.push({ id: THEM, email: 'them@example.invalid', role: 'member', devices: [] });
+      state.machines.find((m) => m.ref === s.b.ref)!.owners = [s.scene.member, THEM].sort();
+    });
+    for (const way of s.ways) way.cut();
+    await s.linkIs('not up');
+    for (const way of s.ways) way.restore();
+    await s.linkIs('up');
+    await expect.poll(async () => (await tab())?.url, { timeout: 30_000 }).toBe('');
+    await d.show('browser');
+    await expect(d.tool('browser').getByRole('combobox', { name: 'Address' })).toHaveValue('');
+    expect(d.asks()).toBe(before);
+    await s.shot('retired-page');
+    await d.browse();
+    await d.page('an explicit new visit');
+    expect(d.asks()).toBe(before + 1);
   });
 });
 
