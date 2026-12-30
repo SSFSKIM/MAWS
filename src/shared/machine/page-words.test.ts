@@ -47,7 +47,7 @@ describe('the head of a machine’s page', () => {
   });
 
   it.each<[string, MachineState, string, string | undefined]>([
-    ['chats stopped', machine({}, { facts: facts({ chats: { is: 'down', why: 'stopped' } }) }), 'The part of MAWS that runs chats on studio has stopped', 'No chat there can start or go on until it runs again.'],
+    ['chats stopped', machine({}, { facts: facts({ chats: { is: 'down', why: 'stopped' } }) }), 'The part of MAWS that runs chats on studio has stopped', 'No chat there can be started, read or answered until it runs again.'],
     ['signed out', machine({}, { facts: facts({ claude: { is: 'signed-out', looked: ago(1_000) } }) }), 'Claude Code on studio isn’t signed in', 'Chats there get no answer until somebody signs in.'],
     ['no right to anything', machine({ rights: [], owner: false }, { may: { chat: false, terminal: false, folder: false, manage: false }, facts: undefined }), 'You can’t start work on studio', undefined],
     ['read-only', machine({}, { may: { chat: false, terminal: false, folder: true, manage: true, closed: 'read-only' } }), 'studio is set read-only, so nothing can be started or changed there from here', undefined],

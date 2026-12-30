@@ -1,9 +1,10 @@
 // What this person has running on the machine, what waits for them first: their chats, their sessions in a terminal and the
 // terminals open here. Of a machine that is away it is what ran when it was last heard, and nobody knows whether it still
-// does; the same holds of the sessions in a terminal alone while sminos there says nothing.
-import { useState } from 'react';
+// does; the same holds of what a part of it that has stopped would tell: its chats, the sessions in a terminal, the
+// terminals.
+import { Fragment, useState } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import type { Condition } from '@shared/machine/condition';
+import { heardLast, type Condition } from '@shared/machine/condition';
 import { atTime } from '@shared/machine/page-words';
 import { showsOffline } from '@shared/machine/link-phase';
 import { panelHost } from '../panel/host';
@@ -33,10 +34,14 @@ export function RunningNow({ entry, condition, heard, now }: { entry: MachineSta
   const read = useMachines((s) => s.loaded.has(entry.ref));
   const laneA = useSessions((s) => s.listed);
   const away = showsOffline(condition.phase);
-  const silentThere = !away && condition.does.session.is === 'no' && condition.does.session.why?.kind === 'bridge';
   const inTerminal = (listing: Listing) => laneA.get(listing.id)?.lane === 'A';
-  const told = silentThere ? sessions.filter((one) => !inTerminal(one)) : sessions;
-  const asLast = silentThere ? sessions.filter(inTerminal) : [];
+  const still = (listing: Listing) => heardLast(entry, inTerminal(listing) ? 'sminos' : 'chats');
+  const told = sessions.filter((one) => !still(one));
+  const asLast = [
+    { of: 'chats' as const, those: sessions.filter((one) => still(one) && !inTerminal(one)) },
+    { of: 'sminos' as const, those: sessions.filter((one) => still(one) && inTerminal(one)) },
+  ].filter(({ those }) => those.length > 0);
+  const terminalsStill = heardLast(entry, 'terminals') && terminals.length > 0;
   const count = sessions.length + terminals.length;
   if (count === 0 && (condition.phase !== 'up' || !read)) return null; // nothing is known of it, or not yet
   const shown = all || told.length <= FIRST + 1 ? told : told.slice(0, FIRST);
@@ -45,11 +50,17 @@ export function RunningNow({ entry, condition, heard, now }: { entry: MachineSta
       {count === 0 && <p className="m-0 px-2 py-[5px] text-fg-muted">{MACHINE.nothingRuns}</p>}
       {shown.map((listing) => <Session key={listing.id} listing={listing} terminal={inTerminal(listing)} away={away} />)}
       {shown.length < told.length && <button type="button" className={MORE} onClick={() => setAll(true)}>{MACHINE.showAll(told.length)}</button>}
-      {terminals.map((info) => <Terminal key={info.id} info={info} away={away} />)}
-      {asLast.length > 0 && (
+      {!terminalsStill && terminals.map((info) => <Terminal key={info.id} info={info} away={away} />)}
+      {asLast.map(({ of, those }) => (
+        <Fragment key={of}>
+          <p className={NOTE}>{MACHINE.asLast[of]}</p>
+          {those.map((listing) => <Session key={listing.id} listing={listing} terminal={false} away />)}
+        </Fragment>
+      ))}
+      {terminalsStill && (
         <>
-          <p className={NOTE}>{MACHINE.terminalsAsLast}</p>
-          {asLast.map((listing) => <Session key={listing.id} listing={listing} terminal={false} away />)}
+          <p className={NOTE}>{MACHINE.asLast.terminals}</p>
+          {terminals.map((info) => <Terminal key={info.id} info={info} away />)}
         </>
       )}
       {away && <p className={NOTE}>{MACHINE.stillRuns}</p>}

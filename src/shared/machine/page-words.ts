@@ -30,8 +30,8 @@ export interface Head {
   more: readonly string[];
 }
 
-const THEN: Partial<Record<FaultName, (machine: string) => string>> = {
-  chats: () => 'No chat there can start or go on until it runs again.',
+const THEN: Partial<Record<FaultName, (machine: string, fault: Fault) => string>> = {
+  chats: (_, { why }) => (why === 'record' ? 'No chat there can be started or answered until then.' : 'No chat there can be started, read or answered until it runs again.'),
   terminals: () => 'No terminal there can be opened or used until it runs again.',
   'claude-missing': () => 'Chats there get no answer until it is.',
   'claude-signed-out': () => 'Chats there get no answer until somebody signs in.',
@@ -56,7 +56,7 @@ export function headOf(entry: MachineState, condition: Condition, now: number, g
   const { name: machine, said } = entry;
   const { phase, linking, does, first, older } = condition;
   if (first !== null && (first.asOf === null || first.name === 'silent')) {
-    const then = THEN[first.name]?.(machine);
+    const then = THEN[first.name]?.(machine, first);
     if (first.name === 'silent') return { words: first.words, more: silence(machine, now, given) };
     if (first.blocks.includes('chat') && does.chat.is === 'no') return { words: first.words, more: then === undefined ? [] : [then] };
   }
@@ -71,7 +71,7 @@ export function headOf(entry: MachineState, condition: Condition, now: number, g
   }
   if (no.length === 0 || bar === undefined) return { words: `You can work on ${machine}`, more: first === null ? [] : [sentence(faultWords(first, now))] };
   const except = no.length === 1 && no[0] === 'session' ? ', except in terminal sessions' : `, but not ${list(no.map((each) => BUT_NOT[each]), 'or')}`;
-  return { words: `You can work on ${machine}${except}`, more: [sentence(bar.words), ...(THEN[bar.name] === undefined ? [] : [THEN[bar.name]!(machine)])] };
+  return { words: `You can work on ${machine}${except}`, more: [sentence(bar.words), ...(THEN[bar.name] === undefined ? [] : [THEN[bar.name]!(machine, bar)])] };
 }
 
 export type Tone = 'plain' | 'quiet' | 'warning';
