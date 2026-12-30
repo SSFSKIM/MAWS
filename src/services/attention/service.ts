@@ -142,7 +142,7 @@ export interface AttentionService {
   // supplies a live, archive-aware projection (empty while the session is archived, its items again once unarchived).
   setOwnerItems(appSessionId: AppSessionId, items: AttentionItem[], silent: readonly AttentionId[]): void;
   // P5 O9 M6: the session's lane A items whole (replacing the last), each with its request view.
-  setLaneAItems(appSessionId: AppSessionId, entries: readonly { item: AttentionItem; request: SessionEvent }[]): void;
+  setLaneAItems(appSessionId: AppSessionId, entries: readonly { item: AttentionItem; request: SessionEvent; launch?: string }[]): void;
   // The question sheet's C3 M4: the session's sheet items whole (replacing the last); `silent` ids join `restoredIds`
   // before the change is emitted, as the owner channel's do (questions that waited before the launch, an unarchive).
   setSheetItems(appSessionId: AppSessionId, items: AttentionItem[], silent: readonly AttentionId[]): void;
@@ -165,7 +165,7 @@ interface SessionState {
   broker: AttentionItem[];
   derived: Map<string, AttentionItem>;
   owner: AttentionItem[]; // P2-C: the owner channel's projection
-  laneA: { item: AttentionItem; request: SessionEvent }[]; // P5 O9 M6
+  laneA: { item: AttentionItem; request: SessionEvent; launch?: string }[]; // P5 O9 M6
   sheet: AttentionItem[]; // the question sheet's C3 M4
   board: AttentionItem[]; // the Task Board's B3
   signature: string;
@@ -249,14 +249,21 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   // P5 O3-D (D13): the restored ids among a change's items travel on it, so a reader in another process hears them in band
   const silentOf = (items: readonly AttentionItem[]): AttentionId[] => items.flatMap((item) => (restoredIds.has(item.id) ? [item.id] : []));
 
+  // RW10 X8: the launch each of a session's lane A items was raised under, where it has one
+  const launchesOf = (states: Iterable<SessionState>) => {
+    const raised = [...states].flatMap((state) => state.laneA.flatMap(({ item, launch }) => (launch === undefined ? [] : [[item.id, launch] as const])));
+    return raised.length === 0 ? {} : { launches: Object.fromEntries(raised) as Record<AttentionId, string> };
+  };
+
   // After any change: emit the session's whole list when it differs from the last one, and persist what the store holds
   // of it when that differs.
   const changed = (id: AppSessionId, state: SessionState) => {
     const items = merged(state);
-    const signature = JSON.stringify(items);
+    const launches = launchesOf([state]);
+    const signature = JSON.stringify(launches.launches === undefined ? items : [items, launches]);
     if (signature === state.signature) return;
     state.signature = signature;
-    deps.emit('attention.changed', { appSessionId: id, items, silent: silentOf(items) });
+    deps.emit('attention.changed', { appSessionId: id, items, silent: silentOf(items), ...launches });
     const stored = JSON.stringify(durable(state));
     if (stored === state.stored) return;
     state.stored = stored;
@@ -422,7 +429,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   // The question sheet's C6.1 (§P2): the same list and, of its items, the ids held silent, for the endpoint's feed
   deps.register('attention.snapshot', () => {
     const items = list();
-    return { items, silent: silentOf(items) };
+    return { items, silent: silentOf(items), ...launchesOf(sessions.values()) };
   });
   // An error seen in its opened session (the composer's dwell, E11 F2b) or dismissed: retired either way (the ruling of
   // 2026-10-30: no "ended with an error" stays behind), and never back.
@@ -535,7 +542,7 @@ export function startAttentionService(deps: AttentionServiceDeps): AttentionServ
   // P2-C end
 
   // P5 O9 M6: a live projection, as the owner channel's
-  const setLaneAItems = (id: AppSessionId, entries: readonly { item: AttentionItem; request: SessionEvent }[]) => {
+  const setLaneAItems = (id: AppSessionId, entries: readonly { item: AttentionItem; request: SessionEvent; launch?: string }[]) => {
     const state = stateOf(id);
     state.laneA = [...entries];
     changed(id, state);

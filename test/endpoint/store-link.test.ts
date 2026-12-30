@@ -52,7 +52,8 @@ async function world(options: { store: boolean; welcome: string[]; fetch?: typeo
   const chain: SignedOrgState[] = [s1, s2];
   const hub = await new FakeHub().start();
   closers.push(() => hub.close());
-  hub.welcomeFields = { heartbeat_ms: hub.heartbeatMs, capabilities: options.welcome };
+  // Use the deployed heartbeat. This hub names the store link once, not again after a forced reconnect.
+  hub.welcomeFields = { capabilities: options.welcome };
   const state = EndpointState.open(services.machine.stateDir);
   state.setMachineKey({ version: 1, keyId: kid, jwk: (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey, created: iso(Date.now()) });
   state.setLedger({ version: 1, heldKeys: [kid], grants: {}, highWater: {} });

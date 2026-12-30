@@ -277,6 +277,30 @@ describe('process table: change notification, shutdown and reservations', () => 
     expect(await table.shutdown({ graceMs: 5_000 })).toEqual({ stopped: 0, forced: 0 }); // idempotent
   });
 
+  it('shutdown waits for an exited row’s queue save even after the row left the table, without counting it as stopped', async () => {
+    const table = new ProcessTable();
+    const store = new MemorySessionStateStore();
+    const { session, transport } = scriptedSession({ session: { store } });
+    const id = session.status().appSessionId;
+    table.reserve(id, () => session);
+    await session.start();
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    store.queues.delete(id);
+    const save = store.saveQueue.bind(store);
+    store.saveQueue = async (...args) => {
+      await held;
+      await save(...args);
+    };
+    transport.exit(0);
+    await until(() => session.lifecycle === 'exited', 'the exit row');
+    expect(table.release(id)).toBe(true);
+    setImmediate(release);
+    expect(await table.shutdown({ graceMs: 0 })).toEqual({ stopped: 0, forced: 0 });
+    expect(store.queues.has(id)).toBe(true);
+  });
+
   it('closes admission before awaiting shutdown stops, including after shutdown returns', async () => {
     const table = new ProcessTable({ ps: async () => '' });
     const first = scriptedSession();
@@ -1361,6 +1385,7 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
     ['the lineage\'s load finds it first', true],
   ])('a lineage lost with an unreadable state file holds a resume while another id\'s durable job exists (%s)', async (_case, lineageFirst) => {
     const userData = await mkdtemp(join(tmpdir(), 'maws-lineage-'));
+    let row: Scripted | undefined;
     try {
       const store = new FileSessionStateStore(userData, { warn: () => {} });
       await store.saveCronRecord('a' as AppSessionId, { sessionCrons: [], toolSinceStop: false }); // clean: alone it would clear the resume's unknown
@@ -1369,6 +1394,7 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
       const beforeClear = '66666666-6666-4666-8666-666666666666'; // the id the job keeps after a /clear moved the session on
       const files = new Map([['/p/.claude/scheduled_tasks.json', JSON.stringify({ tasks: [durableJob(beforeClear)] })]]);
       const { table, s } = await releaseTable(['a'], () => ({ spec: resumeOf('resumed', files)().spec, session: { launchKind: 'resumed', scheduledTasksFile: tasksFile(files), store } }));
+      row = s.a!;
       expect(s.a!.session.status().work).toEqual({ crons: [], unknown: 'durable_unreadable', descendants: 0 });
       expect(s.a!.logs).toContainEqual(expect.stringContaining('engine session ids not loaded'));
       table.setIdleRelease({ idleMs: IDLE_MS, active: true });
@@ -1378,6 +1404,9 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
       expect(lifecycle(s.a!)).toBe('ready');
       expect(budgetOf(s.a!)).toMatchObject({ release: null, blocked: [{ appSessionId: 'a' }] });
     } finally {
+      // Stop answers before its cron record lands. The session's exit waits for it and the final queue save.
+      row?.transport.exit(0);
+      await row?.session.exited;
       await rm(userData, { recursive: true, force: true });
     }
   });
