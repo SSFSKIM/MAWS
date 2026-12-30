@@ -462,12 +462,22 @@ test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, 
       expect(readdirSync(staged)).toEqual([]);
     });
 
-    await test.step('removed, and kept', async () => {
-      const own = row('skills', 'label-placement');
+    const own = row('skills', 'label-placement');
+    await test.step('its key file goes by its own tick, for its owner’s eyes there', async () => {
       await part(page, 'skills').getByRole('button', { name: /the same/ }).click();
       await own.hover();
-      const remove = own.getByRole('button', { name: 'Remove label-placement' });
-      await remove.click();
+      await own.getByRole('button', { name: 'Add key files label-placement' }).click();
+      const keys = sheet(`Add key files to label-placement on ${NAME}`);
+      await expect(keys.getByRole('checkbox', { name: /\.env/ })).not.toBeChecked({ timeout: 60_000 });
+      await picture(page, 'files-key');
+      await keys.getByRole('button', { name: 'Cancel' }).click();
+      expect(existsSync(join(claude, 'skills/label-placement/.env'))).toBe(false);
+    });
+
+    await test.step('removed, and kept', async () => {
+      await own.hover();
+      await own.getByRole('button', { name: 'More for label-placement' }).click();
+      await page.getByRole('menuitem', { name: 'Remove…' }).click();
       await expect(sheet(`Remove label-placement from ${NAME}`)).toContainText('It is kept in ~/.local/share/maws/replaced there for 30 days', { timeout: 60_000 });
       await picture(page, 'files-remove');
       await sheet(`Remove label-placement from ${NAME}`).getByRole('button', { name: `Remove from ${NAME}` }).click();
