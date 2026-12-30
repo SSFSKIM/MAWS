@@ -54,6 +54,7 @@ import { IMAGE_BYTE_TYPES } from '../../composer/editor/paste';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
 import { mayHaveArrivedHere, postMessage, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
+import { UNKNOWN_MEDIA, wordsAfterFiles } from '@shared/intent/words';
 import type { Press } from '../../intents/press'; // RW6
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
 import { WIDGET_COMMANDS } from '../../composer/mentions/widgets';
@@ -89,8 +90,8 @@ export const LANE_A_WORDS = {
   tooManyFiles: 'A terminal session takes at most 4 images or PDFs in one message',
   commandWithFiles: 'A command goes without images or PDFs: send them as a message',
   longCaption: 'The text is too long for a remote terminal. Send it in shorter messages.',
-  unknownMedia: 'The images or PDFs may have reached the session: check the transcript before sending them again',
-  wordsAfterFiles: (reason: string) => `The images or PDFs went, but the words were not sent: ${reason}`,
+  unknownMedia: UNKNOWN_MEDIA,
+  wordsAfterFiles,
   wordsAfterFilesUnknown: 'The images or PDFs went, and the words may have too: check the transcript before sending them again',
   otherContent: 'A terminal session takes words, images and PDFs only',
   widget: 'Not available for a terminal session',
@@ -493,25 +494,31 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         if (text.trimStart().startsWith('/')) return refuse(LANE_A_WORDS.commandWithFiles);
         const media = capability('media');
         if (!media.available) return refuse(media.reason);
-        // RW6: from here something of it is in the session, so it can no longer be taken back
-        if (options.press !== undefined && !(await options.press.start())) return { disposition: 'refused', started: false };
+        // This Mac's plain upload has no claim to recover. The remote commit goes under its press instead.
+        if (!remote && options.press !== undefined && !(await options.press.start())) return { disposition: 'refused', started: false };
         const release = holdWatch(); // the upload's states are followed from its op messages
         // Keep the launch shown at the press, even if the watch moved on while main recorded it.
-        const uploaded = await mediaResult(client.invoke('laneA.media', {
+        const input = {
           appSessionId, files,
           ...(remote !== undefined && state.launch !== null && { shown: state.launch }),
           ...(options.press?.conversation != null && { conversation: options.press.conversation }),
-        })).finally(release);
+        };
+        const uploaded = await mediaResult(remote && options.press
+          ? options.press.send('laneA.media', input, words ? text : null)
+          : client.invoke('laneA.media', input)).finally(release);
         if (uploaded.state === 'refused') return refuse(sentence(uploaded.message));
         if (uploaded.state === 'unknown') return { ...refuse(LANE_A_WORDS.unknownMedia), unsure: true };
         const upload = (uploaded.result as { upload?: unknown } | null | undefined)?.upload;
         if (typeof upload === 'string') followUpload(appSessionId, upload, files.map((f) => f.name), client);
         if (!words) return { disposition: stateNow().turn.running ? 'steered' : 'sent', started: false };
-        options.press?.left(text);
+        if (!remote) options.press?.left(text);
+        if (remote && (uploaded.result as { interrupted?: unknown } | null)?.interrupted === true) return refuse(LANE_A_WORDS.wordsAfterFiles('the connection was interrupted'));
         if (remote && stateNow().launch !== state.launch) return refuse(LANE_A_WORDS.wordsAfterFiles('the terminal session changed'));
       }
       if (text.trimStart().startsWith('/')) return slashSend(text, options.press);
-      const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text, ...(files.length > 0 && remote && state.launch && { shown: state.launch }) });
+      const caption = remote && (files.length > 0 || options.press?.less);
+      if (caption && !state.launch) return refuse(LANE_A_WORDS.wordsAfterFiles('the terminal session changed'));
+      const result = await postMessage(client, options.press, 'laneA.send', { appSessionId, text, ...(caption && state.launch && { shown: state.launch }) });
       if (!result.ok && files.length > 0) return refuse(mayHaveArrivedHere(result.error) ? LANE_A_WORDS.wordsAfterFilesUnknown : LANE_A_WORDS.wordsAfterFiles(result.error.message));
       if (!result.ok) throw new Error(sendErrorWords(result.error), { cause: result.error });
       const out = result.value;

@@ -65,9 +65,14 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, terminalMedia
   const plugins = usePluginMenu(appSessionId, { enabled: open && pluginsOpen });
   const toolEdits = useToolEdits(tools); // board ticket 421: held here, so a menu closed and opened again keeps a write still out
   const pick = async (kind: 'files' | 'photos') => {
-    const result = await ipc.invoke('layout.pickFiles', { kind, directory: terminalMedia || cwd === '' ? null : cwd, multiple: true });
-    if (!result.ok) return void toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
-    await editor.current?.attachPicked(result.value.files);
+    const files = ipc.invoke('layout.pickFiles', { kind, directory: terminalMedia || cwd === '' ? null : cwd, multiple: true }).then((result) => {
+      if (result.ok) return result.value.files;
+      toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
+      return [];
+    });
+    if (terminalMedia) return editor.current?.attachPicked(files);
+    const picked = await files;
+    await editor.current?.attachPicked(picked);
   };
   const picker = (kind: 'files' | 'photos') => {
     const label = kind === 'photos' ? 'Photos…' : terminalMedia ? 'Images and PDFs…' : 'Files and folders…';

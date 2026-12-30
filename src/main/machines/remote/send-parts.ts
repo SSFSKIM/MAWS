@@ -4,7 +4,7 @@ import { GRACE_MS } from '@shared/intent/words';
 import { MoreSchema, REMOTE_UPLOAD_PART_BYTES, type SavePart } from '@shared/ipc/schema/files';
 import type { ActHandle, ActOutcome, RemoteLink } from './link';
 
-export async function sendParts(link: RemoteLink, capability: string, body: Buffer, now: () => number, make: (part: SavePart, last: boolean) => ActHandle): Promise<ActOutcome> {
+export async function sendParts(link: RemoteLink, capability: string, body: Buffer, now: () => number, make: (part: SavePart, last: boolean) => ActHandle): Promise<ActOutcome & { interrupted?: true }> {
   const bytes = body.length;
   const id = randomUUID();
   const sha256 = createHash('sha256').update(body).digest('hex');
@@ -36,7 +36,11 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
       const next = Math.min(bytes, offset + REMOTE_UPLOAD_PART_BYTES);
       const part = { id, sha256, bytes, offset, data: body.toString('base64', offset, next) };
       const handle = make(part, next === bytes);
-      if (next === bytes) return await handle.outcome;
+      if (next === bytes) {
+        // The commit still needs an answer, but a long interruption cancels any following act (a caption).
+        const answer = await handle.outcome;
+        return expired || (lost !== null && now() - lost > GRACE_MS) ? { ...answer, interrupted: true } : answer;
+      }
       const answer = await Promise.race([handle.outcome, cut]);
       if (answer === null || expired || answer.state === 'unknown') return interrupted;
       if (answer.state !== 'done') return answer;

@@ -1838,6 +1838,41 @@ describe('attachments to a remote terminal', () => {
     expect(within(composerOf(0)).queryByRole('list', { name: 'attachments' })).toBeNull();
   });
 
+  it('blocks a partial send until both a dropped batch and an open picker finish reading', async () => {
+    const picker = fakeClient();
+    const bridge = window.maws!;
+    window.maws = { ...bridge, invoke: ((name, input, target) => name === 'layout.pickFiles'
+      ? picker.client.invoke('layout.pickFiles', input as never)
+      : bridge.invoke(name, input, target)) as PreloadBridge['invoke'] };
+    mount([{ index: 0, id: R }]);
+    await type('read');
+    const first = new File(['%PDF-'], 'first.pdf', { type: 'application/pdf' });
+    const second = new File(['%PDF-'], 'second.pdf', { type: 'application/pdf' });
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    vi.spyOn(second, 'arrayBuffer').mockImplementation(async () => { await gate; return first.arrayBuffer(); });
+    fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [first, second] } });
+    const strip = () => within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent;
+    await waitFor(() => expect(strip()).toContain('first.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('intent.begin')).toEqual([]);
+    expect(useNotices.getState().notices.map((n) => n.text)).toContainEqual(expect.stringMatching(/finish loading/i));
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: /files|PDFs/i }));
+    await waitFor(() => expect(picker.pending('layout.pickFiles')).toBe(1));
+    finish();
+    await waitFor(() => expect(strip()).toContain('second.pdf'));
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('intent.begin')).toEqual([]);
+    await act(() => picker.reply('layout.pickFiles', { files: [{ path: '/picked.pdf', name: 'picked.pdf', bytes: 5, mediaType: 'application/pdf', data: 'JVBERi0=' }] }));
+    await waitFor(() => expect(strip()).toContain('picked.pdf'));
+    expect(editorOf().editor.getText().trim()).toBe('read');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.media')).toMatchObject([{ files: [{ name: 'first.pdf' }, { name: 'second.pdf' }, { name: 'picked.pdf' }] }]));
+    await act(() => fake.reply('laneA.media', { state: 'refused', code: 'busy', message: 'busy' }));
+  });
+
   async function attachAndSend() {
     mount([{ index: 0, id: R }]);
     await type('read');
@@ -1857,15 +1892,25 @@ describe('attachments to a remote terminal', () => {
     expect(invoked('laneA.send')).toEqual([]);
   });
 
+  it('a confirmed upload after a long cut leaves the caption for a new press', async () => {
+    await attachAndSend();
+    await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1', interrupted: true } }));
+    expect(invoked('laneA.send')).toEqual([]);
+    await waitFor(() => expect(lineOf()?.textContent).toMatch(/connection was interrupted/i));
+    expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'not-sent', less: true, text: 'read', doc: { doc: { attrs: { attachments: [] } } } }]);
+    expect(invoked('intent.send')).toMatchObject([{ name: 'laneA.media', remaining: { text: 'read', doc: { doc: { attrs: { attachments: [] } } } } }]);
+  });
+
   it('once the upload went, Send again retries only the refused words', async () => {
     await attachAndSend();
     await act(() => fake.reply('laneA.media', { state: 'done', result: { upload: 'up-1' } }));
-    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'read' }]));
+    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'read', shown: 'launch-1' }]));
     await act(() => fake.reply('laneA.send', { state: 'refused', key: null, code: 'busy', reason: 'busy' }));
     await waitFor(() => expect(lineOf()?.textContent).toMatch(/images or PDFs went/i));
     expect([...fake.intents.intents.values()]).toMatchObject([{ stands: 'not-sent', less: true, doc: { doc: { attrs: { attachments: [] } } } }]);
     await act(async () => lineButton('Send again').click());
     await waitFor(() => expect(invoked('laneA.send')).toHaveLength(2));
+    expect(invoked('laneA.send')[1]).toMatchObject({ text: 'read', shown: 'launch-1' });
     expect(invoked('laneA.media')).toHaveLength(1);
     await act(() => fake.reply('laneA.send', { state: 'entered', key: { writer: 'maws/m', seq: 1 }, uuid: 'row-1' }));
   });

@@ -133,14 +133,12 @@ describe('attachments', () => {
     const files = [image('iVBO'), pdf('JVBE'), image('iVBO'), pdf('JVBE')];
     const press = {
       id: 'one', conversation: 'eng-1', gone: () => false,
-      start: async () => {
-        applyLaneAState(APP, laneAState(APP, { launch: 'next' }));
-        return true;
-      },
-      left: vi.fn(), send: vi.fn(),
+      start: vi.fn(), left: vi.fn(),
+      send: vi.fn(async () => ({ ok: true, value: done })) as never,
     };
+    applyLaneAState(APP, laneAState(APP, { launch: 'next' }));
     expect(await controls.send(files as never, { origin: 'composer', press })).toEqual({ disposition: 'sent', started: false });
-    expect(fake.invoked('laneA.media')).toEqual([{
+    expect(press.send).toHaveBeenCalledWith('laneA.media', {
       appSessionId: APP, shown: 'launch-1', conversation: 'eng-1',
       files: [
         { name: 'image-1.png', mediaType: 'image/png', data: 'iVBO' },
@@ -148,8 +146,8 @@ describe('attachments', () => {
         { name: 'image-3.png', mediaType: 'image/png', data: 'iVBO' },
         { name: 'document-4.pdf', mediaType: 'application/pdf', data: 'JVBE' },
       ],
-    }]);
-    expect(press.send).not.toHaveBeenCalled();
+    }, null);
+    expect(press.start).not.toHaveBeenCalled();
     expect(fake.invoked('session.acquire')).toEqual([]);
   });
 

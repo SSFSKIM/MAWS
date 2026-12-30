@@ -18,8 +18,8 @@ import { randomUUID } from 'node:crypto';
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
-import type { Intent, IntentSend, IntentStands } from '@shared/ipc/schema/intent';
-import { BACK_WORDS, CLEARED_WORDS, GRACE_MS, LATE_WORDS, MOVED_WORDS, NO_LONGER_WORDS, noAnswerWords, NOT_STARTED_WORDS, notSentWords, QUIT_WORDS, STANDING_WORDS, STOPPED_WORDS, UNKEPT_WORDS, unknownWords, UNREADABLE_WORDS, UNRECORDED_WORDS, WINDOW_GONE_WORDS } from '@shared/intent/words';
+import type { Intent, IntentSend, IntentStands, Remaining } from '@shared/ipc/schema/intent';
+import { BACK_WORDS, CLEARED_WORDS, GRACE_MS, LATE_WORDS, MOVED_WORDS, NO_LONGER_WORDS, noAnswerWords, NOT_STARTED_WORDS, notSentWords, QUIT_WORDS, STANDING_WORDS, STOPPED_WORDS, UNKEPT_WORDS, unknownWords, UNREADABLE_WORDS, UNRECORDED_WORDS, WINDOW_GONE_WORDS, wordsAfterFiles } from '@shared/intent/words';
 import { plainWaitedText, WAITS_MS, type Waited } from '@shared/sessions/waited';
 import type { ActHandle, ActProgress, ActRequest } from '../machines/remote/acts';
 import type { Fate } from './fates';
@@ -102,6 +102,8 @@ type Rec = {
   less: boolean;
   /** Some of it goes up by itself first, over operations that outlast a short loss. */
   files: boolean;
+  /** Caption without its files, in memory only. After a quit its draft supplies it instead. */
+  remaining?: Remaining | null;
   doubt: boolean;
   text: string | null;
   doc: unknown;
@@ -220,7 +222,7 @@ export class IntentBook {
   async start(): Promise<void> {
     const left = (await this.deps.store.load()).map((kept): Rec => {
       const { back = false, ...wait } = 'wait' in kept ? kept.wait : { back: false };
-      return { ...kept, press: 1, files: false, asking: false, hold: null, code: kept.stands === 'not-sent' ? WAITED : null, text: null, doc: null, stored: kept.draft !== null, seen: false, ...FRESH, back, ...('until' in wait && { wait, whose: wait.binding }) };
+      return { ...kept, press: 1, files: false, asking: false, hold: null, code: kept.stands === 'not-sent' && 'wait' in kept ? WAITED : null, text: null, doc: null, stored: kept.draft !== null, seen: false, ...FRESH, back, ...('until' in wait && { wait, whose: wait.binding }) };
     });
     for (const rec of left) this.#recs.set(rec.id, rec); // all of them, before the first end of one is written: a write is of the whole book
     const { waits } = this.deps;
@@ -321,11 +323,15 @@ export class IntentBook {
     return open() && out({ plain: true, name: 'laneA.media' });
   }
 
-  async send(id: string, press: number, name: IntentSend, input: unknown, client: ClientRef): Promise<CommandResult<CommandName>> {
+  async send(id: string, press: number, name: IntentSend, input: unknown, client: ClientRef, remaining?: Remaining | null): Promise<CommandResult<CommandName>> {
     const rec = this.#pressed(id, press, client);
     if (rec === null) return TAKEN_BACK();
-    rec.holder = null; // its end no longer hangs on the window, and no second hand-over finds it
     const way = this.deps.way(rec.to);
+    if (name === 'laneA.media') {
+      if (remaining === undefined || rec.less || way.reach === null) return TAKEN_BACK();
+      rec.remaining = remaining;
+    }
+    rec.holder = null; // its end no longer hangs on the window, and no second hand-over finds it
     const run = (rec.run ??= new Run());
     const attempt = this.#attempt(rec, run, way);
     const ended = () => (rec.press !== press || rec.why === null ? TAKEN_BACK() : refusal(rec.why, rec.code ?? 'withdrawn'));
@@ -341,7 +347,7 @@ export class IntentBook {
     }
     if (run.over) return ended(); // taken back, or refused as it would have left
     run.over = true;
-    this.#fate(rec, answer.fate);
+    this.#fate(rec, answer.fate, client);
     return answer.result;
   }
 
@@ -377,7 +383,7 @@ export class IntentBook {
       leaving: async (op) => {
         if (!open()) throw new Error('it was taken back');
         if (name === WAITED_SEND && op.ledger === null) throw new Error('its machine has not named the ledger that would know of it');
-        rec.attempt = { opId: op.opId, opCreated: op.opCreated, executor: op.executor, ledger: op.ledger, name };
+        rec.attempt = { opId: op.opId, opCreated: op.opCreated, executor: op.executor, ledger: op.ledger, name, ...(name === 'laneA.media' && rec.remaining != null && { caption: true as const }) };
         rec.stands = 'out';
         rec.asking = false;
         this.#say(rec);
@@ -517,14 +523,16 @@ export class IntentBook {
     return rec.stands === 'taken' || (rec.stands === 'unknown' && rec.attempt?.key !== undefined);
   }
 
-  words(id: string, is: { of?: string; draft?: string | null; stored?: boolean; text?: string; doc?: unknown; less?: true }): void {
+  words(id: string, is: { of?: string; draft?: string | null; stored?: boolean; text?: string; doc?: unknown; less?: true; remaining?: Remaining }): void {
     const rec = this.#recs.get(id);
     if (rec === undefined || (is.of !== undefined && is.of !== rec.draft)) return;
     const { draft } = rec;
     const was = this.#onDisk(rec);
     if (is.draft !== undefined) Object.assign(rec, { draft: is.draft, stored: is.draft !== null && is.draft === rec.draft && rec.stored });
     if (is.stored !== undefined) rec.stored = is.stored;
-    if (is.text !== undefined) Object.assign(rec, { text: is.text, doc: is.doc ?? null });
+    // A draft can be read either side of a recovered commit's answer.
+    if (is.remaining !== undefined && !rec.less) rec.remaining = is.remaining;
+    if (is.text !== undefined) Object.assign(rec, rec.less && is.remaining ? is.remaining : { text: is.text, doc: is.doc ?? null });
     const { less } = rec;
     if (is.less) Object.assign(rec, { less: true, files: false });
     if ((draft !== rec.draft || less !== rec.less) && (was || this.#onDisk(rec))) this.#saveSoon(false);
@@ -538,9 +546,23 @@ export class IntentBook {
     this.#end(rec, 'not-sent', why, code);
   }
 
-  #fate(rec: Rec, fate: Fate): void {
+  #fate(rec: Rec, fate: Fate, client?: ClientRef): void {
     if (this.#stopped) return; // a quit closes every link: its messages are asked about when the app is back
     switch (fate.is) {
+      case 'media': {
+        const op = rec.attempt;
+        if (!op || isPlain(op) || !op.caption) return this.#fate(rec, { is: 'landed', messageUuid: null, queueId: null });
+        Object.assign(rec, rec.remaining ?? { text: null, doc: null }, { less: true, files: false, remaining: null, attempt: null, run: null, asking: false, doubt: false });
+        // The window may hand over just the caption now. A ledger answer after restart never authorizes a new send.
+        if (!client || hasEnded(client) || fate.interrupted) {
+          const reason = fate.interrupted || !client ? 'the connection was interrupted' : 'the window closed first';
+          return this.#end(rec, 'not-sent', notSentWords(wordsAfterFiles(reason)), null);
+        }
+        this.#held(rec, client);
+        this.#say(rec);
+        this.#saveSoon(true);
+        return;
+      }
       case 'landed':
         if (rec.kind !== 'message') return this.#drop(rec);
         this.#wentBefore(rec);
@@ -1027,7 +1049,10 @@ export class IntentBook {
         if (rec.holder?.id !== client.id) continue;
         rec.holder = null;
         if (rec.stands === 'ready') this.#never(rec, WINDOW_GONE_WORDS, 'window-gone');
-        else if (rec.stands === 'out' && rec.kind === 'message') this.#end(rec, 'unknown', unknownWords(rec.machine), null); // its files went; its text never will
+        else if (rec.stands === 'out' && rec.kind === 'message') {
+          if (rec.less && rec.machine !== null) this.#end(rec, 'not-sent', notSentWords(wordsAfterFiles('the window closed first')), null);
+          else this.#end(rec, 'unknown', unknownWords(rec.machine), null);
+        }
       }
     });
   }
@@ -1148,7 +1173,7 @@ const waited = (rec: Rec): boolean => rec.stands === 'waits' || rec.stands === '
 const attemptedWaiting = (rec: Rec): boolean => rec.attempt !== null && rec.attempt.name === WAITED_SEND;
 
 /** What may have left, or did and isn't over for its draft, as one dismissed isn't; one with doubt stays as it was until its new attempt goes. */
-const onDisk = (rec: Rec): boolean => rec.wait !== null || ['out', 'taken', 'unknown'].includes(rec.stands) || ((rec.stands === 'landed' || rec.hidden) && rec.draft !== null) || (rec.stands === 'ready' && rec.doubt);
+const onDisk = (rec: Rec): boolean => rec.wait !== null || ['out', 'taken', 'unknown'].includes(rec.stands) || ((rec.stands === 'landed' || rec.hidden || (rec.less && rec.machine !== null)) && rec.draft !== null) || (rec.stands === 'ready' && rec.doubt);
 
 function kept(rec: Rec): KeptIntent {
   const { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, hidden, after, less, why, messageUuid, queueId, request, appearance, lane, attempt, wait } = rec;
@@ -1156,6 +1181,10 @@ function kept(rec: Rec): KeptIntent {
     // a press of this run's that didn't leave is over with it
     const press = rec.stands !== 'ready' ? { stands: rec.stands, why } : rec.doubt ? ({ stands: 'unknown', why: unknownWords(machine) } as const) : ({ stands: 'not-sent', why: QUIT_WORDS } as const);
     return { id, kind, to, machine, pressedAt, conversation, named, draft, doubt, hidden, after, less, messageUuid, queueId, request, appearance, lane, attempt, ...press, wait: { ...wait, back: rec.back || (rec.stands === 'ready' && !rec.doubt) } };
+  }
+  // A quit between the commit and the caption must not put the whole stored draft back in the box.
+  if (less && machine !== null && !doubt && (rec.stands === 'not-sent' || rec.stands === 'ready' || (rec.stands === 'out' && attempt === null))) {
+    return { id, kind, to, machine, pressedAt, stands: 'not-sent', conversation, named, draft, doubt, hidden, after, less, why: why ?? QUIT_WORDS, messageUuid, queueId, request, appearance, lane, attempt: null };
   }
   const stands = rec.stands === 'ready' || rec.stands === 'not-sent' || rec.stands === 'waits' || rec.stands === 'asks' ? 'unknown' : rec.stands;
   return { id, kind, to, machine, pressedAt, stands, conversation, named, draft, doubt, hidden, after, less, why: rec.stands === 'ready' ? unknownWords(machine) : why, messageUuid, queueId, request, appearance, lane, attempt };

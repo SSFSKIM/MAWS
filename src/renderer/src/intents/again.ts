@@ -81,7 +81,7 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
   const to = intent.to as AppSessionId;
   const pressedAt = Date.now();
   const conversation = conversationOf(to);
-  const go = goOf(client, to, words, intent.after);
+  const go = goOf(client, to, words, intent.after, intent.less);
   const answer = await client.invoke('intent.again', { id: intent.id, press: intent.press, pressedAt, conversation, rows: rowsGiven(to) });
   if (!answer.ok || !answer.value.won) return;
   const { press } = answer.value;
@@ -91,10 +91,10 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent): Prom
   void pressAgain(client, again, conversation, go, { back: () => void giveBack(client, intent) });
 }
 
-function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean): Go {
+function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean, less: boolean): Go {
   // This new press names the terminal shown now, not a launch learned while intent.again was answering.
   const files = words.from === 'box' ? attachmentsOf(words.doc).length > 0 : typeof words.content !== 'string' && words.content.some((block) => block.type !== 'text');
-  const shown = files && isRemoteLaneA(appSessionId) ? sessionControls(appSessionId, client) : undefined;
+  const shown = (files || less) && isRemoteLaneA(appSessionId) ? sessionControls(appSessionId, client) : undefined;
   if (words.from === 'content') return portSends(client, appSessionId, words.content, words.options, shown);
   return (press) => {
     const controls = shown === undefined ? sessionControls(appSessionId, client) : shown;

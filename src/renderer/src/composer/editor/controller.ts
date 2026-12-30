@@ -80,7 +80,7 @@ export interface EditorHandle {
   serialize(): Serialized;
   clear(): void;
   removeAttachment(id: string): void;
-  attachPicked(files: PickedFile[]): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
+  attachPicked(files: PickedFile[] | Promise<PickedFile[]>): Promise<void>; // `layout.pickFiles`'s answer: bytes attach, a path is mentioned
   // P3-G (§D4.3): as a drop of the files at the caret, once the stored draft is restored (Mark-up's Add to chat, the
   // composer store's attachment queue); whether the editor took them (false while busy, once unmounted, or once the
   // options' `signal` aborted, nothing added then)
@@ -341,6 +341,7 @@ export class EditorController {
   private unread = false; // UX wave U6b-5a: this mount could not read the store
   private readonly leaving = new Set<() => void>(); // UX wave U6b-5a: the waits on a restore that an unmount ends
   private attachmentEpoch = 0;
+  private readingBatches = 0;
   private nav: HistoryNav = { index: null, draft: null };
   private recalls: Recall[] = [];
   private listed: HistoryEntry[] = [];
@@ -772,6 +773,7 @@ export class EditorController {
   // ---- behaviour ------------------------------------------------------------------------------------------------
 
   async submit(when?: 'after'): Promise<void> {
+    if (this.readingBatches > 0) return warn('Wait for the files to finish loading, then send again.');
     // M4c fix wave 2: a local drop's conversion to its upload under way: the submission waits for it
     const converting = this.converting;
     if (converting !== null) {
@@ -1343,11 +1345,26 @@ export class EditorController {
     return { id: atomId('attachment'), kind: 'file', name, mediaType: mediaType === '' ? 'application/octet-stream' : mediaType, bytes: blob.size, data: await fileBase64(blob), persisted: true };
   }
 
+  // A terminal takes one batch before its caption. Sending a prefix would also invalidate the outstanding reads.
+  private async readBatch<T>(read: () => Promise<T>): Promise<T> {
+    if (!this.inputs.terminalMedia) return read();
+    this.readingBatches += 1;
+    try {
+      return await read();
+    } finally {
+      this.readingBatches -= 1;
+    }
+  }
+
   // `at`: the document position a drop landed on (FileHandler answers 0 when it could not tell, never a place a chip
   // can go, so the caret stays where it is then); mentions and read-in text go there, attachments to the strip. Whether
   // every file was taken: false when the editor was busy or unmounted, or became so before the last one landed, or when
   // `signal` aborted first (P3-G).
-  async addFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
+  addFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
+    return this.readBatch(() => this.readFiles(files, at, signal));
+  }
+
+  private async readFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
     const epoch = this.attachmentEpoch;
     const taking = () => this.taking(epoch, signal);
     if (!taking()) return false;
@@ -1512,12 +1529,13 @@ export class EditorController {
         this.setDoc(emptyDoc(), { silently: false, caret: null });
       },
       removeAttachment: (id) => this.setAttachments(attachmentsOf(editor().getJSON()).filter((a) => a.id !== id)),
-      attachPicked: async (files) => {
+      attachPicked: (files) => this.readBatch(async () => {
         if (this.busy || !this.live) return;
         const epoch = this.attachmentEpoch;
         const { terminalMedia } = this.inputs;
         if (terminalMedia && !terminalMedia.available) return warn(terminalMedia.reason);
-        for (const file of files) {
+        const picked = Array.isArray(files) ? files : await files;
+        for (const file of picked) {
           if (!this.live || this.busy || this.attachmentEpoch !== epoch) return;
           if (terminalMedia) {
             const action = terminalFile({ name: file.name, type: file.mediaType ?? '', size: file.bytes });
@@ -1541,7 +1559,7 @@ export class EditorController {
             await this.attachImage(file.name, new Blob([bytes], { type: file.mediaType ?? '' }), file.mediaType ?? '', epoch);
           }
         }
-      },
+      }),
       attachFiles: (files, options) => this.attachFromOutside(files, options?.signal), // P3-G
       addReference: (label, text) => {
         // Only the live, ordinary draft the user can see. No pending edit that could arrive after a send.

@@ -237,19 +237,25 @@ describe('a message still on its way at 300 ms', () => {
     expect(lines()[0]).toMatchObject({ stands: 'unknown', why: 'they may have reached it' });
   });
 
-  it('Send again binds the files to the terminal shown at this press, before asking main for the message', async () => {
+  it.each([false, true])('Send again binds files and remaining captions to the terminal shown before asking main (less: %s)', async (less) => {
     const to = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities: ['rl2.terminal-media'] }]);
     useSessions.setState({ listed: new Map([[to, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: to }]]) });
     applyLaneAState(to, laneAState(to));
     const file = { id: 'a', kind: 'image', name: 'x.png', mediaType: 'image/png', bytes: 3, data: 'iVBO', persisted: true };
-    fake.intents.add({ id: 'one', to, stands: 'not-sent', text: 'x.png', doc: { from: 'box', doc: { type: 'doc', attrs: { attachments: [file] } } } });
+    fake.intents.add({ id: 'one', to, stands: 'not-sent', less, ...(less ? words('read') : { text: 'x.png', doc: { from: 'box', doc: { type: 'doc', attrs: { attachments: [file] } } } }) });
     try {
       const sent = sendMessageAgain(fake.client, intentOf('one')!);
       applyLaneAState(to, laneAState(to, { launch: 'next' }));
       await Promise.all([sent, pass(1)]);
-      expect(fake.invoked('laneA.media')).toMatchObject([{ shown: 'launch-1' }]);
-      void fake.reply('laneA.media', { state: 'refused', code: 'changed', message: 'the terminal changed' });
+      if (less) {
+        expect(fake.invoked('laneA.media')).toEqual([]);
+        expect(fake.invoked('laneA.send')).toMatchObject([{ shown: 'launch-1', text: 'read' }]);
+        void fake.reply('laneA.send', { key: null, state: 'refused', code: 'changed', reason: 'the terminal changed' });
+      } else {
+        expect(fake.invoked('laneA.media')).toMatchObject([{ shown: 'launch-1' }]);
+        void fake.reply('laneA.media', { state: 'refused', code: 'changed', message: 'the terminal changed' });
+      }
       await pass(1);
     } finally {
       resetLaneAWatches();

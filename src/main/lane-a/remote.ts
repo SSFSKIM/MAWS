@@ -846,7 +846,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
 
   // ---- Dispatch ----------------------------------------------------------------------------------------------------------
 
-  async function media(s: Session | null, input: Fields): Promise<ControlResult> {
+  async function media(s: Session | null, input: Fields, attempt?: Attempt): Promise<ControlResult> {
     if (!input.shown) return refused('unsupported', MEDIA_GAP);
     const live = liveFor(s, 'media');
     if (!('s' in live)) return live;
@@ -862,14 +862,22 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       mediaType, bytes: bytes.length,
     }));
     const body = Buffer.concat(checked.files.map((f) => f.bytes));
-    const outcome = await sendParts(link, TERMINAL_MEDIA_CAPABILITY, body, now, (part, last) => link.act({
-      action: last ? 'sminos.mediaCommit' : 'endpoint.mediaPart', session: id, context: { lane: 'A', session: id, launch },
-      args: { session: id, files, part }, requires: TERMINAL_MEDIA_CAPABILITY, atOnce: true, sendBy: now() + GRACE_MS,
-      open: () => {
-        const current = liveFor(s, 'media');
-        return 's' in current && current.launch === launch && current.state.controls.media?.available === true;
-      },
-    }));
+    const outcome = await sendParts(link, TERMINAL_MEDIA_CAPABILITY, body, now, (part, last) => {
+      // Only the final act can put anything in the session. Its opId, not a prefix's, belongs to the press.
+      const hooks = last ? attempt?.hooks('laneA.media') : undefined;
+      const handle = link.act({
+        action: last ? 'sminos.mediaCommit' : 'endpoint.mediaPart', session: id, context: { lane: 'A', session: id, launch },
+        args: { session: id, files, part }, requires: TERMINAL_MEDIA_CAPABILITY, atOnce: true, sendBy: now() + GRACE_MS,
+        ...hooks,
+        open: () => {
+          const current = liveFor(s, 'media');
+          return (attempt?.open() ?? true) && 's' in current && current.launch === launch && current.state.controls.media?.available === true;
+        },
+      });
+      if (last) attempt?.made(handle);
+      return handle;
+    });
+    if (outcome.state === 'done' && outcome.interrupted) return { state: 'done', result: { ...record(outcome.result), interrupted: true } };
     return controlOf(outcome, link.name, 'media');
   }
 
@@ -926,7 +934,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.stopTask':
         return refused('unsupported', STOP_TASK_GAP);
       case 'laneA.media':
-        return media(s, input);
+        return media(s, input, ctx.attempt);
     }
   }
 
