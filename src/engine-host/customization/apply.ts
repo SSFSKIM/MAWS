@@ -34,8 +34,6 @@ export interface ApplyDeps extends LookDeps, ConnectorDeps {
   cancel(opId: string): boolean;
   reloadAll(cwd: string): void;
 }
-type End = z.infer<typeof PluginEndSchema>;
-type WhyRefused = NonNullable<End['why']>;
 type Failed = Extract<PluginsOutcome, { ok: false }>;
 type Looked = Awaited<ReturnType<typeof lookAtPlugins>>;
 
