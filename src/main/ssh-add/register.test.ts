@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HandlerContext } from '@shared/ipc/client';
 import type { CommandName } from '@shared/ipc/schema';
-import type { MachineState } from '@shared/ipc/schema/machines';
 import { clientOf } from '../ipc/clients';
 import { CommandFailure } from '../ipc/router';
 import type { EnrollHead } from '../org/enroll-port';
@@ -17,7 +16,7 @@ import { TargetRefused, type SshAddRun } from './run';
 
 const REF = 'AAAAAAAAAAAAAAAAAAAAAA';
 const OTHER = 'BBBBBBBBBBBBBBBBBBBBBB';
-const APP = { sha: 'a'.repeat(40), commit: 'aaaaaaa' };
+const APP = { sha: 'a'.repeat(40) };
 const LINK: LinkRecord = { ref: REF, host: { alias: 'build-box' }, platform: 'linux', arch: 'x64', mawsd: { sha: 'c'.repeat(40), stands: 'older', against: APP.sha } };
 
 type Handler = (input: unknown, context: HandlerContext) => unknown;
@@ -42,8 +41,6 @@ function world(options: { listed?: string[] } = {}) {
     held: () => held,
   };
   const headListeners = new Set<() => void>();
-  let machines: MachineState[] = [];
-  const machineListeners = new Set<(machines: MachineState[]) => void>();
   const run = {
     start: vi.fn(async () => ({ ok: true, run: 1 })),
     onChanged: () => () => {},
@@ -56,9 +53,6 @@ function world(options: { listed?: string[] } = {}) {
     hosts: () => ({ hosts: [{ alias: 'build-box', literal: { user: null, hostname: 'build-box.example.com', port: null } }, { alias: 'gpu-1', literal: { user: 'dev', hostname: null, port: 2222 } }], problem: null }),
     head: async () => head,
     onHeadChanged: (listener) => (headListeners.add(listener), () => void headListeners.delete(listener)),
-    machines: () => machines,
-    onMachines: (listener) => (machineListeners.add(listener), () => void machineListeners.delete(listener)),
-    app: APP,
     log: () => {},
   });
   const client = clientOf(Object.assign(new EventEmitter(), { id: 7, isDestroyed: () => false }) as never);
@@ -73,18 +67,13 @@ function world(options: { listed?: string[] } = {}) {
     setHeld: (still: boolean) => void (held = still),
     signOut: () => void (head = null),
     headMoved: () => headListeners.forEach((l) => l()),
-    setMachines: (next: MachineState[]) => {
-      machines = next;
-      machineListeners.forEach((l) => l(next));
-    },
   };
 }
 
-const up = (build: string): MachineState => ({ ref: REF as never, name: 'build-box', local: false, state: 'up', since: '2026-12-01T00:00:00.000Z', generation: 1, build });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 describe('ssh.hosts and ssh.links (§10)', () => {
-  it('names the machine a host was added as, while the org lists it, and offers Update mawsd by §10', async () => {
+  it('names the machine a host was added as, while the org lists it, and never offers the old update: that press asked for no right and no confirmation (RW11 H5)', async () => {
     const w = world();
     w.links.record(LINK);
     expect(await w.invoke('ssh.hosts')).toEqual({
@@ -94,9 +83,6 @@ describe('ssh.hosts and ssh.links (§10)', () => {
       ],
       problem: null,
     });
-    w.setMachines([up('0.1.0+ccccccc')]);
-    expect(await w.invoke('ssh.links')).toEqual({ links: [{ ref: REF, host: 'build-box', update: true }] });
-    w.setMachines([up(`0.1.0+${APP.commit}`)]);
     expect(await w.invoke('ssh.links')).toEqual({ links: [{ ref: REF, host: 'build-box', update: false }] });
   });
 
@@ -123,18 +109,15 @@ describe('ssh.hosts and ssh.links (§10)', () => {
     expect(await w.invoke('ssh.links')).toEqual({ links: [{ ref: REF, host: 'build-box', update: false }] });
   });
 
-  it('emits ssh.links.changed when a link, the head or a machine moves what it says, and only then', async () => {
+  it('emits ssh.links.changed when a link or the head moves what it says, and only then', async () => {
     const w = world();
     const linksEvents = () => w.emit.mock.calls.filter(([name]) => name === 'ssh.links.changed').map(([, payload]) => payload);
     w.links.record(LINK);
     await settle();
     expect(linksEvents()).toEqual([{ links: [{ ref: REF, host: 'build-box', update: false }] }]);
-    w.setMachines([up('0.1.0+ccccccc')]);
+    w.headMoved(); // nothing it says moved
     await settle();
-    w.setMachines([up('0.1.0+ccccccc')]); // nothing it says moved
-    w.headMoved();
-    await settle();
-    expect(linksEvents()).toEqual([{ links: [{ ref: REF, host: 'build-box', update: false }] }, { links: [{ ref: REF, host: 'build-box', update: true }] }]);
+    expect(linksEvents()).toHaveLength(1);
     w.setListed([]);
     w.headMoved();
     await settle();

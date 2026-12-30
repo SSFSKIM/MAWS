@@ -11,7 +11,7 @@ import { DAEMON_FILES } from '@shared/daemon/files';
 import { UPDATE_LASTS_MS, type Confirmed } from '@shared/daemon/confirmed';
 import { IDENTITY_FILE, readMachineRef } from '@shared/machine/identity-file';
 import { keyOnDisk } from '../endpoint/presence';
-import { currentRelease, installedBuild, releaseIdentity, releasesRoot } from './release';
+import { currentRelease, installedBuild, realOr, releaseIdentity, releasesRoot } from './release';
 import { InstallRefusal } from './refusal';
 import { must, readIfPresent, type Unit, type UnitDeps } from './units/unit';
 
@@ -35,9 +35,11 @@ const procExe = (pid: number): string | null => {
 export function runningRelease(unit: Pick<Unit, 'name'>, { run, home, exeOf = procExe }: LookDeps): string | null | 'elsewhere' {
   const pid = Number(must(run, 'systemctl', ['--user', 'show', unit.name, '-p', 'MainPID', '--value']).stdout.trim());
   if (!(pid > 0)) return null;
-  const under = `${join(releasesRoot(home), 'releases')}${sep}`;
+  const releases = join(releasesRoot(home), 'releases');
   const exe = exeOf(pid);
-  return exe?.startsWith(under) === true ? exe.slice(under.length).split(sep)[0]! : 'elsewhere';
+  // the kernel names the real path, where a home may be reached through a link
+  const under = [releases, realOr(releases)].map((dir) => `${dir}${sep}`).find((dir) => exe?.startsWith(dir));
+  return under === undefined ? 'elsewhere' : exe!.slice(under.length).split(sep)[0]!;
 }
 
 const changed = (what: 'ref' | 'key' | 'build', why: string, there: string | null = null) => new InstallRefusal('changed', `--update: ${why}; nothing was changed`, { what, there });

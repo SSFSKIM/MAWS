@@ -3,24 +3,22 @@
 // 5fc131cb7).
 //
 // The hosts of the person's SSH config, each with the machine this Mac added it as while the org lists that machine; the
-// links, each with whether to offer Update mawsd (§10's rule, links.ts, computed here so the window holds none of it);
-// and the run's commands, passed to the one run with the asking window. `ssh.add.changed` goes out at every change of the
-// run; `ssh.links.changed` whenever what `ssh.links` says moves: a link written or dropped, the held head moved, or a
-// machine's connection or build changed. The answer to one of ssh's questions goes to the run and is never logged.
+// links, whose `update` is never true any more: an update is ../upkeep's (RW11 H5), and the old press asked for no right and no
+// confirmation; and the run's commands, passed to the one run with the asking window. `ssh.add.changed` goes out at every change of the
+// run; `ssh.links.changed` whenever what `ssh.links` says moves: a link written or dropped, or the held
+// head moved. The answer to one of ssh's questions goes to the run and is never logged.
 // Without an org session (MAWS_DEV_ORG) there is no run: every start and run command is refused `busy`, and the status
 // is null. Electron-free: main injects its register, emit, the config's hosts, the head and the machines.
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName } from '@shared/ipc/schema';
-import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SshAddStatus, SshHosts, SshLinks } from '@shared/ipc/schema/ssh';
 import { CommandFailure, type MainHandler } from '../ipc/router';
 import type { EnrollHead } from '../org/enroll-port';
 import type { ConfigHost } from '../ssh';
-import { hostText, listedLinks, updateOffered, type LinkRecord, type Links } from './links';
+import { hostText, listedLinks, type LinkRecord, type Links } from './links';
 import { TargetRefused, type SshAddRun } from './run';
 
-type Machine = Pick<MachineState, 'ref' | 'state' | 'build'>;
 type Register = <N extends CommandName>(name: N, handler: MainHandler<N>) => void;
 
 export interface SshAddHandlersDeps {
@@ -35,11 +33,6 @@ export interface SshAddHandlersDeps {
   /** The verified head this Mac holds; null signed out. */
   head(): Promise<EnrollHead | null>;
   onHeadChanged(listener: () => void): () => void;
-  /** The machines as `machines.list` says them (what §10's rule reads of each), and their changes. */
-  machines(): readonly Machine[];
-  onMachines(listener: (machines: readonly Machine[]) => void): () => void;
-  /** This app's build: its full commit (null for a tree with no git) and the abbreviated one its build text carries. */
-  app: { sha: string | null; commit: string };
   log(line: string): void;
 }
 
@@ -48,19 +41,16 @@ const NO_SESSION = 'MAWS_DEV_ORG is in force';
 export function registerSshAddHandlers(deps: SshAddHandlersDeps): { dispose(): void } {
   const { register, run, links } = deps;
 
-  /** The links the org still lists (dropping the rest; none dropped signed out), each with its Update mawsd. */
+  /** The links the org still lists (dropping the rest; none dropped signed out). */
   async function described(): Promise<{ head: EnrollHead | null; links: Array<LinkRecord & { ref: MachineRef; update: boolean }> }> {
     const head = await deps.head();
-    const machines = deps.machines();
     const kept = listedLinks(links, head);
     return {
       head,
       links: kept.map((link) => ({
         ...link,
         ref: link.ref as MachineRef, // the links file's schema holds a ref to RL5's grammar, MachineRefSchema's own
-        update:
-          head !== null &&
-          updateOffered({ link, machine: machines.find((m) => m.ref === link.ref) ?? null, certified: head.certified(link.ref), app: deps.app }),
+        update: false,
       })),
     };
   }
@@ -125,7 +115,6 @@ export function registerSshAddHandlers(deps: SshAddHandlersDeps): { dispose(): v
   const offs = [
     links.onChanged(publishLinks),
     deps.onHeadChanged(publishLinks),
-    deps.onMachines(publishLinks),
     ...(run === null ? [] : [run.onChanged((status) => deps.emit('ssh.add.changed', status))]),
   ];
   return { dispose: () => offs.forEach((off) => off()) };

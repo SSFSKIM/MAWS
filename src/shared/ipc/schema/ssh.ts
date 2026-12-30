@@ -6,6 +6,9 @@
 // `ssh.add.answer` carries the answer to one of ssh's questions, and is never logged.
 import * as z from 'zod';
 import { MachineRefSchema } from '../../machine/ref';
+import { StopsInputSchema } from '../../machine/restart';
+import { SshPromptSchema, type SshPromptShown } from '../../machine/ssh-prompt';
+import { BegunSchema, UpdateAskedSchema, UpkeepStatusSchema } from '../../machine/update';
 import type { CommandSpec } from './common';
 import { ENROLL_REFUSALS } from './org';
 
@@ -13,22 +16,8 @@ export const STEP_IDS = ['connecting', 'checking', 'installing', 'enrolling', 'a
 export const StepIdSchema = z.enum(STEP_IDS);
 export type StepId = z.infer<typeof StepIdSchema>;
 
-const OriginSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('host'), host: z.string(), destination: z.boolean() }),
-  z.strictObject({ kind: z.literal('this-mac') }),
-  z.strictObject({ kind: z.literal('unknown') }),
-]);
 const id = z.number().int().positive();
-/** One of ssh's questions (A13), as the dialog asks it; `id` names it to `ssh.add.answer`. */
-export const SshPromptSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('host-key'), origin: OriginSchema, keyType: z.string().nullable(), fingerprint: z.string().nullable(), kept: z.boolean().nullable(), text: z.string(), id }),
-  z.strictObject({ kind: z.literal('passphrase'), origin: z.strictObject({ kind: z.literal('this-mac') }), key: z.string(), again: z.boolean(), id }),
-  z.strictObject({ kind: z.literal('password'), origin: OriginSchema, again: z.boolean(), id }),
-  z.strictObject({ kind: z.literal('challenge'), origin: OriginSchema, text: z.string(), again: z.boolean(), id }),
-  z.strictObject({ kind: z.literal('confirm'), text: z.string(), id }),
-  z.strictObject({ kind: z.literal('notice'), text: z.string(), id }),
-]);
-export type SshPromptShown = z.infer<typeof SshPromptSchema>;
+export { SshPromptSchema, type SshPromptShown };
 
 /**
  * The run, as the sheet draws it (§4, §11): its step, each listed step's own mark (so a sheet opened after a failure draws
@@ -81,7 +70,7 @@ export const SshAddStatusSchema = z
   .nullable();
 export type SshAddStatus = z.infer<typeof SshAddStatusSchema>;
 
-/** A link this Mac keeps (Interfaces 7), as the window reads it: the machine, its host as written, and whether to offer Update mawsd. */
+/** A link this Mac keeps (Interfaces 7), as the window reads it: the machine and its host as written. `update` is never true any more: an update is `ssh.upkeep`'s (RW11 H5), and the field goes with the windows that read it. */
 export const SshLinksSchema = z.strictObject({ links: z.array(z.strictObject({ ref: MachineRefSchema, host: z.string(), update: z.boolean() })) });
 export type SshLinks = z.infer<typeof SshLinksSchema>;
 
@@ -100,7 +89,7 @@ export type SshHosts = z.infer<typeof SshHostsSchema>;
 export const SSH_START_REFUSALS = [...ENROLL_REFUSALS, 'sign-pending', 'no-link'] as const;
 export const SshAddStartInputSchema = z.union([
   z.strictObject({ target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]), purpose: z.literal('add'), end: z.array(z.string()).optional() }), // `end` (RW11 H3): the enrollments in the way the person said to end (`failure.canEnd`)
-  z.strictObject({ machine: MachineRefSchema, purpose: z.literal('update') }),
+  z.strictObject({ machine: MachineRefSchema, purpose: z.literal('update') }), // refused `no-link` whatever it names (RW11 H5): an update is `ssh.upkeep`'s; it goes with the windows that send it
 ]);
 export type SshAddStartInput = z.input<typeof SshAddStartInputSchema>;
 export const SshAddStartResultSchema = z.union([z.strictObject({ ok: z.literal(true), run: id }), z.strictObject({ ok: z.literal(false), reason: z.enum(SSH_START_REFUSALS), detail: z.string() })]);
@@ -119,9 +108,21 @@ export const commands = {
   'ssh.add.answer': { input: z.strictObject({ run: id, prompt: id, answer: z.string().max(4096).nullable() }), output: z.void(), owner: 'main' }, // never logged (A15)
   'ssh.add.approve': { input: z.strictObject({ run: id }), output: z.void(), owner: 'main' }, // Approve…, after a cancelled confirmation (A30)
   'ssh.add.cancel': { input: z.strictObject({ run: id }), output: z.void(), owner: 'main' }, // Cancel, and the sheet's close
+  // RW11 H5 (../../machine/update, whose head says the order of a press): what may be pressed for the other machines and what
+  // is under way; an update's question; a look at a silent machine, which changes nothing; the press a question named, which
+  // asks for the step-up itself. `cancel` answers whether it stopped: past `stoppable` nothing is taken back. `dismiss` puts
+  // away what ended, the run and the word of it.
+  'ssh.upkeep.status': { input: z.void(), output: UpkeepStatusSchema, owner: 'main' },
+  'ssh.upkeep.ask': { input: z.strictObject({ machine: MachineRefSchema, chats: StopsInputSchema.shape.chats }), output: UpdateAskedSchema, owner: 'main' },
+  'ssh.upkeep.look': { input: z.strictObject({ machine: MachineRefSchema }), output: BegunSchema, owner: 'main' },
+  'ssh.upkeep.begin': { input: z.strictObject({ machine: MachineRefSchema, question: z.string() }), output: BegunSchema, owner: 'main' },
+  'ssh.upkeep.answer': { input: z.strictObject({ run: id, prompt: id, answer: z.string().max(4096).nullable() }), output: z.void(), owner: 'main' }, // never logged (A15)
+  'ssh.upkeep.cancel': { input: z.strictObject({ run: id }), output: z.strictObject({ stopped: z.boolean() }), owner: 'main' },
+  'ssh.upkeep.dismiss': { input: z.strictObject({ machine: MachineRefSchema }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`ssh.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
   'ssh.add.changed': SshAddStatusSchema, // at every change of the run, the whole status
-  'ssh.links.changed': SshLinksSchema, // the links, at every change of one or of what decides its Update mawsd
+  'ssh.links.changed': SshLinksSchema, // the links, at every change of one
+  'ssh.upkeep.changed': UpkeepStatusSchema, // at every change of it, the whole
 } as const satisfies Record<`ssh.${string}`, z.ZodType>;

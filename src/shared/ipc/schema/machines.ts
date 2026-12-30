@@ -6,6 +6,7 @@
 import * as z from 'zod';
 import { MachineRefSchema } from '../../machine/ref';
 import { FactsSchema, MaySchema } from '../../machine/says';
+import { UpkeepSchema } from '../../machine/update';
 import type { CommandSpec } from './common';
 import { MACHINE_RIGHTS } from './remote';
 
@@ -51,6 +52,8 @@ export const MachineStateSchema = z.strictObject({
     check: z.enum(['asking', 'failed']).optional(),
     signIn: z.strictObject({ is: z.enum(['refused', 'answered']), at: z.string() }).optional(),
   }).optional(),
+  // RW11 H5: what became of an update, a start or a restart this app asked for over SSH (../../machine/update). Main-to-renderer only.
+  upkeep: UpkeepSchema.optional(),
   // This machine's home (main's, which its daemon shares), which `~` in a link the window opens names; absent for every
   // other machine, whose home no link or handshake says yet, so a `~` link of its session is left as written.
   // Main-to-renderer only.

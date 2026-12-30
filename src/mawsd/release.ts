@@ -245,7 +245,7 @@ function pointCurrent(home: string, release: string): void {
   renameSync(temporary, join(base, 'current')); // atomic: current names one release or the other, never nothing
 }
 
-function realOr(path: string): string {
+export function realOr(path: string): string {
   try {
     return realpathSync(path);
   } catch {
