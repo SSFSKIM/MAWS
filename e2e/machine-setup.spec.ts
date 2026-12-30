@@ -239,7 +239,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   }, { 'settings.json': { ...(HERE['settings.json'] as object), pluginConfigs: { 'map-review@cartographers': { options: { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook` } } } } });
   const { page, scene, there } = s;
   const sheet = (name: string) => page.getByRole('dialog', { name });
-  const mutations = () => stubCalls(there).filter(([kind, verb, more]) => kind === 'plugin' && (verb === 'marketplace' ? more !== 'list' : verb !== 'list')).map((argv) => argv.filter((word) => !word.startsWith('-') && word !== 'user').slice(1).join(' '));
+  const mutations = () => stubCalls(there).filter(([kind, verb, more, ...rest]) => kind === 'plugin' && (verb === 'marketplace' ? more !== 'list' : verb === 'configure' ? rest.includes('--values-stdin') : verb !== 'list')) /* `configure` without values only reads */.map((argv) => argv.filter((word) => !word.startsWith('-') && word !== 'user').slice(1).join(' '));
   const has = () => Object.fromEntries(there.state().installed.map(({ id, version, enabled }) => [id, `${version}${enabled ? '' : ' off'}`]));
   const change = (over: (state: StubState) => void) => { const state = there.state(); over(state); there.setState(state); };
   const row = (name: string) => part(page, 'plugins').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
