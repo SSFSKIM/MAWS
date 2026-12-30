@@ -43,6 +43,7 @@ export const commands = [
   'session.steer.sendNow', // UX wave U4a: a message that waits at the next step, sent now through the engine's own request
   'session.send.waited', // RW6: a message that waited on another Mac, the endpoint's to hand over
   'session.tellAgent', // the direct tell: the person's text to one of the session's agents, through the built-in mod
+  'session.fates', 'session.fates.follow', // RW10 G7: what became of the messages the session sent to other machines, its owner's alone
   'session.intent.prestart', 'session.intent.prestart.withdraw', // ticket 851, M3: the window's prestart of a New chat's engine
 ] as const;
 
@@ -59,5 +60,6 @@ export const events = [
   'session.visibleChanged', // P5 O3-D
   'session.opened', // RW5
   'session.capabilitiesChanged', // P5 O5 M5
+  'session.fatesChanged', // RW10 G7
   'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2
 ] as const;
