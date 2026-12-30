@@ -451,11 +451,14 @@ test('two Macs press at once: one restart, and the other is told', async () => {
     await test.step('chats that stopped', async () => {
       await s.stopChats();
       await expect(head(other)).toHaveText(STOPPED, { timeout: 30_000 });
-      await Promise.all(both.map((each) => restart(each).click()));
+      // in the same moment: a pointer's press waits for frames that stand still, and the late one finds it mended
+      const before = s.arrived();
+      await Promise.all(both.map((each) => restart(each).evaluate((button: HTMLElement) => button.click())));
       await Promise.all(both.map(well));
       await page.waitForTimeout(3_000);
       expect(s.chatsParts, 'started once').toHaveLength(1);
       for (const each of both) await expect(question(each)).toHaveCount(0);
+      expect(s.arrived() - before, 'both presses went out').toBe(2);
       await s.sameProcesses([chat, busy]);
     });
 
