@@ -10,7 +10,7 @@ import { formatSize } from '../../tools/code/copy';
 export const ICONS = ['plugin', 'marketplace', 'skill', 'instruction', 'connector', 'setting', 'maws'] as const;
 export type Icon = (typeof ICONS)[number];
 /** A line under a thing that is opened. */
-export interface Detail { name: string; says: string; mono: boolean }
+export interface Detail { key?: string; name: string; says: string; mono: boolean }
 export interface Row {
   key: string;
   icon: Icon;
@@ -68,22 +68,22 @@ export const lookedWords = (at: number, now: number): string => (now - at < 60_0
 export const atWords = (at: number, now: number): string => (now - at < 86_400_000 ? formatClock(at) : formatShortDate(at, now));
 
 const KIND: Record<(typeof INSTRUCTIONS)[number], string> = { memory: '', rule: 'a rule', agent: 'an agent', command: 'a command', style: 'an output style' };
-const SETTINGS: Readonly<Record<string, string>> = {
+export const SETTINGS: Readonly<Record<string, string>> = {
   model: 'Model', effortLevel: 'Effort', fallbackModel: 'Fallback model', advisorModel: 'Advisor model', 'permissions.defaultMode': 'Mode of new sessions', theme: 'Theme', language: 'Language', outputStyle: 'Output style', editorMode: 'Editor mode',
   alwaysThinkingEnabled: 'Thinking', autoCompactEnabled: 'Compact by itself', autoMemoryEnabled: 'Memory', fileCheckpointingEnabled: 'Checkpoints', cleanupPeriodDays: 'Days a conversation is kept', autoUpdatesChannel: 'Update channel',
   'sandbox.enabled': 'Sandbox', verbose: 'Verbose', includeCoAuthoredBy: 'Co-author line', disableAllHooks: 'All hooks off', attribution: 'Attribution', statusLine: 'Status line', fileSuggestion: 'File suggestions', apiKeyHelper: 'API key program',
 };
-const LISTS: Readonly<Record<string, readonly [string, string]>> = {
+export const LISTS: Readonly<Record<string, readonly [string, string]>> = {
   'permissions.allow': ['rule that allows', 'rules that allow'], 'permissions.ask': ['rule that asks', 'rules that ask'], 'permissions.deny': ['rule that denies', 'rules that deny'],
   'permissions.additionalDirectories': ['further folder', 'further folders'], 'sandbox.excludedCommands': ['command outside the sandbox', 'commands outside the sandbox'],
 };
-const MAWS: Readonly<Record<string, string>> = {
+export const MAWS: Readonly<Record<string, string>> = {
   agentModel: SESSIONS.subagent, autoFallback: SESSIONS.autoFallback, archiveDays: SESSIONS.archive, idleMinutes: 'Ends an idle session after', toHuman: 'To-human', hooks: 'Your hooks', pluginsOff: 'Plugins left out',
   relayUnreachable: 'Without the gateway', defaultRoute: 'Route', memoryLimit: 'Memory for sessions', ownClaudeCode: 'A Claude Code of its own',
   ...Object.fromEntries(Object.entries(MAWS_TOOLS.groups).map(([group, { word }]) => [`tools.${group}`, `${MAWS_TOOLS.tools}: ${word}`])), 'tools.question': MAWS_TOOLS.question,
 };
 type Plain = string | number | boolean;
-function valueWords(key: string, value: Plain): string {
+export function valueWords(key: string, value: Plain): string {
   if (key === 'memoryLimit') return value === false ? 'no limit' : value === 0 ? 'by itself' : `${Math.round(Number(value) / 102.4) / 10} GB`;
   if (key === 'archiveDays') return value === 0 ? 'never' : `${value} days`;
   if (key === 'idleMinutes') return value === 0 ? 'never' : `${value} minutes`;
@@ -157,13 +157,13 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       open: there === null ? null : id.includes('/') ? `${folder}/${id.slice(0, id.lastIndexOf('/'))}` : folder,
     }));
 
-  const connectors = beside.connectors.rows.map(({ id, is, of, here, there, lacks, address, names, sets }) => {
+  const connectors = beside.connectors.rows.map(({ id, is, of, here, there, lacks, address, names, sets, private: hidden }) => {
     const { host, program } = (there ?? here)!;
     const other = here === null || there === null || (here.host === host && here.program === program) ? null : here.host ?? (here.program === null ? null : `runs ${here.program}`);
     const said = is !== 'different' ? [] : [...(address ? [host === null ? 'started otherwise there' : 'another address there'] : []), ...(names.length > 0 ? [`${listed(names)} ${names.length === 1 ? 'differs' : 'differ'}`] : [])];
     return row('connector', `${of} ${id}`, is, {
       details: [...(other === null ? [] : [detail('Here', other)]), ...[...new Set([...sets, ...names])].map((name) => detail(name, !sets.includes(name) ? `not on ${machine}` : names.includes(name) ? 'differs' : 'set', true))],
-      name: id, what: [host ?? (program === null ? null : `runs ${program}${lacks ? `, which ${machine} lacks` : ''}`), of === 'maws' ? 'in MAWS’s chats alone' : null].filter(Boolean).join(', '),
+      name: id, what: [host ?? (program === null ? null : `runs ${program}${lacks ? `, which ${machine} lacks` : ''}`), of === 'maws' ? hidden ? 'in MAWS’s chats alone. Its address may hold a key, so it stays there' : 'in MAWS’s chats alone' : null].filter(Boolean).join(', '),
       end: said.length > 0 ? said.join(', ') : is === 'different' ? 'can’t start there' : ends(machine, is),
     });
   });
@@ -174,11 +174,11 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       const known = Object.hasOwn(SETTINGS, id);
       const [h, t] = [here, there].map((value) => (value === null ? null : valueWords(id, value)));
       const end = is === 'absent' ? (h === null ? `not set on ${machine}` : `not set on ${machine}, here ${h}`) : is === 'extra' ? (t === null ? `set only on ${machine}` : `${t}, not set here`) : is === 'different' ? (h === null || t === null ? 'differs' : `${t}, here ${h}`) : (t ?? '');
-      return row('setting', id, is, { name: known ? SETTINGS[id]! : id, mono: !known, end });
+      return row('setting', `value ${id}`, is, { name: known ? SETTINGS[id]! : id, mono: !known, end });
     }),
     ...entries.map(({ id, is, entries: each }) => {
       const [one, many] = LISTS[id] ?? [`entry of ${id}`, `entries of ${id}`];
-      return row('setting', `${id} ${is}`, is, { name: `${each.length} ${each.length === 1 ? one : many}`, details: each.map((entry) => ({ name: entry ?? 'One that isn’t shown, since it may hold a key', says: '', mono: entry !== null })) });
+      return row('setting', `${id} ${is}`, is, { name: `${each.length} ${each.length === 1 ? one : many}`, details: each.map((entry, i) => ({ key: `entry ${id} ${is} ${i}`, name: entry ?? 'One that isn’t shown, since it may hold a key', says: '', mono: entry !== null })) });
     }),
     ...runs.map(({ id, on, is, here, there, lacks, file }) => {
       const key = id.slice(0, id.indexOf(' '));
@@ -186,7 +186,7 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       const side = (there ?? here)!;
       const shown = what(side);
       const by = side.script === null || side.script.split('/').at(-1) === side.program ? '' : ` with ${side.program}`; // the program is what isn't there
-      return row('setting', id, is, {
+      return row('setting', `run ${id}`, is, {
         name: key === 'hooks' ? `Hook on ${on ?? 'an event'}` : (SETTINGS[key] ?? key), mono: key !== 'hooks' && !Object.hasOwn(SETTINGS, key), what: shown === '' ? '' : `${shown}${lacks ? `${by}, which ${machine} lacks` : ''}`,
         details: here === null || there === null || what(here) === '' || what(here) === shown ? [] : [detail('Here', what(here))],
         end: is !== 'different' && is !== 'unknown' ? ends(machine, is) : file === 'absent' ? `its file isn’t on ${machine}` : file === 'different' ? 'its file differs' : file === 'unknown' ? 'its file couldn’t be read' : lacks ? 'can’t start there' : 'differs',

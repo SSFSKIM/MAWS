@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
+import { MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/act-settings';
 import { beside } from '@shared/customized/beside';
 import type { End } from '@shared/customized/act';
 import type { Changing, Listed } from '@shared/customized/list';
@@ -92,6 +93,28 @@ describe('the words', () => {
     expect([said({ is: 'refused', why: 'no-newer', part: true }), said({ is: 'already', unset: true })]).toEqual(['Its marketplace on studio has nothing newer. Part of it was done before that', 'was there already, and its options were left as they are']);
     expect(lineOf(line({ do: 'plugin-update', group: 'otherwise', no: 'other-marketplace' }), 'studio').words).toBe('On studio it comes from another marketplace named cartographers');
   });
+});
+
+it('makes a less guarded mode an explicit choice, and offers each rule alone only where supported', async () => {
+  await page();
+  expect(within(row('Mode of new sessions')).queryByRole('button')).toBeNull();
+  cleanup();
+  await page({ capabilities: [MACHINE_SAYS_CAPABILITY, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_SETTINGS_CAPABILITY] });
+  press('3 rules that allow');
+  expect(screen.getByRole('button', { name: 'Add Bash(git push *)' })).toBeTruthy();
+  press('Use this Mac’s Mode of new sessions');
+  await answers('customization.list', { is: 'list', question: 'q', things: [line({
+    do: 'setting-put', id: 'permissions.defaultMode', ticked: false, group: 'asked',
+    setting: { here: 'auto', there: 'plan', wider: true, private: false, script: null, replaces: false, event: null },
+  })] });
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.textContent).toContain('Auto in place of Plan');
+  expect(dialog.textContent).toContain('without asking');
+  const submit = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Change studio' });
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(within(dialog).getByRole('checkbox'));
+  fireEvent.click(submit);
+  expect(fake.invoked('customization.change').at(-1)).toEqual({ machine: OTHER_MACHINE, question: 'q', ticked: [0] });
 });
 
 describe('the whole list', () => {

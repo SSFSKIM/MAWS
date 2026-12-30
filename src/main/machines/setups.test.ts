@@ -519,6 +519,28 @@ describe('skills and instructions', () => {
     expect(readFileSync(join(dir, MACHINE_SETUPS_FILE), 'utf8')).not.toContain('PLANTED');
   });
 
+  it('stages a hook’s script by its mark and changes nothing if it changed here', async () => {
+    const script = 'hooks/notify.sh';
+    file('here', 'settings.json', JSON.stringify({ hooks: { Stop: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'sh ~/.claude/hooks/notify.sh' }] }] } }));
+    file('here', script, 'echo ok');
+    const machine = new Machine();
+    const app = new App(machine);
+    app.link!.peers.push(MACHINE_SETTINGS_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY, 'rl2.paced');
+    const [here, there] = [await looked('here'), await looked('there')];
+    there.look.has.sh = true;
+    app.held = { at: new Date(T0).toISOString(), key: KEY, binding: 'me.keys-1', here, there, beside: beside(here, there) };
+    const first = await app.list();
+    expect(first).toMatchObject({ is: 'list', things: [{ do: 'run-put', ticked: true, setting: { script, event: 'Stop' } }] });
+    if (first.is !== 'list') throw new Error(first.why);
+    file('here', script, 'echo other');
+    expect(await app.setups.change(MINI, first.question, [0])).toEqual({ is: 'refused', why: 'here-changed' });
+    expect(machine.staged).toHaveLength(0);
+    file('here', script, 'echo ok');
+    await app.setups.change(MINI, await app.question(), [0]);
+    expect(machine.staged.map(String)).toEqual(['echo ok']);
+    expect(machine.asked[0]?.items[0]).toMatchObject({ do: 'run-put', script: { path: script, was: 'absent', size: 7 }, bundle: { from: 0 } });
+  });
+
   it('go before the list and before the touch, and only what is ticked of what may be a key', async () => {
     file('here', 'skills/labels/SKILL.md', '# Labels\n');
     file('here', 'skills/labels/.env', 'PLANTED');

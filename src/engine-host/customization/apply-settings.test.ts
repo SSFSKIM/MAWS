@@ -106,6 +106,24 @@ it('checks what is there again when Claude Code has waited for its turn', async 
   expect(await contents()).toBe('{"theme":"auto"}');
 });
 
+it('places only the script named by the command before adding its matcher and rechecks both marks', async () => {
+  const body = 'echo ok';
+  const path = 'hooks/notify.sh';
+  const bundle = join(root, 'bundle');
+  await writeFile(bundle, body);
+  const item = { do: 'run-put', id: 'hooks', was: 'absent', on: 'Stop', source: '/other/.claude', home: '/other',
+    json: JSON.stringify({ when: { matcher: 'Bash' }, handler: { type: 'command', command: 'sh /other/.claude/hooks/notify.sh' } }),
+    script: { path, was: 'absent', size: body.length, program: false }, bundle: { sha256: 'a'.repeat(64), from: 0 } } as const;
+  expect(await act({ ...item, script: { ...item.script, path: 'hooks/wrong' } }, {}, bundle)).toEqual({ is: 'refused', why: 'elsewhere' });
+  expect(await act(item, {}, bundle)).toMatchObject({ is: 'done' });
+  expect(JSON.parse(await contents())).toEqual({ hooks: { Stop: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'sh ' + join(folder, path) }] }] } });
+  expect(await readFile(join(folder, path), 'utf8')).toBe(body);
+  const hook = (await look()).runs[0]!;
+  await writeFile(join(folder, path), 'echo another');
+  expect(await act({ ...item, was: hook.mark, script: { ...item.script, was: hook.file!.mark } }, {}, bundle)).toEqual({ is: 'changed' });
+  expect(await readFile(join(folder, path), 'utf8')).toBe('echo another');
+});
+
 // The other writer replaces by rename, without taking any lock of ours. Even when the winner
 // replaces the loser's version whole, each side's exact bytes must still be recoverable.
 it('races an independent writer repeatedly without losing either version', async () => {

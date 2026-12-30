@@ -71,6 +71,7 @@ const ORDER = ['added', 'raised', 'otherwise', 'asked'] as const;
 const says = (thing: Listed, given: Given): boolean => {
   if (thing.file !== undefined) return thing.file.must === null || thing.file.must.some((name) => given.has(`${thing.at} ${name}`));
   const has = ({ is, name }: Option): boolean => is === 'copied' || (given.has(`${thing.at} ${name}`) && given.get(`${thing.at} ${name}`)!.value !== '');
+  if (thing.setting) return thing.options.every((option) => !option.required || has(option));
   return ((thing.do !== 'plugin-set' && thing.do !== 'connector-set') || thing.options.some(has)) && thing.options.every((option) => !option.required || !thing.do.startsWith('connector-') || has(option));
 };
 function Question({ machine, name, linux, open, onSet, onSeen, onConfirm, onClose }: { machine: MachineRef; onSeen(at: number): void; name: string; linux: boolean; open: Open; onSet(next: Partial<Pick<Open, 'ticked' | 'given'>>): void; onConfirm(): void; onClose(): void }) {
@@ -123,7 +124,7 @@ function Line({ thing, at, question, seen, onSeen, machine, linux, alone, ticked
   const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{label}</span> {runs}</>}{see}</span>;
   const can = thing.no === null;
   const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine key={option.name} of={thing} typed={given.get(`${thing.at} address`)?.value || undefined} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
-  if (alone) return <li className="py-[3px]">{says}{options}{texts}</li>;
+  if (alone && !(thing.setting && !thing.ticked)) return <li className="py-[3px]">{says}{options}{texts}</li>;
   return (
     <li>
       <label className={`grid grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${can ? '' : 'text-fg-muted'}`}>

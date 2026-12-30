@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
 import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import { MACHINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/customized/act-files';
+import { MACHINE_SETTINGS_CAPABILITY } from '@shared/customized/act-settings';
 import type { Thing } from '@shared/customized/list';
 import type { BesideAnswer } from '@shared/ipc/schema/customization';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -100,7 +101,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, name, now)] } : head;
   const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
   const can = up && why === null && able;
-  const takes = { connectors: entry.capabilities?.includes(MACHINE_CONNECTORS_CAPABILITY) === true, files: entry.capabilities?.includes(MACHINE_CUSTOMIZE_FILES_CAPABILITY) === true ? name : null };
+  const takes = { settings: entry.capabilities?.includes(MACHINE_SETTINGS_CAPABILITY) === true, connectors: entry.capabilities?.includes(MACHINE_CONNECTORS_CAPABILITY) === true, files: entry.capabilities?.includes(MACHINE_CUSTOMIZE_FILES_CAPABILITY) === true ? name : null };
   const acts = can ? actsOf(read!.beside, takes) : null;
   const any = read !== null && anyToList(read.beside, takes);
   const update = why === 'not-offered' && PRESSES['update-maws']!.offered?.(machine) === true ? PRESSES['update-maws']! : null;
@@ -189,6 +190,7 @@ function Line({ row, open, machine, acts, begin }: { row: Row; open: Open; machi
           {details.map((detail, at) => (
             <li key={`${at} ${detail.name}`} className="flex min-w-0 gap-2.5">
               <span className={`min-w-0 [overflow-wrap:anywhere] ${detail.mono ? 'font-mono' : 'text-fg-muted'}`}>{detail.name}</span>
+              {detail.key && <RowActs acts={acts?.get(detail.key) ?? []} name={detail.name} begin={begin} />}
               {detail.says !== '' && <span className="ml-auto shrink-0 pr-2 text-fg-muted">{detail.says}</span>}
             </li>
           ))}
