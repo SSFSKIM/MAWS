@@ -27,6 +27,8 @@ export const MACHINE_PRESSES_FILE = 'machine-presses.json';
 const STOPS_MS = 15_000;
 /** After it took the end of the older terminals, a machine is looked at until it has none: its feed says nothing of them. */
 const OLDER_LOOKS_MS = [0, 2_000, 5_000, 15_000, 60_000, 180_000] as const;
+/** The codes of a failed act by which the machine did nothing: the part's refusals, and those that every act there gets. */
+const NOTHING_DONE: readonly string[] = [...RESTART_REFUSALS, 'grade', 'read-only', 'state-too-old'];
 /** A part that stops again within this of its restart was restarted in vain. */
 const LASTS_MS = 3_600_000;
 
@@ -199,7 +201,7 @@ export function createMachinePresses(deps: MachinePressesDeps): MachinePresses {
     rec.asking = false;
     if (!holds(rec)) return { is: 'sent' };
     const code = outcome.state === 'failed' ? codeOf(outcome.error) : null;
-    const why = outcome.state === 'refused' ? outcome.reason : outcome.state === 'not-sent' ? 'offline' : code !== null && (RESTART_REFUSALS as readonly string[]).includes(code) ? code : null;
+    const why = outcome.state === 'refused' ? outcome.reason : outcome.state === 'not-sent' ? 'offline' : code !== null && NOTHING_DONE.includes(code) ? code : null;
     if (why !== null && !told) {
       if (prior === undefined) recs.delete(keyOf(rec.machine, rec.press));
       else recs.set(keyOf(rec.machine, rec.press), prior);

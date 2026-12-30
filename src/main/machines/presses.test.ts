@@ -265,7 +265,7 @@ describe('the record', () => {
     expect([app.machine.asked, app.stands]).toEqual([[], null]);
   });
 
-  it.each(['changed', 'busy', 'no-room', 'no-write', 'older'])('refused %s there: nothing is under way, and nothing stays written', async (code) => {
+  it.each(['changed', 'busy', 'no-room', 'no-write', 'older', 'grade', 'read-only', 'state-too-old'])('refused %s there: nothing is under way, and nothing stays written', async (code) => {
     const app = new App(new Machine());
     app.machine.how = { failed: code };
     expect(await app.press()).toEqual({ is: 'refused', why: code });
