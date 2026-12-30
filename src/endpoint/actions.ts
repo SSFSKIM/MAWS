@@ -148,8 +148,8 @@ export type ActionsContext = {
   rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
   dispatch: EndpointServices['dispatch'];
   hold(reason: string): () => void;
-  /** What the engine host's last ledger answer said of its ledger: why it is closed, or null (the status shows it). */
-  engineHostLedger?(closed: string | null): void;
+  /** Each answer of the engine host's to an act, for what it says of its ledger (`closedLedgerOf`, `ledgerAnswered`). */
+  engineHostLedger?(answer: unknown): void;
   offers?: Offers;
   now(): number;
   log(line: string): void;
@@ -197,6 +197,11 @@ const predatesAct = (answer: HostResponse): boolean =>
 /** Why the engine host's ledger is closed, as its answer says it (`ledger`, on every answer while it is), or null: open. */
 export function closedLedgerOf(value: unknown): string | null {
   return isObject(value) && typeof value.ledger === 'string' ? value.ledger : null;
+}
+
+/** Whether the engine host's ledger was asked for this answer: not for an act the host refuses by its name or its input (src/engine-host/ops.ts, `admit`). */
+export function ledgerAnswered(value: unknown): boolean {
+  return isObject(value) && typeof value.state === 'string' && !(value.state === 'refused' && (value.reason === 'unavailable' || value.reason === 'malformed'));
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -434,7 +439,7 @@ export class Actions {
       context: { launchId, engineSessionId }, input: { ...input, by: this.ctx.now() + WAITED_LOOK_MS },
     });
     if (!answer.ok) return { state: 'unknown', reason: answer.error.code };
-    this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+    this.ctx.engineHostLedger?.(answer.value);
     return answered(answer.value);
   }
 
@@ -686,7 +691,7 @@ export class Actions {
           name: action.action,
           input: action.args,
         });
-        if (answer.ok) this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+        if (answer.ok) this.ctx.engineHostLedger?.(answer.value);
         else if (answer.error.code === ARTIFACT_OP.predates) this.ctx.log(`endpoint: the engine host predates \`${ARTIFACT_OP.name}\`: \`${action.action}\` refused unavailable until it is replaced`);
         const outcome = answer.ok ? answered(answer.value) : answer.error.code === ARTIFACT_OP.predates ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         const told = (await this.#sessionSafe(who.member, action.action, outcome, dispatch))(); // taken, sent or not
@@ -758,7 +763,7 @@ export class Actions {
         context: { launchId: context.launchId, engineSessionId: context.engineSessionId },
         ...(action.requestDigest === undefined ? {} : { requestDigest: action.requestDigest }),
       });
-      if (answer.ok) this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+      if (answer.ok) this.ctx.engineHostLedger?.(answer.value);
       channel.send(doneMessage(channel, action.opId, answer.ok ? answered(answer.value) : { state: 'unknown', reason: answer.error.code }));
     } finally {
       release();

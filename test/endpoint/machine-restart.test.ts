@@ -195,7 +195,7 @@ describe('what stops and what goes on', () => {
   });
 
   it('a terminal of a terminal session is told under the id the session is listed by', async () => {
-    const { f, renew } = await machine({ sheetBindings: { ready: () => true, of: (session) => (session === 'la-1' ? { appSessionId: 'pane-1' } : null) } as StartOptions['sheetBindings'] });
+    const { f, renew } = await machine({ sheetBindings: { ready: () => true, of: (session) => (session === 'la-1' ? { appSessionId: 'pane-1' } : null), conversationOf: () => 'la-1' } as StartOptions['sheetBindings'] });
     await sminos(f);
     renew.terminalsStand = OLDER;
     renew.held = [shell('p1', { appSessionId: 'pane-1' })];
@@ -215,6 +215,42 @@ describe('what stops and what goes on', () => {
     expect((await stops(a, 'terminals')).known.stops).toBe(false);
     ready = true;
     expect((await stops(a, 'terminals')).known.stops).toBe(true);
+  });
+
+  // A `/clear` leaves the older record joined to the app beside its successor's until sminos lets it go
+  describe('of an app that two records are joined to', () => {
+    const APP = 'app-s';
+    const two = async (recorded: string | null) => {
+      const { f, renew } = await machine({ sheetBindings: { ready: () => true, of: () => null, conversationOf: (app: string) => (app === APP ? recorded : null) } });
+      await sessions(f, { [APP]: SEEN });
+      f.host.add(APP, 'eng-2');
+      f.records.set({ lane: 'B', session: 'eng-2', owners: [org.C], ...PRIVATE } as never, APP);
+      await sminos(f, [laneAMember({ session: `eng-${APP}`, alias: APP, lane: 'B', owners: [org.A], ...SEEN }), laneAMember({ session: 'eng-2', alias: 'two', lane: 'B', owners: [org.C], ...PRIVATE })]);
+      await until(() => f.endpoint.rl10.members.appSessionId('eng-2') === APP && f.endpoint.rl10.members.appSessionId(`eng-${APP}`) === APP, 'both joined');
+      await grant(f, org.B, ['machine-admin', 'shell']);
+      renew.terminalsStand = OLDER;
+      renew.held = [shell('p1', { appSessionId: APP })];
+      renew.open = [APP];
+      const b = await openRemote(f, org.b1, org.B);
+      return [(await stops(b, 'terminals')).stops.length, (await stops(b, 'update')).stops.length];
+    };
+
+    it.each([
+      ['the private one that runs now', 'eng-2', 0],
+      ['the one the asker may view', `eng-${APP}`, 1],
+      ['one sminos hasn’t said yet', 'eng-3', 0],
+      ['none, so that two can’t be told apart', null, 0],
+    ] as const)('what runs under it is told by its current one: the index names %s', async (_, recorded, told) => {
+      expect(await two(recorded)).toEqual([told, told]);
+    });
+  });
+
+  it('a terminal session’s older record says nothing of what runs under the one it went on as', async () => {
+    const { f, renew } = await machine({ sheetBindings: { ready: () => true, of: (session) => (session === 'la-1' ? { appSessionId: 'pane-1', engineSessionId: 'la-2' } : null), conversationOf: () => 'la-2' } });
+    await sminos(f);
+    renew.terminalsStand = OLDER;
+    renew.held = [shell('p1', { appSessionId: 'pane-1' })];
+    expect((await stops(await openRemote(f, org.a1, org.A), 'terminals')).stops).toEqual([]);
   });
 
   it('without the right to terminals none is told, with no folder of one, and that isn’t called an empty list', async () => {
@@ -256,6 +292,7 @@ describe('what stops and what goes on', () => {
     expect((await stops(a, 'chats')).known).toEqual({ stops: true, goesOn: true });
     renew.held = null;
     expect((await stops(a, 'chats')).known).toEqual({ stops: true, goesOn: false });
+    expect(await stops(a, 'terminals')).toEqual({ ...NOTHING, known: { stops: false, goesOn: true } }); // an older one, for all that is known
     renew.terminalsStand = { is: 'refuses', id: '41@at' };
     expect(await stops(a, 'terminals')).toMatchObject({ can: 'yes', start: expect.any(String), stops: [], known: { stops: false } });
     renew.terminalsStand = STOPPED; // its shells ended with it, so nothing stops
@@ -337,7 +374,7 @@ describe('the word for what was shown', () => {
     for (const stands of [WELL, { is: 'rests' }, { is: 'held' }, { is: 'moves' }] as PartStands[]) {
       [renew.chatsStand, renew.terminalsStand] = [stands, stands];
       expect(await stops(a, 'chats'), stands.is).toEqual(NOTHING);
-      expect(await stops(a, 'terminals'), stands.is).toEqual(NOTHING);
+      expect(await stops(a, 'terminals'), stands.is).toEqual({ ...NOTHING, known: { stops: stands.is === 'runs' || stands.is === 'rests', goesOn: true } });
     }
     renew.chatsStand = { is: 'refuses', id: '1@2' }; // another build's engine host is never ended from here
     expect(await stops(a, 'chats')).toEqual(NOTHING);
@@ -405,6 +442,44 @@ describe('the press', () => {
     expect(renew.asked.filter((what) => what === 'terminals')).toHaveLength(1);
   });
 
+  it('holds nobody up for a word nobody was given: compared before a terminal service is asked to stand still', async () => {
+    const { f, renew } = await machine();
+    await sessions(f, { 'app-seen': SEEN, 'app-private': PRIVATE });
+    await grant(f, org.B, ['machine-admin', 'shell']);
+    const b = await openRemote(f, org.b1, org.B);
+    renew.terminalsStand = OLDER;
+    renew.held = [shell('p1', { appSessionId: 'app-seen' })];
+    const { start } = await stops(b, 'terminals');
+    let still = 0;
+    const whole = renew.endTerminals.bind(renew);
+    renew.endTerminals = (agrees) => ((still += 1), whole(agrees));
+    expect(await press(f, b, { part: 'terminals', start: 'made up' })).toBe('changed');
+    const [shown, hidden] = [renew.held, [shell('p2', { appSessionId: 'app-private' })]];
+    renew.held = hidden;
+    expect(await press(f, b, { part: 'terminals', start: start! })).toBe('changed');
+    renew.held = null;
+    expect(await press(f, b, { part: 'terminals', start: start! })).toBe('changed');
+    renew.held = shown;
+    renew.asked.length = 0;
+    await grant(f, org.B, ['machine-admin']);
+    expect(await press(f, b, { part: 'terminals', start: start! })).toBe('changed');
+    expect(renew.asked, 'without the right to terminals none is asked for').toEqual([]);
+    expect(still).toBe(0);
+
+    // nor does one that is being compared refuse another's press
+    await grant(f, org.B, ['machine-admin', 'shell']);
+    let go!: () => void;
+    const out = new Promise<void>((resolve) => (go = resolve));
+    renew.listed = () => ((renew.listed = () => {}), out);
+    const made = press(f, b, { part: 'terminals', start: 'made up' });
+    await until(() => renew.asked.includes('list'), 'the comparison');
+    const a = await openRemote(f, org.a1, org.A);
+    expect(await press(f, a, { part: 'terminals', start: (await stops(a, 'terminals')).start! })).toEqual(TAKEN);
+    go();
+    expect(await made).toBe('changed');
+    expect(still).toBe(1);
+  });
+
   it('a right that goes between the question and the exit starts nothing', async () => {
     const { f, renew } = await machine();
     await sessions(f, { 'app-seen': SEEN });
@@ -462,6 +537,7 @@ describe('chats’ part that can’t write', () => {
     expect((await stops(a, 'chats')).start).not.toBe(start);
     ledger.closed = false;
     f.host.upstream(false);
+    renew.chatsStand = { ...WELL, id: '13@T' } as PartStands;
     f.host.upstream(true);
     await comes(async () => (await why(a)) === undefined, 'its word that it can');
     expect(await stops(a, 'chats')).toMatchObject({ can: 'nothing' });
@@ -482,6 +558,33 @@ describe('chats’ part that can’t write', () => {
     ledger.closed = false;
     const a = await openRemote(f, org.a1, org.A);
     await comes(async () => (await why(a)) === undefined, 'its word');
+  });
+
+  it('stands until the ledger itself answers, in another process: a refusal from before it, or the same process, ends nothing', async () => {
+    const { f, renew } = await machine();
+    await sessions(f, { 'app-seen': SEEN });
+    const ledger = closedLedger(f);
+    const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.ledger-names'] });
+    await comes(async () => (await why(a)) === 'record', 'the fault');
+    const s = f.host.sessions.get('app-seen')!;
+    const sent = async (action: string, args: object) => {
+      const made = a.device.action({ machine: f.ref, action, session: 'app-seen', context: { lane: 'B', launchId: s.launchId, engineSessionId: s.engineSessionId! }, args: { appSessionId: 'app-seen', ...args } as Action['args'] });
+      const from = a.inbox.length;
+      expect(await act(a, made)).toBe('ok');
+      return ((await done(a, made, from)) as { state: string }).state;
+    };
+    const asked = () => f.host.calls.filter(({ name }) => name === 'host.op').length;
+    expect(await sent('session.send', { content: 'hi' })).toBe('done');
+    expect(await why(a), 'the process that said it can’t').toBe('record');
+    ledger.closed = null;
+    f.host.upstream(false);
+    renew.chatsStand = { ...WELL, id: '12@T' } as PartStands;
+    f.host.upstream(true);
+    expect(await sent('session.interrupt', { cancelEngineQueued: false })).toBe('refused'); // this host has no such command
+    expect(asked()).toBe(2);
+    expect(await why(a), 'a refusal from before the ledger').toBe('record');
+    expect(await sent('session.send', { content: 'hi' })).toBe('done');
+    expect(await why(a)).toBeUndefined();
   });
 
   it('is asked as it is linked though no device ever asked for a name, and one nobody doubts is left alone', () => {
@@ -525,6 +628,13 @@ it('machine.check says that an older service still runs terminals, to who may ma
   renew.held = [shell('p3', { appSessionId: 'app-private' })];
   expect(await older(b)).toBeUndefined();
   renew.held = [shell('p1', { appSessionId: 'app-seen' })];
+  f.endpoint.policy.set({ read_only: true });
+  expect(await older(b), 'what is refused as a question isn’t told beside another answer').toBeUndefined();
+  f.endpoint.policy.set({ read_only: false });
+  expect(await older(b)).toEqual({ older: true });
+  renew.listed = () => ((renew.listed = () => {}), void f.endpoint.policy.set({ read_only: true }));
+  expect(await older(b), 'closed while it was read').toBeUndefined();
+  f.endpoint.policy.set({ read_only: false });
   for (const rights of [['machine-admin'], ['shell'], []] as const) {
     await grant(f, org.B, [...rights]);
     expect(await older(b)).toBeUndefined();
