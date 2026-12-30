@@ -70,7 +70,7 @@ import { NativeRoute } from '../test/support/rw/route'; // RW9 F4: a slow way to
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
-import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openAppDestination, openSurface, showSessionCards, sideColumn, sideGroup, sideTabNames, surface, unfoldSessionCard } from './support/shell';
+import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openAppDestination, openSurface, showSessionCards, sideColumn, sideGroup, sideTab, sideTabNames, surface, unfoldSessionCard } from './support/shell';
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
 import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
@@ -3824,7 +3824,8 @@ for (const away of [false, true]) {
         await quoting(expect(wait).toBeVisible({ timeout: 30_000 }), said);
         await wait.click();
         await expect(line().getByRole('status')).toHaveText(new RegExp(`^Waits for ${B_NAME} until `), { timeout: 10_000 });
-        await expect.poll(() => tabsOn(aUserData, b.ref), { timeout: 30_000 }).toEqual([`file ${file}`, 'session']);
+        await expect.poll(() => tabsOn(aUserData, b.ref), { timeout: 30_000 }).toEqual(['session']);
+        await expect.poll(() => readFileSync(join(aUserData, 'layout.json'), 'utf8').includes(JSON.stringify(file)), { timeout: 30_000, message: 'the file beside the chat' }).toBe(true);
         expect(keptIn(aUserData).map(({ kind }) => kind).sort()).toEqual(['copy', 'message']);
       });
 
@@ -3838,9 +3839,8 @@ for (const away of [false, true]) {
       } else {
         await composerOf(page).click();
         await page.keyboard.type('And this I had not sent.');
-        const tab = mainTabs(page).locator(`[role="tab"][data-tab-id="file:${b.ref}:${file}"]`);
-        if (await tab.count()) await tab.click();
-        const viewer = page.locator(`[data-file-viewer][data-path="${file}"]`).first();
+        await sideTab(page, /notes\.txt/).click();
+        const viewer = page.locator(`[data-file-viewer][data-path="${file}"]:visible`).first();
         await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
         await page.keyboard.type('mine, ');
         await expect(viewer).toHaveAttribute('data-dirty', 'true');
