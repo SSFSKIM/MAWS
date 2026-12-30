@@ -103,6 +103,7 @@ import { randomUUID } from 'node:crypto';
 import { MACHINE_CUSTOMIZED_CALL, type Customized, type Look, type LookInput } from '@shared/customized/contract';
 import { marksUnder } from '@shared/customized/marks';
 import { mawsOf } from '@shared/customized/maws';
+import { MACHINE_CUSTOMIZING_CALL, type CustomizingInput } from '@shared/customized/act';
 import { MACHINE_STOPS_CALL, type StopsInput } from '@shared/machine/restart';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
@@ -199,6 +200,8 @@ export type CallsContext = {
   setup?: Pick<MachineSetup, 'listed' | 'opening'>;
   /** RW11 H1: `machine.check` for who is on the channel; absent, `unavailable`. */
   machineCheck?(channel: RemoteChannel): Promise<Step>;
+  /** RW10 G11: `machine.customizing` (customize.ts), whose list it is asked in the step the answer goes in. */
+  customizing?(member: string, input: CustomizingInput): Promise<Step>;
   /** RW11 H5: `machine.stops` (machine-restart.ts), its right asked in the step the answer goes in. */
   machineStops?(member: string, input: StopsInput): Promise<Step>;
   /** P5 O8 M7b fix wave: `channel.history`'s entries' cursors. */
@@ -593,6 +596,7 @@ export class Calls {
     else if (m.name === 'fs.unfollow' && row?.executor === 'engine-host' && !this.ctx.engineHostLists(FOLLOW_OWNERS_CAPABILITY)) run = Promise.resolve(this.#unownedUnfollow());
     else if (m.name === 'machine.folders.list' && row?.executor === 'machine') run = this.#folders(dispatch, channel.member, m);
     else if (m.name === 'session.projects.list' && row?.executor === 'machine') run = this.#projects(dispatch, channel.member, m);
+    else if (m.name === MACHINE_CUSTOMIZING_CALL) run = this.ctx.customizing?.(channel.member, m.input as CustomizingInput) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === MACHINE_CUSTOMIZED_CALL) run = this.#customized(dispatch, m, decision);
     else if (row?.owners === 'member') run = this.#folder(dispatch, channel.member, m, decision); // RW9 F1
     else if (m.name === 'session.trust.check' && row?.executor === 'machine') run = this.#setupTrust(dispatch, m, decision);

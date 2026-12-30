@@ -1,6 +1,7 @@
 // UX2-K: cold, read-only configured inventory for Customize. These rows are not engine observations or connection
 // state. Only display metadata crosses IPC; a server's URL, command, arguments, headers and environment never do.
 import * as z from 'zod';
+import { EndSchema, ItemSchema } from '../../customized/act';
 import { BesideSchema } from '../../customized/beside';
 import { LookInputSchema, LookSchema } from '../../customized/contract';
 import { MachineRefSchema } from '../../machine/ref';
@@ -104,6 +105,11 @@ export const commands = {
   'customization.inventory': { input: z.strictObject({ cwd: AbsolutePath.nullable() }), output: CustomizationInventorySchema, owner: 'engine-host' },
   'customization.serverEndpoints': { input: z.strictObject({ cwd: AbsolutePath.nullable() }), output: z.strictObject({ servers: z.array(CustomizationEndpointSchema), pluginServers: z.array(CustomizationPluginEndpointSchema).optional() /* UX wave U11h (§A): absent from an earlier build */ }), owner: 'engine-host' }, // P4-AGG M4, main-only
   'customization.look': { input: LookInputSchema, output: LookSchema, owner: 'engine-host' }, // RW10 G11, main-only: this machine's half of a comparison, with a key the window never has
+  // RW10 G11, main-only and asked by the endpoint alone (src/endpoint/customize.ts): the item at `at` of a list from another
+  // machine, done here; its end where it can be ended; and the list is over, so this machine's chats read their plugins again
+  'customization.apply': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, item: ItemSchema }), output: EndSchema, owner: 'engine-host' },
+  'customization.applyStop': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative() }), output: z.strictObject({ stopped: z.boolean() }), owner: 'engine-host' },
+  'customization.applied': { input: z.void(), output: z.void(), owner: 'engine-host' },
   // RW10 G11: another machine's setup beside this Mac's (src/main/machines/customized.ts), looked at now on both
   'customization.beside': { input: z.strictObject({ machine: MachineRefSchema }), output: BesideAnswerSchema, owner: 'main' },
   'customization.skillFile': { input: z.strictObject({ cwd: AbsolutePath.nullable(), path: AbsolutePath, app: z.enum(SKILL_FILE_APPS) }), output: SkillFileOutputSchema, owner: 'main' }, // UX wave U11

@@ -109,6 +109,7 @@ import type { Stage } from './prestart'; // ticket 851, M2
 import { FIRST_ANSWER_BYTES, marksApart, OPENING_MAX_BYTES } from '@shared/graph/light-event'; // RW5
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
+import { registerApply } from './customization/apply'; // RW10 G11
 import { registerLook } from './customization/look'; // RW10 G11
 
 export type DeadlineShape = 'immediate' | 'bounded' | 'operation';
@@ -1415,7 +1416,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // an operation beside `session.reloadPlugins`.
   const inventoryDeps = { userData: deps.userData, captureEnv };
   registerCustomizationInventory(on, inventoryDeps);
-  registerLook(on, { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd), listMarketplaces: () => listMarketplaces(cwd) }) }); // RW10 G11
+  const lookDeps = { captureEnv, plugins: listPlugins, marketplaces: listMarketplaces, manifests: (cwd, items) => manifestsFor(cwd, items, { listings, listPlugins: () => listPlugins(cwd), listMarketplaces: () => listMarketplaces(cwd) }) }; // RW10 G11
+  registerLook(on, lookDeps);
+  registerApply(on, { ...lookDeps, binary: binaryProbe, one: (...args) => plugins.one(...args), cancel: (opId) => plugins.cancel(opId), reloadAll: (cwd) => plugins.reloadAll(cwd) });
   on('plugins.env', async () => {
     const [check, env] = await Promise.all([binaryProbe(), captureEnv()]);
     const home = env.HOME || homedir();

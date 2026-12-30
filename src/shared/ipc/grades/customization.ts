@@ -8,4 +8,7 @@ export const grades = {
   // main-only
   'customization.serverEndpoints': 'internal',
   'customization.look': 'internal', // RW10 G11: the endpoint's and main's own
+  'customization.apply': 'internal', // the endpoint's, as the three are
+  'customization.applyStop': 'internal',
+  'customization.applied': 'internal',
 } as const satisfies CommandGrades<'customization'>;

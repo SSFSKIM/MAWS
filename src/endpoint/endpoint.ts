@@ -100,7 +100,9 @@ import { HubLink } from './hub-link';
 import { Interest } from './interest';
 import { LaneBPending } from './lane-b-pending';
 import { LEDGER_NAMES, LedgerNames } from './ledger-names';
+import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
 import { MACHINE_CUSTOMIZED_CAPABILITY } from '@shared/customized/contract';
+import { Customizer } from './customize';
 import { FATES_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { LocalDoor, type DoorCallAnswer } from './local-door';
 import { OFFERS, withoutSheet } from './offers';
@@ -118,7 +120,7 @@ import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_DELETE_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_LOOK_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_DELETE_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_LOOK_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -970,7 +972,21 @@ export class Endpoint implements EndpointModule {
       log,
       recheckRetryMs: options.subscriptions?.recheckRetryMs,
     });
+    // RW10 G11: a member owner's list of changes to the machine's setup
+    const customizer = new Customizer({
+      dir: () => {
+        if (this.#services === null) throw new Error('the endpoint has not started');
+        return this.#services.machine.stateDir;
+      },
+      dispatch,
+      engineHostOffers: (capability) => this.#services?.engineHostOffers(capability) === true,
+      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      closed: () => this.#closedToActs(),
+      now: this.deps.now,
+      log: (line) => log(line),
+    });
     this.own = new EndpointActions({
+      customizer,
       stateDir: () => {
         if (this.#services === null) throw new Error('the endpoint has not started');
         return this.#services.machine.stateDir;
@@ -1147,7 +1163,7 @@ export class Endpoint implements EndpointModule {
     this.restarts = new MachineRestart({
       renew: () => this.#services?.renew ?? null,
       ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
-      closed: () => (this.#org?.ready && this.#org.actionsRefusal() !== null ? 'state-too-old' : this.policy.current().read_only ? 'read-only' : null),
+      closed: () => this.#closedToActs(),
       sessions: () => ({
         held: this.#heldSessions().map((held) => ({ ...held, listed: held.listingId !== null && isListed(held.member, held.member.lane === 'B' ? this.rl10.members.recordSays(held.listingId) : null) })),
         whole: this.rl10.connected && this.#restated && !this.rl10.members.restating,
@@ -1278,6 +1294,7 @@ export class Endpoint implements EndpointModule {
       grants: (member) => this.#grants({ member }), // P5 O8 M4b
       machineCheck: (channel) => this.says.check(channel), // RW11 H1
       machineStops: (member, input) => this.restarts.stops(member, input), // RW11 H5
+      customizing: (member, { op, stop }) => customizer.customizing(member, op, stop === true), // RW10 G11
       sheetBindings, // the question sheet's C6.1
       sheetListed, // the question sheet's C6.1: `attention.list`'s terminal sheet items
       log,
@@ -1838,11 +1855,17 @@ export class Endpoint implements EndpointModule {
     return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && this.#lists(c)) };
   }
 
+  /** Why no act is taken from anyone now, or null. */
+  #closedToActs(): 'read-only' | 'state-too-old' | null {
+    return this.#org?.ready && this.#org.actionsRefusal() !== null ? 'state-too-old' : this.policy.current().read_only ? 'read-only' : null;
+  }
+
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
     if (capability === 'rl2.delete-conversation') return this.#services?.engineHostOffers(ENGINE_DELETE_CAPABILITY) === true;
     if (capability === 'rl2.run-acts') return this.#services?.engineHostOffers(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY) === true; // RW10 G10: an earlier host would drop a plan's mode
     if (capability === MACHINE_CUSTOMIZED_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_LOOK_CAPABILITY) === true;
+    if (capability === MACHINE_CUSTOMIZE_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY) === true;
     if (capability === 'rl2.dynamic-sign-in') return this.#services?.engineHostOffers(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true;
     if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;
     if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;

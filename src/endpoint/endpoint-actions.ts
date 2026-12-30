@@ -32,13 +32,19 @@
 // `machine-admin` with its step-up: a part of the machine started, handed over or asked to exit, if it stands as the
 // `start` says it was shown (machine-restart.ts). It isn't idempotent, so it is never run a second time: one its process
 // ended under answers `expired`, and whether it was done is read from what the machine says of itself.
+// RW10 G11 (docs/doperpowers/specs/2026-12-30-rw10-g11-machine-setup-design.md): `machine.customize {key, items}`, a member
+// owner's list of changes to the machine's setup, with its step-up (customize.ts). An orphan of it is no `expired` one
+// where its own file says how far it came. Its args, which name what is changed, are kept nowhere.
+//
 // `machine.browserControl`'s claim has a null target, as the other acts': a query by the same member reads it whatever their standing on the
 // session, which tells them only of their own act.
 import type { Action } from 'org-protocol';
 import { TerminalMedia, type MediaPart } from './media';
 import { OpLedger, type OpAnswer, type OpQueryAnswer } from '@shared/host/op-ledger';
+import { MACHINE_CUSTOMIZE_ACT, type CustomizeArgs } from '@shared/customized/act';
 import { MACHINE_RESTART_ACT, type RestartArgs } from '@shared/machine/restart';
 import type { RemoteChannel } from './channels';
+import type { Customizer } from './customize';
 
 /** What an effect answers: the command's own answer, as the engine host's ledger keeps one. */
 export type EffectResult = { ok: true; value: unknown } | { ok: false; error: { code: string; message?: string } };
@@ -58,11 +64,13 @@ export type EndpointActionsContext = {
   browserInventory(appSessionId: string): { epoch: string; state: 'ready' | 'unavailable' };
   /** RW11 H5: a part of the machine restarted for the member (machine-restart.ts). */
   restart(member: string, args: RestartArgs): Promise<EffectResult>;
+  /** RW10 G11: a list of changes to the machine's setup (customize.ts). */
+  customizer: Pick<Customizer, 'settle' | 'run' | 'kept' | 'standing'>;
   now(): number;
   log(line: string): void;
 };
 
-export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.mediaPart', 'endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl', MACHINE_RESTART_ACT]);
+export const OWN_ACTIONS: ReadonlySet<string> = new Set(['endpoint.mediaPart', 'endpoint.grant', 'endpoint.state', 'forward.open', 'machine.browserControl', MACHINE_RESTART_ACT, MACHINE_CUSTOMIZE_ACT]);
 
 export class EndpointActions {
   #ledger: OpLedger | null = null;
@@ -73,6 +81,12 @@ export class EndpointActions {
   /** The ledger read and compacted (the endpoint's start). */
   open(): void {
     this.#ledger = OpLedger.open(this.ctx.stateDir(), 'ops.jsonl', { now: this.ctx.now, log: (line) => this.ctx.log(`endpoint: ${line}`), orphanAtOpen: true });
+    this.ctx.customizer.settle(this.#ledger);
+  }
+
+  /** RW10 G11: what an answer of `action` rests on, asked in the step it is sent; null where it is its sender's whatever they are by now. */
+  async told(action: string, member: string): Promise<(() => boolean | null) | null> {
+    return action === MACHINE_CUSTOMIZE_ACT ? this.ctx.customizer.standing(member) : null;
   }
 
   /** Why its ledger answers nothing until mawsd restarts, or null (the status shows it). */
@@ -98,7 +112,9 @@ export class EndpointActions {
     else {
       const result = await this.#effect(action, who);
       // RW6: a result that could not be kept is not `done` (actions.ts tells it `unwritten`)
-      answer = ledger.finish(action.opId, result) ? { state: 'done', result } : { state: 'in-progress', ledger: ledger.closed ?? 'write-failed' };
+      const kept = ledger.finish(action.opId, result);
+      answer = kept ? { state: 'done', result } : { state: 'in-progress', ledger: ledger.closed ?? 'write-failed' };
+      if (kept && action.action === MACHINE_CUSTOMIZE_ACT) this.ctx.customizer.kept(action.opId);
     }
     if (action.action === 'forward.open' && channel !== undefined && answer.state === 'done') {
       const forward = forwardOf(answer.result);
@@ -122,6 +138,7 @@ export class EndpointActions {
       if (action.action === 'forward.open') return await this.ctx.openForward(who, action.args.port as number);
       if (action.action === 'machine.browserControl') return this.#browserControl(action.args.appSessionId as string, action.args.epoch as string);
       if (action.action === MACHINE_RESTART_ACT) return await this.ctx.restart(who.member, action.args as RestartArgs);
+      if (action.action === MACHINE_CUSTOMIZE_ACT) return await this.ctx.customizer.run(action.opId, who.member, action.args as CustomizeArgs);
       return await this.ctx.deliver(action.args.states, action.args.transitions);
     } catch (error) {
       return { ok: false, error: { code: 'internal', message: (error as Error).message } };

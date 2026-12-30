@@ -10,6 +10,7 @@
 import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
+import { CustomizeArgsSchema, CustomizingInputSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZING_CALL } from '@shared/customized/act';
 import { LookInputSchema, MACHINE_CUSTOMIZED_CALL } from '@shared/customized/contract';
 import { MACHINE_RESTART_ACT, MACHINE_STOPS_CALL, RestartArgsSchema, StopsInputSchema } from '@shared/machine/restart';
 import type { PermissionMode } from '@shared/graph/enums';
@@ -478,6 +479,9 @@ export const OFFERS: Offers = {
     // RW10 G11: how the machine is set up, for the comparison its owner makes: names, what is plainly no secret and marks
     // under the asker's key (customized.ts). A member who owns the machine alone, whatever right a grant gives.
     [MACHINE_CUSTOMIZED_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', owners: 'member', accepts: (input) => LookInputSchema.safeParse(input).success },
+    // The change of it, one list with one touch, and how far one's own is, or its stop (customize.ts).
+    [MACHINE_CUSTOMIZE_ACT]: { kind: 'act', executor: 'endpoint', target: 'machine', grade: 'machine-admin', owners: 'member', accepts: (input) => CustomizeArgsSchema.safeParse(input).success },
+    [MACHINE_CUSTOMIZING_CALL]: { kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list', owners: 'member', accepts: (input) => CustomizingInputSchema.safeParse(input).success },
     'machine.identity': { kind: 'call', executor: 'machine', target: 'machine' },
     // P5 O7 M6: the machine's attention items and conversation search, each answering for every session. `list` admits any
     // member (as `endpoint.listings`); the answer keeps only the sessions the caller holds the registry's grade (`view`) on.

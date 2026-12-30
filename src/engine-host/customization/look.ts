@@ -13,6 +13,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readdir, readlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, relative } from 'node:path';
+import { marketplaceMark } from '@shared/customized/act';
 import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
@@ -281,11 +282,6 @@ async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<stri
   };
 }
 
-/** One repository of GitHub, however it was named. */
-const sourceOf = (source: string, locator: string | null): (string | null)[] => {
-  const repository = locator === null ? null : (/^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(locator)?.[1] ?? null);
-  return repository !== null && ['github', 'git', 'url'].includes(source) ? ['github', repository] : [source, locator];
-};
 const LOCAL_SOURCES: ReadonlySet<string> = new Set(['directory', 'file']);
 async function marketplaces(l: Looking, deps: LookDeps, cwd: string): Promise<Kind<'marketplaces'>> {
   const rows = (await deps.marketplaces(cwd)).filter(({ name, source }) => named(name) && source !== 'claudeai'); // that one is the account's
@@ -294,9 +290,28 @@ async function marketplaces(l: Looking, deps: LookDeps, cwd: string): Promise<Ki
     rows: rows.slice(0, LOOK_BOUNDS.rows).sort((a, b) => (a.name < b.name ? -1 : 1)).map(({ name, source, locator, ref }) => {
       const local = LOCAL_SOURCES.has(source);
       const from = local || locator === null ? null : /^[\w.-]+\/[\w.-]+$/.test(locator) ? plainText(locator) : plainAddress(locator) ? plainText(locator.replace(/^https?:\/\//, '').replace(/\.git$/, '')) : hostOf(locator);
-      return { name, from, local, mark: l.mark(['marketplace', name], [...sourceOf(source, l.tilde(locator)), ref ?? null]) };
+      return { name, from, local, mark: marketplaceMark(l.mark, name, source, l.tilde(locator), ref ?? null) };
     }),
   };
+}
+
+/**
+ * What of it an item about a plugin or a marketplace is checked by, read now; it throws where it can't be read. `used`: the
+ * marketplaces a plugin is installed from, in a project too, which a look doesn't tell.
+ */
+export async function lookAtPlugins(key: string, deps: LookDeps): Promise<{ cwd: string; plugins: Kind<'plugins'>['rows']; marketplaces: Kind<'marketplaces'>['rows']; used: ReadonlySet<string> }> {
+  const env = await deps.captureEnv();
+  const home = env.HOME || homedir();
+  const written = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
+  const platform = deps.platform ?? process.platform;
+  const whole = await walk(written, { home, platform }, { opened: () => false, outside: true });
+  const [root, cwd] = whole.ok ? [whole.real, whole.real] : [written, home];
+  const l = new Looking(home, root, written, env, marksUnder(key), platform);
+  const own = await l.json(join(root, 'settings.json'));
+  if (own === null) throw new Error('settings.json is not read');
+  const listed = await deps.plugins(cwd);
+  const [plugin, market] = await Promise.all([plugins(l, { ...deps, plugins: () => Promise.resolve(listed), manifests: () => Promise.resolve([]) }, cwd, own.value ?? {}), marketplaces(l, deps, cwd)]);
+  return { cwd, plugins: plugin.rows, marketplaces: market.rows, used: new Set(listed.map(({ id }) => id.slice(id.lastIndexOf('@') + 1))) };
 }
 
 /** The statement. Each kind answers for itself: one that can't be read says so and takes no other with it. */

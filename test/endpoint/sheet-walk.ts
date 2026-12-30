@@ -316,6 +316,10 @@ function inputFor(name: string, id: string, appId: string): unknown {
       return { shown: false };
     case 'machine.browserControl':
       return { appSessionId: appId, epoch: 'walk-epoch' };
+    case 'machine.customize':
+      return { key: 'a'.repeat(64), items: [{ do: 'plugin-off', id: 'a@b', was: 'absent' }] };
+    case 'machine.customizing':
+      return { op: 'nobody-s' };
     case 'machine.customized':
       return { key: 'a'.repeat(64), programs: [] };
     case 'session.bash':
