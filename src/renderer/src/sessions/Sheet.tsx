@@ -76,8 +76,10 @@ export function SheetForm({
   extra,
   after,
   focusSubmit = false,
+  pressOnly = false,
 }: {
   focusSubmit?: boolean; // a sheet with no field: the default button takes focus, so Enter confirms it
+  pressOnly?: boolean; // the default button is never Enter's, nor holds a focus it had before: what it does isn't to happen out of habit
   canSubmit: boolean;
   onSubmit(): void;
   submitLabel?: string;
@@ -92,7 +94,7 @@ export function SheetForm({
   const opened = useContext(SheetOpened);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (canSubmit && submitLabel !== undefined) onSubmit();
+    if (canSubmit && submitLabel !== undefined && !pressOnly) onSubmit();
   };
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
@@ -103,7 +105,7 @@ export function SheetForm({
           {cancelLabel}
         </button>
         {submitLabel !== undefined && (
-          <button type="submit" autoFocus={focusSubmit && opened} data-sheet-default={focusSubmit || undefined} disabled={!canSubmit} aria-busy={submitWait !== null || undefined} className={submitClass}>
+          <button key={pressOnly ? 'press' : 'submit'} type={pressOnly ? 'button' : 'submit'} onClick={pressOnly ? onSubmit : undefined} autoFocus={focusSubmit && !pressOnly && opened} data-sheet-default={(focusSubmit && !pressOnly) || undefined} disabled={!canSubmit} aria-busy={submitWait !== null || undefined} className={submitClass}>
             {submitWait === null ? submitLabel : <WaitingWords words={submitLabel} wait={submitWait} />}
           </button>
         )}

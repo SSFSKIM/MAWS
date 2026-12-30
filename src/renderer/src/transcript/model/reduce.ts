@@ -22,6 +22,7 @@ import { handbackReport } from '@shared/engine/peer-envelope';
 import { answerEnvelopeOf, splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704; E1's steer read as the split reads it
 import { headRole } from './head'; // UX wave U3
 import { isLight } from '@shared/graph/light-event'; // RW5
+import type { FateLookup } from './fates'; // RW10 G7
 import { isHead, isUnread, withCut, type CutEvents } from './cut'; // RW5
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
@@ -168,6 +169,7 @@ export interface MemoEntry {
   overlay?: { receipts: TranscriptUi['receipts']; spills: TranscriptUi['spills']; rows: Row[] }; // the reader state laid over `rows` (derive.ts)
   agents?: { read: AgentLookup | undefined }; // present when `rows` read the host's agent lookup: the one they read
   waits?: { read: AgentWaits | undefined; of: readonly string[] }; // present when `rows` name agents: the waits they read, and whose
+  fates?: { read: FateLookup | undefined; of: readonly string[] }; // RW10 G7: present when `rows` sent messages: the lookup they read, and its keys for them
 }
 
 // The agents the host knows beyond the loaded turns, by every task id, agent id and real name a message may address one
@@ -227,6 +229,7 @@ export interface TranscriptState {
   cut: CutEvents | null; // RW5: the events held light, as an opening carried them; null for a history that came whole
   agents?: AgentLookup; // the host's agent lookup (withAgents); absent: none supplied
   waits?: AgentWaits; // the host's too (withAgents); absent: no agent waits
+  fates?: FateLookup; // RW10 G7: what the session's machine knows since of its messages (withFates); absent: nothing
 }
 
 // Tool rows (spec 2026-12-23): how a background task ended, by its task's id and by the call that started it, from the
@@ -282,6 +285,15 @@ export function withAgents(state: TranscriptState, agents: AgentLookup | undefin
   if (state.agents === agents && state.waits === waits) return state;
   if (state.lineage.latest !== null && state.lineage.latest !== state) throw new Error('withAgents: this state is not its lineage’s latest');
   const next = { ...state, agents, waits };
+  state.lineage.latest = next;
+  return next;
+}
+
+// RW10 G7: the same for what became of the messages sent; only the turns that sent one whose entry changed re-derive.
+export function withFates(state: TranscriptState, fates: FateLookup | undefined): TranscriptState {
+  if (state.fates === fates) return state;
+  if (state.lineage.latest !== null && state.lineage.latest !== state) throw new Error('withFates: this state is not its lineage’s latest');
+  const next = { ...state, fates };
   state.lineage.latest = next;
   return next;
 }

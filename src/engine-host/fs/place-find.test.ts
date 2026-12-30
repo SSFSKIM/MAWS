@@ -299,6 +299,15 @@ describe('history.find', () => {
     stop();
   });
 
+  it('reads the Markdown the window draws beyond CommonMark: struck words, tables, tasks, and an address in place', async () => {
+    const text = 'write me@maws.example first\n\nhello ~~big~~ world\n\n| one | ~~two~~ three |\n| --- | --- |\n| four | five |\n\n- [x] ship **it** now';
+    const { all, search, stop } = setup(user('u', null, text));
+    for (const words of ['hello big world', 'two three', 'ship it now']) expect(await all(words), words).toHaveLength(1);
+    expect(await all('one two')).toEqual([]); // two cells
+    expect((await search('first')).match?.start).toBe(text.indexOf('first'));
+    stop();
+  });
+
   it('keeps Find’s left-to-right nonoverlap alignment even when reading a long run backwards', async () => {
     const { search, stop } = setup(user('u', null, 'a'.repeat(20000)));
     const last = await search('aaa');

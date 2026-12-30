@@ -28,19 +28,27 @@ What can't be shown to be the reader's right now is left out: the process is gon
 
 ### When sminos has dropped the earlier one
 
-The endpoint knows sminos's live list, and a session that has left it isn't one that nobody owned: sminos's own file may still name somebody. For X8's synchronous feeds and search, until their callers can supply a fresh statement for each earlier engine session, this holds:
+The endpoint knows sminos's live list, and a session that has left it isn't one that nobody owned: sminos's own file may still name somebody. So before anything of such a session is sent, sminos is asked for that one (`ownership?`, from sminos 1.159.0: [`rl10/ownership.ts`](../../src/endpoint/rl10/ownership.ts), [`earlier.ts`](../../src/endpoint/earlier.ts)), and the reader needs both `P` and, by `mayReadEnded`, what it was:
+
+- A final record that names members: one of them, by their own id. Naming somebody else always wins, also over the machine's owner.
+- A final record that names nobody but the machine, or none at all: the machine must be the reader's alone (`theirsAlone`), and nothing else sminos holds may name somebody else.
+- A record without evidence, a session that runs or is a member somewhere, no answer in time: no. "Can't tell" is no, and is asked again in a while.
+
+This holds for a device that asks for terminal sessions and for one that doesn't, for a feed, a search, `attention.list`, and what a record says of the conversation it `describes`. A statement counts for ten seconds at most, and no longer than the link to sminos it came over; it is judged in the step that sends. It is asked for only where the reader holds `P` itself.
+
+`theirsAlone` is no right of its own: it only says whose something is that names nobody. It holds for the one owner by name of the enrolled machine, as every org state and certificate the endpoint still has says, and as its `owner-note.json` says: the first org and sole owner this machine had, or that it was ever shared, kept across an unenrollment. An org's machine is nobody's alone, also with one administrator. A note that can't be read counts as shared.
+
+**With an older sminos**, which makes no such statement, this holds:
 
 - What a device is sent without asking for terminal sessions is what it was before X8, by `P`'s own standing.
 - "Dropped" is sminos's word. While its link is being restated, and while a session turns from a terminal's into MAWS's or back, an absent record is no such word (`RecordSource.knows`), and what hangs on it is left out.
 - A device that asks is sent that as well, less what is known to be of a session its member may not view. What is only sent because it asked, a terminal session's, is left out.
 
-With a fresh statement the same restriction belongs on both paths: a record naming someone else wins over ownership of the machine. Absence alone never answers whose it was.
-
 **Searching ended conversations (G5).** A device adds `ended: true` to a typed `session.search` with `terminal` and `places` only on `rl2.search-ended`. Before the index is asked the host applies P6 to its inventory of dropped sessions, shared by readers, not derived from matches. The inventory lives only in that endpoint and is filled on demand from local sminos (`ownerships?` in bounded groups, or `ownership?` serially). A change of record, link or expiry cancels the evidence. At send each returned conversation must still have the same binding, no holder and the same fresh sminos statement. A winner is addressed by its conversation, not its old app row. Its name is included only if it belongs to that conversation. The words, the name and the session's last activity are not a listing. Coverage reports the filling, or what is not covered, never the number or presence of private matches.
 
 **Ended history (X9).** For `history.window` and `history.find`, [P6](../doperpowers/specs/2026-12-30-rw10-g4-long-conversations-design.md#p6-who-may-read) applies now. The endpoint asks the local sminos link (`ownership?`) before reading and again after packing; a statement already requested before packing is not the latter. Alongside each it checks the engine host's process table. A member returning in between invalidates that read, even if the new right would also have done. A missing capability or uncertain answer confers no right.
 
-`mayReadEnded` uses the record's literal member ids. Only for a final record naming no member, or no record, does it ask `theirsAlone` of the reader and this machine, and of every other machine the evidence names. That predicate is prepared with the ranks from the verified enrollment and certificate facts, including the retained states. A single administrator of an org's machine isn't a sole owner. The endpoint's `owner-note.json` remembers the local machine's first org and sole owner, or that it was shared, including across unenrollment. Each adoption compares that note before pruning or replacing the chain: a second owner observed only between two heads or on the abandoned side of a recovery still counts. An unreadable note counts as shared.
+`mayReadEnded` uses the record's literal member ids. Only for a final record naming no member, or no record, does it ask `theirsAlone` of the reader and this machine, and of every other machine the evidence names. That predicate is prepared with the ranks from the verified enrollment and certificate facts, including the retained states. Each adoption compares the owner note before pruning or replacing the chain: a second owner observed only between two heads or on the abandoned side of a recovery still counts.
 
 `list` shows that a session is there, and its folder. Everything else in this document asks for `view` or more.
 
@@ -56,7 +64,7 @@ With a fresh statement the same restriction belongs on both paths: a record nami
 
 *Bob searches for a word that was said before that.* The hit is found under `P`, whose text is still `E1`'s. He gets it under `E1`. Once sminos has dropped `E1`, nobody is sent it until `E2` has a text of its own.
 
-*A session MAWS runs was cleared: `P` named `E1` and names `E2`.* A failure from before is sent to whom may view `P`, and `E1` as well while sminos has a record of that. Once it is dropped, whoever may view `P` is sent it, as before X8: the owner of the only session there loses nothing by a `/clear`.
+*A session MAWS runs was cleared: `P` named `E1` and names `E2`.* A failure from before is sent to whom may view `P`, and `E1` as well while sminos has a record of that. Once it is dropped, sminos still says whose it was: the machine's one owner loses nothing by a `/clear`, and Bob, who was given `P` since, isn't sent it.
 
 ## From a device
 
@@ -104,7 +112,7 @@ A **draft** can arrive before that record does. Under `rl2.terminal-tools`, `ses
 - **Searching.** Ask who may view first, and look only through that (`within`, pairs of a record and an engine session, which the endpoint alone may name). What was found and then cut still takes a place under a limit, and an "incomplete" says that it was there.
 - **Something that hangs on a record alone** (an artifact's link, a file): `holdsSession(ranks, placement, grade)`.
 - **A folder** says no more than that a session is there: who may list a session is told the folder its record is in, and only who owns the machine or may start work there is told the others (`session.projects.list`).
-- **What a record itself says of its conversation** (title, summary, last prompt, pull requests) is of `record.describes` where the record has that, else of `record.engineSessionId`; a title only where that conversation's own summary gave it. A summary of it goes to who holds the right on both.
+- **What a record itself says of its conversation** (title, summary, last prompt, pull requests) is of `record.describes` where the record has that, else of `record.engineSessionId`; a title only where that conversation's own summary gave it. A summary of it goes to who holds the right on both. The record itself goes to who holds `P`, without its title, what was said and its pull requests where the one it `describes` isn't theirs (`withoutEarlier`).
 - **It may stop being theirs later.** What waits in a queue is judged again at each change of a record and of the org's head (`accessChanged`, `session.changed`), and taken back.
 - A new command that takes an app session and should serve terminal sessions: a row in `TERMINAL_RECORD_COMMANDS`, nothing else.
 - Never place a session by its row's lane in a listing, by `launchedBy` or by the record's `holder`: they are said by others, later or of another process.

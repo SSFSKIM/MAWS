@@ -8,7 +8,7 @@
 //   acceptance; the obligation when its last machine acknowledges or leaves. A crash between them loses neither.
 // - Only the app's own line is ever sent: the held chain, plus the pending state while the slot holds it as a candidate
 //   (its parent the held head) that is not held unsent (M4c's `unsent` marker). A `pending-fork` slot's obligation is
-//   suspended, as an unsent one's is; a discard removes it with the slot (the signer's). An obligation whose state the
+//   suspended, as an unsent one's is, and as one's that lists a machine's new key is until the hub took it (RW11 H3); a discard removes it with the slot (the signer's). An obligation whose state the
 //   held chain replaced (a recovery superseded it) can never be on the line again and is dropped; the superseded offer
 //   is what carries its revocations onto the recovered line.
 // - Runs page forward through that line, at most DELIVERY_MAX_BYTES each, with every accepted transition. Per machine and
@@ -48,7 +48,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
 import type { Obligation, SigningFile } from './files';
 import type { HeldOrg } from './held';
-import { judgePending } from './signer';
+import { enrolls, judgePending } from './signer';
 import { withExposure, type SigningStore } from './signing-store';
 import { orgTiming, type OrgTiming } from './timing';
 
@@ -348,7 +348,9 @@ export function createDeliveries(deps: DeliveriesDeps): Deliveries {
       const verdict = await judgePending(slot, view);
       if (verdict === 'fork') return { on: false, why: 'suspended' };
       // M4c: a slot held unsent (`Edit.hold`) goes on no machine's line until its caller's publish clears the marker.
-      if (verdict === 'candidate') return slot.unsent !== null ? { on: false, why: 'suspended' } : { on: true, states: [...held, slot.signed], pending: slot.signed };
+      // RW11 H3: one that lists a machine's new key waits for the hub, which alone says whether that enrollment still stands:
+      // sent straight to machines, it would leave them on a state the hub then refuses.
+      if (verdict === 'candidate') return slot.unsent !== null || enrolls(view.head().state, slot.signed.state) ? { on: false, why: 'suspended' } : { on: true, states: [...held, slot.signed], pending: slot.signed };
     }
     const at = held[o.signed.state.version - 1];
     if (at !== undefined && (await stateHash(at.state)) === o.hash) return { on: true, states: held, pending: null };

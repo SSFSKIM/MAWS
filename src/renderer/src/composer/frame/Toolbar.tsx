@@ -24,7 +24,7 @@ export interface ToolbarProps {
 export function Toolbar({ appSessionId, bindings, cwd, editor, onOpen, ring = null }: ToolbarProps) {
   return (
     <div role="toolbar" aria-label="Composer tools" className="flex min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1">
-      <PlusMenu appSessionId={appSessionId} cwd={cwd} editor={editor} directories={bindings.directories} tools={bindings.tools} />
+      <PlusMenu appSessionId={appSessionId} cwd={cwd} editor={editor} directories={bindings.directories} tools={bindings.tools} terminalMedia={bindings.terminalMedia} />
       <ModeChip appSessionId={appSessionId} binding={bindings.mode} onOpen={() => onOpen?.('models')} />
       {/* R2: a plugin's mode slot after the permission mode, only while a plugin draws one */}
       <PluginModeSlot appSessionId={appSessionId} />

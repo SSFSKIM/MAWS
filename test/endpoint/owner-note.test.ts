@@ -191,3 +191,17 @@ it('a delegation with two owners is not one member’s', async () => {
   await setup([A,B], 'test', true);
   expect(await alone()).toBe(false);
 });
+
+// Losing the listing or gaining it rewrites the enrollment's marker outside the adoptions' queue, in answer to the head
+// before: a delivery judged meanwhile, which may hold a removal, is taken all the same.
+it('adopts a delivered state whenever the machine’s listing is written meanwhile', async () => {
+  const { state } = await setup();
+  for (let step = 0; step < 20; step++) {
+    const highWater = 10 + step;
+    const adopting = state.adoptOrg({ ...state.org!, highWater });
+    for (let i = 0; i < step; i++) await Promise.resolve();
+    state.setEnrollment({ ...state.enrollment!, state: step % 2 ? 'org-listed' : 'hub-confirmed' });
+    await adopting;
+    expect(state.org!.highWater).toBe(highWater);
+  }
+});

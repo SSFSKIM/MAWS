@@ -38,17 +38,44 @@ describe('parseMessageAgent', () => {
       '@4f2a91c0 → builder: sent (woken)', 'planner: recorded (on studio)',
       `note: @planner is now @lead${PLANNER}`,
     ].join('\n'));
-    expect(to.map(({ name, delivery, why }) => [name, delivery, why])).toEqual([[null, 'sent', null], ['builder', 'sent', null], [null, 'sent', null], [null, 'sent', null]]);
+    expect(to.map(({ name, delivery, machine }) => [name, delivery, machine])).toEqual([[null, 'kept', 'studio'], ['builder', 'sent', null], [null, 'sent', null], [null, 'sent', null]]);
+  });
+
+  it('keeps the refs of what it recorded, one for each log, and not those of the copies', () => {
+    const refs = (text: string, isError = false) => parseMessageAgent({ to: ['@planner', '@platform/builder'], message: 'Ship it.' }, { text, isError })!.refs;
+    expect(refs('recorded 77d0e1b2:12 in acme\nrecorded 77d0e1b2:4 in release notes\ncopy 77d0e1b2:13 in home\nplanner: sent\nbuilder: recorded (on mini)')).toEqual([
+      { ref: '77d0e1b2:12', project: 'acme' }, { ref: '77d0e1b2:4', project: 'release notes' },
+    ]);
+    expect(refs('nothing was sent', true)).toEqual([]);
+    expect(parseMessageAgent({ to: '@planner', message: 'Ship it.' }, null)!.refs).toEqual([]);
+  });
+
+  // What was only written on this machine is never told as sent
+  it.each([
+    ['recorded (on mini)', 'kept', null, 'mini'],
+    ['written here, on its way to mini; not known yet whether it arrives', 'kept', null, 'mini'],
+    ['recorded (on mini): the session is stopped, and its machine wakes it with this', 'kept', 'the session is stopped, and its machine wakes it with this', 'mini'],
+    ['recorded; the endpoint decides its delivery', 'kept', 'the endpoint decides its delivery', null],
+    ['awaiting-admission', 'waiting', 'given to its session or about to be; not seen in its conversation yet', null],
+    ['recorded: its process is starting, and the daemon delivers it', 'waiting', 'its process is starting, and the daemon delivers it', null],
+    ['recorded and held on mini: the session is stopped and is not woken: its directory is gone; it is pushed when a process of it runs again before it ends (three days stopped, or a retire), else it stays in the log', 'held', 'the session’s folder is gone', 'mini'],
+    ['recorded and held (held:lane) on mini: MAWS stopped the session to save memory; it gets this once MAWS runs it again', 'held', 'MAWS stopped the session to save memory; it gets this once MAWS runs it again', 'mini'],
+    ['recorded and held on mini: the session is stopped, and a session its human opened is not woken', 'held', 'the session is stopped, and a session its human opened is not woken', 'mini'],
+    ['recorded: mini admits nothing from another machine, and refuses it there', 'failed', 'mini takes nothing from other machines', 'mini'],
+    ['written there, or so it seems', 'unknown', 'written there, or so it seems', null],
+  ])('reads "%s" as %s', (said, delivery, why, machine) => {
+    const [one] = read('@planner', `recorded 77d0e1b2:12 in acme\nplanner: ${said}\nnote: \`sminos fate acme/77d0e1b2:12\` says what became of it; you are told if mini says it did not arrive`);
+    expect(one).toMatchObject({ delivery, why, machine });
   });
 
   it.each([
     ['sent', 'sent', null],
-    ['recorded (on studio): the session is stopped, and its machine wakes it with this', 'sent', null],
+    ['woken', 'sent', null], ['sent (woken)', 'sent', null],
     ['recorded and held (held:lane): MAWS stopped the session to save memory; it gets this once MAWS runs it again', 'held', 'MAWS stopped the session to save memory; it gets this once MAWS runs it again'],
     ['pending', 'held', 'pending'],
-    ['recorded: studio admits nothing from another machine, and refuses it there', 'failed', 'recorded: studio admits nothing from another machine, and refuses it there'],
+    ['recorded: studio admits nothing from another machine, and refuses it there', 'failed', 'studio takes nothing from other machines'],
     ['failed: the bridge refused it', 'failed', 'the bridge refused it'],
-    ['sent? (woken)', 'unknown', 'sent? (woken)'],
+    ['sent? (woken)', 'unknown', 'it may have been handed over'],
     ['recorded', 'unknown', 'recorded, not pushed to it'],
     ['folded twice and posted', 'unknown', 'folded twice and posted'],
   ])('reads "%s" as %s', (said, delivery, why) => {
@@ -84,6 +111,7 @@ describe('parseMessageAgent', () => {
   it('claims nothing where a line could be either of two recipients', () => {
     const text = (second: string) => `planner: sent\nplanner: ${second}`;
     expect(brief(['@acme/planner', '@platform/planner'], text('sent'))).toEqual([['sent', null], ['sent', null]]);
+    expect(read(['@acme/planner', '@platform/planner'], 'planner: recorded (on mini)\nplanner: recorded (on studio)')).toMatchObject([{ delivery: 'kept', machine: null }, { delivery: 'kept', machine: null }]);
     expect(brief(['@acme/planner', '@platform/planner'], text('pending'))).toEqual([['unknown', null], ['unknown', null]]);
     expect(brief(['@4f2a91c0', '@77d0e1b2'], 'planner: sent\nbuilder: pending')).toEqual([['unknown', null], ['unknown', null]]);
     expect(brief(['@planner', '@builder'], 'recorded 77d0e1b2:12 in acme\nplanner: sent\nbuil')).toEqual([['sent', null], ['unknown', null]]);
@@ -93,6 +121,8 @@ describe('parseMessageAgent', () => {
   it('sums a broadcast up by its worst delivery', () => {
     const head = '@all in acme: 3 sessions in acme\nrecorded 77d0e1b2:12 in acme\n';
     expect(brief('@acme/all', `${head}planner${PLANNER}: sent\nbuilder${BUILDER}: sent`)).toEqual([['sent', null]]);
-    expect(brief('@acme/all', `${head}planner${PLANNER}: sent\nbuilder${BUILDER}: sent?\ntester${TESTER}: sent`)).toEqual([['unknown', '2 sent, 1 not confirmed']]);
+    expect(brief('@acme/all', `${head}planner${PLANNER}: sent\nbuilder${BUILDER}: sent?\ntester${TESTER}: sent`)).toEqual([['unknown', '2 handed over, 1 not known']]);
+    expect(read('@acme/all', `${head}planner${PLANNER}: sent\nbuilder${BUILDER}: recorded (on mini)\ntester${TESTER}: recorded (on studio)`)[0]).toMatchObject({ delivery: 'kept', why: '1 handed over, 2 only written here', machine: null });
+    expect(read('@acme/all', `${head}builder${BUILDER}: recorded (on mini)\ntester${TESTER}: recorded (on studio)`)[0]).toMatchObject({ delivery: 'kept', why: null, machine: null });
   });
 });

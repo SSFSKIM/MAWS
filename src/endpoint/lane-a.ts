@@ -24,6 +24,7 @@
 import { KEPT_S, type Action, type RefusalReason } from 'org-protocol';
 import type { AcceptedAt } from '@shared/ipc/schema/lane-a';
 import type { RemoteChannel } from './channels';
+import type { MediaPart, TerminalMedia } from './media';
 import type { DrawRefusal, QueryAnswer, Rl10, RpcResult } from './rl10/link';
 import type { SessionTarget } from './sources';
 
@@ -35,6 +36,7 @@ export const LANE_A_MAX = 100_000;
 
 export type LaneAContext = {
   rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
+  media?: TerminalMedia;
   hold(reason: string): () => void;
   now(): number;
   /** The cap on held copies (LANE_A_MAX). */
@@ -160,6 +162,16 @@ export class LaneA {
     // The sender's standing may have moved while it waited (P5 O7 M5a's milestone review): asked here, nothing awaited
     // between this and the `rpc`, which checks the launch again but not the standing.
     if (!stands()) return DECISION_MOVED;
+    // Consume a prefix only in the step that sends it. A cut during admission leaves the
+    // sender free to retry the final part once the ledger confirms nothing arrived.
+    if (action.action === 'sminos.mediaCommit') {
+      if (!this.ctx.media) return 'unavailable';
+      try {
+        action = { ...action, action: 'sminos.media', args: this.ctx.media.finish(who, action.args as MediaPart) };
+      } catch {
+        return 'malformed';
+      }
+    }
     // Sent through `rpc`, which checks the launch again: it may have moved while sminos was asked.
     const sent = this.ctx.rl10.rpc(action, who, fingerprint, target);
     if (!sent.ok) return sent.reason;

@@ -74,6 +74,7 @@ import { backToTabs, cardHeading, mainTabById, mainTabs, moveSideTab, openAppDes
 import { terminalSession, type TerminalSession } from './support/lane-a'; // RW10 G1
 import { rowOf as fleetRow } from './support/fleet-scene'; // RW10 G1
 import { goOnWithTranscript, seedTranscript, SideJournal, slugOf } from './support/side-replay';
+import { FINISHED_TURN_LINE } from './support/turn-line';
 import { listHeading, newChatIn, openEveryList, openFolds, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
 import { clickRevealed } from './support/hover';
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
@@ -3486,7 +3487,7 @@ const toastsOf = (page: Page) => page.locator('[data-toast-viewport]');
  * machine's own project takes no row key on A, so the session's row stays under B's machine row however its listing,
  * its record and B's registry entry reach A, and in whichever order they arrive (ticket 644's filing).
  */
-async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true; search?: { terminal: PlaneRow[]; direct: boolean } }, held: Held) {
+async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true; prepare?: (paths: { claudeConfigDir: string; checkout: string }) => void; direct?: boolean; search?: { terminal: PlaneRow[]; direct: boolean } }, held: Held) {
   const checkout = join(opts.root, 'b-checkout');
   const journals = join(opts.root, 'journals');
   for (const dir of [checkout, journals]) mkdirSync(dir);
@@ -3507,6 +3508,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
         }
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
+        opts.prepare?.({ claudeConfigDir, checkout });
       },
     },
   }));
@@ -3528,10 +3530,10 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   /** One more turn of B's own, written over its machine.sock as its own app's composer would. */
   const sendOnB = (content: string) => b.request('session.send', { appSessionId: app, content });
   const engine = (await status())?.engineSessionId ?? opts.journal.sessionId;
-  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.search?.direct ?? false), MAWS_MACHINE_NAME: 'A' } }));
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct ?? opts.search?.direct ?? false), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
-  await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
+  await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up\n${mainSaid(page)}` }).toBe('up');
   const bProject = machineProjectId((await scene.org.chain()).org, B_NAME);
   await scene.sminos.list({ engine, app, owners: [scene.member], project: bProject, title: opts.title, cwd: checkout });
   await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === app), { timeout: 60_000, message: `B's session is a row of A's\n${mainSaid(page)}` }).toBe(true);
@@ -3542,8 +3544,108 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
     await row.click();
     await quoting(expect(chatText(page, opts.firstReply).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
   }
-  return { scene, b, page, electron: a.app, turnOver, sendOnB, app, bProject };
+  return { scene, b, page, electron: a.app, turnOver, sendOnB, app, bProject, checkout };
 }
+
+// RW10 G7 (docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md, "In MAWS"): what became of the messages B's
+// sessions sent, as B's sminos publishes it (`fates/<engine session>.json`, written here as its courier writes it), at
+// their rows in A: of a session MAWS runs on B and of one a terminal there holds, live, forward and back, over the relay;
+// then A started again, its link direct, shows the same and goes on following.
+const FATE_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000e7';
+const FATE_TERMINAL = { engine: 'b0c0d0e0-0000-4000-8000-0000000000f7', title: 'B’s terminal session that wrote', launch: 'L-terminal-fates' };
+const FATE_PLANNER = '7a000001-0000-4000-8000-0000000000a7';
+test('RW10 G7: what became of the messages B’s sessions sent, at their rows in A, live over both routes, and the same after A starts again', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-fates-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-fates-'));
+  const held: Held = { scene: null, a: null };
+  const ask = { to: '@planner', message: 'The plans are ready.' };
+  const result = (n: number) => `recorded 0c0f3f0e:${n} in atlas\nplanner: recorded (on mini)`;
+  try {
+    const journal = new SideJournal(FATE_SESSION, join(root, 'b-checkout'));
+    const prompt = journal.prompt();
+    journal.permission(prompt, 'MessageAgent', ask, result(11), { asked: false });
+    journal.reply(prompt, 'I told the planner.');
+    journal.completed(prompt);
+    let rows: PlaneRow[] = [];
+    const { scene, b, page: first, app, bProject, checkout } = await laneBOpened({
+      root, aUserData, journal, first: 'Tell the planner.', firstReply: 'I told the planner.', title: 'B’s session that wrote', transcript: true,
+      prepare: (paths) => {
+        const [asked, called, answered, said] = [terminalRow(1, 'user', 'Tell the planner too.', paths.checkout), terminalRow(2, 'assistant', '', paths.checkout), terminalRow(3, 'user', '', paths.checkout), terminalRow(4, 'assistant', 'The planner knows.', paths.checkout)]
+          .map((row) => ({ ...(row as PlaneRow & { message: Record<string, unknown> }), sessionId: FATE_TERMINAL.engine }));
+        called!.message = { ...called!.message, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'toolu_f7_terminal', name: 'MessageAgent', input: ask }] };
+        answered!.message = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_f7_terminal', content: result(12), is_error: false }] };
+        rows = [asked!, called!, answered!, said!];
+        seedTranscript(paths.claudeConfigDir, paths.checkout, FATE_TERMINAL.engine, rows); // B's index keeps its record from here
+      },
+    }, held);
+    scene.sminos.laneA(bProject, { engine: FATE_TERMINAL.engine, title: FATE_TERMINAL.title, cwd: checkout, owners: [scene.member], launch: FATE_TERMINAL.launch, main: rows, agents: {}, subagents: [] });
+    /** The listing of the messages `engine` sent, rewritten whole by a rename. */
+    const publish = (engine: string, n: number, fate: { step: string; why?: string; machine?: string }) => {
+      const dir = join(b.sminosHome, 'fates');
+      mkdirSync(dir, { recursive: true });
+      const at = new Date().toISOString();
+      const messages = [{ id: `f7:${n}`, project: 'atlas', ref: `0c0f3f0e:${n}`, at, to: [{ n: 0, session: FATE_PLANNER, alias: 'planner', at, ...fate }] }];
+      writeFileSync(join(dir, `.${engine}.new`), JSON.stringify({ v: 1, session: engine, messages }), { mode: 0o600 });
+      renameSync(join(dir, `.${engine}.new`), join(dir, `${engine}.json`));
+    };
+    const show = async (page: Page, session: string, reply: string) => {
+      await sessionRow(page, addressOf(b.ref, session)).click();
+      await quoting(expect(chatText(page, reply).first()).toBeVisible({ timeout: 60_000 }), () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`);
+    };
+    const saysAt = async (page: Page, words: string | null) => {
+      const sent = main(page).locator('.transcript-peer[data-peer="outbound"]').filter({ visible: true });
+      await expect(async () => {
+        if ((await sent.count()) === 0) await main(page).getByRole('button', { name: FINISHED_TURN_LINE }).filter({ visible: true }).first().click(); // the turn's work, folded
+        await expect(sent).toHaveCount(1, { timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+      const state = sent.locator('.transcript-peer-state');
+      await quoting(words === null ? expect(state).toHaveCount(0, { timeout: 30_000 }) : expect(state).toHaveText(words, { timeout: 30_000 }), () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`);
+    };
+
+    await test.step('over the relay, a session MAWS runs on B: what the tool said, then each step as it is published, and back', async () => {
+      await saysAt(first, 'written here, on its way to mini');
+      publish(FATE_SESSION, 11, { step: 'left' });
+      await saysAt(first, 'on its way to mini');
+      publish(FATE_SESSION, 11, { step: 'held', why: 'cwd', machine: 'mini' });
+      await saysAt(first, 'held on mini');
+      publish(FATE_SESSION, 11, { step: 'entered', machine: 'mini' });
+      await saysAt(first, null);
+      publish(FATE_SESSION, 11, { step: 'left' }); // the owner's right on mini ended
+      await saysAt(first, 'on its way to mini');
+    });
+    await test.step('over the relay, a session a terminal on B holds: what was published before it was opened, and what is after', async () => {
+      publish(FATE_TERMINAL.engine, 12, { step: 'there', machine: 'mini' });
+      await expect(sessionRow(first, addressOf(b.ref, FATE_TERMINAL.engine))).toBeVisible({ timeout: 60_000 });
+      await show(first, FATE_TERMINAL.engine, 'The planner knows.');
+      await saysAt(first, 'waiting on mini');
+      publish(FATE_TERMINAL.engine, 12, { step: 'undelivered', why: 'read-only', machine: 'mini' });
+      await saysAt(first, 'not delivered');
+    });
+
+    await held.a!.app.close();
+    const again = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(true), MAWS_MACHINE_NAME: 'A' } }));
+    keepMainLines(again);
+    const { page } = again;
+    await expect.poll(async () => { const link = await machineOf(page, b.ref); return link && { state: link.state, carrier: link.carrier }; }, { timeout: 60_000, message: `A's link to B comes up directly\n${mainSaid(page)}` }).toMatchObject({ state: 'up', carrier: 'direct' });
+    await expandMachine(page, b.ref);
+    await test.step('A started again, its link direct: both say what they said, and go on following', async () => {
+      await show(page, app, 'I told the planner.');
+      await saysAt(page, 'on its way to mini');
+      publish(FATE_SESSION, 11, { step: 'handed', machine: 'mini' });
+      await saysAt(page, 'handed over');
+      await show(page, FATE_TERMINAL.engine, 'The planner knows.');
+      await saysAt(page, 'not delivered');
+      publish(FATE_TERMINAL.engine, 12, { step: 'there', machine: 'mini' });
+      await saysAt(page, 'waiting on mini');
+    });
+  } finally {
+    await held.a?.cleanup();
+    held.transcript?.();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link’s drop under one status line, and the reader keeps their place, their draft and no error; a message sent while the link is down says so and goes when sent again, or once by itself where the person chose that; then a Stop pressed in A ends B’s turn', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-place-')));
@@ -3660,6 +3762,125 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, Acceptance 3): B's key is replaced while a chat of
+// MAWS's runs there, a shell of it is open and a session of a terminal is listed. Begun and ended, also over B's restart and a
+// cut of A's way: nothing of it is seen. Begun again and approved: A's link goes once and comes back by itself, to the same
+// running turn and the same shell.
+const REKEY_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000da';
+for (const direct of [false, true]) {
+  test(`B with a new key while it is used, ${direct ? 'straight to it' : 'through the hub'}: an attempt that ends is never noticed, one approved takes A’s link once, and the running turn, the shell and a terminal’s session go on`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-rekey-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-rekey-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const journal = new SideJournal(REKEY_SESSION, join(root, 'b-checkout'));
+      journal.turn('Ready for a new key.');
+      journal.stoppedTurn(STOP_DELTAS); // a turn that only a Stop ends
+      const { scene, b, page, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Get ready.', firstReply: 'Ready for a new key.', title: 'B’s session over a new key', transcript: true, direct }, held);
+      const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-4000)}`;
+      const rows = [terminalRow(1, 'user', 'What changed here?', root), terminalRow(2, 'assistant', PANEL_REPLY, root)];
+      scene.sminos.laneA(PROJECT, { engine: PANEL_TERMINAL.engine, title: PANEL_TERMINAL.title, cwd: root, owners: [scene.member], launch: PANEL_TERMINAL.launch, main: rows, agents: {}, subagents: [] });
+      const linkState = async () => (await machineOf(page, b.ref))?.state ?? null;
+      const keyOnB = async () => (JSON.parse((await b.cli(['endpoint', 'keys', '--json'])).stdout) as { keyId: string; attempt?: { keyId: string } });
+      const enter = (code: string) => b.cli(['enroll', '--replace', '--json'], `${code}\n`);
+
+      await openSurface(page, 'Terminal');
+      const terminal = await shownTerminal(page);
+      const typed = async (mark: string) => {
+        await typeInTerminal(page, terminal, `echo ${mark}-$$-`);
+        let pid = '';
+        await quoting(expect.poll(async () => (pid = new RegExp(`${mark}-(\\d+)-`).exec((await terminalRows(page, terminal)).join(''))?.[1] ?? ''), { timeout: 60_000, message: `the shell answers ${mark}` }).not.toBe(''), () => terminalSaid(page, terminal));
+        return pid;
+      };
+      await expect.poll(async () => (await terminalRows(page, terminal)).some((row) => row.trim() !== ''), { timeout: 60_000 }).toBe(true);
+      const shell = await typed('first');
+      await sendOnB('Count slowly.');
+      await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first(), 'the running turn').toBeVisible({ timeout: 60_000 }), said);
+      const before = (await keyOnB()).keyId;
+
+      // each time A's link to B wasn't up, as A's window hears of it
+      await page.evaluate((ref) => {
+        const seen: string[] = ((window as unknown as { __links: string[] }).__links = []);
+        let last = 'up';
+        const look = async () => {
+          const answer = (await window.maws.invoke('machines.list' as never, undefined as never)) as { ok: boolean; value?: { machines: { ref: string; state: string }[] } };
+          const now = answer.value?.machines.find((m) => m.ref === ref)?.state ?? 'gone';
+          if (now !== last && last === 'up') seen.push(now);
+          last = now;
+          setTimeout(() => void look(), 25);
+        };
+        void look();
+      }, b.ref);
+      const drops = () => page.evaluate(() => (window as unknown as { __links: string[] }).__links.length);
+      // each time it was lost, one that came back before the window was told of it among them
+      const losses = () => (mainLines.get(page) ?? []).filter((line) => line.includes(b.ref) && line.includes('channel was lost')).length;
+      await keepAlerts(page);
+
+      await test.step('begun, and ended after its key was there to compare: nothing is seen of it', async () => {
+        const attempt = await scene.org.replace(B_NAME, enter);
+        expect(attempt.ran.status, `${attempt.ran.stdout}${attempt.ran.stderr}`).toBe(4);
+        expect(await keyOnB()).toMatchObject({ keyId: before, attempt: { keyId: expect.any(String) } });
+        await page.waitForTimeout(5_000);
+        expect(await attempt.end()).toBe('ended');
+        await expect.poll(async () => 'attempt' in (await keyOnB()), { timeout: 30_000, message: `B is told\n${said()}` }).toBe(false);
+        expect((await keyOnB()).keyId).toBe(before);
+        expect(await typed('ended'), 'the same shell').toBe(shell);
+        expect(await turnOver(), 'the turn runs').toBe(false);
+        expect([losses(), await drops()], 'A’s link stood throughout').toEqual([0, 0]);
+      });
+
+      await test.step('B started again and A’s way cut with an attempt under way: B is the machine it was, and the attempt still ends', async () => {
+        const attempt = await scene.org.replace(B_NAME, enter);
+        await b.restart({ between: () => (direct ? undefined : scene.aHub.cut()) });
+        if (!direct) scene.aHub.restore();
+        expect(await keyOnB()).toMatchObject({ keyId: before, attempt: { keyId: expect.any(String) } });
+        await expect.poll(linkState, { timeout: 120_000, message: `A's link again\n${said()}` }).toBe('up');
+        expect(await attempt.end()).toBe('ended');
+        await expect.poll(async () => 'attempt' in (await keyOnB()), { timeout: 30_000 }).toBe(false);
+        expect(await typed('restarted')).toBe(shell);
+        expect(await turnOver(), 'the turn runs').toBe(false);
+      });
+
+      await test.step('approved: A’s link goes once and comes back by itself, under B’s new key', async () => {
+        const attempt = await scene.org.replace(B_NAME, enter);
+        const next = (await keyOnB()).attempt!.keyId;
+        const [from, seen, at] = [losses(), await drops(), Date.now()];
+        const follow = scene.sminos.follows();
+        await attempt.list();
+        await expect.poll(async () => (await keyOnB()).keyId, { timeout: 60_000, message: `B changes over\n${said()}` }).toBe(next);
+        await expect.poll(losses, { timeout: 60_000, message: `A's link ends with the old key\n${said()}` }).toBeGreaterThan(from);
+        await expect.poll(linkState, { timeout: 120_000, message: `A's link under the new key\n${said()}` }).toBe('up');
+        test.info().annotations.push({ type: 'back after', description: `${Date.now() - at} ms from the approval` });
+        await page.waitForTimeout(5_000);
+        expect(losses() - from, 'once').toBe(1);
+        expect((await drops()) - seen, 'and at most once in what the window shows').toBeLessThanOrEqual(1);
+        await follow(); // sminos, on the socket B opened under its new key
+        expect(await typed('rekeyed'), 'the same shell').toBe(shell);
+        await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first()).toBeVisible({ timeout: 60_000 }), said);
+        expect(await turnOver(), 'the turn runs').toBe(false);
+        await expect(primaryOf(page)).toHaveText('Stop', { timeout: 30_000 });
+        await primaryOf(page).click();
+        await expect.poll(turnOver, { timeout: 60_000, message: `the Stop reaches B\n${said()}` }).toBe(true);
+        expect(await alertsSeen(page), 'no error drawn in the pane').toEqual([]);
+      });
+
+      await test.step('a terminal’s session on B opens in A as before', async () => {
+        await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === PANEL_TERMINAL.engine), { timeout: 60_000, message: said() }).toBe(true);
+        const row = sessionRow(page, addressOf(b.ref, PANEL_TERMINAL.engine));
+        await expect(row).toBeVisible({ timeout: 30_000 });
+        await row.click();
+        await quoting(expect(chatText(page, PANEL_REPLY).first(), 'its transcript').toBeVisible({ timeout: 60_000 }), said);
+      });
+    } finally {
+      held.transcript?.();
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 // RW5's saved copy (docs/doperpowers/specs/2026-12-29-rw5-saved-report.md): A quits with B's session open and the reader
 // scrolled up, and starts again with no way to B. What only the whole path shows: the window's last hand-over as it goes and
@@ -4481,6 +4702,10 @@ for (const direct of [false, true]) {
       });
 
       await test.step('a permission: under Needs attention, and allowed from its card there', async () => {
+        // B follows the terminal's bridge already: what is timed is one request, not B's first look at it
+        const asB = async () => (await b.request<{ states: { bridge: string }[] }>('laneA.list')).states.map((state) => state.bridge);
+        console.log(`[e2e-remote] G1 bridge at the start: ${JSON.stringify(await asB())}`);
+        await expect.poll(asB, { timeout: 30_000 }).toEqual(['live']);
         measured.permission = await quoting(drawn(() => bridge.raise({ request: 'toolu_ls', tool: 'Bash', input: { command: 'ls -la' } }), waits), said);
         await expect(waitingRow(page, address, 'Needs approval')).toBeVisible();
         await badge('1');
@@ -4546,11 +4771,11 @@ for (const direct of [false, true]) {
         await quoting(expect(silent).toBeVisible({ timeout: 60_000 }), said);
         measured.named = Date.now() - from;
         await menu(a.app, 'attention.next');
-        await expect(page.locator('[data-toast-viewport]').getByText(`${B_NAME} hasn’t reported`).first(), 'the jump key says it').toBeVisible();
+        await expect(page.locator('[data-toast-viewport]').getByText(`Nothing needs you, but ${B_NAME} hasn’t reported.`).first(), 'the jump key says it').toBeVisible();
         await shoot('not-reported');
         await fleetRow(page).click();
         await page.locator('[data-fleet-bar]').filter({ visible: true }).getByRole('button', { name: /^Questions/ }).click();
-        await expect(page.getByText(`${B_NAME} hasn’t reported`).filter({ visible: true }).first()).toBeVisible();
+        await expect(page.getByText('No questions here yet.').filter({ visible: true })).toContainText(`${B_NAME} hasn’t reported, so one may be waiting there.`);
         await expect(page.getByText('No question waits for you.')).toHaveCount(0);
         await shoot('not-reported-questions');
         await backToTabs(page);
