@@ -66,6 +66,7 @@ import { REMOTE_ACT_PENDING_MS, REMOTE_ATTACH_PENDING_MS } from '../src/shared/m
 import { worktreeDirName } from '../src/shared/sessions/worktree';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
+import { shellQuoted } from './support/connector-direct-checks';
 import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-scene';
 import { NativeRoute } from '../test/support/rw/route'; // RW9 F4: a slow way to B
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
@@ -2447,7 +2448,7 @@ process.stdin.on('data', bytes => {
 });
 process.stdout.write('\\x1b[?2004hReady for input\\r\\n');
 `);
-        await typeInTerminal(page, terminal, `'${process.execPath}' '${reader}' '${log}'`);
+        await typeInTerminal(page, terminal, [process.execPath, reader, log].map(shellQuoted).join(' '));
         await answers(terminal, 'Ready for input', 'B reads raw bytes with bracketed paste on');
         const received = () => existsSync(log) ? readFileSync(log, 'utf8') : '';
         const strip = tool().getByRole('status', { name: 'keys not sent' });
