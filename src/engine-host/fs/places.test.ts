@@ -235,6 +235,19 @@ describe('history.window', () => {
     stop();
   });
 
+  it('opens on an edge inside a long prompt with words on both sides, but not on another reading', async () => {
+    const file = new MemoryFileReader(lines(user('a', null, 'a'.repeat(70000))));
+    const { page, ask, stop } = setup(file);
+    const first = await page(place('a'));
+    const from = { on: first.after!, branch: first.branch };
+    const middle = await page(from);
+    expect(middle.pieces![0]!.from).toBeLessThan(first.pieces![0]!.to);
+    expect(middle.pieces![0]!.to).toBeGreaterThan(first.pieces![0]!.to);
+    file.replace(lines(user('b', null)));
+    expect(await ask(from)).toEqual({ is: 'stale' });
+    stop();
+  });
+
   it('finds a block and words inside long escaped and astral text; pieces meet on character boundaries', async () => {
     const part = '가"\n𐐀'.repeat(6500);
     const text = part + 'needle' + part;

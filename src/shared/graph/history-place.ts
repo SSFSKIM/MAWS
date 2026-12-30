@@ -30,6 +30,7 @@ export const HISTORY_WINDOW_MAX_ASK = 1024 * 1024;
 export const HistoryFromSchema = z.union([
   z.strictObject({ end: z.literal(true) }),
   z.strictObject({ around: PlaceSchema.pick({ message: true, block: true, words: true }) }),
+  z.strictObject({ on: HistoryEdgeSchema, branch: z.string().min(1) }), // around a Find match, inside a piece of text too
   z.strictObject({ before: HistoryEdgeSchema, branch: z.string().min(1) }),
   z.strictObject({ after: HistoryEdgeSchema, branch: z.string().min(1) }),
 ]);
