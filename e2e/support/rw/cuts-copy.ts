@@ -221,14 +221,14 @@ export async function copies(stage: TwoMachines): Promise<void> {
   const late: Awaited<ReturnType<typeof snapshot>>[] = [];
   for (const [i, client] of clients.entries()) {
     const { page } = client;
-    await (await stage.row(s, page)).click();
+    await stage.select(s, page);
     await stage.rest(page);
     await expect(main(page).getByText(retained).first()).toBeVisible(within);
     const live = JSON.stringify(await invoke(page, 'session.events', { appSessionId: s.id, afterSeq: null, limit: null, results: true }, b.ref));
     expect(onWire.every((mark) => live.includes(mark)), 'all excluded probes reached this client').toBe(true);
     late.push(await snapshot(client, s.address, backups[i], bundle));
     await diagnostics(client);
-    await (await stage.row(s, page)).click();
+    await stage.select(s, page);
     await expect(main(page).getByText(retained).first()).toBeVisible(within);
     audits[i]();
   }

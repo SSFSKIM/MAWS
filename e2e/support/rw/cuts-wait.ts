@@ -5,6 +5,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { WebContents } from 'electron';
+import { REMOTE_ACT_PENDING_MS } from '../../../src/shared/machine/remote-pending';
 import type { Intent } from '../../../src/shared/ipc/schema/intent';
 import type { OrgPolicy } from '../../../src/shared/ipc/schema/org';
 import type { Draft } from '../../../src/shared/ipc/schema/session';
@@ -66,7 +67,7 @@ if (process.env.MAWS_ENGINE_HOST_SPAWNER === 'mawsd' && process.argv.includes('-
 }
 
 async function open(stage: TwoMachines, s: Session, page = stage.page): Promise<void> {
-  await (await stage.row(s, page)).click();
+  await stage.select(s, page);
   await stage.tidy(page);
   await expect(main(page).locator(`[data-composer="${s.address}"]:visible`)).toBeVisible(within);
   await expect(message(page)).toBeEditable(within);
@@ -315,7 +316,9 @@ async function offlineEdit(stage: TwoMachines, s: Session, text: string): Promis
   const save = await commandGate(stage.native, s, 'drafts.set', 'observe');
   await cut(stage);
   await replace(stage.page, text);
-  await expect.poll(save.read, soon).toMatchObject({ seen: true, returned: true, admitted: false });
+  // Main holds an offline save for its full ordinary act budget. Only
+  // afterwards is this a stranded draft being recovered by the renderer.
+  await expect.poll(save.read, { timeout: REMOTE_ACT_PENDING_MS + 20_000 }).toMatchObject({ seen: true, returned: true, admitted: false });
 }
 
 // B's clear has a revision of its own, too. Reconnection alone must not silently resurrect it.

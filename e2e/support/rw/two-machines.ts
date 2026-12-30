@@ -309,6 +309,22 @@ export class TwoMachines {
 
   /** The session's row, found as a person finds it: by the sidebar's search. */
   row(s: Session, page = this.page) { return sessionRow(this.native, s, s.lane === 'app' ? 'B' : 'A', page); }
+  /** Search rows can be relabelled and disappear as a restored tab hydrates.
+   * Do not select it twice when the window has already brought it back. */
+  async select(s: Session, page = this.page): Promise<void> {
+    const open = page.locator(`[data-region="main"] [data-composer="${s.address}"]:visible`);
+    for (let tries = 0; tries < 5; tries++) {
+      if (await open.isVisible()) return;
+      const row = await this.row(s, page);
+      if (await open.isVisible()) return;
+      try {
+        await row.click({ timeout: 4_000 });
+        return;
+      } catch (error) {
+        if (!(error instanceof Error && error.name === 'TimeoutError') || tries === 4) throw error;
+      }
+    }
+  }
   /** The search put away and the first view back, as the sidebar stands while a person works. */
   async tidy(page = this.page): Promise<void> {
     await showView(page, 'Attention');

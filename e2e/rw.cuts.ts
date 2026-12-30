@@ -15,7 +15,7 @@ const within = { timeout: 30_000 };
 const line = (page: Page) => main(page).locator('[data-intent]:visible');
 
 async function open(stage: TwoMachines, s: Session, page = stage.page) {
-  await (await stage.row(s, page)).click();
+  await stage.select(s, page);
   await stage.rest(page);
   await expect(main(page).locator('[data-composer]:visible')).toHaveAttribute('data-composer', s.address, within);
   await expect(main(page).getByText(stage.lastRow(s)).last()).toBeVisible(within);
@@ -186,7 +186,7 @@ async function wake(stage: TwoMachines) {
 }
 
 for (const [name, body] of Object.entries({ before, controls, wake, waits, drafts, copies })) test('RW12: ' + name, async () => {
-  test.setTimeout(300_000);
+  test.setTimeout(name === 'drafts' ? 480_000 : 300_000);
   await isolated(async (scratch, input) => {
     const stage = await TwoMachines.start(scratch, {
       name, path: 'macos/relay/quick',
