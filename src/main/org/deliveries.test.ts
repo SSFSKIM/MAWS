@@ -604,6 +604,32 @@ describe('the pending state', () => {
     expect(a.disk().pending?.exposed).toEqual({ hub: false, machines: [M1] });
   });
 
+  // RW11 H3: only the hub says whether an enrollment still stands, so no machine gets its state before the hub has it.
+  it('is placed on no machine’s line while it lists a machine’s new key, until the hub took it', async () => {
+    const g = await genesis();
+    const a = await app([g], { roster: [M1] });
+    const { pub } = await generateSigningKey();
+    const pending = await next(g, NOW, async (s) => {
+      await revokeDevice('old')(s);
+      const listed = s.machines[0]!;
+      s.retired.push({ keyId: await keyId(listed.pub), pub: listed.pub, notAfter: s.issued, holder: { machine: listed.ref } });
+      listed.pub = pub;
+    });
+    await pend(a, pending, g);
+    const m = await machine([g]);
+    a.machines.set(M1, m);
+    await a.deliveries.send();
+    expect(m.runs).toEqual([]);
+    expect(a.disk().pending?.exposed.machines).toEqual([]);
+    await a.adopt([pending]);
+    await a.store.update((f) => {
+      f.pending = null;
+      return { next: f, value: undefined };
+    });
+    await a.deliveries.send();
+    expect(m.runs).toEqual([[1, 2]]);
+  });
+
   it('outlives the slot’s clearing across a crash', async () => {
     const g = await genesis();
     const a = await app([g], { roster: [M1] });
@@ -655,6 +681,15 @@ class FakeHub implements HubClient {
   }
   mintEnrollment(): never {
     throw new Error('unused');
+  }
+  attempts(): never {
+    throw new Error('no attempts here');
+  }
+  attempt(): never {
+    throw new Error('no attempts here');
+  }
+  endAttempt(): never {
+    throw new Error('no attempts here');
   }
   enrollmentKey(): never {
     throw new Error('unused');
