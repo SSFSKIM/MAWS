@@ -34,6 +34,8 @@ export interface Fault {
   name: FaultName;
   kind: FaultKind;
   blocks: readonly Activity[];
+  /** The part's own word for why it doesn't work, where it gave one. */
+  why?: PartSays['why'];
   words: string;
   /** For a row that holds the machine's name already; null: a row says nothing of it. */
   short: string | null;
@@ -94,7 +96,7 @@ const LINES = {
 const sminosSetup = (home: string): string =>
   `export PATH="$HOME/.local/bin:$PATH"; claude plugin marketplace add SSFSKIM/doperpowers && claude plugin marketplace update doperpowers && claude plugin install sminos@doperpowers && ${home}/plugins/marketplaces/doperpowers/sminos/bin/sminos setup`;
 
-const fault = (name: FaultName, kind: FaultKind, blocks: readonly Activity[], words: string, short: string | null, more: Partial<Pick<Fault, 'presses' | 'there' | 'asOf'>> = {}): Fault => ({ name, kind, blocks, words, short, presses: [], there: null, asOf: null, ...more });
+const fault = (name: FaultName, kind: FaultKind, blocks: readonly Activity[], words: string, short: string | null, more: Partial<Pick<Fault, 'why' | 'presses' | 'there' | 'asOf'>> = {}): Fault => ({ name, kind, blocks, words, short, presses: [], there: null, asOf: null, ...more });
 
 export const removedWords = (machine: string): string => `This Mac is no longer allowed on ${machine}`;
 /** A row's word for a machine this app keeps no link to: whether it answers, nobody here knows. */
@@ -159,7 +161,7 @@ function hostFault(part: 'chats' | 'terminals', { is, why }: PartSays, machine: 
     why === 'record' ? { words: `To restart it, run this on ${machine}:`, line: record }
     : why === 'stopped' ? { words: `To start it again, run this on ${machine}. What runs there goes on:`, line: LINES.maws }
     : { words: `Restarting ${machine} mends it.`, line: null }; // something holds its place that only the machine can end
-  return fault(part, 'service', blocks, words, row, { presses: [press, 'check'], there });
+  return fault(part, 'service', blocks, words, row, { ...(why !== undefined && { why }), presses: [press, 'check'], there });
 }
 
 function claudeFault({ is, settings }: PartSays, machine: string, blocks: readonly Activity[]): Fault | null {
@@ -285,6 +287,16 @@ export function conditionOf(entry: MachineState, now: number, given: Omit<LinkWh
   ) as Condition['does'];
   faults.sort((a, b) => weight(a) - weight(b));
   return { ...base, does, faults, first: faults[0] ?? null, parts: claude === undefined ? parts : { ...parts, claude } };
+}
+
+/**
+ * Whether what runs there is told only as it was last heard, of a machine that is reached: the part that knows of it has
+ * stopped. sminos tells of the sessions in a terminal.
+ */
+export function heardLast(entry: Pick<MachineState, 'said'> | undefined, of: 'chats' | 'terminals' | 'sminos'): boolean {
+  const heard = entry?.said?.heard;
+  const is = heard?.live === true ? heard.facts?.parts[of]?.is : undefined;
+  return is === 'down' || is === 'restarting' || is === 'missing';
 }
 
 /** Why the activity can't be begun there now, or null: only what is so now closes it, never what was found a while ago. */

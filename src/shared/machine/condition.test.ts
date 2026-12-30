@@ -189,6 +189,7 @@ describe('when a machine was last heard from', () => {
     const down = machine(DOWN);
     expect(lastWord(down, 5, ago(DAY))).toBe(5);
     expect(lastWord(down, null, ago(9 * DAY))).toBe(NOW - DAY);
+    expect(lastWord(down, null, ago(1_000)), 'no row is younger than the last word').toBe(NOW - 1_000);
     expect(lastWord({ ...down, generation: 0 }, null, ago(9 * DAY))).toBe(NOW - 9 * DAY);
     expect(lastWord({ ...down, generation: 0 }, null, undefined)).toBeNull();
     expect(lastWord(machine(), null, ago(DAY))).toBeNull();

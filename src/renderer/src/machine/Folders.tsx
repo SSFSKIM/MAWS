@@ -39,7 +39,7 @@ export function Folders({ entry, condition, now }: { entry: MachineState; condit
         <>
           <ul className="m-0 list-none p-0">{shown.map((row) => <Folder key={row.project.id} row={row} away={away} chat={chat} now={now} machine={entry} />)}</ul>
           {shown.length < rows.length && <button type="button" className={MORE} onClick={() => setAll(true)}>{MACHINE.showAll(rows.length)}</button>}
-          {away && <p className="m-0 px-2 pt-[3px] pb-[5px] text-ui-sm text-fg-muted">{MACHINE.keptAsDraft(entry.name)}</p>}
+          {away && <p className="m-0 px-2 pt-[3px] pb-[5px] text-ui-sm text-fg-muted">{MACHINE.keptAsDraft(condition.first?.name === 'here' ? null : entry.name)}</p>}
         </>
       )}
     </Part>

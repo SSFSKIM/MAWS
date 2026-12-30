@@ -123,6 +123,7 @@ describe('what it says of a machine', () => {
     expect(part('works')!.textContent).toMatch(/Not known now\. At .* everything did\./);
     expect(part('running')!.textContent).toContain('Whether they still run isn’t known.');
     expect(acts()).toEqual(['Try now']);
+    expect(part('folders')!.textContent).toContain('kept as a draft until studio is back');
     expect(checks()).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: 'Try now' }));
     expect(checks()).toBe(2);
@@ -164,6 +165,18 @@ describe('what it says of a machine', () => {
     act(() => useMachines.getState().setLoaded(OTHER_MACHINE));
     expect(part('running')!.textContent).toContain('Nothing of yours runs there now.');
     expect(part('folders')!.textContent).toContain('None of your projects has a folder there yet.');
+  });
+
+  it.each([
+    ['chats', 'Chats, as last heard:Redraw the coast', 1],
+    ['terminals', 'Terminals, as last heard:make deploy', 0],
+  ] as const)('tells what ran as it was last heard once the part that runs %s has stopped, its ring still', (name, words, ring) => {
+    useTerminals.setState({ terminals: [{ id: 't1', machine: OTHER_MACHINE, status: 'running', title: 'make deploy', cwd: '/srv/www', appSessionId: addressOf(OTHER_MACHINE, 'b1'), label: 'Terminal' }] as never });
+    roster(studio(parts({ [name]: { is: 'down', why: 'stopped' } })));
+    page();
+    expect(part('running')!.textContent).toContain(words);
+    expect(within(part('running')!).queryAllByRole('img', { name: 'Running when last heard' })).toHaveLength(ring);
+    expect(part('running')!.querySelectorAll('.animate-spin')).toHaveLength(1 - ring);
   });
 
   it('whose Claude Code isn’t signed in: the line that mends it there, Check again, and no New chat', () => {

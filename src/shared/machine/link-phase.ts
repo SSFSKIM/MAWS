@@ -32,6 +32,7 @@ export const showsOffline = (phase: LinkPhase): boolean => phase === 'offline' |
 export function lastWord({ state, since, generation }: Pick<MachineState, 'state' | 'since' | 'generation'>, lost: number | null, seen: string | undefined): number | null {
   if (lost !== null) return lost;
   if (state === 'up') return null; // since when what is missing is missing, nobody noted
-  const at = Date.parse((state === 'down' && generation > 0 ? since : seen) ?? '');
-  return Number.isFinite(at) ? at : null;
+  // a link that went hears nothing more, but its rows may still have come by the org
+  const at = Math.max(...[state === 'down' && generation > 0 ? since : undefined, seen].map((time) => Date.parse(time ?? '') || 0));
+  return at === 0 ? null : at;
 }
