@@ -705,6 +705,7 @@ describe('the stream’s answer', () => {
 // launches over a real link (test/lane-b/remote.test.ts) do not meet.
 describe('the launch held here', () => {
   const at = (seconds: number) => `2026-10-31T00:00:0${seconds}.000Z`;
+  const batches = (l: ReturnType<typeof lab>) => l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map((e) => e.id);
   const said = (seq: number): SessionEvent => ({ ...notice('L1', seq, 0), at: at(seq) });
   const exited = (seq: number) => ({ ...said(seq), kind: 'process.exited', code: 0, signal: null, reason: 'stop', lostAttentionCount: 0, budget: null }) as unknown as SessionEvent;
   const state = (events: unknown[], more: Record<string, unknown> = {}) => ({ status: statusOf('L1'), queue, pendingItems: [], catalog, rows: [], opening: { launchId: 'L1', events, light: [], lastSeq: events.length, lastIdx: 0, lightThrough: null }, ...more });
@@ -852,6 +853,40 @@ describe('the launch held here', () => {
       return sub;
     }
 
+    it.each(['replay', 'empty'] as const)('rechecks a missing opening on a successor before accepting its journal: %s', async (answer) => {
+      const l = light();
+      const sub = await first(l);
+      const none = { epoch: 'L1', seq: 0 };
+      sub.sink.paused('offline');
+      sub.sink.subbed('snapshot', none);
+      sub.sink.snapshot(none, state([], { opening: undefined }));
+      deliver(sub, { epoch: 'L1', seq: 1, idx: 0 }, said(1)); // the fallback's replay cannot mix into the copy
+      await vi.advanceTimersByTimeAsync(0);
+      expect(openings(l)).toHaveLength(1);
+      expect(batches(l)).toEqual([]);
+      expect(await l.session.open()).toBe(true);
+      expect(seqs(openings(l).at(-1)!)).toEqual([1, 5, 6]);
+      await vi.advanceTimersByTimeAsync(1500);
+      const next = l.link.open()[0]!;
+      const held = { epoch: 'L1', seq: 6, idx: 0 };
+      expect(next).not.toBe(sub);
+      expect(next.request).toMatchObject({ cursor: held, build: 'B1', first: true });
+      if (answer === 'replay') {
+        next.sink.subbed('replay', held);
+        next.sink.snapshot(held, state([], { opening: undefined }));
+        deliver(next, { epoch: 'L1', seq: 7, idx: 0 }, said(7));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(openings(l)).not.toContain(null);
+        expect(batches(l)).toEqual([said(7).id]);
+      } else {
+        next.sink.subbed('snapshot', none);
+        next.sink.snapshot(none, state([], { opening: undefined }));
+        expect(openings(l).at(-1)).toBeNull();
+        expect(await l.session.open()).toBe(false);
+        expect(l.logs.some((line) => line.includes('journal'))).toBe(true);
+      }
+    });
+
     it('asks for the first answer, and for no content with it', async () => {
       const recentContent = vi.fn(() => async () => ({ ok: true, value: { recent: null } }) as const);
       const l = light({ recentContent });
@@ -977,7 +1012,6 @@ describe('the launch held here', () => {
 
   // "Coming back to a session": its last tab let it go, and one opens it again
   describe('come back to', () => {
-    const batches = (l: ReturnType<typeof lab>) => l.of('session.eventBatch').flatMap((b) => b.events as SessionEvent[]).map((e) => e.id);
     const sendOf = (l: ReturnType<typeof lab>) => (l.lastState() as { controls: Record<string, unknown> }).controls.send;
     async function back(before: ReturnType<typeof lab>) {
       const { value } = before.session.kept()!;

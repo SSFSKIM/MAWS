@@ -322,6 +322,8 @@ export class RemoteSession {
   #starting: { gap: boolean } | null = null;
   /** RW5: the machine answered the stream with no opening, or what it opened is another process's by now: `session.events` reads the session. */
   #plain = false;
+  /** An older endpoint may send no opening while the successor folds this launch. */
+  #retriedEmpty: OpeningBasis | null = null;
   /** RW5: an opening could not be read whole in this run: the stream is asked for none again. */
   #unlit = false;
   /** RW5: where the windows stand: given nothing; at `#held`'s place, or whole before a launch to come; or nobody knows. */
@@ -756,6 +758,7 @@ export class RemoteSession {
         this.#refusedWhileOpening = 0;
         this.state.launch = at.epoch;
         this.#ran = null;
+        if (mode === 'replay') this.#retriedEmpty = null;
         if (this.#returned && mode === 'replay' && !this.#view.state().verifies) this.#returned = false;
         this.#tellPendingGap();
         this.#starting = null;
@@ -776,12 +779,14 @@ export class RemoteSession {
         this.#starting = null;
         const opening = starting === null || !isObject(value) ? null : this.#readOpening(value.opening);
         if (starting !== null && opening === null) {
+          if (this.#retryEmpty(at.epoch)) return;
           this.#withoutOpening();
           starts('snapshot', starting.gap, at.epoch);
         }
         if (!this.#view.state().verifies) this.#returned = false; // no mark will say so: what it sends stands, as ever
         this.#parts(at.epoch, value, opening);
         if (opening !== null) {
+          this.#retriedEmpty = null;
           this.state.stream = 'live';
           this.#answeredWith(this.#take(opening) ? 'replay' : 'snapshot');
         }
@@ -1099,9 +1104,31 @@ export class RemoteSession {
     return true;
   }
 
+  /** The first snapshot without an opening on the same launch may just have
+   * raced adoption. Drop that subscription before its journal starts arriving;
+   * ask again once from *our* place, not the empty snapshot's new cursor. */
+  #retryEmpty(epoch: string): boolean {
+    const held = this.#held;
+    if (held?.basis.build == null || held.basis.launchId !== epoch || !peerLists(this.link, FIRST_ANSWER_CAPABILITY)) return false;
+    if (this.#retriedEmpty === held.basis) {
+      this.#deps.log(`lane B: ${this.link.name}/${this.state.app}: first answer still missing on resubscription; falling back to the journal`);
+      return false;
+    }
+    this.#retriedEmpty = held.basis;
+    this.#token = {};
+    this.#sub?.close();
+    this.#sub = null;
+    this.#cursor = { epoch, ...held.launch.place };
+    this.state.stream = 'paused';
+    this.publish();
+    this.#retry.after(1000, () => void (this.#running && this.#sub === null && this.#subscribe()));
+    return true;
+  }
+
   /** The stream starts over with no opening: an older engine host's, whose launch the windows read. */
   #withoutOpening(): void {
     this.#plain = true;
+    this.#retriedEmpty = null;
     this.#recent = null;
     // Even a window already on the journal fallback can be showing a previous
     // build's events at these places. A snapshot without an opening proves no join.
@@ -1133,6 +1160,7 @@ export class RemoteSession {
     this.#olderRows = null;
     this.#returned = false;
     this.#starting = null;
+    this.#retriedEmpty = null;
     this.#windows = quiet && this.#windows !== 'nothing' ? 'unsure' : 'nothing';
     for (const answer of [...this.#asks]) answer(false);
   }
