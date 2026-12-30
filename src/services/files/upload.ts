@@ -16,7 +16,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { MAX_SEND_CONTENT_JSON_BYTES, MAX_SEND_DOCUMENT_BYTES } from '@shared/engine/session-state-store';
 import { REMOTE_UPLOAD_PART_BYTES, UPLOAD_FILE_MAX_BYTES, UPLOAD_ID_PATTERN, UPLOAD_KEPT_MS, type FilesReadUploadsInput, type FilesReadUploadsOutput, type FilesUploadInput, type FilesUploadOutput, type UploadDocumentBlock, type UploadPart } from '@shared/ipc/schema/files';
 import type { SpineView } from '@shared/spine/view';
-import { AlreadyThere, confirmOpens, excludeUploads, promoteStaged, readUpload, rootOf, saveFiles, stagePart, Unconfirmed, Unsafe, uploadId, uploadRecords, type UploadRecords } from '../fs/upload-roots';
+import type { StandingFolder } from '../folders/bindings';
+import { AlreadyThere, checkStart, confirmOpens, excludeUploads, promoteStaged, readUpload, rootOf, saveFiles, stagePart, Unconfirmed, Unsafe, uploadId, uploadRecords, type UploadRecords } from '../fs/upload-roots';
 import type { GitRun } from '../git/runner';
 import { MEDIA_TYPES, typeOf } from '../lane-a/media';
 import { admittedFolder, allowlistOf, goneCheckout, type AllowlistRecord } from './allowlist';
@@ -64,11 +65,17 @@ const refused = (reason: string): { status: 'refused'; reason: string } => ({ st
 // call, decided once, before a root is recorded, the exclude file is touched or a byte is written or read: the session's
 // working folder as the admission takes it (`admittedFolder`), so a folder only one of the record's facts names is used
 // only while it is a registered work tree of the record's repository, and then as the realpath the check ran on. The
-// record's own folder resolves as lane A resolves its bridge's cwd (links above it are the session's own spelling). What
-// is not pinned: the directory at that pathname between the admission and the walk that writes (tech-debt tracker).
-type Base = { base: string } | { refusal: string };
+// record's own folder resolves as lane A resolves its bridge's cwd (links above it are the session's own spelling).
+// RW10 G6: a remote chat without a conversation still belongs to the folder it started in. The host checks it on
+// every part and on readback. Null means an unproven start, undefined an ordinary session with a working folder.
+export type UploadStart = (id: AppSessionId) => Promise<Pick<StandingFolder, 'path' | 'anchor'> | null | undefined>;
+type Destination = { base: string; anchor?: StandingFolder['anchor']; check?: () => void };
+type Base = Destination | { refusal: string };
 // Of a working folder that is gone, the folder the session's next message runs in (2026-12-23; Decision Log 26 there).
-async function baseOf(record: AllowlistRecord): Promise<Base> {
+async function baseOf(id: AppSessionId, record: AllowlistRecord, start?: UploadStart): Promise<Base> {
+  const folder = await start?.(id).catch(() => null);
+  if (folder === null) return { refusal: 'the chat’s starting folder has changed or can’t be confirmed' };
+  if (folder) return { base: folder.path, anchor: folder.anchor, check: checkStart(folder.path, folder.anchor) };
   const left = (await goneCheckout(record))?.runsIn ?? null;
   const directories: AllowlistRecord = left === null ? record : { directory: left, additionalDirectories: [], worktree: null };
   const admitted = await admittedFolder(directories, 'path');
@@ -90,6 +97,7 @@ function extensionOf(name: string, bytes: Buffer): string | null {
 }
 
 export interface UploadDeps {
+  start?: UploadStart;
   sessions: Pick<SpineView, 'record' | 'intent'>; // whose working directory: the record, else the setup intent's location
   roots: UploadRecords; // lane B's record (uploadRootsOf)
   git: GitRun; // the exclude's read of the repository's common directory
@@ -97,14 +105,14 @@ export interface UploadDeps {
   log(line: string): void;
 }
 
-export function createUpload({ sessions, roots, git, mint = uploadId, log }: UploadDeps): (input: FilesUploadInput) => Promise<FilesUploadOutput> {
+export function createUpload({ sessions, start, roots, git, mint = uploadId, log }: UploadDeps): (input: FilesUploadInput) => Promise<FilesUploadOutput> {
   const directoriesOf = allowlistOf(sessions);
   // P5 O7 M4 ("Uploads in parts"): one part of a remote upload staged after the parts before it (every part but the last
   // is REMOTE_UPLOAD_PART_BYTES, so the staged size says which index comes next), the whole bounded as one file is, and
   // at the last moved into the root under the name a one-call upload would give it, which alone answers its path.
-  const uploadPart = (base: string, id: AppSessionId, root: string, part: UploadPart, bytes: Buffer, name: string): FilesUploadOutput => {
+  const uploadPart = ({ base, check }: Destination, id: AppSessionId, root: string, part: UploadPart, bytes: Buffer, name: string): FilesUploadOutput => {
     try {
-      const staged = stagePart(base, id, part.upload, part.index * REMOTE_UPLOAD_PART_BYTES, bytes, UPLOAD_FILE_MAX_BYTES);
+      const staged = stagePart(base, id, part.upload, part.index * REMOTE_UPLOAD_PART_BYTES, bytes, UPLOAD_FILE_MAX_BYTES, check);
       if (staged === 'out-of-order') return refused('part out of order');
       if (staged === 'too-large') return refused(`the file exceeds ${UPLOAD_FILE_MAX_BYTES / 1024 / 1024} MiB, so nothing was saved`);
       if (!part.last) return { status: 'ok', paths: [] };
@@ -112,7 +120,7 @@ export function createUpload({ sessions, roots, git, mint = uploadId, log }: Upl
       const stored = promoteStaged(base, id, part.upload, (head) => {
         const ext = extensionOf(name, head);
         return ext === null ? `${upload}.0` : `${upload}.0.${ext}`;
-      });
+      }, check);
       return { status: 'ok', paths: [join(root, stored)] };
     } catch (error) {
       if (error instanceof AlreadyThere) return refused(`${error.file} is already there`);
@@ -127,9 +135,9 @@ export function createUpload({ sessions, roots, git, mint = uploadId, log }: Upl
     if (directories === null) return refused(sessions.record(id) === null && sessions.intent(id) == null ? `unknown app session: ${id}` : 'the session has no working directory');
     const separated = files.find((file) => /[/\\]/.test(file.name));
     if (separated) return refused(`${separated.name} has a path separator`);
-    const decided = await baseOf(directories);
+    const decided = await baseOf(id, directories, start);
     if ('refusal' in decided) return refused(`${decided.refusal}, so nothing was saved`);
-    const { base } = decided; // the one base of this call, whatever the record says later in it
+    const { base, check } = decided; // the one base of this call, whatever the record says later in it
     const root = rootOf(base, id);
     // P5 O7 M8: nothing written (the record, the exclude, a file) where no open can be confirmed to follow no link
     try {
@@ -139,17 +147,17 @@ export function createUpload({ sessions, roots, git, mint = uploadId, log }: Upl
       throw error;
     }
     try {
-      roots.record(id, root);
+      roots.record(id, root, decided.anchor);
     } catch (error) {
       return refused(`the upload could not be recorded (${errorText(error)}), so nothing was saved`);
     }
     try {
-      if (!(await excludeUploads(base, git))) log(`${id}: ${base} is in no repository; its uploads are not excluded from git`);
+      if (!(await excludeUploads(base, git, check))) log(`${id}: no repository; uploads are not excluded from git`);
     } catch (error) {
       if (error instanceof Unsafe) return refused(`the upload was not saved: ${error.message}`);
-      log(`${id}: ${root} was not excluded from git (${errorText(error)})`);
+      log(check ? `${id}: uploads were not excluded from git` : `${id}: ${root} was not excluded from git (${errorText(error)})`);
     }
-    if (part !== undefined) return uploadPart(base, id, root, part, Buffer.from(files[0]!.bytes, 'base64'), files[0]!.name);
+    if (part !== undefined) return uploadPart(decided, id, root, part, Buffer.from(files[0]!.bytes, 'base64'), files[0]!.name);
     const upload = mint();
     const named = files.map((file, n) => {
       const bytes = Buffer.from(file.bytes, 'base64');
@@ -157,7 +165,7 @@ export function createUpload({ sessions, roots, git, mint = uploadId, log }: Upl
       return { name: ext === null ? `${upload}.${n}` : `${upload}.${n}.${ext}`, bytes };
     });
     try {
-      const { names } = saveFiles(base, id, named, UPLOAD_FILE);
+      const { names } = saveFiles(base, id, named, UPLOAD_FILE, check);
       return { status: 'ok', paths: names.map((name) => join(root, name)) };
     } catch (error) {
       if (error instanceof AlreadyThere) return refused(`${error.file} is already there`);
@@ -180,17 +188,18 @@ export function createUpload({ sessions, roots, git, mint = uploadId, log }: Upl
 const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
 
 export interface UploadReaderDeps {
+  start?: UploadStart;
   sessions: Pick<SpineView, 'record' | 'intent'>; // whose working directory: as `files.upload` resolves it
   now?: () => number;
 }
 
-export function createUploadReader({ sessions, now = Date.now }: UploadReaderDeps): (input: FilesReadUploadsInput) => Promise<FilesReadUploadsOutput> {
+export function createUploadReader({ sessions, start, now = Date.now }: UploadReaderDeps): (input: FilesReadUploadsInput) => Promise<FilesReadUploadsOutput> {
   const directoriesOf = allowlistOf(sessions);
   return async ({ appSessionId, uploads }) => {
     const id = appSessionId as AppSessionId;
     const directories = directoriesOf(id);
     if (directories === null) return refused(sessions.record(id) === null && sessions.intent(id) == null ? `unknown app session: ${id}` : 'the session has no working directory');
-    const decided = await baseOf(directories);
+    const decided = await baseOf(id, directories, start);
     if ('refusal' in decided) return refused(decided.refusal);
     const { base } = decided;
     const blocks: UploadDocumentBlock[] = [];
@@ -198,7 +207,7 @@ export function createUploadReader({ sessions, now = Date.now }: UploadReaderDep
     for (const { uploadId: name } of uploads) {
       let read: ReturnType<typeof readUpload>;
       try {
-        read = readUpload(base, id, name, MAX_SEND_DOCUMENT_BYTES);
+        read = readUpload(base, id, name, MAX_SEND_DOCUMENT_BYTES, decided.check);
       } catch (error) {
         if (error instanceof Unconfirmed) return refused(error.message);
         if (error instanceof Unsafe) return refused(`${name} is a link or not a file of its own, so it was not attached`);

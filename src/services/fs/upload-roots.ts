@@ -28,7 +28,9 @@ import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, o
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { UPLOAD_KEPT_MS } from '@shared/ipc/schema/files';
+import type { Anchor } from '@shared/machine/registry';
 import { NotARepositoryError, type GitRun } from '../git/runner';
+import { anchorOf } from '../index/anchor';
 import { confirmOpenedSync, LinkOnTheWay, NO_LINK, OPENS_CONFIRMED, walkSync, WALKED } from './no-link';
 
 export const UPLOADS = ['.claude', 'desk-uploads'] as const; // under the working directory; the session's directory below
@@ -108,14 +110,32 @@ interface Pinned {
   path: string;
   dev: number;
   ino: number;
+  check?: Check;
+}
+
+type Check = () => void;
+
+// RW10 G6: until the first message, each walk answers to the same folder the host launched in. Check again after
+// opening a file, before using its descriptor: a move during the open may leave an empty file, never the attachment.
+export function checkStart(path: string, expected: Anchor): Check {
+  return () => {
+    const fd = openNoLink(path, constants.O_RDONLY | constants.O_DIRECTORY);
+    try {
+      const at = anchorOf(fstatSync(fd, { bigint: true }));
+      if (at.dev !== expected.dev || at.ino !== expected.ino || at.birth !== expected.birth) throw new Unsafe('the chat’s starting folder has changed');
+    } finally {
+      closeSync(fd);
+    }
+  };
 }
 
 // `path`, reached with no link on its way, if it is a directory: pinned.
-function pin(path: string): Pinned {
+function pin(path: string, check?: Check): Pinned {
+  check?.();
   const fd = openNoLink(path, constants.O_RDONLY | constants.O_DIRECTORY);
   try {
     const { dev, ino } = fstatSync(fd);
-    return { path, dev, ino };
+    return { path, dev, ino, check };
   } finally {
     closeSync(fd);
   }
@@ -123,7 +143,7 @@ function pin(path: string): Pinned {
 
 // Still the pinned directory, reached with no link on its way; Unsafe otherwise.
 function still(dir: Pinned): void {
-  const now = pin(dir.path);
+  const now = pin(dir.path, dir.check);
   if (now.dev !== dir.dev || now.ino !== dir.ino) throw new Unsafe(`${dir.path} is no longer the directory the upload walked: nothing is changed through it`);
 }
 
@@ -159,8 +179,8 @@ function mutate(under: Pinned, change: { mkdir: string } | { unlink: string } | 
 
 // The directory `path` and `below` it, each reached with no link on its way and pinned, `below` created 0700 where
 // missing when `create`: the pins, `path`'s first.
-function walk(path: string, below: readonly string[] = [], create = false): Pinned[] {
-  const pins = [pin(path)];
+function walk(path: string, below: readonly string[] = [], create = false, check?: Check): Pinned[] {
+  const pins = [pin(path, check)];
   for (const name of below) {
     const parent = pins.at(-1)!;
     if (create) {
@@ -170,7 +190,7 @@ function walk(path: string, below: readonly string[] = [], create = false): Pinn
         if (code(error) !== 'EEXIST') throw error;
       }
     }
-    pins.push(pin(join(parent.path, name)));
+    pins.push(pin(join(parent.path, name), check));
   }
   return pins;
 }
@@ -187,6 +207,7 @@ function writeNew(dir: Pinned, name: string, bytes: Buffer): void {
     throw error;
   }
   try {
+    dir.check?.();
     for (let at = 0; at < bytes.length; ) at += writeSync(fd, bytes, at);
   } catch (error) {
     closeSync(fd);
@@ -199,8 +220,8 @@ function writeNew(dir: Pinned, name: string, bytes: Buffer): void {
 // The files written under `base`, the session's resolved working directory, each under its given name (one `owned`
 // owns, so a rollback or a sweep can take it back): the root and the names in order. When one cannot be saved, the files this upload made are removed and
 // nothing else. Throws Unsafe (AlreadyThere for a name already there), or an OSError.
-export function saveFiles(base: string, session: string, files: readonly { name: string; bytes: Buffer }[], owned: OwnedFiles): { root: string; names: string[] } {
-  const pins = walk(base, [...UPLOADS, session], true);
+export function saveFiles(base: string, session: string, files: readonly { name: string; bytes: Buffer }[], owned: OwnedFiles, check?: Check): { root: string; names: string[] } {
+  const pins = walk(base, [...UPLOADS, session], true, check);
   const [parent, root] = pins.slice(-2) as [Pinned, Pinned];
   const names: string[] = [];
   try {
@@ -246,10 +267,10 @@ function clear(parent: Pinned, root: Pinned, names: readonly string[] | undefine
 // An upload's files removed (every file its lane owns, when none are named), its recorded path walked from `/` without
 // following a link, so a link an ancestor became since leads nowhere: whether it is done (a root already gone is). False
 // when anything on the way could not be reached safely or a mutation was refused, everything there left.
-export function removeFiles(root: string, owned: OwnedFiles, names?: readonly string[], staged?: OwnedFiles): boolean {
+export function removeFiles(root: string, owned: OwnedFiles, names?: readonly string[], staged?: OwnedFiles, check?: Check): boolean {
   let pins: Pinned[];
   try {
-    pins = walk(dirname(root), [basename(root)]);
+    pins = walk(dirname(root), [basename(root)], false, check);
   } catch (error) {
     return code(error) === 'ENOENT';
   }
@@ -270,11 +291,11 @@ export type UploadRead = { bytes: Buffer; writtenAt: number } | { missing: true 
 // most `max` bytes. A root or a file that is not there is missing; a file past `max` is not read. Throws Unsafe for a
 // link on the way, a link or anything but a regular file of its own at the name; Unconfirmed, before anything, where no
 // open can be confirmed.
-export function readUpload(base: string, session: string, name: string, max: number): UploadRead {
+export function readUpload(base: string, session: string, name: string, max: number, check?: Check): UploadRead {
   confirmOpens();
   let root: Pinned;
   try {
-    root = walk(base, [...UPLOADS, session]).at(-1)!;
+    root = walk(base, [...UPLOADS, session], false, check).at(-1)!;
   } catch (error) {
     if (code(error) === 'ENOENT') return { missing: true };
     throw error;
@@ -290,6 +311,7 @@ export function readUpload(base: string, session: string, name: string, max: num
     throw error;
   }
   try {
+    check?.();
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Unsafe(`${path} is not a regular file: nothing is read from it`);
     if (stat.nlink !== 1) throw new Unsafe(`${path} has other links: nothing is read through one`);
@@ -315,8 +337,8 @@ export function readUpload(base: string, session: string, name: string, max: num
 // The part at byte `offset` of upload `upload` appended to its staging: 'staged'; 'out-of-order' when what is staged
 // does not end at `offset` (nothing written); 'too-large' when the whole would pass `max` (the staging removed: it can
 // never complete). A write that fails is cut back to `offset` and thrown. Throws Unsafe for a link on the way.
-export function stagePart(base: string, session: string, upload: string, offset: number, bytes: Buffer, max: number): 'staged' | 'out-of-order' | 'too-large' {
-  const staging = walk(base, [...UPLOADS, session, STAGING], true).at(-1)!;
+export function stagePart(base: string, session: string, upload: string, offset: number, bytes: Buffer, max: number, check?: Check): 'staged' | 'out-of-order' | 'too-large' {
+  const staging = walk(base, [...UPLOADS, session, STAGING], true, check).at(-1)!;
   still(staging);
   const path = join(staging.path, upload);
   let fd: number;
@@ -327,6 +349,7 @@ export function stagePart(base: string, session: string, upload: string, offset:
     throw error;
   }
   try {
+    check?.();
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Unsafe(`${path} is not a regular file`);
     if (stat.nlink !== 1) throw new Unsafe(`${path} has other links: a part is never appended through one`); // a hard link to another file passes the no-link open
@@ -356,11 +379,12 @@ export function stagePart(base: string, session: string, upload: string, offset:
 // it), filled from the descriptor and checked whole, and removed when anything fails. Once the file is published the
 // staging's removal is best effort: a staging that cannot be removed now is the sweep's, and the upload stands. Throws
 // Unsafe for a link on the way, a staging that is not a regular file, or a root that is no longer the one walked.
-export function promoteStaged(base: string, session: string, upload: string, nameOf: (head: Buffer) => string): string {
-  const [root, staging] = walk(base, [...UPLOADS, session, STAGING]).slice(-2) as [Pinned, Pinned];
+export function promoteStaged(base: string, session: string, upload: string, nameOf: (head: Buffer) => string, check?: Check): string {
+  const [root, staging] = walk(base, [...UPLOADS, session, STAGING], false, check).slice(-2) as [Pinned, Pinned];
   const from = openNoLink(join(staging.path, upload), constants.O_RDONLY | constants.O_NONBLOCK);
   const name = ((): string => {
     try {
+      check?.();
       const stat = fstatSync(from);
       if (!stat.isFile()) throw new Unsafe(`${join(staging.path, upload)} is not a regular file`);
       if (stat.nlink !== 1) throw new Unsafe(`${join(staging.path, upload)} has other links: nothing is published from one`);
@@ -395,6 +419,7 @@ function publishFrom(dir: Pinned, name: string, from: number, size: number): voi
     throw error;
   }
   try {
+    dir.check?.();
     const chunk = Buffer.alloc(Math.min(size, 1024 * 1024));
     let at = 0;
     while (at < size) {
@@ -420,7 +445,7 @@ function publishFrom(dir: Pinned, name: string, from: number, size: number): voi
 function clearStaging(root: Pinned, staged: OwnedFiles, cutoff: number | null): boolean {
   let staging: Pinned;
   try {
-    staging = walk(root.path, [STAGING]).at(-1)!;
+    staging = walk(root.path, [STAGING], false, root.check).at(-1)!;
   } catch (error) {
     return code(error) === 'ENOENT';
   }
@@ -449,10 +474,10 @@ function clearStaging(root: Pinned, staged: OwnedFiles, cutoff: number | null): 
 }
 
 // The stagings under the recorded `root` untouched since `cutoff` removed, the root itself left: whether it is done.
-function removeStaleStaging(root: string, staged: OwnedFiles, cutoff: number): boolean {
+function removeStaleStaging(root: string, staged: OwnedFiles, cutoff: number, check?: Check): boolean {
   let pins: Pinned[];
   try {
-    pins = walk(dirname(root), [basename(root)]);
+    pins = walk(dirname(root), [basename(root)], false, check);
   } catch (error) {
     return code(error) === 'ENOENT';
   }
@@ -462,7 +487,7 @@ function removeStaleStaging(root: string, staged: OwnedFiles, cutoff: number): b
 // The upload directories excluded from the repository `base` is in (its common `info/exclude`, which every worktree of
 // it reads): true once the line is there, false when `base` is in no repository. Unsafe when `info` or the exclude is a
 // link or the exclude no regular file.
-export async function excludeUploads(base: string, git: GitRun): Promise<boolean> {
+export async function excludeUploads(base: string, git: GitRun, check?: Check): Promise<boolean> {
   let common: string;
   try {
     common = (await git(base, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim();
@@ -471,7 +496,7 @@ export async function excludeUploads(base: string, git: GitRun): Promise<boolean
     throw error;
   }
   if (!isAbsolute(common)) return false;
-  const info = walk(realpathSync(common), ['info'], true).at(-1)!;
+  const info = walk(realpathSync(common), ['info'], true, check).at(-1)!;
   // What is there is looked at before it is opened: a socket or a FIFO fails the open itself with an error that is no
   // refusal, so an exclude that is anything but a regular file (or missing) is refused here.
   still(info);
@@ -479,6 +504,7 @@ export async function excludeUploads(base: string, git: GitRun): Promise<boolean
   if (there !== undefined && (there.isSymbolicLink() || !there.isFile())) throw new Unsafe('the repository’s info/exclude is a link or not a regular file');
   const fd = openNoLink(join(info.path, 'exclude'), constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | constants.O_NONBLOCK, 0o644);
   try {
+    check?.();
     if (!fstatSync(fd).isFile()) throw new Unsafe('the repository’s info/exclude is not a regular file');
     const text = readFileSync(fd, 'utf8');
     if (!text.split('\n').includes(EXCLUDE_LINE)) writeSync(fd, `${text === '' || text.endsWith('\n') ? '' : '\n'}${EXCLUDE_LINE}\n`);
@@ -489,10 +515,18 @@ export async function excludeUploads(base: string, git: GitRun): Promise<boolean
 }
 
 // ---- the records ------------------------------------------------------------------------------------------------------
-type Root = { path: string; session: string; at: string };
+type Root = { path: string; session: string; at: string; start?: Anchor; run?: string };
+const run = uploadId();
+
+// A record can outlive its folder. Never remove a replacement's files, including old staged parts of an active root.
+function sweepCheck(root: Root): Check | undefined {
+  if (!root.start) return undefined;
+  if (root.start.birth === '0' && root.run !== run) return () => { throw new Unsafe('the starting folder can’t be confirmed after restart'); };
+  return checkStart(dirname(dirname(dirname(root.path))), root.start);
+}
 
 export interface UploadRecords {
-  record(session: string, root: string): void; // before anything is written under it; throws when it can't be kept
+  record(session: string, root: string, start?: Anchor): void; // before anything is written under it; throws when it can't be kept
   sweep(): number; // the roots no upload went to for a day removed, and their records: how many (one refused stays)
 }
 
@@ -515,22 +549,22 @@ export function uploadRecords(file: string, owned: OwnedFiles, { now = Date.now,
     atomicWriteFileSync(file, JSON.stringify({ version: 1, roots }));
   };
   return {
-    record(session, root) {
-      write([...read().filter((r) => r.path !== root), { path: root, session, at: new Date(now()).toISOString() }]);
+    record(session, root, start) {
+      write([...read().filter((r) => r.path !== root), { path: root, session, at: new Date(now()).toISOString(), ...(start && { start }), ...(start?.birth === '0' && { run }) }]);
     },
     sweep() {
       const roots = read();
       const old = roots.filter((r) => now() - Date.parse(r.at) >= SWEEP_AFTER_MS);
       if (staged !== undefined) {
         for (const r of roots.filter((root) => !old.includes(root))) {
-          if (!removeStaleStaging(r.path, staged, now() - SWEEP_AFTER_MS)) log(`a staging under ${r.path} was not swept: it could not be reached without a link; it is tried again later`);
+          if (!removeStaleStaging(r.path, staged, now() - SWEEP_AFTER_MS, sweepCheck(r))) log('a staging was not swept: it could not be reached safely; it is tried again later');
         }
       }
       if (old.length === 0) return 0;
       // a root that could not be reached safely, or whose removal was refused, keeps its record for a later pass
       const swept = old.filter((r) => {
-        const done = removeFiles(r.path, owned, undefined, staged);
-        if (!done) log(`${r.path} was not swept: it could not be reached without a link, or held what is not its own; it is tried again later`);
+        const done = removeFiles(r.path, owned, undefined, staged, sweepCheck(r));
+        if (!done) log('an upload root was not swept: it could not be reached safely, or held what is not its own; it is tried again later');
         return done;
       });
       if (swept.length > 0) write(roots.filter((r) => !swept.includes(r)));

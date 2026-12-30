@@ -187,6 +187,7 @@ export interface LaunchInit {
   lineage?: Lineage | null;
   // P5 O7 M4: who asked for a remote spawn, from its intent (`session.spawn`); absent for every other launch
   launchedBy?: LaunchedBy;
+  startFolder?: string; // RW10 G6: the host's word for this launch only, never part of the public record
   // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E): the set of MAWS's tools the launch
   // serves, given only when it is not the full set; written once, here, and never updated
   mawsTools?: MawsToolSet;
@@ -428,6 +429,10 @@ export class SessionStore {
   summaryOf(appId: AppSessionId): TranscriptSummary | null {
     const row = this.db.get<{ summary: string | null }>('SELECT summary FROM sessions WHERE app_id = ?', appId);
     return row?.summary ? (JSON.parse(row.summary) as TranscriptSummary) : null;
+  }
+
+  startFolderOf(appId: AppSessionId): string | null {
+    return this.db.get<{ start_folder: string | null }>('SELECT start_folder FROM sessions WHERE app_id = ?', appId)?.start_folder ?? null;
   }
 
   get(appId: AppSessionId, reader: Reader = 'owner'): SessionRecord | null {
@@ -731,6 +736,7 @@ export class SessionStore {
         first_prompt: init.firstPrompt ?? null,
         ...(init.lineage ? { lineage: JSON.stringify(init.lineage), lineage_source: 'intent' } : {}), // E3 (X11)
         ...(init.launchedBy ? { launched_by: JSON.stringify(init.launchedBy) } : {}), // P5 O7 M4
+        ...(init.startFolder && { start_folder: init.startFolder }),
         ...(init.mawsTools ? { maws_tools: JSON.stringify(init.mawsTools) } : {}), // board ticket 421
         created_at: now,
         updated_at: now,

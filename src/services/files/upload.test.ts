@@ -15,6 +15,7 @@ import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { EXCLUDE_LINE, promoteStaged, stagePart, Unsafe, type UploadRecords } from '../fs/upload-roots';
 import { createGitRunner } from '../git/runner';
+import { readAnchor } from '../index/anchor';
 import { createUpload, scheduleUploadSweep, UPLOAD_SWEEP_MS, uploadRootsOf, type UploadDeps } from './upload';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -119,6 +120,34 @@ describe('files.upload writes', () => {
 
 describe('files.upload refuses, with nothing written', () => {
   const nothingUnder = (base: string) => expect(existsSync(join(base, '.claude')), 'nothing written').toBe(false);
+
+  it.each(['git', 'mint'])('does not follow a replacement made during %s, after the start was checked', async (when) => {
+    const home = dir();
+    const path = join(home, 'start');
+    mkdirSync(path);
+    const anchor = readAnchor(path)!;
+    const replace = () => {
+      renameSync(path, join(home, 'before'));
+      mkdirSync(path);
+      mkdirSync(join(path, '.git'));
+    };
+    const { run } = upload({
+      directory: path,
+      start: async () => ({ path, anchor }),
+      git: async () => {
+        if (when !== 'git') return '';
+        replace();
+        return join(path, '.git');
+      },
+      mint: () => {
+        if (when === 'mint') replace();
+        return 'up';
+      },
+    });
+    expect(await run(input(file('a.txt', TEXT)))).toMatchObject({ status: 'refused' });
+    nothingUnder(path);
+    expect(readdirSync(join(path, '.git'))).toEqual([]);
+  });
 
   it('an unknown session, a session with no working directory, and a name with a path separator', async () => {
     expect(await upload().run(input(file('a.txt', TEXT)))).toEqual({ status: 'refused', reason: `unknown app session: ${ID}` });
@@ -246,6 +275,24 @@ describe('the upload roots’ record and its sweep', () => {
     now += 3600_000;
     roots.sweep();
     expect(readdirSync(root).sort()).toEqual(['notes.md', 'up1.0.TXT', 'up1.0.png.bak', 'up1.8.png']);
+  });
+
+  it('does not sweep a replacement folder for a first attachment recorded before the move', async () => {
+    const home = dir();
+    const path = join(home, 'start');
+    mkdirSync(path);
+    const anchor = readAnchor(path)!;
+    let now = Date.now();
+    const roots = () => uploadRootsOf(join(home, 'uploads.json'), { now: () => now, log: () => {} });
+    const { run } = upload({ directory: path, roots: roots(), start: async () => ({ path, anchor }) });
+    expect(await run(input(file('a.txt', TEXT)))).toMatchObject({ status: 'ok' });
+    renameSync(path, join(home, 'before'));
+    mkdirSync(rootIn(path), { recursive: true });
+    const other = join(rootIn(path), 'up1.0.txt');
+    writeFileSync(other, 'not ours');
+    now += 25 * 3600_000;
+    roots().sweep();
+    expect(readFileSync(other, 'utf8')).toBe('not ours');
   });
 
   it('logs a sweep that removed roots, and one that threw, and keeps its schedule', () => {

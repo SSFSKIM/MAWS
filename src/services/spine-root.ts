@@ -123,6 +123,7 @@ import { SessionService } from './sessions/service';
 import { prestartSwitchedOn } from './sessions/prestart'; // ticket 851, M3
 import { engineHostSettled, registerSessionServiceHandlers } from './sessions/service-register';
 import { registerSpawn } from './sessions/spawn'; // P5 O7 M4
+import { startedIn } from './sessions/start-folder';
 import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
@@ -1044,6 +1045,14 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   }
   const checkouts = startCheckouts({
     view: spineView.view, bus, clientPort: deps.clientPort, shell: deps.shell, env: deps.env, uploadRoots,
+    // Until the first message is in the transcript an upload belongs to the start, not whatever is at its path now.
+    // A remote intent alone (still starting, or a rollback) and a start that kept no word prove no destination.
+    uploadStart: async (id) => {
+      const record = spineView.view.record(id);
+      if (record === null) return spineView.view.intent(id)?.launchedBy ? null : undefined;
+      if (!record.launchedBy || index.sessions.summaryOf(id)?.hasMessages) return undefined;
+      return (await startedIn({ sessions: index.sessions, folders: () => checkoutsRoot?.folders ?? null }, record)) ?? null;
+    },
     ...(taskTexts !== null && { namedTexts: [taskTexts] }), // the Task Board's B7c: where the transcript names a path by no counted form
     // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): files' admission by name
     // reads the session's transcript: the path the index keeps when it is the record's engine session's file (not the

@@ -153,6 +153,15 @@ export class FolderBindings {
     return 'refused' in checked ? checked : { word: await this.#wordOf(this.#who(by), checked.folder.path, checked.folder.anchor) };
   }
 
+  /** A path-only spawn or a worktree just made for one. This word stays on the host; it can't open a folder. */
+  async forLaunch(path: string): Promise<{ word: string; folder: StandingFolder } | null> {
+    const anchor = await this.#at(path);
+    if (typeof anchor === 'string') return null;
+    await this.#hold({ path, anchor });
+    const word = await this.#wordOf('launch', path, anchor);
+    return { word, folder: { path, anchor, still: this.#still(path, anchor) } };
+  }
+
   /** The folder at `path`, where it is the one `word` was given for: what `check` answers, for a start. */
   async standing(word: string, path: string, by: FolderAsker): Promise<{ folder: StandingFolder } | Refused> {
     if (!word.startsWith(`${this.#who(by)}.`)) return { refused: 'enrollment' };

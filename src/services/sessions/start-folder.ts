@@ -41,11 +41,13 @@ export async function startFolder(s: Pick<Setup, 'hostLists'>, folder: StandingF
   return { enter: [file, ...args], stands };
 }
 
-/** The folder a chat without a conversation was started in from another machine; undefined where it wasn't, or in a worktree made for it. */
-export async function startedIn(s: Pick<Setup, 'folders'>, record: Pick<SessionRecord, 'launchedBy' | 'directory'>): Promise<StandingFolder | undefined> {
+/** The folder a chat without a conversation was started in from another machine; undefined when no word was kept. */
+export async function startedIn(s: Pick<Setup, 'folders' | 'sessions'>, record: Pick<SessionRecord, 'appId' | 'launchedBy' | 'directory'>): Promise<StandingFolder | undefined> {
+  if (!record.launchedBy) return undefined;
   const act = record.launchedBy?.action as { action?: unknown; args?: { folder?: unknown; worktree?: unknown } } | null | undefined;
-  if (act?.action !== 'session.spawn' || typeof act.args?.folder !== 'string' || act.args.worktree !== undefined) return undefined;
-  const found = await s.folders?.()?.again(act.args.folder, record.directory);
+  const word = act?.action === 'session.spawn' && typeof act.args?.folder === 'string' && act.args.worktree === undefined ? act.args.folder : s.sessions.startFolderOf(record.appId);
+  if (word === null) return undefined;
+  const found = await s.folders?.()?.again(word, record.directory);
   if (found === undefined || 'refused' in found) throw new SetupFailure('launching', found?.refused === 'replaced' || found?.refused === 'gone' ? FOLDER_MOVED : FOLDER_UNSURE);
   return found.folder;
 }
