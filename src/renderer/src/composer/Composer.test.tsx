@@ -1922,6 +1922,24 @@ describe('attachments to a remote terminal', () => {
   });
   const drop = (file: File) => fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [file] } });
 
+  it('lets a stopped remote terminal take a message, but not a command or file', async () => {
+    report(['rl2.terminal-wakes', 'rl2.terminal-media']);
+    applyLaneAState(R, laneAState(R, { engineSessionId: 'eng-r', bridge: 'none', launch: null, wake: true, ops: [], controls: {}, reason: 'the session is not running' }));
+    mount([{ index: 0, id: R }]);
+    await type('carry on');
+    expect(greyed(primary())).toBe(false);
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'carry on' }]));
+    expect(fake.machines('laneA.send')).toEqual([OTHER_MACHINE]);
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: null }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await type('/rename next');
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('laneA.send')).toHaveLength(1);
+    expect([...invoked('laneA.command'), ...invoked('laneA.media'), ...invoked('session.acquire')]).toEqual([]);
+  });
+
   it('never sends a local path or stages a generic upload for a dropped or picked file', async () => {
     mount([{ index: 0, id: R }]);
     await type('look');
@@ -2104,6 +2122,18 @@ describe('a lane B session on another machine', () => {
     for (let i = 0; i < older; i++) await act(() => remote.reply('session.history.list', { entries: [] }));
     await key(editorOf(), { key: 'ArrowUp' });
     expect(editorOf().editor.getText()).toBe('over there');
+  });
+
+  it('asks the local picker for upload bytes, never passing the other machine’s directory', async () => {
+    mount([{ index: 0, id: R }]);
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: 'Files…' }));
+    await waitFor(() => expect(remote.invoked('layout.pickFiles')).toHaveLength(1));
+    expect(remote.invoked('layout.pickFiles')).toEqual([{ kind: 'files', multiple: true, directory: null, upload: true }]);
+    await act(() => remote.reply('layout.pickFiles', { files: [{ path: '/Users/me/log', name: 'log', data: 'YWJj', bytes: 3, mediaType: null }] }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('log'));
+    expect(editorOf().editor.getText()).not.toContain('/Users/me');
   });
 
   it('keeps the words while the machine has not answered, and clears them once it took the message', async () => {

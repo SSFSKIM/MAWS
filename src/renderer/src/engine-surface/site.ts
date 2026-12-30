@@ -147,7 +147,7 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
     // the mod client repair's U2: only the instances named, unless one of them names none
     const instances = stale.flatMap((event) => event.instances ?? []);
     invalidateSession(appSessionId as AppSessionId, stale.every((event) => event.instances !== undefined) ? instances : undefined);
-  }, readAgain: (appSessionId) => invalidateSession(appSessionId) });
+  }, part() {} /* as the whole */, readAgain: (appSessionId) => invalidateSession(appSessionId) });
   const offStatus = client.on('session.status', ({ appSessionId, status }) => {
     if (!attachedNow(status)) {
       rest(appSessionId as AppSessionId);

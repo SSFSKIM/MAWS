@@ -9,7 +9,7 @@ import { sendContentRefusal } from '@shared/engine/session-state-store';
 import { liveEventIdOf, type LiveEventId } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
-import type { Told } from '../../lane-b/open-launch'; // RW5
+import type { PartLaunch, Told } from '../../lane-b/open-launch'; // RW5
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
 import { agentWorkClient } from './client';
@@ -21,6 +21,12 @@ export interface RelayStore {
   relays: Map<string, Relay>; // key `appSessionId:agentId`; one relay per agent: a send is refused while it is `asked` (or its steer unanswered) and replaces a `forwarded` one
   send(appSessionId: AppSessionId, agent: AgentTarget | PeerTarget /* E7 */, text: string, parentTurnOpen: boolean): Promise<void>;
   dismiss(key: string): void;
+  /**
+   * RW10 G10: a direct tell of an agent (its relay's key) on its way, or whose answer never came. Kept here, as the draft
+   * is kept apart from its box, so the words are never offered to the parent, or shown again, as if they had not gone.
+   */
+  tells: Map<string, 'out' | 'unsure'>;
+  setTell(key: string, tell: 'out' | 'unsure' | null): void;
   peers: Map<string, PeerRelay>; // E7: key `appSessionId:peer:address`; one per address, by the agent relay's rules
   /** RW10 G7: the last reply to the address read back from the session's conversation, where nothing was asked of it, shown or put away in this run. */
   recall(appSessionId: AppSessionId, target: PeerTarget, turns: Parameters<typeof replyIn>[0]): void;
@@ -49,7 +55,12 @@ interface SessionWatch {
   rounds: SessionEvent[];
   inFlight: number;
   buffered: SessionEvent[];
+  // RW10 G13: what comes after `heard` isn't all known: what came since waits here until it is, and no relay takes a step
+  // by it, for what is missing may say the opposite. Null while it is.
+  gap: { later: SessionEvent[]; reading: boolean; retry: ReturnType<typeof setTimeout> | undefined; tries: number } | null;
 }
+export const GAP_RETRY_MS = 5_000; // twice as long each time, to a minute
+const GAP_RETRY_MOST_MS = 60_000;
 
 export function createRelayStore() {
   const watches = new Map<AppSessionId, SessionWatch>();
@@ -87,6 +98,7 @@ export function createRelayStore() {
       if (w.inFlight > 0 || relays.some((r) => isPending(r.state))) return;
       if (peersOf(id).some(([, r]) => isPeerPending(r.state))) return; // E7
       w.off();
+      clearTimeout(w.gap?.retry);
       watches.delete(id);
     };
 
@@ -156,6 +168,7 @@ export function createRelayStore() {
     const onBatch = (id: AppSessionId, events: SessionEvent[]) => {
       const w = watches.get(id);
       if (!w) return;
+      if (w.gap !== null) return void w.gap.later.push(...events);
       for (const e of events) {
         if (e.agentId === null && e.seq !== null) w.lastSeq = w.lastSeq === null ? e.seq : Math.max(w.lastSeq, e.seq);
         w.heard = (e.seq === null ? null : liveEventIdOf(e.id)) ?? w.heard;
@@ -171,22 +184,54 @@ export function createRelayStore() {
     // heard; of another launch, that the process the steers went to is gone.
     const onTold = (id: AppSessionId, told: Told) => {
       if (told.how !== 'whole') return onBatch(id, told.events);
+      onLaunch(id, told.opening.launchId, told.events, told.opening.lastSeq);
+    };
+    // RW10 G13: one told in part may begin after the last event heard here. Until it is read back to there, or told whole,
+    // nothing after the gap is acted on; what can't be read is asked for again.
+    const onPart = (id: AppSessionId, { launchId, from, beginning, events }: PartLaunch) => {
+      const heard = watches.get(id)?.heard ?? null;
+      if (heard === null || heard.launchId !== launchId || beginning || from.seq < heard.seq || (from.seq === heard.seq && from.idx <= heard.n + 1)) return onLaunch(id, launchId, events, liveEventIdOf(events.at(-1)?.id ?? '')?.seq ?? from.seq);
+      onGap(id);
+    };
+    const onGap = (id: AppSessionId) => {
+      const w = watches.get(id);
+      if (w === undefined || w.heard === null) return; // with no place known, nothing is known to be missing
+      const gap = (w.gap ??= { later: [], reading: false, retry: undefined, tries: 0 });
+      if (gap.reading) return;
+      clearTimeout(gap.retry);
+      gap.reading = true;
+      const { seq, n } = w.heard;
+      void agentWorkClient().backTo(id, { seq, idx: Math.min(n, Number.MAX_SAFE_INTEGER) }).then((read) => {
+        gap.reading = false;
+        if (watches.get(id) !== w || w.gap !== gap) return; // told meanwhile
+        if (typeof read === 'object') return onLaunch(id, liveEventIdOf(read.events.at(-1)?.id ?? '')?.launchId ?? w.heard!.launchId, read.events, read.events.at(-1)?.seq ?? seq);
+        gap.retry = setTimeout(() => onGap(id), Math.min(GAP_RETRY_MOST_MS, GAP_RETRY_MS * 2 ** gap.tries));
+        gap.tries += 1;
+      });
+    };
+    const onLaunch = (id: AppSessionId, launchId: string, events: SessionEvent[], lastSeq: number) => {
       const w = watches.get(id);
       const heard = w?.heard ?? null;
       if (w === undefined || heard === null) return;
-      w.heard = { launchId: told.opening.launchId, seq: told.opening.lastSeq, n: Infinity };
+      const later = w.gap?.later ?? [];
+      clearTimeout(w.gap?.retry);
+      w.gap = null;
+      w.heard = { launchId, seq: lastSeq, n: Infinity };
       const missed = ({ id: eventId }: SessionEvent) => {
         const at = liveEventIdOf(eventId);
-        return at !== null && (at.seq > heard.seq || (at.seq === heard.seq && at.n > heard.n));
+        return at !== null && (at.launchId !== heard.launchId || at.seq > heard.seq || (at.seq === heard.seq && at.n > heard.n));
       };
-      if (told.opening.launchId === heard.launchId) return onBatch(id, told.events.filter(missed));
+      if (launchId === heard.launchId) {
+        const told = new Set(events.map(({ id: eventId }) => eventId));
+        return onBatch(id, [...events.filter(missed), ...later.filter((e) => !told.has(e.id))]);
+      }
       for (const [key, relay] of ofSession(id)) {
         if (!isPending(relay.state)) continue;
         release(key, relay);
         put(key, null);
       }
       for (const [key, relay] of peersOf(id)) if (isPeerPending(relay.state)) putPeer(key, null);
-      tidy(id);
+      onBatch(id, later); // for a steer still on its way
     };
 
     // Where the launch stood as this window knew it, for a whole telling that comes before anything is heard: a steer to one
@@ -200,8 +245,8 @@ export function createRelayStore() {
     const subscribe = (id: AppSessionId): SessionWatch => {
       let w = watches.get(id);
       if (!w) {
-        const watch: SessionWatch = { off: () => {}, lastSeq: null, heard: standing(id), rounds: [], inFlight: 0, buffered: [] };
-        watch.off = agentWorkClient().onSession(id, { events: (told) => onTold(id, told), readAgain() {} }); // the whole launch, which the transcript or the panel asks for again, says it
+        const watch: SessionWatch = { off: () => {}, lastSeq: null, heard: standing(id), rounds: [], inFlight: 0, buffered: [], gap: null };
+        watch.off = agentWorkClient().onSession(id, { events: (told) => onTold(id, told), part: ({ launch }) => onPart(id, launch), readAgain: () => onGap(id) });
         watches.set(id, (w = watch));
       }
       return w;
@@ -281,6 +326,13 @@ export function createRelayStore() {
     return {
       relays: new Map(),
       peers: new Map(), // E7
+      tells: new Map(),
+      setTell(key, tell) {
+        const tells = new Map(get().tells);
+        if (tell === null) tells.delete(key);
+        else tells.set(key, tell);
+        set({ tells });
+      },
 
       async send(appSessionId, agent, text, parentTurnOpen) {
         if (isPeerTarget(agent)) return sendPeer(appSessionId, agent, text, parentTurnOpen); // E7

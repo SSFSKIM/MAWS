@@ -72,6 +72,7 @@ import { join } from 'node:path';
 import { MACHINE_DEPARTURE_PATH } from 'desk-hub/protocol';
 import { importSigningKey, isListingGone, machineOwners, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
+import { FIRST_ANSWER_CAPABILITY } from '@shared/graph/light-event';
 import type { Home } from '@shared/machine/home-folders';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ProjectsSource, RegistryRead } from '@shared/machine/registry';
@@ -85,7 +86,7 @@ import { ENDPOINT_CAPABILITIES } from './capabilities';
 import { Channels, type RemoteChannel } from './channels';
 import { ChannelCursors } from './channel-cursors';
 import { DirectListener, type DirectListenerOptions } from './direct-listener';
-import { Actions } from './actions';
+import { Actions, closedLedgerOf, ledgerAnswered } from './actions';
 import { runCli } from './cli';
 import { EndpointActions, type EffectResult } from './endpoint-actions';
 import { Forwards } from './forwards';
@@ -110,11 +111,13 @@ import { Notifier } from './notify';
 import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
+import { MachineRestart } from './machine-restart';
+import { isListed } from './rl10/members';
 import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
 import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
-import { ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_PINNED_SIGN_IN_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_FIRST_ANSWER_CAPABILITY, ENGINE_RESULTS_CAPABILITY, ENGINE_PLACES_ENDED_CAPABILITY, ENGINE_PLACES_FIND_CAPABILITY, ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -307,6 +310,7 @@ export class Endpoint implements EndpointModule {
   /** The feeds (P5 O7 M4): a session's `checkout` feed; the machine's `attention` feed (M6). */
   readonly planeFeeds: PlaneFeeds;
   readonly says: MachineSaysFeeds; // RW11 H1
+  readonly restarts: MachineRestart; // RW11 H5
   /** Lane B sessions' checkout bounds, which the `checkout` rule and the `checkout` feed both read. */
   readonly checkoutBounds: CheckoutBounds;
   /** P5 O7 M5a: the `artifact` rule's placements per channel, which its decisions, `library.list` and the feed read. */
@@ -409,7 +413,7 @@ export class Endpoint implements EndpointModule {
   #judgments = 0;
   #headHash: string | null = null;
   /** Why the engine host's operation ledger is closed, as its last ledger answer said; null while it answers. */
-  #engineHostLedger: string | null = null;
+  #engineHostLedger: { closed: string; by: string | null } | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
   #syncing: Promise<SyncRead> | null = null;
   /** The highest version a `state` notice announced while the head is short of it (`#syncTo`); 0 when none is. */
@@ -759,6 +763,7 @@ export class Endpoint implements EndpointModule {
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
       ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, news: boolean) => this.#message?.take(m, news) } }),
       // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where a kind whose presses reach the words door is on
+      wake: (frame) => this.actions.wake(frame),
       ...(message?.on === true || inbox?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
       log,
@@ -941,7 +946,9 @@ export class Endpoint implements EndpointModule {
         return this.#services.machine.stateDir;
       },
       engineLinked: () => this.#engineLinked,
-      engineHostLedger: (closed) => this.#engineLedger(closed),
+      engineHostLedger: (answer) => this.#engineLedger(answer),
+      engineHostDoubted: () => this.#engineLinked && this.#engineHostLedger !== null && (this.#engineHostLedger.by === null || this.#engineHostLedger.by !== this.#engineHostNow()),
+      retryMs: options.subscriptions?.recheckRetryMs?.[0],
       log,
     });
     // P5 O8 M6b: where a lane B listing's record is, one way for `record.policy` and the record acts (desk 632 P2)
@@ -979,6 +986,7 @@ export class Endpoint implements EndpointModule {
       },
       holdForward: (device, forward, channel) => void this.forwards.hold(device, forward, channel),
       // P5 O17 M9a: `machine.browserControl`'s epoch, read from `mawsd`'s route as the act runs (none before the start)
+      restart: (member, args) => this.restarts.restart(member, args), // RW11 H5
       browserInventory: (appSessionId) => this.#services?.browser.inventory(appSessionId as AppSessionId) ?? { epoch: '', state: 'unavailable' },
       now: this.deps.now,
       log: (line) => log(line),
@@ -997,7 +1005,7 @@ export class Endpoint implements EndpointModule {
       rl10: this.rl10,
       dispatch,
       hold: (reason, standing?: boolean) => this.#services?.hold(reason, standing) ?? (() => {}),
-      engineHostLedger: (closed) => this.#engineLedger(closed),
+      engineHostLedger: (answer) => this.#engineLedger(answer),
       offers,
       leases: this.leases, // P5 O7 M5c
       ranks, // the question sheet's C6.1: a sheet act's standing check
@@ -1014,7 +1022,7 @@ export class Endpoint implements EndpointModule {
       own: this.own,
       rl10: this.rl10,
       dispatch,
-      engineHostLedger: (closed) => this.#engineLedger(closed),
+      engineHostLedger: (answer) => this.#engineLedger(answer),
       // P5 O8 M6b: a record act's lane B session, as the members join holds it
       placeSminos: (session) => {
         const app = this.rl10.members.get(session)?.lane === 'B' ? this.rl10.members.appSessionId(session) : null;
@@ -1071,6 +1079,7 @@ export class Endpoint implements EndpointModule {
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
     this.planeA = new PlaneA({
+      wakes: () => this.rl10.sminosCapabilities()?.includes('send.waking') === true,
       send: (frame) => this.rl10.send(frame),
       connected: () => this.rl10.connected,
       member: (session) => {
@@ -1082,7 +1091,8 @@ export class Endpoint implements EndpointModule {
       backlogBytes: seams.backlogBytes,
       resumeMs: seams.resumeMs,
     });
-    this.planeB = new PlaneB({ dispatch, engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
+    // The host in a handover hasn't welcomed us yet, not evidence of a downgrade.
+    this.planeB = new PlaneB({ dispatch, engineHostLists: (capability) => this.#services?.engineHostOffers(capability) ?? false, log, backlogBytes: seams.backlogBytes, sheetCardsListed }); // C6.3 (V13): a stopped session's cards
     // C6.3 (§Q4): the sheet part a `cards` subscription carries, by the one resolver at ownership
     this.sheetCards = new SheetCards({ dispatch, ranks, bindings: sheetBindings, records: recordSource, sheetCardsListed, log, recheckRetryMs: seams.recheckRetryMs });
     // C6.3 (§Q5): the sheets' waiting questions in the count, by the one resolver, from this build only (V10)
@@ -1132,6 +1142,21 @@ export class Endpoint implements EndpointModule {
       }),
       now: this.deps.now,
     };
+    // RW11 H5: what a press on this machine's page would stop, and the press (machine-restart.ts)
+    this.restarts = new MachineRestart({
+      renew: () => this.#services?.renew ?? null,
+      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      closed: () => (this.#org?.ready && this.#org.actionsRefusal() !== null ? 'state-too-old' : this.policy.current().read_only ? 'read-only' : null),
+      sessions: () => ({
+        held: this.#heldSessions().map((held) => ({ ...held, listed: held.listingId !== null && isListed(held.member, held.member.lane === 'B' ? this.rl10.members.recordSays(held.listingId) : null) })),
+        whole: this.rl10.connected && this.#restated && !this.rl10.members.restating,
+      }),
+      appOf: (session) => sheetBindings.of(session)?.appSessionId ?? null,
+      // as `placeRecord` finds it (targets.ts); one the index names that sminos hasn't named yet isn't any that is here
+      current: (app) => (sheetBindings.ready() ? sheetBindings.conversationOf?.(app) : null) ?? this.rl10.members.recordMember(app),
+      indexed: () => sheetBindings.ready(),
+      chatsClosed: () => this.#engineHostLedger,
+    });
     // RW11 H1: what this machine says of itself (machine-says.ts): the `machine` feed and `machine.check`
     this.says = new MachineSaysFeeds({
       parts: () => this.#services?.parts ?? null,
@@ -1251,6 +1276,7 @@ export class Endpoint implements EndpointModule {
       placeRecord: placeListingRecord, // the record acts' placement (desk 632 P2)
       grants: (member) => this.#grants({ member }), // P5 O8 M4b
       machineCheck: (channel) => this.says.check(channel), // RW11 H1
+      machineStops: (member, input) => this.restarts.stops(member, input), // RW11 H5
       sheetBindings, // the question sheet's C6.1
       sheetListed, // the question sheet's C6.1: `attention.list`'s terminal sheet items
       log,
@@ -1423,8 +1449,7 @@ export class Endpoint implements EndpointModule {
       services.onUpstream((link) => {
         this.#engineLinked = link.connected;
         this.planeFeeds.standingsMoved();
-        if (link.connected) this.ledgerNames.relinked(); // RW6: another process may have begun another ledger
-        if (link.connected) this.#engineLedger(null); // RW11 H1: nor does the last one's closed ledger say anything of it
+        if (link.connected) this.ledgerNames.relinked(); // RW6: another process may have begun another ledger; RW11 H5: and the last one's closed ledger stands until this one said that its own is open
         if (!link.connected) {
           this.planeB.unlinked(); // RW4
           this.rl10.members.hostLinkLost(); // ticket 851 (the prestart panel, scalpel-5#1): a settlement begun on it decides nothing more
@@ -1499,6 +1524,7 @@ export class Endpoint implements EndpointModule {
     this.peerRpc.stop();
     this.subscriptions.stop();
     this.says.stop();
+    this.ledgerNames.stop();
     this.sheetCount?.stop(); // C6.3: the watch outside the spine stops with it
     this.rl10.members.stopMarks();
     this.streams.stop();
@@ -1530,7 +1556,7 @@ export class Endpoint implements EndpointModule {
     this.links.rl10 = { connected: this.rl10.connected };
     const stopped = this.hub.stopped;
     const links = this.links.refusing === undefined && stopped !== null ? { ...this.links, refusing: stopped } : this.links;
-    return endpointStatus(this.#state, this.#headHash, links, { endpoint: this.own.closed, engineHost: this.#engineHostLedger });
+    return endpointStatus(this.#state, this.#headHash, links, { endpoint: this.own.closed, engineHost: this.#engineHostLedger?.closed ?? null });
   }
 
   async historyEnded(conversation: string): Promise<boolean> {
@@ -1809,11 +1835,14 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.run-acts') return this.#services?.engineHostOffers(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY) === true; // RW10 G10: an earlier host would drop a plan's mode
     if (capability === 'rl2.dynamic-sign-in') return this.#services?.engineHostOffers(ENGINE_PINNED_SIGN_IN_CAPABILITY) === true;
     if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;
     if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;
     if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;
     if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
+    if (capability === 'rl2.sheet-pictures') return !this.#withheld.has('rl2.sheet') && !this.#withheld.has('rl2.paced');
+    if (capability === FIRST_ANSWER_CAPABILITY) return this.#services?.engineHostOffers(ENGINE_FIRST_ANSWER_CAPABILITY) === true; // RW10 G13: as `rl2.places`; what an older host met there can't give, the stream asks as before
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
     if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;
@@ -1841,10 +1870,24 @@ export class Endpoint implements EndpointModule {
     });
   }
 
-  #engineLedger(closed: string | null): void {
-    if ((this.#engineHostLedger !== null) === (closed !== null)) return void (this.#engineHostLedger = closed);
-    this.#engineHostLedger = closed;
-    this.says.moved(); // RW11 H1
+  /**
+   * RW11 H5: what an engine host's answer says of its ledger: why it is closed, kept with the process that said so. That
+   * ends as the ledger itself answers in another process: a closed one doesn't open again in the one it closed in, and an
+   * act refused before the ledger was asked says nothing of it.
+   */
+  #engineLedger(answer: unknown): void {
+    const was = this.#engineHostLedger;
+    const closed = closedLedgerOf(answer);
+    const now = this.#engineHostNow();
+    if (closed !== null) this.#engineHostLedger = { closed, by: now };
+    else if (was === null || !ledgerAnswered(answer) || (was.by !== null && (now === null || now === was.by))) return;
+    else this.#engineHostLedger = null;
+    if ((was !== null) !== (closed !== null)) this.says.moved(); // RW11 H1
+  }
+
+  #engineHostNow(): string | null {
+    const stands = this.#services?.renew?.stands('chats');
+    return stands?.is === 'runs' ? stands.id : null;
   }
 
   /** The member's grades on this machine: all three for an owner, else what a grant in force gives. */

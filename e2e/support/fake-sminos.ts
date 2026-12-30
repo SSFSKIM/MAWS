@@ -81,12 +81,12 @@ export interface FakeSminos {
  * sminos connected to the endpoint whose `rl10.json` is `info` (`{socket, token}`) as machine `machine`, welcomed, its
  * restatement closed with no session yet, or left `open` for what it holds, as sminos restates. The bundle is written under `scratch`.
  */
-export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string, open?: 'open', ended?: { session: string; owner: string }): Promise<FakeSminos> {
+export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string, open?: 'open', ended?: { session: string; owner: string }, wakes = false): Promise<FakeSminos> {
   const outfile = join(scratch, 'fake-sminos.cjs');
   await build({ entryPoints: [FAKE_SMINOS], outfile, bundle: true, format: 'cjs', platform: 'node', target: 'node22', logLevel: 'error', alias: { '@shared': join(REPO_ROOT, 'src/shared') } });
   const { FakeSminos } = createRequire(__filename)(outfile) as FakeSminosModule;
   const s = await FakeSminos.open(info.socket);
-  s.send({ ...helloFrame(info.token, 'e2e-remote'), capabilities: ended ? ['ownership', 'ownerships'] : [] });
+  s.send({ ...helloFrame(info.token, 'e2e-remote'), capabilities: [...(ended ? ['ownership', 'ownerships'] : []), ...(wakes ? ['send.waking'] : [])] });
   await expect.poll(() => s.received.some((frame) => frame.t === 'welcome'), { timeout: 15_000, message: 'the endpoint’s welcome' }).toBe(true);
   if (open === undefined) s.send(restatedFrame());
   const present = new Set<string>();
@@ -134,7 +134,12 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
         s.send({ t: 'queried', opId: f.opId, state: 'not-received' }); // nothing here is sent twice
       } else if (f.t === 'rpc') {
         const rpc = f.rpc as { rpc: string; project: string; opId: string; nonce: string; args: Record<string, unknown>; context?: Record<string, unknown> };
-        const outcome = sessions.get(String(rpc.args.session))?.spec.rpc?.(rpc);
+        const spec = sessions.get(String(rpc.args.session))?.spec;
+        const before = spec?.main.length ?? 0;
+        const outcome = spec?.rpc?.(rpc);
+        if (spec) for (const row of spec.main.slice(before)) {
+          for (const [id, up] of upstreams) if (up.session === spec.engine && up.agentId === null) numbered(id, 'row', { row, agentId: null });
+        }
         if (outcome !== undefined) s.send({ t: 'rpc-result', project: rpc.project, opId: rpc.opId, nonce: rpc.nonce, outcome });
       } else if (f.t === 'read') {
         const up = upstreams.get(sub);
@@ -158,7 +163,7 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
       const bridge = { bridge: true, launch: spec.launch, ...(spec.capabilities !== undefined && { capabilities: spec.capabilities }) };
       const held = { project, spec, presence: { record: { status: 'busy' }, ...bridge } as Record<string, unknown> };
       sessions.set(spec.engine, held);
-      s.send({ t: 'member', session: spec.engine, alias: spec.engine.slice(0, 8), project, lane: 'A', state: 'busy', title: spec.title, cwd: spec.cwd, launch: spec.launch, owners: spec.owners, ownersProof: [], origin: { kind: 'terminal' }, access: 'listed', shares: [], policyRev: 1 });
+      s.send({ t: 'member', session: spec.engine, alias: spec.engine.slice(0, 8), project, lane: 'A', state: wakes ? 'stopped' : 'busy', title: spec.title, cwd: spec.cwd, ...(wakes ? {} : { launch: spec.launch }), owners: spec.owners, ownersProof: [], origin: { kind: 'terminal' }, access: 'listed', shares: [], policyRev: 1 });
       return {
         presence(record) {
           held.presence = record === null ? { record: null, bridge: false } : { record, ...bridge };

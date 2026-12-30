@@ -492,7 +492,7 @@ function tileOf(file: DraftFile): AttachingFile {
   if (file.state === 'checking' || file.state === 'attaching') return { ref: file.ref, name: file.name, state: 'attaching' };
   if (file.state === 'staged') return { ref: file.ref, name: file.name, state: 'attached', note: W.files.size(file.file.bytes) };
   const words = W.attaching;
-  const note = file.why === 'too-large' ? (file.kind?.startsWith('video/') ? words.videoTooLarge : words.imageTooLarge) : file.why === 'kind' ? words.kind : file.why === 'full' ? words.full : words.failed;
+  const note = file.why === 'too-large' ? (file.kind?.startsWith('video/') ? words.videoTooLarge : words.imageTooLarge) : file.why === 'kind' ? words.kind : file.why === 'full' ? words.full : file.why === 'duplicate' ? 'Already attached.' : words.failed;
   return { ref: file.ref, name: file.name, state: 'refused', note };
 }
 
@@ -690,6 +690,7 @@ function Acts({ task, memory, host, current, cannot, trouble, paused = null, una
       ))}
       {fielded && (
         <>
+          {host.filesClosed && !canAttach && !cannot && <p className="m-0 text-ui-sm text-fg-muted">{host.filesClosed}</p>}
           <Attaching files={memory.files.map(tileOf)} onAdd={onAttach} onRemove={onDetach} words={W.attaching} offer={canAttach && chosen < DRAFT_FILES_MAX} disabled={locked} removable={pending === null}>
             <textarea
               aria-label={W.fieldName(task.id)}

@@ -89,11 +89,12 @@ export async function rpcTrial(slot:ReturnType<typeof peerSlot>,rig:Rig):Promise
   // foreground is released only after the target acknowledges the hold.
   // Subtract just the nested target preparation duration (rounded down)
   // from the source entry interval (rounded up), never cross-clock stamps.
-  // A delayed blocker reply after the two-second hold cannot qualify.
+  // Add the full sender interval (which includes foreground pool entry) as an upper
+  // bound: the result, not just its request, must precede release of the blocker.
   const {blockerLeadMs}=host;
   const {entryGapMs}=receipt;
   if(busy) check(blockerLeadMs!==null && entryGapMs!==undefined &&
-    entryGapMs>=blockerLeadMs && entryGapMs-blockerLeadMs<2000);
+    entryGapMs>=blockerLeadMs && entryGapMs-blockerLeadMs+end<2000);
   else check(blockerLeadMs===null && entryGapMs===undefined);
   const confirmed=host.outcome==='ok';
   if(confirmed) check(executor.result===cell.scene.effect && executor.marks.at(-1)?.[0]===hostMarks(cell.scene.effect).at(-1));

@@ -12,11 +12,11 @@
 export const FATE_STEPS = ['kept', 'left', 'there', 'held', 'undelivered', 'handed', 'entered', 'answered', 'unknown'] as const;
 export type FateStep = (typeof FATE_STEPS)[number];
 
-/** Every reason some step is given with; which step takes which is the table's (`failed` and `cwd` belong to two). */
+/** Every reason some step is given with; which step takes which is the table's (some belong to two). */
 export const FATE_WHYS = [
   'read-only', 'ended', 'lost', 'failed', 'not-reachable', // sminos's, of a message that did not arrive
   'config', 'transcript', 'cwd', 'protected', 'mode', 'lane', // and `cwd` and `failed`: why its machine holds one
-  'stopped', 'moved', 'archived', 'elsewhere', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake', // of a person's Send to a session at rest
+  'stopped', 'ended-unexplained', 'moved', 'archived', 'elsewhere', 'trust', 'relay', 'start-failed', 'busy', 'older', 'no-wake', // of a person's Send to a session at rest
 ] as const;
 export type FateWhy = (typeof FATE_WHYS)[number];
 
@@ -69,6 +69,11 @@ const WORDS: Readonly<Record<FateStep, Words>> = {
       failed: (machine) => `it couldn’t be handed over on ${machine}`,
       'not-reachable': () => 'no session that can be reached there has that name',
       stopped: (machine) => `the session was stopped on ${machine}`,
+      'ended-unexplained': (machine) => `the session has ended on ${machine}`,
+      config: (machine) => `the session on ${machine} runs with another Claude settings folder`,
+      transcript: (machine) => `the session’s conversation is missing on ${machine}`,
+      protected: (machine) => `macOS protects the session’s folder on ${machine}, and would ask before it starts`,
+      mode: (machine) => `the session on ${machine} would stop to ask for approval as soon as it starts`,
       moved: (machine) => `the conversation on ${machine} has moved on`,
       archived: (machine) => `the session is archived on ${machine}`,
       elsewhere: (machine) => `a terminal or a background job on ${machine} has the session`,

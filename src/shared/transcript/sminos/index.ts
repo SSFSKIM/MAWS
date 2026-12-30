@@ -4,4 +4,4 @@ export { parseAddress, sendingTool, type Address } from './address';
 export { parseMessageAgent, STEP_OF, type Delivery, type RecordedRef, type SentTo } from './message';
 export type { ListedAgent, ListedSession, ListedState } from './rows';
 export { parseMachines, parseRegistry, parseSearch, type FoundSession, type ListedMachine, type Machines, type Registry } from './listings';
-export { parseSpawn, parseStop, type Spawned, type Stopped } from './threads';
+export { laterSpawn, parseSpawn, parseStop, type Spawned, type Stopped } from './threads';

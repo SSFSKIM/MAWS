@@ -64,7 +64,8 @@ const hostOf = (url: string): string | null => {
 };
 
 // One source per path, URL or MCP tool (read and edited alike; the newest use wins), newest first, bounded.
-export function sourcesOf(turns: TurnActivity[], limit = 10): Source[] {
+export const SOURCE_ROWS = 10; // the newest
+export function sourcesOf(turns: TurnActivity[], limit = SOURCE_ROWS): Source[] {
   const byKey = new Map<string, Source>();
   const keep = (key: string, source: Source) => {
     const held = byKey.get(key);

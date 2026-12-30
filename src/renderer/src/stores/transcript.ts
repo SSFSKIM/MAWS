@@ -4,20 +4,22 @@
 // change with `rowsOf`, whose per-turn memo keeps unchanged rows by reference; a streaming block's later deltas change
 // no row, and the live row reads its buffer through `liveBuffer`, so a token re-renders one component.
 import { create } from 'zustand';
+import { beforePlace } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { isMessageTool } from '@shared/owner/message-call'; // RW5
 import { turnActivity, type TurnActivity } from '../transcript/model/activity';
 import { drawnTurns /* RW5 */, expandedTurnRows, factRows /* RW5 */, lightFrom /* RW5 */, rowsOf, turnRows } from '../transcript/model/derive';
 import { relayedMessageOf } from '@shared/owner/relayed';
-import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
+import { aloneInRun, disclosureKeyOf, renamedRuns, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
 import type { FateLookup } from '../transcript/model/fates'; // RW10 G7
-import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withFates, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
+import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withFates, withFrom, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
 import { drawnBy, eventsOf, rowsHolding } from '../transcript/model/said';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { nameOfRow } from '../transcript/model/keys';
+import { beginsBefore, rowNamesOf } from '../transcript/model/partly'; // RW10 G13
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
 import type { TranscriptSource, WholeResult } from '../transcript/source/types';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
@@ -188,6 +190,8 @@ export interface TranscriptStore {
   // RW5: brings the events of a turn, or these, whole where the key holds them light (`model/cut.ts`), for what acts on
   // them: a copy, an edit, a review, a result opened. `whole` at once where all of them are, as for any other source.
   bringWhole(key: string, what: TurnId | readonly EventId[]): Promise<WholeResult>;
+  /** RW10 G13: of a turn that is only partly here, the rest of its events, as light as they come. */
+  bringTurn(key: string, turn: TurnId): Promise<WholeResult>;
 }
 
 const NO_ROWS: Row[] = [];
@@ -217,7 +221,7 @@ export function liveBlockBuffer(entry: TranscriptEntry | undefined, turnId: Turn
 }
 
 /** RW5: the key's rows for what reads a fact of them, those of turns whose content is not here yet among them (`factRows`). */
-export const factRowsOf = (entry: TranscriptEntry | undefined): readonly Row[] | undefined => (entry === undefined ? undefined : entry.state.cut === null ? entry.rows : factRows(entry.state));
+export const factRowsOf = (entry: TranscriptEntry | undefined): readonly Row[] | undefined => (entry === undefined ? undefined : entry.state.cut === null && entry.state.from === undefined ? entry.rows : factRows(entry.state));
 
 // How long a working turn has run: event time up to the latest event, then wall time since it arrived, so a live
 // session and a replay (whose events are old) both tick from what the transcript last heard. With no live process
@@ -395,6 +399,7 @@ interface Attached {
   offReset: (() => void) | null;
   offRebuild: (() => void) | null; // the long-transcript window: the source's rebuild subscription
   offContent: (() => void) | null; // RW5: the source's content of what the key holds light
+  offOlder: (() => void) | null; // RW10 G13
   replace: ((events: SessionEvent[]) => void) | null; // RW5: into the state its latest hydration fills
   // Set while the key is being started over: each hydration builds a fresh state (with this ui, what the reader had
   // opened) and installs it only once its snapshot has applied, so the old rows stay on screen until then, and stay if
@@ -482,6 +487,7 @@ export function createTranscriptStore() {
       attached.offRebuild = null;
       attached.offReset?.();
       attached.offContent?.(); // RW5
+      attached.offOlder?.();
       attached.holding?.();
     };
     // The hydration protocol (source/hydrate.ts) over the key's current state. Resolves either way; a failure is
@@ -491,6 +497,11 @@ export function createTranscriptStore() {
       let staged: TranscriptState | null = attached.restartUi === null ? null : fresh(key, attached.agentId, attached.restartUi);
       let stagedAt = 0;
       const attachment = attachSource(attached.source, {
+        start() { // RW10 G13
+          const from = attached.source.from?.();
+          if (staged !== null) staged = withFrom(staged, from);
+          else if (entry(key)!.state.from !== from) put(key, { state: withFrom(entry(key)!.state, from) });
+        },
         apply(events) {
           if (staged !== null) {
             staged = applyEvents(staged, events);
@@ -556,7 +567,15 @@ export function createTranscriptStore() {
           const chosen = entry(key)?.state.ui;
           const drawn = withKnown(key, chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')));
           const before = entry(key);
-          const state = before === undefined ? drawn : keepFinishedTurnsOpen(before.state, drawn, before.following); // RW5: one that ended while nobody looked, too
+          let state = before === undefined ? drawn : keepFinishedTurnsOpen(before.state, drawn, before.following); // RW5: one that ended while nobody looked, too
+          if (before?.state.from !== undefined && state.ui.expandedGroups.size > 0) { // RW10 G13: an open run stays open where the page gave it another first call
+            const renamed = renamedRuns(state.ui.expandedGroups, allExpandedRows(state));
+            if (renamed.length > 0) {
+              const ui = copyUi(state.ui, 'all');
+              for (const run of renamed) ui.expandedGroups.add(run);
+              state = withUi(state, ui);
+            }
+          }
           staged = null; // later batches apply to the installed state
           attached.restartUi = null;
           attached.holdingSince = null;
@@ -602,7 +621,7 @@ export function createTranscriptStore() {
         const state = entry(key)?.state;
         return state?.cut ? new Set(which(state).flatMap((id) => lightFrom(state, id, true))) : new Set<EventId>();
       };
-      if (older?.ahead === undefined || older.whole === undefined || !entry(key)?.state.cut) return;
+      if (older?.ahead === undefined || older.whole === undefined) return;
       const waiting = light((state) => state.order.filter((id) => state.turns.get(id)!.state === 'open' && !state.turns.get(id)!.accepted));
       if (waiting.size > 0) void older.whole(waiting);
       whenIdle(() => {
@@ -693,11 +712,22 @@ export function createTranscriptStore() {
     // RW5: a jump to a row that waits for its content: the ids of a light launch's rows are the whole one's, so what is
     // held says which turn has it. The turn's content and all after it is read, and the jump asked again, unless another
     // jump was meanwhile.
+    // RW10 G13: of a launch held from a place on, one that is older is first read back to, by the name of what it is drawn from.
     const bringRow = (key: string, id: RowId | CellId, options: JumpOptions) => {
-      const { cut } = entry(key)!.state;
-      if (cut === null || cut.unread.size === 0) return;
       const { state, jump: before } = entry(key)!;
-      const turn = options.turnId ?? locate(allExpandedRows({ ...state, cut: null }), id)?.row.turnId ?? null;
+      const { cut } = state;
+      const name = nameOfRow(id);
+      const older = attachments.get(key)?.source.older;
+      const turn = options.turnId ?? locate(allExpandedRows({ ...state, from: undefined, cut: null }), id)?.row.turnId ?? null;
+      if (state.from !== undefined && older?.back !== undefined && (turn === null || beginsBefore(state, turn) !== null)) {
+        if (turn === null && name === null) return;
+        void (turn === null ? older.back({ row: name! }) : get().bringTurn(key, turn)).then(async (outcome) => {
+          await attachments.get(key)?.settled;
+          if ((outcome === 'read' || outcome === 'whole') && entry(key)?.jump === before) jump(key, id, options, false);
+        });
+        return;
+      }
+      if (cut === null || cut.unread.size === 0) return;
       const light = turn === null ? [] : lightFrom(state, turn);
       if (light.length === 0) return;
       void get().bringWhole(key, light).then((outcome) => {
@@ -794,7 +824,7 @@ export function createTranscriptStore() {
         // there waits for the hydration as the first holder does.
         let settle!: () => void;
         const settled = new Promise<void>((resolve) => (settle = resolve));
-        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, offContent: null, replace: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null, holdingSince: null, holding: null };
+        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, offContent: null, offOlder: null, replace: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null, holdingSince: null, holding: null };
         attachments.set(key, attached);
         if (!kept) {
           const state = fresh(key, options.agentId ?? null, chosen?.ui);
@@ -824,6 +854,11 @@ export function createTranscriptStore() {
           hydrate(key, attached);
         }) ?? null;
         attached.offContent = source.onContent?.((events) => attachments.get(key) === attached && attached.replace?.(events)) ?? null; // RW5
+        // RW10 G13: whether what is older holds a message can be known after the rows are drawn, and decides the view they are drawn in
+        attached.offOlder = source.older?.state.subscribe((now, was) => {
+          const current = entry(key);
+          if (now.olderMessage !== was.olderMessage && attachments.get(key) === attached && current?.phase === 'live') put(key, { state: current.state });
+        }) ?? null;
         attached.starting = false;
         void hydrate(key, attached).then(settle);
         return settled;
@@ -1103,15 +1138,10 @@ export function createTranscriptStore() {
         if (turn === undefined) return landOnRow();
         if (state.hidden?.turns.includes(turn) === true || !isDrawn(state, turn)) return false;
         if (cell !== undefined && jumpToCell(key, cell, turnId ?? turn)) return true;
-        const events = state.turns.get(turn)!.events.filter((event) => 'messageUuid' in event && event.messageUuid === message);
+        const events = state.turns.get(turn)!.events.filter((event) => 'messageUuid' in event && event.messageUuid === message && !(state.from !== undefined && beforePlace(event, state.from)));
         const named = events.filter((event) => block !== undefined && event.kind === 'assistant.block.complete' && event.blockIndex === block);
-        const names = [...named, ...events].flatMap((event) => {
-          if (event.kind === 'user.message') return [`user:${message}`];
-          if (event.kind === 'tool.use' || event.kind === 'tool.result') return [`call:${event.toolUseId}`];
-          if (event.kind !== 'assistant.block.complete') return [];
-          const id = 'id' in event.block && typeof event.block.id === 'string' ? event.block.id : null;
-          return [event.block.type === 'tool_use' ? `call:${id}` : `${event.block.type === 'text' ? 'text' : 'think'}:${event.apiMessageId}:${event.blockIndex}`];
-        });
+        const names = [...named, ...events].flatMap(rowNamesOf);
+        if (names.length === 0 && !near) return landOnRow();
         const rows = expandedTurnRows(state, turn);
         const cells = rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
         const found = names.flatMap((name) => {
@@ -1190,12 +1220,28 @@ export function createTranscriptStore() {
 
       loadOlder: (key) => attachments.get(key)?.source.older?.loadOlder(),
 
+      async bringTurn(key, turn) {
+        for (;;) {
+          const attached = attachments.get(key);
+          if (attached === undefined) return 'stopped';
+          await attached.settled;
+          const begins = entry(key) === undefined ? null : beginsBefore(entry(key)!.state, turn);
+          if (begins === null) return 'whole';
+          const outcome = (await attachments.get(key)?.source.older?.back?.(begins)) ?? 'failed';
+          if (outcome !== 'read') return outcome === 'none' ? 'whole' : outcome;
+        }
+      },
+
       async bringWhole(key, what) {
+        if (typeof what === 'string') {
+          const outcome = await get().bringTurn(key, what);
+          if (outcome !== 'whole') return outcome;
+        }
         const light = (): readonly EventId[] => {
           const state = entry(key)?.state;
           const { cut } = state ?? {};
           if (state === undefined || !cut) return [];
-          return typeof what === 'string' ? lightFrom(state, what, true) : what.filter((id) => cut.unread.has(id) || cut.heads.has(id));
+          return typeof what === 'string' ? lightFrom(state, what, true) : what.filter((id) => cut.unread.has(id) || cut.heads.has(id) || cut.witnesses.has(id));
         };
         // While the key is read again its source may know nothing of the rows still drawn: asked once those of the new
         // read are, and again when a new one began meanwhile.

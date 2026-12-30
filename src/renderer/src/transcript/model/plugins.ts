@@ -18,3 +18,14 @@ export function latestPluginLine(status: ReadonlyMap<string, PluginStatus> | und
   const last = status ? [...status].at(-1) : undefined;
   return last ? PLUGIN.status(last[0], last[1].text) : null;
 }
+
+import type { PaneRoster } from '@shared/engine/surface';
+import type { SessionEvent } from '@shared/graph/events';
+
+/** A pane roster is a replacement, whether it comes live or in a launch's opening. */
+export function rosterOf(events: readonly SessionEvent[]): PaneRoster | null {
+  const roster = events.findLast((event) => event.kind === 'plugin.panes');
+  if (!roster) return null;
+  const { panes, shownId, focusedId, focusRequestedId } = roster;
+  return { panes, shownId, focusedId, focusRequestedId };
+}

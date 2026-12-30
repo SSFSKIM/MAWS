@@ -104,7 +104,7 @@ import { adoptedSminosHome, type AdoptedEngine } from './adopted-home'; // MAWS 
 import { startReleaseEnder } from '../services/sessions/release-end'; // MAWS #974: an archive's end of a late mark
 import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
-import { marksApart, OPENING_MAX_BYTES } from '@shared/graph/light-event'; // RW5
+import { FIRST_ANSWER_BYTES, marksApart, OPENING_MAX_BYTES } from '@shared/graph/light-event'; // RW5
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
 
@@ -114,7 +114,7 @@ type C3Command = (typeof C3_SESSION_COMMANDS)[number] | (typeof C3_ENGINE_COMMAN
 // Interfaces "Deadlines and operations", command by command.
 export const DEADLINE_SHAPES: Record<C3Command, DeadlineShape> = {
   'engine.binaryInfo': 'immediate', 'engine.relayHealth': 'immediate', 'engine.sessions': 'immediate', 'engine.shutdown': 'bounded',
-  'session.launch': 'immediate', 'session.status': 'immediate', 'session.events': 'immediate', 'session.opening': 'immediate', 'session.content': 'immediate', 'session.recentContent': 'immediate' /* RW5 */, 'session.stop': 'bounded', 'session.pendingRequest': 'immediate', 'session.catalog': 'immediate',
+  'session.launch': 'immediate', 'session.status': 'immediate', 'session.events': 'immediate', 'session.opening': 'immediate', 'session.earlier': 'immediate', 'session.tally': 'immediate', 'session.content': 'immediate', 'session.recentContent': 'immediate' /* RW5 */, 'session.stop': 'bounded', 'session.pendingRequest': 'immediate', 'session.catalog': 'immediate',
   'session.send': 'immediate', 'session.steer': 'immediate', 'session.queue.list': 'immediate', 'session.queue.edit': 'immediate', 'session.queue.remove': 'immediate',
   'session.queue.promote': 'immediate', 'session.queue.hold': 'bounded' /* W1 */, 'session.queue.setPaused': 'immediate', 'session.interrupt': 'bounded', 'session.answer': 'immediate', 'session.bash': 'immediate',
   'session.memoryAppend': 'bounded', 'session.setPermissionMode': 'bounded', 'session.setModel': 'bounded', 'session.setEffort': 'bounded', 'session.setThinking': 'bounded',
@@ -165,6 +165,7 @@ export const PRE_SPAWN_BOUND_MS = Math.max(SHELL_CAPTURE_TIMEOUT_MS + SHELL_CAPT
 const BOUNDED_BUDGET_S = 8;
 
 export interface EngineIpcDeps {
+  buildId?: string; // the entry file's build, absent in scripted hosts
   userData: string;
   replayEnabled: boolean; // MAWS_ENGINE_REPLAY === '1'
   replayRowMs?: number; // E10: MAWS_E2E_REPLAY_ROW_MS under MAWS_E2E=1, the pace of a replay's `in` rows (default 0, at once)
@@ -488,6 +489,23 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const settling = table.adoptionSettled(id as AppSessionId, ADOPTION_READ_WAIT_MS);
     if (settling !== null) await settling;
   };
+  // A reserved session already answers status, but the successor may not have
+  // folded the journal yet. A null opening/page means *gone* to its readers.
+  const restored = async (app: string): Promise<void> => {
+    const until = Date.now() + ADOPTION_READ_WAIT_MS;
+    await adopted(app);
+    const id = app as AppSessionId;
+    const timeout = () => new HostCommandError({ code: 'timeout', message: 'The session is still restoring its history' });
+    if (table.isAdopting(id)) throw timeout();
+    const restoring = table.get(id)?.restoringHistory;
+    if (!restoring) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([restoring, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(timeout()), Math.max(0, until - Date.now()))))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const ready = (id: string, pressed?: CommandInput<'session.mcpAuthenticate'>['pressed']): { session: EngineSession; client: ControlClient } => {
     const session = sessionOf(id);
     if (pressed) {
@@ -650,7 +668,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       let rolled = false;
       const journal = journalOf(stream, record.held, record.complete);
       const known = () => (record.held.length === 0 && !stream.held.whole ? ((rolled = true), Promise.resolve(null)) : journal());
-      const seam = await deps.diskSeam(id, known, 'older').catch(() => null);
+      const seam = await deps.diskSeam(id, known, 'older');
       placed = placedAt(id, cursor); // by the first page's own read meanwhile (`withEarlier`)
       if (placed === null) {
         if (still() === null || rolled) {
@@ -672,21 +690,21 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
     // RW4: the page is in hand, so it waits FIRST_SEAM_WAIT_MS for its seam, not for a long transcript to be read. The read
     // goes on past it and places the cursor the page left with, unless an older page's ask has.
-    const placing = deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null);
+    const placing = deps.diskSeam(id, journalOf(stream, held, page.complete), 'first');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<EventId>((resolve) => (timer = setTimeout(() => resolve(SEAM_READING), FIRST_SEAM_WAIT_MS)));
-    const seam = await Promise.race([placing, late]);
-    clearTimeout(timer);
+    const seam = await Promise.race([placing, late]).finally(() => clearTimeout(timer));
     // a relaunch or a rebind during the reads: the seam is no longer this page's, and the page carries none
     if (seam === null || streams.get(id) !== stream || (deps.diskTranscript?.(id) ?? null) !== transcript) return page;
     let earlier = seam;
     if (seam === SEAM_READING) {
       const record = { launchId: stream.launchId, transcript, held, complete: page.complete };
       const cursor = (earlier = issueReading(id, record));
+      // A failure after the deadline leaves the reading cursor unplaced: beforeReading can retry it.
       void placing.then((read) => {
         if (held.length === 0 && !stream.held.whole) return; // as `beforeReading`: the launch's first message rolled out
         if (read !== null && read !== SEAM_READING && readings.get(id)?.get(cursor) === record && issuing(id, record.launchId, transcript) !== null) place(id, cursor, record, read);
-      });
+      }, () => {});
     }
     const answer = { ...page, earlier };
     return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
@@ -738,14 +756,22 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // RW5: a live launch's opening, with the cursor of the transcript before it as `session.events` gives one. Null wherever
   // `session.events` would answer from the transcript, or there is no light form to answer with. The events it tells have
   // all been published by then (`SessionStream.opening`), so whoever hears both hears them first.
-  handle('session.opening', async ({ appSessionId, after }) => {
-    await adopted(appSessionId);
+  const build = deps.buildId ?? run; // an unidentified build can only resume in this process
+  handle('session.opening', async ({ appSessionId, after, first, build: reader }) => {
+    await restored(appSessionId);
     notHidden(appSessionId);
     const id = appSessionId as AppSessionId;
     const stream = streams.get(id);
     const exited = table.get(id);
     if (stream === undefined || (exited?.lifecycle === 'exited' && deps.heldElsewhere?.(id, exited.status().exit?.at ?? null) === true)) return { opening: null };
     const since = after?.launchId === stream.launchId ? { seq: after.seq, idx: after.idx } : null;
+    if (first) {
+      const opening = stream.first(reader === build ? since : null);
+      if (!opening) return { opening: null };
+      const { events, bytes, ...answer } = opening;
+      if (bytes > FIRST_ANSWER_BYTES) throw new Error('first answer exceeded its event budget');
+      return { opening: { ...answer, launchId: stream.launchId, build, ...marksApart(events), ...(answer.kind !== 'after' && !deps.diskSeam && { olderMessageKnown: true }) } };
+    }
     const opening = since === null ? stream.openingText() : stream.opening(since);
     if (opening === null || opening.bytes > OPENING_MAX_BYTES) return { opening: null };
     const answer = { launchId: stream.launchId, lastSeq: opening.lastSeq, lastIdx: opening.lastIdx, lightThrough: opening.lightThrough };
@@ -754,14 +780,42 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const { earlier, olderMessage } = withOlderMessage(id, await withEarlier(id, { events: [], lastSeq: opening.lastSeq, complete: true }, null, stream, transcript, stream.messages), null);
     return { opening: { ...answer, events: [], light: [], ...('text' in opening && { text: opening.text }), ...(earlier !== undefined && { earlier }), ...(olderMessage === true && { olderMessage: true as const }) } };
   });
-  handle('session.content', async ({ appSessionId, launchId, after, through, maxBytes }) => {
-    await adopted(appSessionId);
+  handle('session.tally', async ({ appSessionId }) => {
+    await restored(appSessionId);
+    notHidden(appSessionId);
+    return { tally: streams.get(appSessionId as AppSessionId)?.tally() ?? null };
+  });
+  handle('session.earlier', async ({ appSessionId, launchId, build: reader, before, maxBytes, retry }) => {
+    await restored(appSessionId);
+    notHidden(appSessionId);
+    const id = appSessionId as AppSessionId;
+    const transcript = deps.diskTranscript?.(id) ?? null;
+    const stream = issuing(id, launchId, transcript);
+    if (reader !== build || !stream) return { page: null };
+    const page = await stream.earlier(before, maxBytes);
+    if (page?.beginning) {
+      // This is a read after paint. An unread follow may still be catching up:
+      // leave its RW4 cursor and don't pass off an unknown answer as a no.
+      const seam = await deps.diskSeam?.(id, async () => stream.messages, retry ? 'older' : 'first');
+      page.olderMessageKnown = seam !== SEAM_READING;
+      if (seam === SEAM_READING) page.earlier = issueReading(id, { launchId, transcript, held: stream.messages, complete: true });
+      else if (seam) {
+        page.earlier = seam;
+        if (deps.diskMessageBefore?.(id, seam)) page.olderMessage = true;
+      }
+    }
+    return { page: issuing(id, launchId, transcript) === stream ? page : null };
+  });
+  handle('session.content', async ({ appSessionId, launchId, after, through, maxBytes, build: reader }) => {
+    await restored(appSessionId);
     notHidden(appSessionId);
     const stream = streams.get(appSessionId as AppSessionId);
-    return { page: stream?.launchId === launchId ? await stream.content(after, through, maxBytes) : null };
+    if (stream?.launchId !== launchId || (reader !== undefined && reader !== build)) return { page: null };
+    const page = await stream.content(after, through, maxBytes);
+    return { page: streams.get(appSessionId as AppSessionId) === stream ? page : null };
   });
   handle('session.recentContent', async ({ appSessionId, maxBytes }) => {
-    await adopted(appSessionId);
+    await restored(appSessionId);
     notHidden(appSessionId);
     const stream = streams.get(appSessionId as AppSessionId);
     const page = (await stream?.recent(maxBytes)) ?? null;

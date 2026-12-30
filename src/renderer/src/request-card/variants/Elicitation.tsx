@@ -2,7 +2,7 @@
 // `requested_schema` (elicitation-form.ts), for `mode: 'url'` the link with Open. Accept (Enter) sends the form's
 // content; Decline and Cancel (Esc) send nothing else. A schema the form cannot map leaves Decline as the only action.
 import { useLayoutEffect, useState } from 'react';
-import { ipc } from '../../ipc/client';
+import { openWebLink } from '../../tools/browser/local-link';
 import { useAttention } from '../../stores/attention';
 import { toAnswer } from '../answers';
 import { CardButton, Controls } from '../controls';
@@ -89,7 +89,7 @@ export function ElicitationBody({ item, request, busy, submit, bindKeys }: Varia
           <span className="min-w-0 flex-1 truncate font-mono text-ui-sm text-fg" title={url}>
             {url}
           </span>
-          <CardButton onClick={() => void ipc.invoke('layout.openExternal', { url })}>Open</CardButton>
+          <CardButton onClick={() => openWebLink(url, item.appSessionId, { external: true })}>Open</CardButton>
         </div>
       )}
       {form.ok ? (

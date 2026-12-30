@@ -11,8 +11,7 @@
 // anything of another lane's surface is declared):
 // - the session's lifecycle and its record, which the machine's own app runs (launch, stop, start, take over, delete, the
 //   setup intent, replays): a remote session starts from "+ Session" and resumes by a send;
-// - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, flag settings, the working
-//   directory, a steer's cancel, the skills' reload);
+// - the composer's machine-side extras with no remote route yet (`!` commands, `#` memory, the working directory);
 // - what is kept per window (visibility, the mods' surfaces and their panes, a pane's answer);
 // - what acts on the asking client (open or reveal a file on the machine, a screenshot's preview there);
 // - the owner channel, attention's acknowledgement, the side thread's open and its send to the main conversation, and
@@ -31,6 +30,8 @@ import { PLACES_CAPABILITY, PLACES_FIND_CAPABILITY } from '../graph/history-plac
 import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
 
+const routeSwitch = (machine: string) => `The route is switched on ${machine}: the session starts again for it.`;
+const modWindows = (machine: string) => `Mods draw in ${machine}’s own windows.`;
 const NOT_YET = 'Not on another machine yet';
 const notYet = (what: string) => `${NOT_YET}: ${what}`;
 
@@ -38,7 +39,7 @@ const notYet = (what: string) => `${NOT_YET}: ${what}`;
 export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> = {
   // the session's lifecycle and record
   'session.launch': notYet('start it again by sending a message, or start a new session with + Session'),
-  'session.stop': notYet('stopping the session’s process'),
+  'session.stop': routeSwitch('that machine'),
   'session.start': notYet('start a session there with + Session'),
   'session.takeOver': notYet('taking over a session another process holds'),
   'session.delete': notYet('deleting a session'),
@@ -57,33 +58,30 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   // the composer's extras
   'session.bash': notYet('! shell commands'),
   'session.memoryAppend': notYet('# memory notes'),
-  'session.applyFlagSettings': notYet('changing the session’s settings flags'),
   'session.setCwd': notYet('changing the working directory'),
-  'session.reloadSkills': notYet('reloading skills'),
-  'session.tellAgent': notYet('messaging a subagent directly; it is messaged through its parent'), // the direct tell (ticket 862)
   // per window (P5 O8 M6a: a member's drafts are offered, kept per member on the machine)
   'session.setVisible': notYet('the machine’s own windows'),
-  'session.ui.render': notYet('mod surfaces'),
-  'session.ui.renderSite': notYet('mod surfaces'), // UX wave U2b: as session.ui.render
-  'session.ui.press': notYet('mod surfaces'),
-  'session.ui.input': notYet('mod surfaces'),
-  'session.ui.select': notYet('mod surfaces'),
-  'session.ui.focus': notYet('mod surfaces'),
-  'session.ui.scroll': notYet('mod surfaces'),
-  'session.ui.panes': notYet('mod surfaces'),
-  'session.ui.paneShow': notYet('mod surfaces'),
-  'session.ui.paneFocus': notYet('mod surfaces'),
-  'session.ui.close': notYet('mod surfaces'),
-  'session.ui.promptEdit': notYet('mod surfaces'),
-  'session.ui.answer': notYet('mod surfaces'),
-  'session.ui.held': notYet('mod surfaces'), // the mod client repair's U2, to `clientFault`
-  'session.ui.claimNotification': notYet('mod surfaces'),
-  'session.ui.reply': notYet('mod surfaces'),
-  'session.ui.draftEdit': notYet('mod surfaces'),
-  'session.ui.clientModule': notYet('mod surfaces'),
-  'session.ui.clientPress': notYet('mod surfaces'),
-  'session.ui.clientMessage': notYet('mod surfaces'),
-  'session.ui.clientFault': notYet('mod surfaces'),
+  'session.ui.render': modWindows('that machine'),
+  'session.ui.renderSite': modWindows('that machine'), // UX wave U2b: as session.ui.render
+  'session.ui.press': modWindows('that machine'),
+  'session.ui.input': modWindows('that machine'),
+  'session.ui.select': modWindows('that machine'),
+  'session.ui.focus': modWindows('that machine'),
+  'session.ui.scroll': modWindows('that machine'),
+  'session.ui.panes': modWindows('that machine'),
+  'session.ui.paneShow': modWindows('that machine'),
+  'session.ui.paneFocus': modWindows('that machine'),
+  'session.ui.close': modWindows('that machine'),
+  'session.ui.promptEdit': modWindows('that machine'),
+  'session.ui.answer': modWindows('that machine'),
+  'session.ui.held': modWindows('that machine'), // the mod client repair's U2, to `clientFault`
+  'session.ui.claimNotification': modWindows('that machine'),
+  'session.ui.reply': modWindows('that machine'),
+  'session.ui.draftEdit': modWindows('that machine'),
+  'session.ui.clientModule': modWindows('that machine'),
+  'session.ui.clientPress': modWindows('that machine'),
+  'session.ui.clientMessage': modWindows('that machine'),
+  'session.ui.clientFault': modWindows('that machine'),
   // on the asking client
   'files.openExternal': notYet('opening a file there; open a copy here instead'),
   'files.reveal': notYet('showing a file in that machine’s Finder'),
@@ -96,13 +94,18 @@ export const REMOTE_UNAVAILABLE: Readonly<Partial<Record<CommandName, string>>> 
   'ownerChannel.markRead': notYet('the owner channel'),
   'side.thread.open': notYet('side threads'),
   'side.sendToMain': notYet('sending a side answer to the main conversation'),
-  'mods.list': notYet('the mods that machine runs'),
+  'mods.list': modWindows('that machine'),
   'mods.setSessionOverride': notYet('turning a mod on or off for one session'),
   'mods.setFoldSummaries': notYet('the mods that machine runs'), // UX wave U2b: that machine's own switch
 };
 
 /** The capability an endpoint lists once it serves the session acts the UX wave offers (UC-7.4). */
 export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
+/**
+ * RW10 G10: the capability of an endpoint that takes a word for one of a session's agents, Fast (`session.applyFlagSettings`,
+ * that one flag alone), Reload skills, and a plan's answer that names the mode after it.
+ */
+export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 /**
@@ -165,6 +168,7 @@ export const FOLDER_TERMINALS_CAPABILITY = 'rl2.folder-terminals';
 export const FATES_CAPABILITY = 'rl2.fates';
 /** The capability an endpoint lists once it serves the question sheet to a native device (the question sheet's C6.1, §P8). */
 export const SHEET_CAPABILITY = 'rl2.sheet';
+export const SHEET_PICTURES_CAPABILITY = 'rl2.sheet-pictures';
 
 /**
  * A command a machine takes only when its endpoint's handshake lists the capability named: the device sends it to no
@@ -184,6 +188,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
+  'session.tellAgent': RUN_ACTS_CAPABILITY,
+  'session.applyFlagSettings': RUN_ACTS_CAPABILITY,
+  'session.reloadSkills': RUN_ACTS_CAPABILITY,
   // UX wave U5b-2 (M8): the branch read, the commit read and the working-tree read (GIT_READS_CAPABILITY,
   // ./schema/git.ts); reads, so no ACT_WORDS row
   'git.branchCommits': 'rl2.git-reads',
@@ -204,7 +211,9 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.view': SHEET_CAPABILITY,
   'sheet.lookup': SHEET_CAPABILITY,
   'sheet.body': SHEET_CAPABILITY,
+  'sheet.picture': SHEET_PICTURES_CAPABILITY,
   'sheet.put': SHEET_CAPABILITY,
+  'sheet.uploadPart': SHEET_PICTURES_CAPABILITY,
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
@@ -249,6 +258,9 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   // its default): a waiting message taken back (Edit, ↑ and Delete pass their own labels) and sent now
   'session.steer.cancel': { act: 'take back', done: 'taken back' },
   'session.steer.sendNow': { act: 'send now', done: 'sent now' },
+  'session.tellAgent': { act: 'write to this agent', done: 'sent', noun: 'Writing to this agent' },
+  'session.applyFlagSettings': { act: 'change Fast', done: 'changed', noun: 'Fast' },
+  'session.reloadSkills': { act: 'reload skills', done: 'reloaded', noun: 'Reload skills' },
   // UX wave U6f (decision 12, §D): a file outside a session's folders opened, saved, chosen with Open File… and listed
   'files.readOutside': { act: 'open this file', done: 'opened', noun: 'Opening this file' },
   'files.writeOutside': { act: 'save this file', done: 'saved', noun: 'Saving this file' },
@@ -285,6 +297,8 @@ const capitalised = (text: string) => (text === '' ? text : `${text[0]!.toUpperC
  * `removed` phase is main's to word. RW5: an answer, while what asks for it is drawn from what was kept of the session.
  */
 export function disabledWords(command: CommandName, standing: RemoteStanding, label?: string): string | null {
+  if (command === 'session.stop') return routeSwitch(standing.machine);
+  if (command === 'mods.list' || command.startsWith('session.ui.')) return modWindows(standing.machine);
   const declared = REMOTE_UNAVAILABLE[command];
   if (declared !== undefined) return declared;
   const words = ACT_WORDS[command];
@@ -305,6 +319,7 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
 /** The rank a `grade` refusal of `command` was made at: a by-effect command's offered form (an unarchive takes `manage`). */
 function refusedAt(command: CommandName): string | undefined {
   if (command === 'session.update') return 'manage';
+  if (command === 'session.applyFlagSettings') return 'converse'; // RW10 G10: Fast alone
   const grade = gradeOf(command);
   return typeof grade === 'object' ? grade.floor : grade;
 }

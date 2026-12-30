@@ -7,4 +7,4 @@
  * (H8) `targetAppSessionId`, the MAWS session its target runs as, absent where MAWS does not run it. A reader of before
  * that member passes it over.
  */
-export type TaskBody = { v: 1; task: Record<string, unknown>; wakesMaws: boolean; targetAppSessionId?: string };
+export type TaskBody = { v: 1; task: Record<string, unknown>; wakesMaws: boolean; takesFiles?: true; targetAppSessionId?: string };

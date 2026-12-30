@@ -18,7 +18,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { controlOf, sendFate } from '../lane-a/remote-outcomes';
 import { outcomeAsResult, unconfirmedStop } from '../lane-b/remote-outcomes';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
-import { isUndelivered, WAKING_SEND, wakingWords } from '@shared/sessions/waking'; // RW10 G2
+import { isUndelivered, TERMINAL_WAKING_SEND, WAKING_SEND, wakingWords } from '@shared/sessions/waking'; // RW10 G2
 import type { MainContext } from '../ipc/router';
 import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
@@ -61,7 +61,7 @@ export function fateOfAct(name: string, outcome: ActOutcome, machine: string): F
   if (outcome.state === 'unknown' && outcome.reason === 'closed') return { is: 'later' };
   if (name === WAITED_SEND) return fateOfWaited(outcome, machine);
   if (name === WAKING_SEND) return fateOfWaking(outcome, machine);
-  if (name === 'laneA.send') return fateOfDelivery({ key: null, ...sendFate(outcome, machine) }, machine);
+  if (name === 'laneA.send' || name === TERMINAL_WAKING_SEND) return fateOfDelivery({ key: null, ...sendFate(outcome, machine) }, machine);
   if (name === 'laneA.command' || name === 'laneA.media') return fateOf(name, { ok: true, value: controlOf(outcome, machine, name === 'laneA.media' ? 'media' : 'command') } as CommandResult<CommandName>, machine);
   if (name === 'laneA.interrupt' || name === 'laneA.answer') {
     const answer = name === 'laneA.answer';

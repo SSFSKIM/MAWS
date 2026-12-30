@@ -51,6 +51,7 @@ const service = (): SheetService => ({
   readStatus: async () => ({ status: 'none' }), // a launch's read; the page makes none
   put: async () => (steps.push('put'), { ok: true, results: [] }),
   body: async () => ({ kind: 'gone' }),
+  picture: async () => ({ ok: false }),
   file: (session, video, offset, length) => (fileAsks.push(offset), fileOf(session, video, offset, length)), // C9, Track V: the video route's
   closed: async () => null, // the question sheet's C11, whose reads are the service's own suite's
   closedQuestion: async () => null,

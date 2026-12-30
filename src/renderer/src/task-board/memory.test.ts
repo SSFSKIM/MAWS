@@ -229,6 +229,18 @@ describe('a draft’s files (B7)', () => {
     expect(pressQueued(one, 't1'), 'nothing goes while it waits').toBeNull();
   });
 
+  it('lets a waiting remote press go if the same picture was attached twice, and keeps the first copy', () => {
+    const at = taskKey('studio-0000000000a1', 't1');
+    let memory = EMPTY_BOARD_MEMORY;
+    for (const ref of ['first', 'second']) {
+      memory = checked(attach(memory, at, ref, ref + '.png'), at, ref, { ok: true, kind: 'image/png' });
+    }
+    memory = queue(memory, pinTask({ revision: 2 }), 'comment', KEY, null, at);
+    for (const ref of ['first', 'second']) memory = staged(memory, at, ref, { ok: true, file: SHOT });
+    expect(queuedState(taskMemory(memory, at))).toBe('drop');
+    expect(taskMemory(memory, at).files).toMatchObject([{ state: 'staged' }, { state: 'refused', why: 'duplicate' }]);
+  });
+
   it('a waiting press goes as it was pressed: the revision, the note and the wake of the press, and exactly the files it waited for', () => {
     let memory = chose(attach(withNote('rotated'), 't1', 'r1', 'shot.png'), 'r2', 'run.mp4', mp4);
     memory = queue(memory, pinTask({ revision: 2 }), 'done', KEY, true);
