@@ -12,7 +12,7 @@ On the Mac you’ll work from, open **Settings › Org › Machines › Enroll a
 curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/master/scripts/install-mawsd.sh | sh
 ```
 
-This installs or updates the systemd service for your account without sudo. It needs 64-bit x86 or ARM Linux with glibc and a systemd user manager. Paste the code **only at the hidden prompt**, never in a command. If there’s no terminal, run the command the installer prints in a terminal later. It includes the full path to `mawsd`. If interrupted, run the line again.
+This installs or updates the systemd service for your account without sudo; a newer MAWS that already runs there stays as it is. It needs 64-bit x86 or ARM Linux with glibc and a systemd user manager. Paste the code **only at the hidden prompt**, never in a command. If there’s no terminal, run the command the installer prints in a terminal later. It includes the full path to `mawsd`. If interrupted, run the line again.
 
 ## Check before approving
 
