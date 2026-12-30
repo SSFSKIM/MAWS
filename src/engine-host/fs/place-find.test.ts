@@ -134,6 +134,45 @@ describe('history.find', () => {
     stop();
   });
 
+  it('keeps Find’s left-to-right nonoverlap alignment even when reading a long run backwards', async () => {
+    const { search, stop } = setup(user('u', null, 'a'.repeat(20000)));
+    const last = await search('aaa');
+    expect(last.match?.start).toBe(19995);
+    expect((await search('aaa', next(last))).match?.start).toBe(19992);
+    stop();
+  });
+
+  it('does not spend an entire ask rereading a row the page cache could not hold', async () => {
+    const { file, stop } = setup(user('u', null, 'needle' + 'a'.repeat(9 * 1024 * 1024)));
+    const client = new Places(120000);
+    const source = { conversation, appSessionId, path: file.path, open: () => file,
+      options: { sessionId: conversation, appSessionId, agent: null, holders: () => 1, cache: new PageCache(0) } };
+    const read = (from: From) => client.find({ of, words: 'needle', direction: 'earlier', from }, source);
+    expect((await read(end)).is).toBe('reading');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    let from: From = end;
+    let seen = false;
+    let total = 0;
+    for (let i = 0; i < 30; i++) {
+      file.ranges.length = 0;
+      const result = await read(from);
+      if (result.is === 'reading') {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        continue;
+      }
+      if (result.is !== 'searched') throw Error(JSON.stringify(result));
+      const bytes = file.ranges.reduce((sum,r) => sum + r.length, 0);
+      expect(bytes).toBeLessThanOrEqual(8 * 1024 * 1024);
+      total += bytes;
+      if (result.match) { seen = true; break; }
+      from = next(result);
+    }
+    expect(seen).toBe(true);
+    expect(total).toBeLessThan(file.size * 1.1);
+    client.stop();
+    stop();
+  });
+
   it('stops inside a huge prompt, yields to other work and opens on each hit, even across a cut', async () => {
     const text = 'needle ' + 'x'.repeat(1024 * 1024 - 10) + 'needle' + 'y'.repeat(8 * 1024 * 1024 - 3);
     const { file, search, window, stop } = setup(user('big', null, text), user('last', 'big'));
