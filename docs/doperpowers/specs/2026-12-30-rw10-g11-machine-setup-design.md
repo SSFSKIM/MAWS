@@ -55,7 +55,7 @@ So the page doesn't begin with a second Customize. It answers the question a per
 
 **One page, beside this Mac.** A row *Customize* on the machine's page opens "studio, beside this Mac". Its heading says in how many things they differ. By kind it lists only what does, and how many are the same, which unfolds to all of them. A row carries its acts: *Add to studio*, *Use this Mac's*, *Update*, *Turn off*, *Remove*, *Open on studio*. What only X has is listed as that and isn't a fault. A second Mac or a Linux host is the same page; a home folder's path counts as the same place on both (`~`), and what is copied is shown with X's path.
 
-**Make it like this Mac.** One button gathers the differences into one list to look over, then one Touch ID and one run. **[binding — else "the same as here" loses work]** It only adds. What X lacks is ticked. What X has otherwise is not, says which one is newer, and is ticked by hand. What only X has isn't in the list. What runs code there is marked, with what it is ("hooks, a server"), and what lets Claude do more there without asking likewise.
+**Make it like this Mac.** One button gathers the differences into one list to look over, then one Touch ID and one run. **[binding — else "the same as here" loses work]** It only adds. What X lacks is ticked, and so is a plugin that is only behind or switched off there, since nothing of it is lost. What X has otherwise is not, says which one is newer, and is ticked by hand. What only X has isn't in the list. What runs code there is marked, with what it is ("hooks, a server"), and what lets Claude do more there without asking likewise.
 
 **What was shown is what is changed.** **[binding]** On both ends.
 - *There.* X gives each thing a word for its state as it was read (made under a key of that start of `mawsd`, as `machine.restart` has it). A change names it. All of MAWS's own changes on X wait for each other, and at the last point it controls, with everything prepared, X looks again at the right, the place and the state. What is different by then is not done and says so; the rest of the list goes on. Claude Code's own commands take no condition, and somebody may write in a terminal or an editor in that same moment. So X reads back what came of it, and where it writes itself it keeps the file it replaced. This remaining moment is accepted: it is the same at the machine.
@@ -146,7 +146,7 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
 | P1 | `97bffafe23` | #1469 | built; IPC 149, RL2 1.61 |
-| P2 | — | — | not begun |
+| P2 | `4610756aee` | — | built; IPC 150, RL2 1.62 |
 | P3 | — | — | not begun |
 | P4 | — | — | not begun |
 | P5 | — | — | not begun |
@@ -167,3 +167,13 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 - *A look whose time is over* begins no further read, and ends Claude Code's listing where that is still at work.
 - *A home's path* is written `~` where a path stands, and not within an address or a header's value.
 - *Cost.* On the pool, app to app, a look of both sides with 14 differences: 0.9 s and 3.7 kB both ways, over the relay and straight. A kind that isn't read within 7 s is "not known", and the others stand.
+
+**P2, what building it settled.**
+- *The list is main's.* Main makes it from the look the page shows, holds what each line would send, and gives the window its lines and a name for it. The window answers with that name and what is ticked, so nothing it says becomes a source, a version or a value on X. A look replaced by another window's is looked at once more; after that the page says so.
+- *One line for a plugin.* Bringing it up, turning it on and setting its options are one item, since the first would make the others' "as it was shown" untrue. With an update only options go that aren't set there.
+- *Each thing in the plugin runner's own queue on X.* It waits for what somebody at X has set off, and is looked at again right before Claude Code is started. What Claude Code prints is read for the reason alone and goes nowhere; what came of it is one word of a closed list, and the one text that comes back is a command a marketplace asks to run, which is read and then agreed to by its digest.
+- *A repository can name its marketplace otherwise than it was shown here.* What came is taken away again and that is said. A marketplace that has plugins on X isn't removed from here: Claude Code would take them along, those of a project too.
+- *A plugin's options* go by `claude plugin configure --values-stdin`, tried with 2.1.337 and 2.1.358 on Linux in an empty home. A value that is plain goes along and is shown. One that may be a key, that leads to an address with a query, or that names this Mac's home, goes only by its own box, and the box doesn't show it. A secret one is told by Claude Code to nobody, so it is typed for X, and left empty it stands under *Left to you*. An option with several values is set on X itself.
+- *The confirmation of macOS* lists a change thing by thing. It names options and never shows a value, nor the look's key.
+- *What came along* (a plugin another one needs) is named before by what this Mac's own says it depends on, and after by comparing with the look that follows.
+- *What is told after* stands on the page for a day, also after a quit, and goes with the next list.
