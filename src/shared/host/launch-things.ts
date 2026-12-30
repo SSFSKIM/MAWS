@@ -189,8 +189,8 @@ export class LaunchThings {
       history.pop();
       top = history.at(-1);
     }
-    const present = top && !('removed' in top);
-    if (present) this.group(sort).set(key, top);
+    const present = top && !('removed' in top) ? top : undefined;
+    if (present) this.group(sort).set(key, present);
     else this.group(sort).delete(key);
     if (subject) {
       if (present) {
