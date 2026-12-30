@@ -25,6 +25,7 @@ import { registerFilesHandlers } from './files/register';
 import { FolderBindings } from './folders/bindings';
 import { registerFolderHandlers } from './folders/register';
 import { trustedBy } from './machine/trusted';
+import type { TrustReader } from './machine/setup';
 import type { FilesService } from './files/service';
 import { createUpload, createUploadReader, scheduleUploadSweep, type UploadStart } from './files/upload';
 import { FileLister, followSpineRoots, spineAdmitted, spineRoots } from './git/ls-files';
@@ -74,6 +75,7 @@ export interface CheckoutsDeps {
   where?: Home;
   // RW9 F1: this machine's ref, which a folder's binding names; absent (a suite's): no folder is opened for another machine
   machine?: string;
+  sessions?: TrustReader; // the trust card reads the same engine environment as the start
   // perf-under-load M19 (board 951; Design §7a, DL-53): when this Mac last missed a file event, kept in mawsd's directory
   // so a restart remembers it; absent: kept in memory alone
   gitMisses?: MissMemory;
@@ -88,7 +90,7 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, uploadStart, transcript, chain, grants, links, journal = null, saveEnded, sent, own, where, machine, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots, uploadStart, transcript, chain, grants, links, journal = null, saveEnded, sent, own, where, machine, sessions, gitMisses, namedTexts }: CheckoutsDeps): CheckoutsRoot {
   const engineEnv = () => shell.read();
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   // RW9 F4: where the engine hasn't been told to trust the folder, a read runs nothing its repository names. Until the
@@ -144,7 +146,7 @@ export function startCheckouts({ view, bus, clientPort, shell, env, uploadRoots,
   // RW9 F1 (docs/doperpowers/specs/2026-12-30-rw9-f1-binding-design.md): a folder before any chat runs in it, for the
   // members the endpoint judged; its files through the same service, over the folder the one check gave
   const folders = machine === undefined || where === undefined ? null : new FolderBindings({ machine, where, homes: machineHomes, projects: () => view.projectRows().filter((row) => row.discovered !== true && row.hidden !== true).map((row) => row.directory) /* registered, and not only seen in a past session */, own });
-  if (folders !== null) registerFolderHandlers({ bus, bindings: folders, files, git });
+  if (folders !== null) registerFolderHandlers({ bus, bindings: folders, files, git, sessions });
   const stopUploadSweep = uploadRoots ? scheduleUploadSweep(uploadRoots, { log: filesLog }) : () => {};
   // E6: source control over the session's checkout (reader R15); mutations through the mutating runner under the
   // login-shell capture, which is also the environment its trust gate reads (the engine's); after each mutation git's

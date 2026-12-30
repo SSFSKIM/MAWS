@@ -23,6 +23,7 @@ const attentionStore = readable(useAttention);
 interface Drawn { label: string; tone: string; art: ReactNode; spin?: boolean }
 const DOT = <circle cx="10" cy="10" r="5" fill="currentColor" stroke="none" />;
 const RING = <circle cx="10" cy="10" r="5.2" strokeWidth="1.8" />;
+const BROKEN_RING = <circle cx="10" cy="10" r="5.2" strokeWidth="1.8" strokeDasharray="2.4 3" />; // nobody here knows
 const ORBIT = <path d="M10 2.9a7.1 7.1 0 1 1-7.1 7.1" strokeWidth="2.4" />;
 const DOT_IN_ORBIT = (
   <>
@@ -45,7 +46,7 @@ const ERROR = (
   </>
 );
 
-function drawn({ placed, running }: Listing, unknown: boolean): Drawn {
+function drawn({ placed, running, unknown }: Listing): Drawn {
   switch (placed.place) {
     case 'completed':
       return { label: 'Completed', tone: 'text-success', art: TICK };
@@ -58,7 +59,7 @@ function drawn({ placed, running }: Listing, unknown: boolean): Drawn {
       return { label: 'Needs you', tone: 'text-warning', art: SHIELD };
     default:
       if (running) return { label: 'Running', tone: 'text-accent', art: ORBIT, spin: true };
-      return { label: unknown ? 'Open elsewhere, its state not known' : 'Open, nothing running', tone: 'text-fg-faint', art: RING };
+      return unknown ? { label: 'Open elsewhere, its state not known', tone: 'text-fg-faint', art: BROKEN_RING } : { label: 'Open, nothing running', tone: 'text-fg-faint', art: RING };
   }
 }
 
@@ -72,11 +73,11 @@ function useDrawn(listing: Listing): { glyph: Glyph } | Drawn {
   const unheard = useMachines((s) => heardLast(s.machines.get(machineOf(id)), terminal ? 'sminos' : 'chats'));
   const away = useShownOffline(id) || unheard;
   if (placed.why === 'blocked' && pending.length > 0) {
-    const glyph = record !== undefined ? glyphFor(record, null, pending) : listedGlyph(word ?? 'waiting', pending);
+    const glyph = record !== undefined ? glyphFor(record, null, pending) : listedGlyph({ state: word ?? 'waiting' }, pending);
     if (glyph.tone !== 'faint' && glyph.char !== '⌁') return { glyph };
   }
   if (back && placed.why !== 'blocked' && placed.why !== 'error') return { label: MESSAGE_BACK.label, tone: 'text-warning', art: SHIELD }; // RW6
-  const shown = drawn(listing, record?.held?.state === 'unknown');
+  const shown = drawn(listing);
   // RW5: nobody knows that it runs now, so its ring stands still
   return !away || shown.spin !== true ? shown : { ...shown, spin: false, label: `${shown.label} ${LAST_HEARD}`, ...(shown.tone === 'text-accent' && { tone: 'text-fg-faint' }) };
 }

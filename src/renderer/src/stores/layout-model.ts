@@ -348,13 +348,14 @@ export function togglePinned(main: Strip, id: string): Strip {
 const belongsTo = (tab: TabRef, appSessionId: AppSessionId) => (tab.kind === 'session' || tab.kind === 'agent') && tab.appSessionId === appSessionId;
 
 // `session.removed`: the session's session and agent tabs close without a closed-tab entry; it cannot be reopened.
-export function dropSession(main: Strip, appSessionId: AppSessionId): Strip {
+export const dropSession = (main: Strip, appSessionId: AppSessionId): Strip => dropTabs(main, (tab) => belongsTo(tab, appSessionId));
+export function dropTabs(main: Strip, goes: (tab: TabRef) => boolean): Strip {
   const next = onStrip(main, (v) => {
-    const gone = v.panes.flatMap((p) => p.tabs).filter((t) => belongsTo(t, appSessionId));
+    const gone = v.panes.flatMap((p) => p.tabs).filter(goes);
     if (gone.length === 0) return v;
     return withPanes(v, v.panes.map((p) => gone.reduce((pane, t) => without(pane, t.id), p)), v.focusedPane);
   });
-  const closedTabs = next.closedTabs.filter((t) => !belongsTo(t.tab, appSessionId));
+  const closedTabs = next.closedTabs.filter((t) => !goes(t.tab));
   return closedTabs.length === next.closedTabs.length ? next : { ...next, closedTabs };
 }
 

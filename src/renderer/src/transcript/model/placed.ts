@@ -41,7 +41,7 @@ function lastEventsOf(turn: TurnState): ReadonlyMap<MessageUuid, number> {
 }
 
 // A message that carries arrivals draws a notice for each: a task's end under its run, any other under its place in the message
-const arrivalsOf = (event: SessionEvent): string[] => {
+export const arrivalsOf = (event: SessionEvent): string[] => {
   if (event.kind !== 'user.message') return [];
   const ends = event.arrival?.map((entry) => carriedOf([entry])[0]) ?? [undefined];
   return ends.map((end, i) => rowId.notice(end?.class === 'task' ? end.runId : null, event.messageUuid ?? event.id, i));

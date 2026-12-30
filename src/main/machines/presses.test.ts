@@ -1,7 +1,7 @@
 // A restart asked of another machine under cuts, quits and that machine's restarts, over the link's own act table, the
 // record on a real disk, and a machine this file plays. Of each it holds: how many restarts reached the machine, and what
 // the window is told.
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -644,5 +644,58 @@ describe('what came of it', () => {
     await app.press('end-older-terminals', ['mine']);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect([app.stands, app.lookedWith[0]]).toEqual(['end-older-terminals lost', ['mine']]);
+  });
+});
+
+// RW11 H3: ./departures.ts tells it.
+describe('a machine that was removed, or enrolled again', () => {
+  const mark = { version: 4, hash: 'h', certified: {} };
+  const removed = new Map([[MINI as string, { is: 'removed' as const, name: 'mini' }]]);
+
+  it('what was asked of it goes, here and on the disk, with the mark in the same write; what is asked of it since is left', async () => {
+    const app = new App(new Machine());
+    app.loses = 'coming';
+    void app.press();
+    await settle();
+    app.cut();
+    expect([kept().presses.length, app.presses.departures.mark()]).toEqual([1, null]);
+    app.bound = { is: 'unread' }; // nobody can say yet whose it would be
+    void app.presses.departures.tell(removed, mark);
+    expect([kept(), app.stands]).toEqual([{ version: 1, departures: mark, presses: [] }, null]);
+
+    app.rebind({ is: 'bound', binding: 'me.keys-2' });
+    app.back();
+    app.say({ chats: STOPPED });
+    app.loses = 'coming';
+    void app.press();
+    await settle();
+    app.cut();
+    void app.presses.departures.tell(removed, { ...mark, version: 5 });
+    expect(kept().presses).toMatchObject([{ under: 'me.keys-2' }]);
+    app.quit();
+    expect(new App(new Machine(), { up: false }).presses.departures.mark()).toEqual({ ...mark, version: 5 });
+  });
+
+  it('a question of it is none any more', async () => {
+    const app = new App(new Machine());
+    const asked = (await app.presses.stops(MINI, 'restart-chats')) as { question: string };
+    app.bound = { is: 'none' };
+    void app.presses.departures.tell(removed, mark);
+    app.bound = { is: 'bound', binding: 'me.keys-1' };
+    expect(await app.answer(asked.question)).toEqual({ is: 'refused', why: 'changed' });
+  });
+
+  it('is told again where the disk refuses it', async () => {
+    const app = new App(new Machine());
+    app.loses = 'coming';
+    void app.press();
+    await settle();
+    app.cut();
+    app.bound = { is: 'none' };
+    rmSync(join(dir, MACHINE_PRESSES_FILE));
+    mkdirSync(join(dir, MACHINE_PRESSES_FILE, 'in-the-way'), { recursive: true });
+    expect(() => void app.presses.departures.tell(removed, mark)).toThrow();
+    app.bound = { is: 'bound', binding: 'me.keys-1' };
+    expect([app.presses.departures.mark(), app.stands]).toEqual([null, 'restart-chats sent']);
   });
 });

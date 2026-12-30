@@ -27,7 +27,7 @@ const studio = (mine: boolean | null) => ({ machine: 'studio', mine });
 
 const held = { machine: 'studio', mine: true, terminal: true } as const; // a session a terminal runs there
 
-type Row = [string, FileFailure, { machine: string | null; mine: boolean | null; terminal?: boolean; away?: string }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
+type Row = [string, FileFailure, { machine: string | null; mine: boolean | null; terminal?: boolean; away?: string; gone?: string }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
 
 // [what, failure, where, subject, cause, lines, retry]
 const ROWS: Row[] = [
@@ -35,6 +35,8 @@ const ROWS: Row[] = [
 
   // another machine, the plain read
   ['outside there, the plain read', plain(OUTSIDE), studio(true), 'file', 'outside', ['This file is outside the folders this session works in on studio.', ASK], false],
+  ['in a worktree of the session’s that was removed', plain(OUTSIDE), { ...studio(true), gone: 'This worktree was removed' }, 'file', 'not-found', ['This worktree was removed'], false],
+  ['the same on this Mac', plain('not found: /w/a.ts'), { machine: null, mine: null, gone: 'This worktree was removed' }, 'file', 'not-found', ['This worktree was removed'], false],
   ['grade, a session a terminal runs there: no Retry, which could not help', refusedBy('grade'), held, 'file', 'not-offered', ['A terminal on studio runs this session, and MAWS there sends no files for it.', 'Open it in MAWS on studio.'], false],
   ['a link that closed mid-call', refusedBy('closed'), studio(true), 'file', 'other', [OTHER_FILE], false],
 

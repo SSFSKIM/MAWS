@@ -34,7 +34,7 @@ export function NoticeRow({ row }: { row: NoticeData }) {
           <p className="transcript-peer-body" data-find-part={searched ? 'sentence' : undefined}>{noticeLine(row)}</p>
           {row.detail !== null && <p className="transcript-peer-body" data-find-part={searched ? 'detail' : undefined}>{row.detail}</p>}
           {openOutput !== null && (
-            <button type="button" className="transcript-quiet-button" onClick={() => openOutput({ taskId: row.taskId, path: row.outputFile!, title: row.text })}>
+            <button type="button" className="transcript-quiet-button" onClick={() => openOutput({ taskId: row.taskId, toolUseId: row.toolUseId, conversation: row.conversation, outputAgent: row.outputAgent, path: row.outputFile!, title: row.text })}>
               {NOTICE.openOutput}
             </button>
           )}

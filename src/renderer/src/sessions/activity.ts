@@ -4,6 +4,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { SessionDigest } from '@shared/ipc/schema';
 import type { ListedSession } from '../stores/sessions';
+import type { Told, ToldSessions } from './told'; // RW10 G3
 
 // perf-under-load M7 (board 951; the spec's Design §6): what of a digest a ranking reads (the sidebar's order, rollups and
 // working tier, `lastActivity`): never a field that moves only while its session streams, so the sidebar's list can hold
@@ -28,13 +29,25 @@ export const issuedAt = (listed: ListedSession): number => {
 // a tab does, so the record as last received stops at the tab's let-go. What still arrives is its listing, issued again
 // at each change of its state, and, while a tab held it, the turn events its stream delivered (`turnsSeen`, the sessions
 // store's). The newest of the two (`seenAt`), for every session either names.
+// RW10 G3: a session whose machine told what it last did (`listedActivity`) goes by that: its listing is issued again for a
+// rename, a share or a restart too, which nobody did anything in.
+const NOTHING_TOLD: ToldSessions = new Map();
 export type SeenActivity = ReadonlyMap<AppSessionId, number>;
-export const seenAt = (listed: ListedSession | undefined, turn: number | undefined): number | undefined =>
-  listed === undefined ? turn : Math.max(issuedAt(listed), turn ?? Number.NEGATIVE_INFINITY);
-export function seenActivity(listed: ReadonlyMap<AppSessionId, ListedSession>, turnsSeen: ReadonlyMap<AppSessionId, number>): SeenActivity {
+export const seenAt = (listed: ListedSession | undefined, turn: number | undefined, told?: Told): number | undefined =>
+  listed === undefined ? turn : Math.max(listedActivity(listed, told), turn ?? Number.NEGATIVE_INFINITY);
+export function seenActivity(listed: ReadonlyMap<AppSessionId, ListedSession>, turnsSeen: ReadonlyMap<AppSessionId, number>, told: ToldSessions = NOTHING_TOLD): SeenActivity {
   const seen = new Map(turnsSeen);
-  for (const [id, session] of listed) seen.set(id, seenAt(session, turnsSeen.get(id))!);
+  for (const [id, session] of listed) seen.set(id, seenAt(session, turnsSeen.get(id), told.get(id))!);
   return seen;
+}
+
+/** RW10 G3: when a session known from its listing last did something, by its turns as a session here is, else its machine's last write of it; with nothing told of it, or word newer than that, when its listing was issued. */
+export function listedActivity(listed: ListedSession, told: Told | undefined): number {
+  const issued = issuedAt(listed);
+  if (told === undefined || (!told.current && issued > told.at)) return issued;
+  const turn = Math.max(time(told.parts.turn?.startedAt), time(told.parts.turn?.endedAt));
+  const at = turn === Number.NEGATIVE_INFINITY ? time(told.parts.updatedAt) : turn;
+  return Number.isFinite(at) ? at : issued;
 }
 
 // A session's last activity: its latest turn start or turn end (C4 seeds a discovered session's turn end with its

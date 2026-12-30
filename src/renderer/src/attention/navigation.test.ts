@@ -101,11 +101,21 @@ describe('⌘⇧J with nothing to go to', () => {
   it('says which machine hasn’t reported, once however often it is pressed, and nothing once all have', () => {
     runAction('attention.next');
     runAction('attention.next');
-    expect(texts()).toEqual(['mini hasn’t reported']);
+    expect(texts()).toEqual(['Nothing needs you, but mini hasn’t reported.']);
     useNotices.setState({ notices: [] });
     useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false, reported: true });
     runAction('attention.next');
     expect(texts()).toEqual([]);
+  });
+
+  it('says "nothing else" of the session in front, the only one that waits', () => {
+    fillStores(file);
+    const only = idOf('Fix sidebar drag');
+    useAttention.setState((s) => ({ bySession: new Map([[only, s.bySession.get(only)!]]), version: s.version + 1 }));
+    runAction('attention.next');
+    runAction('attention.next');
+    expect(active()).toBe(`session:${only}`);
+    expect(texts()).toEqual(['Nothing else needs you, but mini hasn’t reported.']);
   });
 
   it('goes where something waits, whoever hasn’t reported', () => {

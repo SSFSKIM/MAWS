@@ -13,7 +13,7 @@ const id = (name: string) => name as AppSessionId;
 const listing = (name: string, place: Placed['place'] | 'quiet', over: Partial<Omit<Listing, 'placed'>> & Partial<Placed> = {}): Listing => {
   const { why = place === 'attention' ? 'addressed' : null, since = null, wakesAt = null, ...rest } = over;
   return {
-    id: id(name), running: false, activeAt: 0, askedAt: 0, group: 'orchard' as GroupKey, home: 'orchard' as GroupKey, lead: null, inAttention: true, inProject: true, mine: true,
+    id: id(name), running: false, activeAt: 0, askedAt: 0, group: 'orchard' as GroupKey, home: 'orchard' as GroupKey, lead: null, inAttention: true, inProject: true, mine: true, unknown: false,
     placed: { place: place === 'quiet' ? 'snoozed' : place, quiet: place === 'quiet', why, since, wakesAt, changesAt: null }, ...rest,
   };
 };

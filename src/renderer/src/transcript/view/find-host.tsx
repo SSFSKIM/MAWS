@@ -11,6 +11,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { useShown } from '../../app/shown'; // the review of the merge with performance under load (2026-12-04)
 import type { Row, RowId } from '../model/rows';
 import { rowElementId, type Disclosures, type FindMarks } from './context';
+import { onFindArrival, useFindBeyond } from './find-beyond';
 import type { FindPages } from './find/controller';
 import type { FindMount } from './find/index';
 import type { TranscriptListHandle } from './Transcript';
@@ -37,14 +38,15 @@ export interface FindControls {
 }
 
 export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: ReactNode; keyDown: (event: KeyboardEvent) => void } {
-  const latest = useRef(deps);
+  const beyond = useFindBeyond();
+  const latest = useRef({ ...deps, beyond });
   useLayoutEffect(() => {
-    latest.current = deps;
+    latest.current = { ...deps, beyond };
   });
   const [loaded, setLoaded] = useState<{ chunk: Chunk; mount: FindMount; storeKey: string } | null>(null);
   const current = useRef(loaded);
   const [focusRequest, setFocusRequest] = useState(0);
-  const wantsFocus = useRef(false);
+  const wantsFocus = useRef<'select' | 'keep' | null>(null);
   const returnTo = useRef<Element | null>(null);
   const alive = useRef(true);
   const shownNow = useRef(true);
@@ -64,6 +66,7 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
       drawn: () => drawn.current,
       mounted: (row: RowId) => document.getElementById(rowElementId(idPrefix, row)),
       pages: () => latest.current.pages(),
+      beyond: () => latest.current.beyond,
       queueOnly: (row: Row) => latest.current.queueOnly(row),
     });
     mount.controller.setShown(shownNow.current);
@@ -91,7 +94,7 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
       if (!inBar) returnTo.current = active;
       withMount((mount) => {
         mount.controller.open();
-        wantsFocus.current = true;
+        wantsFocus.current = 'select';
         setFocusRequest((n) => n + 1);
       });
     },
@@ -102,7 +105,7 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
 
   const takeFocus = useCallback(() => {
     const asked = wantsFocus.current;
-    wantsFocus.current = false;
+    wantsFocus.current = null;
     return asked;
   }, []);
   const list = useCallback(() => latest.current.list.current, []);
@@ -137,6 +140,19 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
     if (controller.state().phase === 'walking') controller.stopEarlier();
     else close();
   }, [close]);
+
+  // RW10: a search that went on from another transcript comes to its match here, with the keyboard if the field had it
+  const { storeKey: arrivesAt } = deps;
+  useEffect(() => onFindArrival(arrivesAt, ({ words, at, keyboard }) => {
+    returnTo.current = latest.current.root.current?.closest('[tabindex="-1"]') ?? null;
+    withMount((mount) => {
+      if (keyboard) {
+        wantsFocus.current = 'keep';
+        setFocusRequest((n) => n + 1);
+      }
+      mount.controller.arrive(words, at);
+    });
+  }), [arrivesAt, withMount]);
 
   // Another session in this mount: the old key's find closes, and its marks with it
   const { storeKey, marks } = deps;

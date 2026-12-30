@@ -104,7 +104,7 @@ export const BrowserTabSchema = z.strictObject({
   internal: z.strictObject({ kind: z.literal('extension'), extensionId: z.string().regex(EXTENSION_ID), title: z.string() }).nullable(),
   // RW9 F5 additive: whose `localhost` the tab's addresses mean, given where the tab was opened (its session's machine, or
   // the one a chat not started is set to) and kept with it, whatever the chat is set to later; the person can change it.
-  // Absent for a tab of this Mac's own; this Mac's own ref for a tab of another machine's session that means this Mac.
+  // Absent still means this Mac. An app with remote machines records this Mac too, so Send cannot change it.
   // Every load of the tab goes by it (src/main/browser/forwarded.ts).
   machine: MachineRefSchema.optional(),
   // U12a additive (Interfaces §D): the device size the person chose for the tab (`browser.tabs.setViewport`), the same in

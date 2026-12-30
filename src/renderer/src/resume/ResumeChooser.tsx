@@ -17,7 +17,9 @@ import { formatDateTime } from '@shared/app/date-format';
 import { formatAgo } from '@shared/app/date-format';
 import { useNow } from '../app/use-now';
 import { GlyphMark } from '../attention/GlyphMark';
-import { glyphFor, listedGlyph } from '../attention/glyph';
+import { glyphFor } from '../attention/glyph';
+import { useListedGlyph } from '../attention/use-listed-glyph'; // RW10 G3
+import { digestOf, rowDigests } from '../sessions/told'; // RW10 G3
 import { MachineChip } from '../app/MachineChip'; // P5 O7 M8
 import { ipc } from '../ipc/client';
 import { availabilityRefusal, useAvailability } from '../sessions/availability'; // P2-A's X16, read only
@@ -100,7 +102,8 @@ const isTextField = (el: EventTarget | null) => el instanceof HTMLInputElement |
 
 export function ResumeChooser({ context, close }: ResumeChooserProps) {
   const records = useSessions((s) => s.records);
-  const digests = useSessions((s) => s.digests);
+  const digests = useSessions(rowDigests); // RW10 G3: another machine's among them
+  const told = useSessions((s) => s.told);
   const projects = useSessions((s) => s.projects);
   const listed = useSessions((s) => s.listed); // P5 O7 M8: other machines' listed sessions, reachable here past the cap
   const turnsSeen = useSessions((s) => s.turnsSeen); // P5 O7 M10
@@ -122,7 +125,7 @@ export function ResumeChooser({ context, close }: ResumeChooserProps) {
   const ids = useId();
 
   const local = ipc.localMachine;
-  const rows = useMemo(() => chooserRows({ records, digests, projects, context, toggles, branch, query, local, listed, people, turnsSeen, registry }), [records, digests, projects, context, toggles, branch, query, local, listed, people, turnsSeen, registry]);
+  const rows = useMemo(() => chooserRows({ records, digests, projects, context, toggles, branch, query, local, listed, people, turnsSeen, told, registry }), [records, digests, projects, context, toggles, branch, query, local, listed, people, turnsSeen, told, registry]);
   const shown = rows.slice(0, limit);
   const groups = chooserGroups(shown, now);
   // The selection stays on its session while the stores change; one that left the list falls back to the first row. The
@@ -337,7 +340,7 @@ const ROW_CLASS = 'relative flex h-8 cursor-default items-center gap-1.5 rounded
 
 function Row({ id, row, kind, now, selected, badge, onSelect, onOpen }: RowProps & { row: ChooserRecordRow; badge: string | null }) {
   const { record } = row;
-  const digest = useSessions((s) => s.digests.get(record.appId) ?? null);
+  const digest = useSessions((s) => digestOf(s, record.appId) ?? null);
   const pending = useAttention((s) => selectPendingOf(s, record.appId));
   const listing = useSessions((s) => s.listed.get(record.appId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const glyph = glyphFor(record, digest, pending, listing);
@@ -388,10 +391,10 @@ function Row({ id, row, kind, now, selected, badge, onSelect, onOpen }: RowProps
 // feed first), its title, `@<name>` (or offline) and its listing's time.
 function ListedChooserRow({ id, row, kind, now, selected, onSelect, onOpen }: RowProps & { row: ChooserListedRow }) {
   const { listed } = row;
-  const pending = useAttention((s) => selectPendingOf(s, listed.appId));
+  const glyph = useListedGlyph(listed);
   return (
     <div id={id} role="option" aria-selected={selected} data-selected={selected} data-kind="listed" onClick={onSelect} onDoubleClick={onOpen} className={ROW_CLASS}>
-      <GlyphMark glyph={listedGlyph(listed.state, pending)} className="w-3 shrink-0 text-ui-sm" />
+      <GlyphMark glyph={glyph} className="w-3 shrink-0 text-ui-sm" />
       <span data-title className="min-w-8 shrink truncate">
         {listedTitle(listed)}
       </span>
@@ -446,12 +449,12 @@ function Preview({ row, ...rest }: Omit<PreviewProps, 'row'> & { row: ChooserRow
 // P5 O7 M8: what a listing says of its session (no folder, branch or turns: those are its machine's, read once it opens).
 function ListedPreview({ row, now }: { row: ChooserListedRow; now: number }) {
   const { listed } = row;
-  const pending = useAttention((s) => selectPendingOf(s, listed.appId));
+  const glyph = useListedGlyph(listed);
   const machineLabel = useMachines((s) => machineName(s.machines, listed.machine, ipc.localMachine));
   return (
     <section aria-label="Preview" data-testid="resume-preview" className={PREVIEW_FRAME}>
       <h3 className="m-0 flex min-w-0 items-center gap-1.5 text-ui font-semibold text-fg">
-        <GlyphMark glyph={listedGlyph(listed.state, pending)} className="w-3 shrink-0 text-ui-sm font-normal" />
+        <GlyphMark glyph={glyph} className="w-3 shrink-0 text-ui-sm font-normal" />
         <span className="truncate">{listedTitle(listed)}</span>
       </h3>
       <dl className="m-0 mt-2 grid shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">
@@ -466,7 +469,7 @@ function ListedPreview({ row, now }: { row: ChooserListedRow; now: number }) {
 
 function SessionPreview({ row, projects, now, immediate }: PreviewProps) {
   const { record } = row;
-  const digest = useSessions((s) => s.digests.get(record.appId) ?? null);
+  const digest = useSessions((s) => digestOf(s, record.appId) ?? null);
   const pending = useAttention((s) => selectPendingOf(s, record.appId));
   const listing = useSessions((s) => s.listed.get(record.appId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const preview = useRecentTurns(record.appId, immediate);

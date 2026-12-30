@@ -9,6 +9,7 @@ import { machineOf } from '@shared/machine/address';
 import type { FiledMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
+import { useMachineMark } from '../../app/machine-mark';
 import { useShown } from '../../app/shown';
 import { useNow } from '../../app/use-now';
 import { FileLink, Teller } from '../../inbox/FileLink';
@@ -19,6 +20,7 @@ import { STATUS } from '../../projects/copy';
 import { useLine } from '../../projects/session-words';
 import { useUnread } from '../../projects/unread';
 import { useLayout } from '../../stores/layout';
+import { lastLineOf } from '../../sessions/told'; // RW10 G3
 import { useSessions } from '../../stores/sessions';
 import { ageOf, fullOf } from '../../task-board/words';
 import { PlainMessage } from '../../transcript/view/markdown/PlainMessage';
@@ -37,6 +39,7 @@ interface Told { id: string; at: string; text: string; choices: readonly string[
 export function Said({ listing, scroller, sheet, children }: { listing: Listing; scroller: RefObject<HTMLDivElement | null>; sheet: string | null; children: ReactNode }) {
   const { id, placed, running } = listing;
   const local = machineOf(id) === ipc.localMachine;
+  const mac = useMachineMark(id);
   const [list] = useState(() => openMessages(null, { sessions: [id], listed: true }));
   const { unread: listed, read, more, loading, trouble } = useStore(list);
   const shown = useShown();
@@ -55,6 +58,7 @@ export function Said({ listing, scroller, sheet, children }: { listing: Listing;
   useSeen(scroller, local ? ends : null, list.seen, covered || !shown);
   const owed = useInboxMessages((s) => (local ? (s.sessions.get(id) ?? 0) : 0));
   const heard = useUnread(id, running);
+  const last = useSessions((s) => lastLineOf(s, id));
   const now = useNow();
 
   const told = useMemo((): Told[] => {
@@ -69,7 +73,7 @@ export function Said({ listing, scroller, sheet, children }: { listing: Listing;
   const reading = heard.status === 'reading' || (local && listed === null && !trouble && (owed > 0 || heard.status === 'read'));
   return (
     <Teller.Provider value={id}>
-      {!local && <Note>{SIDE.elsewhere}</Note>}
+      {!local && told.length === 0 && !reading && heard.status !== 'failed' && last === null && <Note>{SIDE.elsewhere(mac.name)}</Note>}
       {local && trouble && listed === null && <Note>{SIDE.unlisted}</Note>}
       {told.length > 0 && (
         <Part title={SIDE.messages} beside={told.length}>
@@ -88,12 +92,13 @@ export function Said({ listing, scroller, sheet, children }: { listing: Listing;
       {local && more && read === null && <Older root={scroller} loading={loading} alone={!trouble} onOlder={list.older} />}
       {reading && <p className="m-0"><QuietSpinner label={STATUS.reading} /></p>}
       {heard.status === 'read' && heard.more && <Note>{STATUS.more}</Note>}
-      {heard.status === 'failed' && <Note>{STATUS.unreadable}</Note>}
+      {heard.status === 'failed' && last === null && <Note>{STATUS.unreadable}</Note>}
       {told.length === 0 && !reading && (read !== null && read.length > 0 ? (
         <Part title={SIDE.last} beside={SIDE.readAgo(ageOf(read[0]!.at, now))}><Text text={read[0]!.text} quiet /></Part>
       ) : (
-        <Last listing={listing} waits={placed.why === 'blocked' || placed.why === 'error'} />
+        <Last listing={listing} last={last} waits={placed.why === 'blocked' || placed.why === 'error'} />
       ))}
+      {heard.status === 'failed' && last !== null && <Note>{STATUS.more}</Note>}
       {children}
       {waiting.map((message) => <span key={message.id} data-message-end={message.id} aria-hidden className="block h-px shrink-0" />)}
     </Teller.Provider>
@@ -106,8 +111,7 @@ const Text = ({ text, quiet = false }: { text: string; quiet?: boolean }) => (
 );
 
 /** The last thing it said in its conversation, in a line or two; what it waits with is said above already. */
-function Last({ listing, waits }: { listing: Listing; waits: boolean }) {
-  const last = useSessions((s) => s.digests.get(listing.id)?.lastAssistantLine ?? null);
+function Last({ listing, last, waits }: { listing: Listing; last: string | null; waits: boolean }) {
   const line = useLine(listing);
   const words = last === null ? (waits ? null : line) : plainLine(previewLine(last, LAST_MAX) ?? last);
   return words === null ? null : <p className="m-0 text-prose text-fg-muted [overflow-wrap:anywhere]">{words}</p>;

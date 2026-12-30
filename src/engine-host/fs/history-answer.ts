@@ -4,6 +4,7 @@
 // are then taken from wherever the list's events are (sliced from the log, or materialised from forms and rows). One
 // placement serves both, so what an index answers is cut exactly as the log's answer is; what can differ is only what
 // each holds (fields, sizes, events), which the shadow check compares (Design §9).
+import type { OmittedItem } from '@shared/ipc/schema/session';
 import type { SessionEvent } from '@shared/graph/events';
 import { boundedBudget, CRON_HISTORY_BYTES, cronHistoryAt, eventBytes, eventUtf8Bytes, historyWindowStart, soughtAt, utf8Length, type HistorySought, type PlacedEvent, type PlacementList, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
@@ -17,6 +18,7 @@ import { HostCommandError } from '@shared/host/runtime';
 // the first `limit` events, ends where the next event would pass it, and an event alone past it is left out (`omitted`)
 // with `earlier` past it. An agent's slice keeps its own cap: it has no cursor to reach what a bound would leave out.
 export interface HistoryRequest {
+  results?: true; // X10: only a reader which knows these references receives them
   before?: EventId | null;
   limit?: number | null;
   agentId?: AgentId | null;
@@ -33,7 +35,7 @@ export interface HistoryPage {
   earlier?: EventId; // older history remains: the cursor that asks for the page before this one
   sought?: HistorySought; // where the page stands to the message `seek` named
   cronHistory?: SessionEvent[]; // the newest window's: the cron calls before it a whole-history read counts (cronHistoryOf)
-  omitted?: { events: number; bytes: number; seq: number | null }; // a bounded page's event alone past its budget, left out
+  omitted?: { events: number; bytes: number; seq: number | null; items?: OmittedItem[] }; // a bounded page's event alone past its budget, left out
   // 2026-11-24, tail-first: the newest window as a read of the transcript's end mapped it, while the read from its start
   // runs; that read's window replaces it once the follow reports `following` (complete is false, cronHistory absent)
   provisional?: true;
@@ -111,7 +113,7 @@ export function placeAnswer(view: HistoryView, request: HistoryRequest, context:
   if (end === undefined) throw new HostCommandError({ code: 'invalid_input', message: `${UNKNOWN_CURSOR}: ${before}` });
   const exit = seam ? seamExit(view, end, context.sessionId) : null;
   if (maxBytes !== null) {
-    const placed = boundedPage(view, before, end, request.seek ?? null, complete, exit === null ? maxBytes : maxBytes - eventUtf8Bytes(exit), budget);
+    const placed = boundedPage(view, before, end, request.seek ?? null, complete, exit === null ? maxBytes : maxBytes - eventUtf8Bytes(exit), budget, request.results ? context.sessionId : null);
     if (exit === null) return placed;
     // the seam's last row alone past the budget, left out: the page stays empty, so a reader reads on past it, and its
     // cursor is the seam's again, now before that row, whose page then ends with the exit
@@ -205,7 +207,7 @@ const answerBytes = (placed: PlacedAnswer, events: number): number =>
 // alone past it cut at it, an event alone past it left out (`omitted`, the cursor past it). The envelope is allowed
 // ENVELOPE_RESERVE first and then measured: a page still over (a cursor of an unusual length) gives up its oldest
 // events until it fits. The newest window's cron calls go in what room is left, if they fit whole.
-function boundedPage(view: HistoryView, before: EventId | null, end: number, seek: MessageUuid | null, complete: boolean, maxBytes: number, budget: WindowBudget): PlacedAnswer {
+function boundedPage(view: HistoryView, before: EventId | null, end: number, seek: MessageUuid | null, complete: boolean, maxBytes: number, budget: WindowBudget, conversation: SessionId | null): PlacedAnswer {
   const bound = maxBytes - ENVELOPE_RESERVE;
   const utf8 = (i: number) => view.utf8SizeOf(i);
   let start = historyWindowStart(view.events, end, utf8, boundedBudget(budget, bound));
@@ -219,6 +221,13 @@ function boundedPage(view: HistoryView, before: EventId | null, end: number, see
   let eventBytes = 0;
   if (!left) for (let i = start; i < end; i++) eventBytes += utf8(i);
   let page = pageFrom(start, omitted);
+  if (omitted && conversation) {
+    const { id: event, kind, at, agentId } = view.events.at(start)!;
+    if (agentId === null && (kind === 'user.message' || kind === 'assistant.block.complete' || kind === 'tool.use' || kind === 'tool.result' || kind === 'subagent.started')) {
+      const named = pageFrom(start, { ...omitted, items: [{ conversation, event, kind, at }] });
+      if (answerBytes(named, 0) <= maxBytes) page = named;
+    }
+  }
   while (answerBytes(page, page.shown.length) + eventBytes > maxBytes && page.shown.length > 0) {
     eventBytes -= utf8(start);
     start += 1;

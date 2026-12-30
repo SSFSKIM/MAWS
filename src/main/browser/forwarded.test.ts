@@ -692,7 +692,7 @@ describe('whose localhost a tab means', () => {
     const at = (appSessionId: string, url: string, more: object = {}) => ({ appSessionId, url, ...more });
     const file = { tabs: [at(S, 'http://localhost:3000/'), at(S, WEB), at('here', 'http://localhost:3000/'), at(S, 'http://localhost:3000/', { machine: OTHER })] };
     const read = withMachines(file as Parameters<typeof withMachines>[0], LOCAL, (id) => (id === S ? OTHER : LOCAL));
-    expect(read.tabs.map((tab) => tab.machine)).toEqual([LOCAL, OTHER, undefined, OTHER]);
+    expect(read.tabs.map((tab) => tab.machine)).toEqual([LOCAL, OTHER, LOCAL, OTHER]);
   });
 });
 

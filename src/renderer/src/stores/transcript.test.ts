@@ -392,7 +392,10 @@ describe('transcript store', () => {
         const row = store.getState().rows(KEY).find((r) => r.kind === 'cell');
         return row?.kind === 'cell' && row.detail.kind === 'shell' ? row.detail.spill : null;
       };
-      expect(spill()).toEqual({ path: '/cfg/tool-results/t1.txt', bytes: 188_416, state: 'not_loaded', content: null });
+      expect(spill()).toEqual({
+        path: '/cfg/tool-results/t1.txt', bytes: 188_416, state: 'not_loaded', content: null,
+        ref: { of: { conversation: 'test-session' }, item: { is: 'spill', toolUseId: 't1' } },
+      });
       const before = store.getState().rows(KEY);
       store.getState().setSpill(KEY, '/cfg/tool-results/t1.txt', { state: 'loading' });
       expect(spill()).toMatchObject({ state: 'loading', content: null });

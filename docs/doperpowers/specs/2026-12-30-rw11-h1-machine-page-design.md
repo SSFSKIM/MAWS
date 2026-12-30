@@ -140,7 +140,7 @@ From the survey of `c5cd9af1ed`. "Takes" means: the surface calls the one place 
 | Right sidebar and tools (`ui/standing.tsx`, `session-standing.ts`, Now, Files, Review, Source control, Questions, Peers) | "M is offline" | takes: "M doesn’t answer", or the reason the tab's line gives |
 | Controls' reasons (`shared/ipc/remote-unavailable.ts`, `main/lane-a/remote-outcomes.ts`, `main/lane-b/remote-outcomes.ts`) | "unavailable while M is offline", "M isn’t reachable", "M refused this device" | take the term |
 | Sidebar: a session's row, listed or not (`MachineChip`, `SessionRow`, `HoverCard.tsx`) | "offline" in the machine's place, also for removed | the row stays grey and keeps "@studio"; why stands once, on the machine's own row. The row's accessible name and its hover card say it whole, with when the machine was last heard from. The ring of what ran stands still and is named "Running when last heard" |
-| Sidebar: project, location (`machine-mark.ts`, `locations.ts`) | "offline", also for removed | the short form; removed is told as that |
+| Sidebar: project, location (`machine-mark.ts`, `locations.ts`) | "offline", also for removed | the short form on a location's line and in the card; removed is told as that. A project's row stays grey and names its machines alone, since a sentence is cut to nothing there: why stands on the machine's own row, and in the project's accessible name |
 | Sidebar: machines | – | new |
 | Attention (`UnreportedWords`, G1) | the name as text | the name opens the page |
 | Settings › Org (`org/MachineRow.tsx`), Add a machine's picker | green dot "Up", "Offline", "Not connected" | takes; the dot goes, since it said "route" and was read as "works"; the name opens the page |

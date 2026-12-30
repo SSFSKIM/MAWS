@@ -234,7 +234,7 @@ const delegationOf = (state: Pick<OrgState, 'delegations'>, cert: MachineCert) =
  * Whether a certificate is authentic (see the header): its delegation's, whatever its liveness and claims. An authentic
  * one answers the body it authenticated, a copy read once, which is what its caller reads after.
  */
-async function certAuthentic(state: Pick<OrgState, 'org' | 'delegations'>, c: Signed<MachineCert>): Promise<{ verdict: Verdict; body?: MachineCert }> {
+export async function certAuthentic(state: Pick<OrgState, 'org' | 'delegations'>, c: Signed<MachineCert>): Promise<{ verdict: Verdict; body?: MachineCert }> {
   if (!isSigned(c, isMachineCert)) return { verdict: refuse('malformed') };
   const snap = snapshot(SIGNING_DOMAINS.machineCert, c);
   const { body } = snap;

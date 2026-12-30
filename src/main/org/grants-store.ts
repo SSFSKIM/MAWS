@@ -9,6 +9,7 @@
 // A write that fails leaves the file's contents unknown (the rename may have landed), so the store reads it back.
 //
 // Electron-free: vitest's node project runs it.
+import { readMark, type DepartureStore } from '../machines/departures';
 import { GRANTS_FILE, isGrantsFile, type GrantsFile, type IssuedGrant, type OrgFiles } from './files';
 
 export type { GrantsFile, IssuedGrant } from './files';
@@ -30,6 +31,8 @@ export interface GrantsStore {
    * the registration's mark, and that run's `next` and `value` are the ones written and returned.
    */
   update<T>(fn: (file: GrantsFile) => { next: GrantsFile; value: T }): Promise<T>;
+  /** RW11 H3: a machine the org removed takes the grants given on it along, so none is offered again if it comes back. */
+  readonly departures: DepartureStore;
 }
 
 export const emptyGrantsFile = (): GrantsFile => ({ version: 1, issued: [] });
@@ -74,27 +77,39 @@ export async function createGrantsStore(deps: {
     }
   }
 
+  function update<T>(fn: (file: GrantsFile) => { next: GrantsFile; value: T }): Promise<T> {
+    return commit(async () => {
+      if (file === 'damaged') throw new GrantsDamaged();
+      const held = file;
+      let { next, value } = fn(structuredClone(held));
+      const changes = (n: GrantsFile) => JSON.stringify(n) !== JSON.stringify(held);
+      if (!changes(next)) return value;
+      if (!flagged() && next.issued.length === 0) {
+        file = next; // no grant was ever kept: its mark goes to the disk with the first
+        return value;
+      }
+      if (!isGrantsFile(next)) throw new TypeError(`an update would write a ${GRANTS_FILE} that does not read back`);
+      if (!flagged()) {
+        // The first write: registration.json is marked first, so the file fails closed from its first byte. `fn`'s
+        // checks (a sign-in that ended) may not hold after that await, so it decides again before the write; once
+        // marked, a file is written whatever it decides.
+        await deps.markRegistration();
+        ({ next, value } = fn(structuredClone(held)));
+        if (!changes(next)) next = held;
+      }
+      await persist(next);
+      return value;
+    });
+  }
+
   return {
     get: () => file,
-    update(fn) {
-      return commit(async () => {
-        if (file === 'damaged') throw new GrantsDamaged();
-        const held = file;
-        let { next, value } = fn(structuredClone(held));
-        const changes = (n: GrantsFile) => JSON.stringify(n) !== JSON.stringify(held);
-        if (!changes(next)) return value;
-        if (!isGrantsFile(next)) throw new TypeError(`an update would write a ${GRANTS_FILE} that does not read back`);
-        if (!flagged()) {
-          // The first write: registration.json is marked first, so the file fails closed from its first byte. `fn`'s
-          // checks (a sign-in that ended) may not hold after that await, so it decides again before the write; once
-          // marked, a file is written whatever it decides.
-          await deps.markRegistration();
-          ({ next, value } = fn(structuredClone(held)));
-          if (!changes(next)) next = held;
-        }
-        await persist(next);
-        return value;
-      });
+    update,
+    departures: {
+      name: 'the grants this Mac gave',
+      mark: () => (file === 'damaged' ? null : readMark(file.mark)),
+      tell: (told, mark) =>
+        update((f) => ({ next: { ...f, issued: f.issued.filter((i) => told.get(i.signed.body.machine)?.is !== 'removed'), mark }, value: undefined })),
     },
   };
 }

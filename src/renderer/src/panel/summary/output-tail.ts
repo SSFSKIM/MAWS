@@ -1,17 +1,22 @@
 // The end of a background command's output, for its row in the Background card (docs/doperpowers/specs/2026-12-23-right-
 // sidebar-design.md, Binding 7): read while its row is open and on screen, and again every REREAD_MS while the command
-// runs. The file is the one the engine named, never a derived one. It is read on the machine that holds it
-// (`fs.readSpill`); of another machine's terminal session, whose files only that machine's endpoint serves, by asking for
-// the tail on the session's own subscription (`OutputRequests`).
-import { useEffect, useState } from 'react';
+// runs. On this Mac read the reported file. Elsewhere request the latest end of the named job (not a
+// continuation); an older terminal retains its subscription tail, never an unrestricted path read.
+import { useEffect, useMemo, useState } from 'react';
+import { RESULTS_CAPABILITY, type ResultRef } from '@shared/ipc/schema/history';
+import { ipc } from '../../ipc/client';
+import { useMachines } from '../../stores/machines';
+import { readResult, ResultError } from '../../transcript/source/result';
+import { CARDS_COPY } from '../copy';
 import type { AppSessionId } from '@shared/graph/ids';
+import type { MachineRef } from '@shared/machine/ref';
 import { stripAnsi } from '@shared/wire/ansi';
 import { useShown } from '../../app/shown';
 import { machineFor } from '../../ipc/machine';
 import { OUTPUT_TAIL, type OutputView } from '../../lane-a/jobs/output-requests';
 import { isRemoteLaneA } from '../../lane-a/remote-session';
 import { agentWorkClient } from '../../tools/agents/client';
-import type { TaskNode } from '../../tools/agents/model/task-graph';
+import { jobRef, type TaskNode } from '../../tools/agents/model/task-graph';
 
 const REREAD_MS = 2_000;
 export const TAIL_LINES = 10;
@@ -21,7 +26,7 @@ export type Tail =
   | { phase: 'text'; text: string } // '': it wrote nothing yet
   | { phase: 'unnamed' } // the engine has not said where it goes
   | { phase: 'gone' }
-  | { phase: 'failed'; reason: string };
+  | { phase: 'failed'; reason: string; retry: boolean };
 
 /** The last lines as a terminal would leave them: a line written over keeps its last writing. */
 export function lastLines(content: string, lines = TAIL_LINES): string {
@@ -42,14 +47,14 @@ const tailOfView = (view: OutputView | undefined): Tail => {
     case 'missing':
       return view.path === null ? { phase: 'unnamed' } : { phase: 'gone' };
     case 'refused':
-      return { phase: 'failed', reason: view.reason };
+      return { phase: 'failed', reason: view.reason, retry: false };
     case 'unknown':
       return { phase: 'gone' };
   }
 };
 
-async function readTail(session: AppSessionId, path: string, known: number): Promise<{ text: string; bytes: number }> {
-  const read = (offset: number) => agentWorkClient().readSpill(machineFor(session), { path, offset, length: OUTPUT_TAIL * 2 });
+async function readTail(machine: MachineRef, path: string, known: number): Promise<{ text: string; bytes: number }> {
+  const read = (offset: number) => agentWorkClient().readSpill(machine, { path, offset, length: OUTPUT_TAIL * 2 });
   let page = await read(Math.max(0, known - OUTPUT_TAIL));
   if (page.offset + page.length < page.bytes || page.bytes < known) page = await read(Math.max(0, page.bytes - OUTPUT_TAIL)); // it grew past the page, or started over
   return { text: lastLines(page.content), bytes: page.bytes };
@@ -81,29 +86,40 @@ function followRemote(session: AppSessionId, taskId: string, running: boolean, s
   };
 }
 
-export function useOutputTail(session: AppSessionId, node: TaskNode, open: boolean): { tail: Tail; again: () => void } {
+export function useOutputTail(session: AppSessionId, node: TaskNode, open: boolean): { tail: Tail; again: () => void; ref?: ResultRef } {
   const shown = useShown() && open;
-  const remote = isRemoteLaneA(session);
+  const machine = machineFor(session);
+  const remote = machine !== ipc.localMachine;
+  const older = useMachines(s => s.machines.get(machine)?.capabilities?.includes(RESULTS_CAPABILITY) === false);
+  const subscription = older && isRemoteLaneA(session);
+  const { taskId, toolUseId, conversation, outputAgent } = node;
+  const ref = useMemo(() => remote ? jobRef({ taskId, toolUseId, conversation, outputAgent }) : undefined, [remote, taskId, toolUseId, conversation, outputAgent]);
   const path = node.outputFile;
   const running = node.status === 'running';
   const [asked, setAsked] = useState(0);
   const [tail, setTail] = useState<Tail>({ phase: 'reading' });
-  const { taskId } = node;
   useEffect(() => {
     if (!shown) return;
     // asked again as the command ends: what was read stays drawn until the new answer
-    if (remote) return followRemote(session, taskId, running, (next) => setTail((last) => (next.phase === 'reading' && last.phase === 'text' ? last : next)));
-    if (path === null) return;
+    if (subscription) return followRemote(session, taskId, running, (next) => setTail((last) => (next.phase === 'reading' && last.phase === 'text' ? last : next)));
+    if (remote ? !ref : path === null) return;
     let over = false;
     let known = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const read = async () => {
       try {
-        const { text, bytes } = await readTail(session, path, known);
-        known = bytes;
-        if (!over) setTail({ phase: 'text', text });
+        if (ref) {
+          const part = await readResult(ipc, machine, { ...ref, offset: 0, length: OUTPUT_TAIL, tail: true });
+          if (!over) setTail({ phase: 'text', text: lastLines(part.content) });
+        } else {
+          const { text, bytes } = await readTail(machine, path!, known);
+          known = bytes;
+          if (!over) setTail({ phase: 'text', text });
+        }
       } catch (error) {
-        if (!over) setTail({ phase: 'failed', reason: error instanceof Error ? error.message : String(error) });
+        const message = error instanceof Error ? error.message : String(error);
+        const reason = remote ? message : `${CARDS_COPY.background.couldNotOutput}. ${message}`;
+        if (!over) setTail({ phase: 'failed', reason, retry: !remote || (error instanceof ResultError && error.retry) });
         return;
       }
       if (!over && running) timer = setTimeout(() => void read(), REREAD_MS);
@@ -113,6 +129,7 @@ export function useOutputTail(session: AppSessionId, node: TaskNode, open: boole
       over = true;
       if (timer !== null) clearTimeout(timer);
     };
-  }, [shown, remote, session, taskId, path, running, asked]);
-  return { tail: !remote && path === null ? { phase: 'unnamed' } : tail, again: () => (setTail({ phase: 'reading' }), setAsked((n) => n + 1)) };
+  }, [shown, remote, subscription, ref, machine, session, taskId, path, running, asked]);
+  const unnamed = !subscription && (remote ? !ref : path === null);
+  return { ref, tail: unnamed ? { phase: 'unnamed' } : tail, again: () => (setTail({ phase: 'reading' }), setAsked((n) => n + 1)) };
 }

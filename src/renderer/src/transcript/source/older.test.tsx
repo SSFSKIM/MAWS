@@ -96,6 +96,46 @@ function fakeHost(events: SessionEvent[], notice: SessionEvent | null, paged: bo
 }
 
 describe('a disk-backed session paged in from its newest window', () => {
+  it.each([true, false])('opens a parked session’s omitted result on demand, newest page: %s', async (newest) => {
+    const b = builder();
+    b.turn('u1', 'first prompt');
+    b.text('m1', 0, 'the distinctive middle');
+    b.end(['u1']);
+    b.turn('u2', 'second prompt');
+    b.text('m2', 0, 'last');
+    b.end(['u2']);
+    const all = b.events.map(e => ({ ...e, seq: null }));
+    const target = all[2]!;
+    const body = JSON.stringify(target);
+    let loads = 0;
+    const { client } = fakeHost([], null, false);
+    client.invoke = (async (name: string, input: { before?: string; item?: { event: string } }) => {
+      if (name === 'history.result') {
+        expect(input.item?.event).toBe(target.id);
+        loads++;
+        return { ok: true, value: { is: 'part', offset: 0, length: body.length, bytes: body.length, content: body, version: 'v1', truncated: false } };
+      }
+      if (name === 'session.events') return { ok: true, value: !newest && !input.before
+        ? { events: all.slice(3), earlier: all[3]!.id, complete: true, lastSeq: 0 }
+        : { events: all.slice(0, 2), omitted: { events: 1, bytes: 5_000_000, seq: null, items: [{ conversation: target.sessionId, event: target.id, at: target.at, kind: target.kind }] }, complete: true, lastSeq: 0 } };
+      if (name === 'session.open') return { ok: true, value: { opened: false } };
+      if (name === 'session.appEvents') return { ok: true, value: { events: [] } };
+      throw new Error(name);
+    }) as MawsBridge['invoke'];
+    const store = createTranscriptStore();
+    const source = ipcSourceOver(client, APP);
+    await store.getState().attach(APP, source);
+    if (!newest) source.older!.loadOlder();
+    const gap = () => store.getState().rows(APP).find(r => r.kind === 'gap');
+    await vi.waitFor(() => expect(gap()?.open).toBeTypeOf('function'));
+    expect(loads).toBe(0);
+    const open = gap()!.open!;
+    await Promise.all([open(), open()]);
+    await vi.waitFor(() => expect(store.getState().rows(APP).some(r => r.kind === 'assistant_text' && JSON.stringify(r).includes('the distinctive middle'))).toBe(true));
+    expect(gap()).toBeUndefined();
+    expect(loads).toBe(1);
+  });
+
   // The host says of each answer whether the history before it holds a message to the person (`olderMessage`)
   it('is in the to-human view from the first window on when the host says an older page holds a message, and still once every page is in', async () => {
     const b = builder();
