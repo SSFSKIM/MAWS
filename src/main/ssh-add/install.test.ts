@@ -264,7 +264,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     const { root, home, profile, wrapper, upload } = scratchHome();
     const archive = standIn(root, wrapper);
     const dir = join(upload, 'e'.repeat(32));
-    const { command } = renderRemoteCommand(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [upload, dir, RELEASE, profile] }));
+    const { command } = renderRemoteCommand(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [upload, dir, RELEASE, profile, '1'] }));
     const ran = spawnSync(shell, ['-c', command], { input: readFileSync(archive), encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' } });
     expect(ran.stderr).toBe('maws-upload-unpacked\n');
     expect(ran.status).toBe(0);
@@ -280,7 +280,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     const archive = readFileSync(standIn(root, join(root, 'w')));
     for (let attempt = 0; attempt < 5; attempt++) {
       const dir = join(upload, String(attempt).repeat(32));
-      const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE, join(root, 'profile')], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+      const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE, join(root, 'profile'), '1'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
       child.stdin.on('error', () => undefined);
       child.stdin.write(archive.subarray(0, Math.floor(archive.length / 2))); // half of it, the stream held open
       const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
@@ -356,7 +356,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
   });
 
   // a tar says it in its own words and its machine's language, and GNU's not at all where a write came out short
-  it.each([['a disk that is full by then', 12, 'no-room'], ['another failure of it', 9_000_000, 'copy']])('tells %s from the space that is left', async (_name, free, reason) => {
+  it.each([['a disk that is full by then', 140_000, 'no-room'], ['another failure of it', 9_000_000, 'copy']])('tells %s from the space that is left', async (_name, free, reason) => {
     const { root, home, profile, wrapper, upload } = scratchHome();
     const archive = standIn(root, wrapper);
     const bin = join(root, 'bin');

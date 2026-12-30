@@ -61,11 +61,11 @@ const TAIL = 4_000;
 const tail = (text: string) => (text.length > TAIL ? text.slice(-TAIL) : text).trim();
 
 // The one script of steps 3 and 4: `$1` the upload root, `$2` this upload's directory, `$3` the pack's release, `$4` the
-// profile the check read. The directory is 0700 by the umask, its parents too. 90 and 91: the directory or the unpack
+// profile the check read, `$5` the KiB that what follows the unpacking needs. The directory is 0700 by the umask, its parents too. 90 and 91: the directory or the unpack
 // failed. Its last command's exit is the install's, and the EXIT trap keeps it. The install names the checked profile and
 // the canonical label itself (A20, A27): a login environment's MAWS_USER_DATA or MAWS_MAWSD_LABEL would otherwise point
 // the canonical unit at a profile nobody checked, or make a scratch unit that runs from this directory and skips the lock.
-// What follows `$4` is passed on to the install as it is (an update's `--update <confirmed>`). An upload whose `sh` was
+// What follows `$5` is passed on to the install as it is (an update's `--update <confirmed>`). An upload whose `sh` was
 // killed leaves its directory, which would keep the next one from finding room: one a day old is nobody's any more.
 export const UPLOAD_AND_INSTALL = [
   'set -u',
@@ -83,16 +83,16 @@ export const UPLOAD_AND_INSTALL = [
   // drops the claim, since what is there then is not this script's (its 32 random hex make that another's only by chance)
   'made=yes',
   'mkdir "$dir" || { made=; exit 90; }',
-  'tar -xzf - -C "$dir" || { [ "$(df -Pk "$dir" | awk "NR == 2 { print \\$4 }")" -lt 1024 ] 2>/dev/null && printf "maws-upload-full\\n" >&2; exit 91; }',
+  'tar -xzf - -C "$dir" || { [ "$(df -Pk "$dir" | awk "NR == 2 { print \\$4 }")" -lt "$5" ] 2>/dev/null && printf "maws-upload-full\\n" >&2; exit 91; }',
   'printf "maws-upload-unpacked\\n" >&2',
   'unset MAWS_USER_DATA MAWS_MAWSD_LABEL',
   'release=$3',
   'profile=$4',
-  'shift 4',
+  'shift 5',
   `"$dir/$release/runtime/bin/node" "$dir/$release/out/main/mawsd.js" --profile "$profile" --label ${DEFAULT_LABEL} install --json --unprivileged --if-newer "$@" </dev/null`,
 ].join('; '); // one physical line (A16): a csh login shell refuses a newline inside the quotes
 const UNPACKED = 'maws-upload-unpacked';
-const FULL = 'maws-upload-full'; // the unpacking failed, and less than 1 MiB is left: tar's own words for it are in any language, or don't say it
+const FULL = 'maws-upload-full'; // the unpacking failed, and what is left is too little for what follows it: tar's own words are in any language, and don't always say it
 const LEFT = /^maws-upload-left ?(.*)$/m;
 
 /** The commit a release name carries: `<version>-<commit>-<content>`. */
@@ -188,7 +188,7 @@ export async function sendAndInstall(session: SshSession, facts: MachineFacts, f
   let ran: { code: number; stdout: string; stderr: string };
   try {
     idle();
-    ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release, facts.profile, ...(deps.confirmed === undefined ? [] : ['--update', JSON.stringify(deps.confirmed)])] }), {
+    ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release, facts.profile, String(Math.ceil((pack.unpackedBytes + (deps.room ?? 0)) / 1024)), ...(deps.confirmed === undefined ? [] : ['--update', JSON.stringify(deps.confirmed)])] }), {
       stdin: deps.lettingGo === undefined ? createReadStream(archive) : withheld(archive, deps.lettingGo),
       onProgress: (bytes) => {
         if (bytes < pack.bytes) {
