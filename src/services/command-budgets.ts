@@ -22,7 +22,7 @@ import { CONFIGURE_WAIT_MS } from './settings/engine-configure';
 import { EXIT_WAIT_MS, STOP_WAIT_MS, WATCHDOG_MS } from './sessions/context';
 import { CLEAR_WAIT_MS, PAUSE_WAIT_MS } from './sessions/pause-take-over';
 import { PAUSED_READY_MS } from './sessions/resume';
-import { REMOVAL_GIT_MS, REMOVAL_HASH_MS, REMOVAL_RECHECK_MS } from './sessions/remove-worktree';
+import { REMOVAL_GIT_MS, REMOVAL_SCAN_MS } from './sessions/remove-worktree';
 import { STOP_TIMEOUT_MS, TAKE_OVER_WAIT_MS } from './sessions/take-over';
 
 // Over a command's named waits: the inner host calls around them (milliseconds each while the hosts answer), a git
@@ -45,7 +45,7 @@ const STATUS = 3 * GIT; // GitService.status: rev-parse, then status beside stas
 const TRUST = GIT; // trustedKeyOf's rev-parse (the store read is a file's)
 // Two worktree listings (rev-parse, list and the older Git fallback; holders and rev-list beside
 // the second), two trusted index/status reads and both filesystem passes over ignored files too.
-const REMOVAL_PREVIEW_MS = 2 * (3 * GIT + TRUST + GIT) + REMOVAL_HASH_MS + REMOVAL_RECHECK_MS + MARGIN_MS;
+const REMOVAL_PREVIEW_MS = 2 * (3 * GIT + TRUST + GIT) + 2 * REMOVAL_SCAN_MS + MARGIN_MS;
 const KEYS = GIT; // ScmService.keysOf's rev-parse
 const PROBE = GH; // gh --version beside gh auth status
 const MUTATION = (commands: number, timeoutMs: number) => SCM_ADMIT_MS + TRUST + STATUS + commands * timeoutMs + STATUS;

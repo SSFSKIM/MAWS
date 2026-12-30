@@ -1911,15 +1911,15 @@ describe('a remote deletion', () => {
     expect(call).not.toHaveBeenCalled();
     expect(l.link.acts).toHaveLength(0);
     l.link.relink(['rl2.executor.machine', 'rl2.remove-worktree']);
-    Object.assign(l.link, { budgets: { 'session.worktree.preview': 230_000, 'session.worktree.remove': 290_000 } });
+    Object.assign(l.link, { budgets: { 'session.worktree.preview': 140_000, 'session.worktree.remove': 200_000 } });
     l.link.answers.set('session.worktree.preview', () => ({ ok: true, output: shown }));
     expect(await l.cmd('session.worktree.preview', { appSessionId: APP })).toEqual({ ok: true, value: shown });
-    expect(call).toHaveBeenCalledWith('session.worktree.preview', { appSessionId: APP }, { timeoutMs: 231_000, oneChannel: true });
+    expect(call).toHaveBeenCalledWith('session.worktree.preview', { appSessionId: APP }, { timeoutMs: 141_000, oneChannel: true });
     l.link.onAct = (act) => act.move('accepted');
     const removing = l.cmd('session.worktree.remove', request);
     let answered = false;
     void removing.then(() => (answered = true));
-    await vi.advanceTimersByTimeAsync(290_000);
+    await vi.advanceTimersByTimeAsync(200_000);
     expect(answered).toBe(false);
     await vi.advanceTimersByTimeAsync(61_000);
     const late = await removing;

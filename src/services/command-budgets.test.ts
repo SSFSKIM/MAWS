@@ -6,12 +6,12 @@ import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandName } from '@shared/ipc/schema';
 import { COMMAND_BUDGETS_MS } from './command-budgets';
 import { GIT_TIMEOUT_MS } from './git/runner';
-import { REMOVAL_GIT_MS, REMOVAL_HASH_MS, REMOVAL_RECHECK_MS } from './sessions/remove-worktree';
+import { REMOVAL_GIT_MS, REMOVAL_SCAN_MS } from './sessions/remove-worktree';
 
 it('allows a full worktree scan and the sequential Git reads before a separate removal wait', () => {
   const preview = COMMAND_BUDGETS_MS['session.worktree.preview'] ?? 0;
   const remove = COMMAND_BUDGETS_MS['session.worktree.remove'] ?? 0;
-  expect(preview).toBeGreaterThan(REMOVAL_HASH_MS + REMOVAL_RECHECK_MS + 10 * GIT_TIMEOUT_MS);
+  expect(preview).toBeGreaterThan(2 * REMOVAL_SCAN_MS + 10 * GIT_TIMEOUT_MS);
   expect(remove).toBeGreaterThanOrEqual(preview + REMOVAL_GIT_MS);
 });
 

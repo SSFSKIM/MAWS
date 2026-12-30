@@ -405,6 +405,22 @@ describe('dialogs', () => {
     });
     const current = record(BARE_IDLE1);
     const shown = { conversation: current.engineSessionId!, launch: 'launch-on-studio' };
+    it.each([
+      [1, 0, 'Archive the running session in this worktree first.'],
+      [0, 1, 'Close the terminal in this worktree first.'],
+      [2, 2, 'Archive the running sessions and close the terminals in this worktree first.'],
+    ] as const)('names only the actions needed for %i sessions and %i terminals', async (running, terminals, words) => {
+      studio({ capabilities: ['rl2.remove-worktree'], owner: true });
+      withMain({
+        'session.worktree.preview': () => ({ conversation: 'c', path: WT, head: HEAD, branch: 'topic', dirty: 0, ignored: 0, unpushed: 0, other: 0, running, terminals, locked: false, stamp: 'a'.repeat(64) }),
+      });
+      render(<SessionDialogs />);
+      act(() => openDialog({ kind: 'removeThere', appSessionId: THERE }));
+      const checkbox = await screen.findByRole('checkbox');
+      expect(checkbox).toHaveProperty('disabled', true);
+      expect(screen.getByRole('dialog').textContent).toContain(words);
+    });
+
     const openDelete = (outcome: unknown) => {
       studio({ capabilities: [DELETE_CONVERSATION_CAPABILITY], owner: true });
       withMain({

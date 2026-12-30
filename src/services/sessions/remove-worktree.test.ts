@@ -7,14 +7,21 @@ import { summary, sessionIdFor } from '../../../test/support/index-fixture';
 import { ScratchRepo } from '../../../test/support/scratch-repo';
 import { SessionHarness } from '../../../test/support/session-harness';
 
-// Stand in for a filesystem that takes time to open a file. All reads are of the real tree.
-const gate = vi.hoisted(() => ({ opening: null as null | ((path: string) => Promise<void>) }));
+// Delay metadata reads from the real tree. A preview must not open ignored build products.
+const gate = vi.hoisted(() => ({ checking: null as null | ((path: string) => Promise<void>), opened: [] as string[] }));
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
-  return { ...fs, open: async (...args: Parameters<typeof fs.open>) => {
-    if (gate.opening) await gate.opening(String(args[0]));
-    return fs.open(...args);
-  } };
+  return {
+    ...fs,
+    lstat: async (...args: Parameters<typeof fs.lstat>) => {
+      if (gate.checking) await gate.checking(String(args[0]));
+      return fs.lstat(...args);
+    },
+    open: (...args: Parameters<typeof fs.open>) => {
+      gate.opened.push(String(args[0]));
+      return fs.open(...args);
+    },
+  };
 });
 
 describe('worktree removal from a session on another machine', () => {
@@ -34,7 +41,7 @@ describe('worktree removal from a session on another machine', () => {
     app = h.index.sessions.upsertFromSummary(summary({ directory: path, sessionId: sessionIdFor(0x1234) })).record.appId;
     h.index.sessions.update(app, { worktree: { path, branch: 'worktree-notes' } });
   });
-  afterEach(() => { gate.opening = null; vi.useRealTimers(); h.dispose(); repo.dispose(); });
+  afterEach(() => { gate.checking = null; gate.opened = []; vi.useRealTimers(); h.dispose(); repo.dispose(); });
 
   it('refuses an edit to the same dirty file at the same count; only an acknowledged discard removes it, leaving branch and session', async () => {
     await repo.commitIn(path, 'another');
@@ -144,7 +151,7 @@ describe('worktree removal from a session on another machine', () => {
     expect(shown.ignored).toBe(100);
     let active = 0;
     let peak = 0;
-    gate.opening = async (name) => {
+    gate.checking = async (name) => {
       if (!name.startsWith(out + '/')) return;
       peak = Math.max(peak, ++active);
       await new Promise((resolve) => setTimeout(resolve, name.endsWith('/0') ? 30 : 1));
@@ -153,7 +160,8 @@ describe('worktree removal from a session on another machine', () => {
     expect(await h.service.checkWorktree(app)).toEqual(shown);
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThan(100);
-    gate.opening = null;
+    gate.checking = null;
+    expect(gate.opened.filter((file) => file.startsWith(out + '/'))).toEqual([]);
     writeFileSync(out + '/99', 'xx');
     await expect(h.service.removeWorktree(app, shown, true)).rejects.toThrow(/changed/);
   });
@@ -162,12 +170,12 @@ describe('worktree removal from a session on another machine', () => {
     writeFileSync(file, 'changed');
     const shown = await h.service.checkWorktree(app);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    gate.opening = async (name) => { if (name === file) vi.advanceTimersByTime(300_000); };
+    gate.checking = async (name) => { if (name === file) vi.advanceTimersByTime(300_000); };
     await expect(h.service.removeWorktree(app, shown, true)).rejects.toThrow(/too long|timed out/);
     expect(existsSync(file)).toBe(true);
   });
 
-  it('notices a further edit while waiting for the terminal check after hashing', async () => {
+  it('notices a further edit while waiting for the terminal check after reading files', async () => {
     writeFileSync(file, 'first');
     const shown = await h.service.checkWorktree(app);
     h.host.ptyHost = async () => {

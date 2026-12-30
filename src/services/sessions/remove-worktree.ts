@@ -2,9 +2,8 @@
 // preview and the last check use the same read. No network: "unpushed" is relative to fetched refs.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, readlink, realpath } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { lstat, readlink, realpath } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { RemovalPreview } from '@shared/sessions/worktree';
@@ -19,71 +18,47 @@ import type { Setup } from './setup-steps';
 const CHANGED = 'The worktree changed. Close this dialog and check it again.';
 const NOT_LINKED = 'This session no longer has a linked checkout to remove.';
 
-export const REMOVAL_HASH_MS = 90_000;
-export const REMOVAL_RECHECK_MS = 30_000;
+export const REMOVAL_SCAN_MS = 15_000;
 export const REMOVAL_GIT_MS = 60_000;
 const TERMINALS_UNKNOWN = 'The terminals in this worktree could not be checked.';
 
-// A large ignored build tree must not mean one open descriptor per file or a truncated preview.
-// Workers take the next row as they finish; the stamp is always in Git's order. A stalled read
-// can finish after the deadline, but the caller has already refused and no more work is started.
-async function scan<T>(rows: string[], ms: number, visit: (name: string, i: number, signal: AbortSignal) => Promise<T>) {
-  const results = new Array<T>(rows.length);
-  const controller = new AbortController();
-  const { signal } = controller;
+// Work in Git's order without queuing one filesystem request for every ignored build product.
+// Only metadata is needed: even a same-size write with the mtime restored changes ctime.
+async function scan(root: string, rows: string[]) {
+  const versions = new Array<string | null>(rows.length);
   let next = 0;
   const worker = async () => {
-    while (!signal.aborted && next < rows.length) {
+    while (next < rows.length) {
       const i = next++;
-      results[i] = await visit(rows[i].slice(3), i, signal);
+      const name = rows[i].slice(3);
+      const path = resolve(root, name);
+      if (!path.startsWith(root + '/') || name.includes('\uFFFD')) throw new Error('A changed path could not be checked safely.');
+      versions[i] = await identity(path);
     }
   };
-  const timer = setTimeout(() => controller.abort(new Error('Checking the worktree took too long. Remove it on its machine.')), ms);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Checking the worktree took too long. Remove it on its machine.')), REMOVAL_SCAN_MS);
+      }),
       Promise.all(Array.from({ length: Math.min(rows.length, 16) }, worker)),
-      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
     ]);
-    return results;
+    return versions;
   } finally {
     clearTimeout(timer);
-    controller.abort();
+    next = rows.length; // no new reads after a timeout or error
   }
 }
 
-const identity = (info: BigIntStats) => [info.dev, info.ino, info.ctimeNs, info.mode, info.size].join(':');
-
-async function metadata(path: string) {
-  return lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+async function identity(path: string) {
+  const info = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });
-}
-
-// A status code and a name do not identify an edit. Include its bytes (a link's own target, never
-// what it points at), the file identity and the index entries, so another edit or staging is noticed.
-async function changeAt(root: string, name: string, signal: AbortSignal) {
-  const path = resolve(root, name);
-  if (!path.startsWith(root + '/') || name.includes('\uFFFD') || (await canonicalPath(dirname(path))) !== dirname(path)) throw new Error('A changed path could not be checked safely.');
-  const info = await metadata(path);
   if (!info) return null;
-  const version = identity(info);
-  if (info.isSymbolicLink()) return { version, target: await readlink(path, { encoding: 'buffer' }) };
-  if (!info.isFile()) throw new Error('A folder or special file cannot be checked safely. Remove the worktree on its machine.');
-  signal.throwIfAborted();
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const hash = createHash('sha256');
-    signal.throwIfAborted();
-    for await (const bytes of file.createReadStream({ autoClose: false })) {
-      signal.throwIfAborted();
-      hash.update(bytes);
-    }
-    if (version !== identity(await file.stat({ bigint: true }))) throw new Error(CHANGED);
-    return { version, hash: hash.digest('hex') };
-  } finally {
-    await file.close();
-  }
+  if (!info.isFile() && !info.isSymbolicLink()) throw new Error('A folder or special file cannot be checked safely. Remove the worktree on its machine.');
+  return [info.dev, info.ino, info.ctimeNs, info.mode, info.size].join(':');
 }
 
 async function gitFiles(s: Setup, path: string) {
@@ -102,22 +77,13 @@ async function gitFiles(s: Setup, path: string) {
 async function files(s: Setup, path: string) {
   const { index, status } = await gitFiles(s, path);
   const rows = status.split('\0').filter(Boolean);
-  const changes = await scan(rows, REMOVAL_HASH_MS, (name, _, signal) => changeAt(path, name, signal));
-  const stamp = createHash('sha256').update(index).update(status);
-  let ignored = 0;
-  for (const [i, row] of rows.entries()) {
-    if (row.startsWith('!! ')) ignored++;
-    stamp.update(JSON.stringify(changes[i]));
-  }
-  // Hashing can take much longer than checking the terminals or the lock. After those checks,
-  // verify the file list, staging and every hashed file's identity and change time once more.
+  const changes = await scan(path, rows);
+  const stamp = createHash('sha256').update(index).update(status).update(JSON.stringify(changes));
+  const ignored = rows.filter((row) => row.startsWith('!! ')).length;
+  // Verify the file list, staging and change times again after checking the occupants.
   const recheck = async () => {
     const last = await gitFiles(s, path);
-    if (last.index !== index || last.status !== status) throw new Error(CHANGED);
-    await scan(rows, REMOVAL_RECHECK_MS, async (name, i) => {
-      const info = await metadata(resolve(path, name));
-      if ((info && identity(info)) !== (changes[i]?.version ?? null)) throw new Error(CHANGED);
-    });
+    if (last.index !== index || last.status !== status || !isDeepStrictEqual(changes, await scan(path, rows))) throw new Error(CHANGED);
   };
   return { dirty: rows.length - ignored, ignored, contents: stamp.digest('hex'), recheck };
 }
