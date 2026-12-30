@@ -93,14 +93,16 @@ function scan(part: SearchText, query: string, offset: number, earlier: boolean)
   const overlap = query.length * 3 + 8; // a canonical decomposition can be longer than the folded query
   const lo = short ? 0 : earlier ? Math.max(0, far - overlap) : edge;
   const hi = short ? size : earlier ? edge : Math.min(size, far + overlap);
-  const words = projection(part, lo, hi);
+  const { words, sourceAt } = projection(part, lo, hi);
   const hits = matchesIn(words, query);
+  const start = (h: { start: number }) => lo + sourceAt(h.start);
+  const end = (h: { end: number }) => lo + sourceAt(h.end - 1) + 1;
   const hit = earlier
-    ? hits.findLast(h => h.end <= edge - lo && (short || h.end > far - lo))
-    : hits.find(h => h.start >= edge - lo && (short || h.start < far - lo));
+    ? hits.findLast(h => end(h) <= edge && (short || end(h) > far))
+    : hits.find(h => start(h) >= edge && (short || start(h) < far));
   return {
-    limit: short ? words.length : size,
-    next: hit ? lo + (earlier ? hit.start : hit.end) : short ? earlier ? 0 : words.length : far,
+    next: hit ? earlier ? start(hit) : end(hit) : far,
+    at: hit ? start(hit) : 0,
     hit: hit && { start: lo + hit.start, end: lo + hit.end },
   };
 }
@@ -130,19 +132,23 @@ export async function placeFind(
     if (first === undefined) return { is: 'gone', why: list.replaced.has(message) ? 'replaced' : source.index.firstMessage(message) >= 0 ? 'rewound' : 'absent' };
     const row = source.index.sourceOf(positions[first]!);
     let last = first;
-    let which = 0;
+    let selected: number | undefined;
     for (let i = first; i < n; i++) {
       const p = positions[i]!;
       const fields = source.index.fields(p);
       if (fields.messageUuid !== message && source.index.sourceOf(p) !== row) break;
       last = i;
-      if (fields.kind === 'assistant.block.complete' && fields.messageUuid === message && which++ === block) {
-        last = i;
-        cursor = gap(earlier ? i : i + 1);
-        break;
+      if (block !== undefined && fields.kind === 'assistant.block.complete' && fields.messageUuid === message) {
+        const event = await budget.read(p);
+        if (event === PAUSE) return { is: 'reading', share: 0 };
+        if (!event) return stale;
+        if (event.kind === 'assistant.block.complete' && event.blockIndex === block) {
+          selected = i;
+          break;
+        }
       }
     }
-    if (cursor.at === n) cursor = gap(earlier ? first : last + 1);
+    cursor = gap(earlier ? selected ?? first : (selected ?? last) + 1);
   }
 
   if (!searchable(ask.words)) return result(gap(earlier ? 0 : n));
@@ -180,15 +186,15 @@ export async function placeFind(
         if (!await budget.ready(6 * Math.min(left, SLICE + query.length * 3 + 8))) {
           return result(cursor, null, offset / length);
         }
-        const { hit, next, limit } = scan(part, query, offset, earlier);
-        cursor = next <= 0 || next >= limit ? beyond : gap(i, next);
+        const { hit, next, at } = scan(part, query, offset, earlier);
+        cursor = next <= 0 || next >= length ? beyond : gap(i, next);
         if (hit) {
           const raw = pieceText(event);
-          const at = raw && hit.start < raw.length ? hit.start : 0;
+          const sourceAt = raw && at < raw.length ? at : 0;
           return result(cursor, {
             conversation, message: messageUuid, block: part.block, words: ask.words,
-            ...hit, edge: encode(branch, gap(i, at)),
-          }, cursor.offset / limit);
+            ...hit, edge: encode(branch, gap(i, sourceAt)),
+          }, cursor.offset / length);
         }
         if (!cursor.offset) break;
       }

@@ -132,7 +132,7 @@ export type FindRow<Id extends string, C extends FindCell<Id>> =
   | { kind: 'relayed'; id: Id }
   | { kind: 'agent_message'; id: Id; whole: string }
   | { kind: 'notice'; id: Id; sentence: string; detail: string | null }
-  | { kind: 'local_command'; id: Id; plain: boolean; text: string }
+  | { kind: 'local_command'; id: Id; plain?: boolean; text: string }
   | ({ kind: 'cell' } & C)
   | { kind: 'group'; cells: C[] }
   | { kind: 'time' | 'divider' | 'thinking' | 'plan' | 'question' | 'sheet' | 'request_slot' | 'ask' | 'error' | 'gap'

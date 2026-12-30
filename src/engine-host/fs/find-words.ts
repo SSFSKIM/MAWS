@@ -9,25 +9,43 @@ import { BREAK, partsOf, type FindRow } from '@shared/transcript/find';
 import { past } from '@shared/transcript/inflect';
 import { bubbleSegmentsOf, localCommandOutput, userTextOf } from '@shared/transcript/user-text';
 
-type Node = ReturnType<typeof fromMarkdown> | ReturnType<typeof fromMarkdown>['children'][number];
+type Node = { type: string; value?: unknown; children?: Node[]; position?: { start: { offset?: number } } };
 type Cell = { id: string; paths: string[]; detail: { kind: string } };
 type Row = FindRow<string, Cell>;
 const firstLine = (text: string) => text.slice(0, 2048).trim().split(/\r?\n/, 1)[0]!.replace(/(?<!\.)\.$/, '');
 const basename = (path: string) => path.split('/').at(-1) ?? '';
 
-// No HTML or layout. Links contribute their label alone; fenced code, like inline code,
-// stays literal. The window may additionally hide formulas, diagrams or presentation
-// marks. Formatting spanning two long-text slices may be read as literal punctuation.
-function markdown(source: string): string {
-  if (!/[\n\\*_~<>\x60[&#]/.test(source)) return source;
-  const draw = (node: Node): string => {
-    if (node.type === 'break' || node.type === 'thematicBreak') return BREAK;
-    if (node.type === 'html') return '';
-    if ('value' in node) return node.value;
-    if (!('children' in node)) return '';
-    return node.children.map(draw).join(['root', 'blockquote', 'list', 'listItem'].includes(node.type) ? BREAK : '');
+// A folded match is in the projected words. Keep an offset back to the source
+// for each unit so removing a target or emphasis cannot lose or repeat the next
+// match. Tags are literal text, as with the window's remarkLiteralHtml.
+function markdown(source: string) {
+  const offsets: number[] = [];
+  let words = '';
+  const split = () => {
+    if (words && !words.endsWith(BREAK)) {
+      words += BREAK;
+      offsets.push(offsets.at(-1)!);
+    }
   };
-  return draw(fromMarkdown(source)).replace(/\uffff+/g, BREAK);
+  const draw = (node: Node) => {
+    if (node.type === 'break' || node.type === 'thematicBreak') return split();
+    if (typeof node.value === 'string') {
+      const start = node.position?.start.offset ?? 0;
+      // A code node's position includes its ticks.
+      const found = node.type === 'text' ? start : source.indexOf(node.value, start);
+      const at = found === -1 ? start : found;
+      for (let i = 0; i < node.value.length; i++) offsets.push(at + i);
+      words += node.value;
+    } else {
+      const block = ['root', 'blockquote', 'list', 'listItem'].includes(node.type);
+      for (const child of node.children ?? []) {
+        if (block) split();
+        draw(child);
+      }
+    }
+  };
+  draw(fromMarkdown(source, { extensions: [{ disable: { null: ['htmlFlow', 'htmlText'] } }] }));
+  return { words, sourceAt: (i: number) => offsets[i]! };
 }
 
 // A historical, standalone call. Peer path suffixes, the renderer's shortened shell
@@ -92,7 +110,14 @@ export function findWords(event: SessionEvent, sent: boolean): SearchText | null
   return select({ kind: 'user', id, ...user, comments: user.comments ?? undefined }, user.text, undefined, scopes);
 }
 
-export function projection(part: SearchText, start: number, end: number): string {
-  const text = part.text.slice(start, end);
-  return part.markdown ? markdown(text) : text;
+// Micromark can take seconds on deep nesting. Read exceptionally dense syntax
+// literally instead; the client passes over a candidate not drawn. Across slice
+// boundaries a link or fence may likewise be read as literal punctuation.
+export function projection(part: SearchText, start: number, end: number) {
+  const words = part.text.slice(start, end);
+  if (part.markdown && /[\n\\*_~<>\x60[&#]/.test(words)) {
+    const markers = words.match(/[\n\\*_~<>\x60[&#\]+-]/g);
+    if (markers && markers.length <= 256) return markdown(words);
+  }
+  return { words, sourceAt: (i: number) => i };
 }

@@ -109,6 +109,31 @@ describe('history.find', () => {
     stop();
   });
 
+  it('starts beyond the actual API block, not its ordinal within the row', async () => {
+    const { window, all, stop } = setup(user('u', null), { ...reply('a','u','needle','needle','needle'), apiBlockIndex: 6 });
+    const { branch } = await window(end);
+    const from = { branch, place: { message: 'a' as MessageUuid, block: 7 } };
+    expect(await all('needle', from)).toEqual([['a', 6, 0]]);
+    expect(await all('needle', from, 'later')).toEqual([['a', 8, 0]]);
+    stop();
+  });
+
+  it('resumes in source coordinates when inline markup disappears across a cut, keeping adjacent hits distinct', async () => {
+    const prefix = 'a'.repeat(22000);
+    const text = prefix + '[name](outside) **needle** and **needle**' + 'z'.repeat(15000);
+    const { all, window, stop } = setup(user('before', null), user('u', 'before', text));
+    const { branch } = await window(end);
+    expect((await all('needle')).length).toBe(2);
+    expect((await all('needle', { branch, place: { message: 'before' as MessageUuid } }, 'later')).length).toBe(2);
+    stop();
+  });
+
+  it('finds literal tags in the text the window renders, not HTML elements', async () => {
+    const { all, stop } = setup(user('u', null, '<example>\n**word**\n</example>'));
+    expect(await all('example')).toHaveLength(2);
+    stop();
+  });
+
   it('stops inside a huge prompt, yields to other work and opens on each hit, even across a cut', async () => {
     const text = 'needle ' + 'x'.repeat(1024 * 1024 - 10) + 'needle' + 'y'.repeat(8 * 1024 * 1024 - 3);
     const { file, search, window, stop } = setup(user('big', null, text), user('last', 'big'));
