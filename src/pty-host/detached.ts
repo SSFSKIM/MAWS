@@ -7,7 +7,7 @@
 // Its life: `exit {when: 'now'}` and SIGTERM end every live pty through the kill ladder (the exit order's shutdown) and
 // exit. It never exits on its own and has no exit-when-idle (`exit idle` is logged and ignored): its client decides when
 // it is idle (`mawsd` parks it when no app is attached and no pty is alive), so nothing has to disarm one. Its welcome
-// counts the live ptys as `liveSessions` and every entry, the dead ones kept for a reload included, as `rows`, so a
+// counts the live ptys as `liveSessions` (RW11 H5: those starting too) and every entry, the dead ones kept for a reload included, as `rows`, so a
 // client of another build replaces one with nothing live and serves one whose terminals run.
 import type { HostRegister } from '@shared/host/runtime';
 import { runSocketHost, startSocketHost, type HostProcess, type SocketHost } from '@shared/host/socket-host';
@@ -19,7 +19,7 @@ export interface PtyHostDetachedOptions {
   dir: string; // <profile>/mawsd/pty-host
   modulePath: string; // this bundle's entry file, hashed into the build id
   log: (line: string) => void;
-  table(): Pick<PtyTable, 'list' | 'shutdown'>; // the register's table, once it has run
+  table(): Pick<PtyTable, 'all' | 'starting' | 'shutdown'>; // the register's table, once it has run
 }
 
 export function runPtyHostDetached(hostVersion: string, register: HostRegister, opts: PtyHostDetachedOptions): void {
@@ -42,7 +42,7 @@ export function startPtyHost(hostVersion: string, register: HostRegister, opts: 
       capabilities: PEER_CAPABILITIES.ptyHost, // P5 O3-D
       counts: () => {
         const { ptys } = opts.table().all(); // those no session has too: a host that says nothing lives in it is replaced
-        return { liveSessions: ptys.filter((pty) => pty.alive).length, rows: ptys.length };
+        return { liveSessions: ptys.filter((pty) => pty.alive).length + opts.table().starting(), rows: ptys.length };
       },
       shutdown: () => opts.table().shutdown(),
       exitWhenIdle: () => log('exit when idle ignored: the pty host exits only when its client says now'),
