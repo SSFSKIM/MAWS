@@ -118,7 +118,7 @@ import { PrivatePathError } from '@shared/host/private-path';
 import { shellEnvironment } from '@shared/host/shell-env';
 import { writeToken } from '@shared/host/socket-host';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
-import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, PTY_COUNTS_ALL_CAPABILITY, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
+import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_OPENING_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
 import { serveSocketClients, type SocketClients, type SupervisorIdentity } from '@shared/host/socket-server';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/client';
@@ -144,7 +144,7 @@ import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
 import { isGatewayModel, type ModelCatalogue } from '@shared/sessions/models'; // P5 O7 M9
 import { LOG_ROTATE_BYTES, openSupervisorLog } from '../engine-host/supervisor-log';
-import { everyPty } from '@shared/terminal/every-pty'; // RW9 F5
+import { everyPty, ptysCounted } from '@shared/terminal/every-pty'; // RW9 F5
 import { ptyHostFiles } from '../pty-host/files';
 import { DaemonClocks, DEFAULT_IDLE_EXIT_MS } from './clocks';
 import { engineRequests } from './engine-requests';
@@ -494,7 +494,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         onDemand: true,
         detached: {
           buildPolicy: 'replace',
-          countsBy: PTY_COUNTS_ALL_CAPABILITY, // RW11 H5
+          counted: ptysCounted, // RW11 H5
           files: ptyHostFiles(paths.ptyHost),
           identity: ptyIdentity, // never the e2e seams, which are the engine host's
           start: { kind: 'spawn', command: execPath, args: ['--disable-sigusr1', ...memoryPoolFlags(electron), options.modules.ptyHost, '--detached', paths.ptyHost], env: supervisorEnv(env, { userData: profileDir, packaged }), argv0: 'maws-pty-host' },
@@ -895,6 +895,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // What the render entries read (the panel's sweep#2): only a connected engine host whose welcome lists no host.render
   // predates rendering; none connected is a cold host, which starts on demand as this build
   const engineHostMayRender = () => hosts.peer('engine-host') === null || engineHostRenders();
+  // RW10 X9: the same of any capability, for what a request may wake it for. Not of one that can't be reached (`crashed`: an
+  // older one that refuses this build among them), where a request is refused at once
+  const engineHostOffers = (capability: string) => hosts.peer('engine-host')?.capabilities.includes(capability) ?? (hosts.snapshot('engine-host').state !== 'crashed' && (PEER_CAPABILITIES.engineHost as readonly string[]).includes(capability));
   const tellAttachment = (attached: boolean): Promise<void> => {
     if (hosts.parked('engine-host')) return Promise.resolve();
     const input = engineHostRenders() ? { attached, render: true } : { attached };
@@ -1094,22 +1097,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // it, or that machine would be told only that its terminal is lost (RW9 F5).
   let endUnread: ReturnType<typeof setTimeout> | null = null;
   let endsKept = true;
-  const uncounted = () => {
-    const peer = hosts.welcome('pty-host')?.peer;
-    return peer !== undefined && peer.build !== ptyIdentity.buildId() && !peer.capabilities.includes(PTY_COUNTS_ALL_CAPABILITY);
-  };
   const settleCredit = async () => {
     if (!ptyReady()) return;
     const check = ++ptyCheck;
     const listed = await everyPty((name) => hosts.dispatch('pty-host', name, undefined));
     if (!listed.ok || check !== ptyCheck) return;
     const { ptys } = listed;
-    // RW11 H5: another build that can't count all its terminals was served for want of its word. It holds none: replaced
-    // now, as one that can say so is, whoever is attached
-    if (uncounted() && ptyRequests === 0 && !ptys.some((p) => p.alive)) {
-      log(`the pty host of build ${hosts.welcome('pty-host')?.peer.build} holds no terminal; replacing it`);
-      return void hosts.exitSupervisor('now', 'pty-host');
-    }
     elsewhere.clear();
     for (const ptyId of listed.elsewhere) elsewhere.add(ptyId);
     for (const pty of ptys.filter((p) => p.alive && creditHere(p.ptyId))) void hosts.dispatch('pty-host', 'pty.ack', { ptyId: pty.ptyId, offset: pty.offset });
@@ -1852,6 +1845,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     browser: browserFeed, // P5 O17 M6
     clientPort: { serve: (ref, target) => front.serveRemote(ref, target) }, // P5 O7 M5c
     engineHostLists: (capability) => hosts.peer('engine-host')?.capabilities.includes(capability) ?? false, // P5 O7 M8
+    engineHostOffers,
     wakeWaited: async (...args) => {
       const root = await spine.ensure('endpoint');
       return root.wakeWaited ? root.wakeWaited(...args) : 'again';

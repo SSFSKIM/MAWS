@@ -194,7 +194,7 @@ describe('an older pty host, met after an update', () => {
     const host = await meetOlder(true);
     await until(() => calls.some(({ name }) => name === 'pty.all'), WAIT_MS, 'the question what runs there');
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(host.exits).toEqual(['idle']); // which a pty host doesn't heed
+    expect(host.exits).toEqual([]);
     expect(table().all().ptys).toMatchObject([{ alive: true }]);
   });
 

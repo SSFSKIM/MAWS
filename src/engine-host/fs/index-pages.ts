@@ -278,6 +278,12 @@ export class IndexPages {
     return true;
   }
 
+  // X9: materialise a run of a single reading. A move invalidates the whole window, never just this run.
+  async readAt(positions: readonly number[], memo: Map<number, SessionEvent>): Promise<boolean> {
+    const reading = { count: this.source.index.occurrences, epoch: this.source.epoch(), moved: false, wanted: 0, gaps: 0 };
+    return (await this.materialise(positions, memo, { bytesRead: 0 }, reading)) === true;
+  }
+
   // Materialises the occurrences at `positions` into `memo` (those not there and not lost): their rows read by range,
   // checked (B-8) and parsed once. Whether the read stands is decided by the epoch after it, failed or not: unmoved, a
   // read that passed stands and one that failed has the follower told to sync (a reload) and is not ready; moved, a

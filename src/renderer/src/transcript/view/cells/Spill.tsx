@@ -8,7 +8,7 @@ import { useTranscriptStore } from '../../../stores/transcript';
 import { SPILL } from '../../model/copy';
 import type { Cell, Spill } from '../../model/rows';
 import { SPILL_READ_BYTES, spillWasTruncated } from '../../source/ipc';
-import { useTranscriptContext, useRowSession } from '../context';
+import { NO_ACTIONS, useTranscriptContext, useRowSession } from '../context';
 import { Omitted } from './Truncated';
 import { QuietSpinner } from '../../../ui/spinner';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
@@ -28,6 +28,7 @@ export function SpillLoader({ cell, spill }: { cell: Cell; spill: Spill }) {
   const { storeKey, actions } = useTranscriptContext();
   const session = useRowSession();
   const error = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.spills.get(spill.path)?.error ?? null);
+  if (actions.loadSpill === NO_ACTIONS.loadSpill) return null; // RW10 P5: a mount with no way to it
   const load = () => {
     const set = useTranscriptStore.getState().setSpill;
     set(storeKey, spill.path, { state: 'loading', error: null });

@@ -66,7 +66,8 @@ import {
   type DocumentsOpen,
   type ServerRefuse,
 } from './socket-protocol';
-import type { HostMessage, HostRequest } from '../ipc/host-protocol';
+import { ipcError } from '../ipc/errors';
+import type { HostMessage, HostRequest, HostResponse } from '../ipc/host-protocol';
 import { readTolerant, tolerantLog } from '../ipc/tolerant'; // P5 O1 M6
 import type { WirePeer } from '../ipc/wire'; // P5 O1 M6
 import {
@@ -159,8 +160,8 @@ export interface DetachedTransportOptions {
   files?: HostFiles;
   start?: StartStrategy;
   buildPolicy?: BuildPolicy;
-  /** RW11 H5: what a host must list for its word that nothing lives in it to be taken; another build without it is served, and its client looks. One that refuses can't say, so it is waited for. */
-  countsBy?: string;
+  /** RW11 H5: a host whose older builds may say that nothing lives in them while something does. One that doesn't list `capability` is asked itself, before its link is reported; one that refuses can't be, so it is waited for. */
+  counted?: { capability: string; live(ask: (name: string) => Promise<HostResponse>): Promise<number | null> };
   relayed?: boolean;
   // P5 O2 M3 end
   // P5 O2 (the bundle swap): asked just before each spawn; a reason means the code the spawn would run is no longer this
@@ -305,6 +306,7 @@ interface Served {
   // P5 O16 panel fix (scalpel-3#1): closed because the welcomed host never answered its status within the start budget;
   // its close reports `held_lock` (`report`), or nothing for an adoption, which reports nothing
   silent: { report: boolean; why: string } | null;
+  empty: { adoption: boolean } | null; // RW11 H5: found to hold nothing before it was reported, and asked to exit
 }
 
 // P5 O1 M6: the hello main sends, protocol 3 (the wire's major) or protocol 2 (the window's form)
@@ -567,7 +569,8 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       // update banner reads `matches: 'build'` from its status), so the app moves to its own build once they are idle.
       // P5 O2 M3: under `serve`, any build is served as it is.
       const otherBuild = buildPolicy === 'replace' && welcome.peer.build !== identity.buildId();
-      if (otherBuild && welcome.liveSessions === 0 && (options.countsBy === undefined || welcome.peer.capabilities.includes(options.countsBy))) {
+      const doubted = otherBuild && welcome.liveSessions === 0 && options.counted !== undefined && !welcome.peer.capabilities.includes(options.counted.capability);
+      if (otherBuild && welcome.liveSessions === 0 && !doubted) {
         log(`supervisor pid ${welcome.pid} runs build ${welcome.peer.build} with nothing live; replacing it`);
         if (adopting) return replaceLater(socket, proc); // P5 O2 M3: an adoption starts nothing
         return replace(socket, proc);
@@ -580,7 +583,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       const answer = adopting; // P5 O2 M3: answered once served, not by the attempt's end
       adopting = null;
       finish();
-      serve(socket, leftover, proc, welcome, otherBuild && !updatePending, updatePending, answer !== null, (servedIt) => answer?.(servedIt));
+      serve(socket, leftover, proc, welcome, otherBuild && !updatePending, updatePending, answer !== null, doubted, (servedIt) => answer?.(servedIt));
     }
 
     function refused(socket: Socket, refuse: ServerRefuse, lock: LockFile | null, form: Form): void {
@@ -614,7 +617,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       const on = refusedOn(refuse);
       const holder = lockOf(files) ?? lock;
       const speaks = on === 'wire' ? `wire ${refuse.wire}` : `protocol ${refuse.protocol}`;
-      if ((refuse.liveSessions === 0 && options.countsBy === undefined) || replaceRefused) {
+      if ((refuse.liveSessions === 0 && options.counted === undefined) || replaceRefused) {
         log(`supervisor ${holder ? `pid ${holder.pid} ` : ''}speaks ${speaks} with ${refuse.liveSessions === 0 ? 'nothing live' : `${refuse.liveSessions} sessions live, restarted as asked`}; replacing it`);
         return replace(socket, holder ? { pid: holder.pid, procStart: holder.procStart } : null);
       }
@@ -776,15 +779,17 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
   // The panel fix (scalpel-3#1): only an answer admits the link. A probe that gets none within helloTimeoutMs, or an error,
   // is asked again every pidPollMs within the start budget; past it the host is unresponsive, as one that never answers a
   // hello is: the link is closed and the host reported `held_lock` (an `adoption` reports nothing), never served ready.
-  function serve(socket: Socket, leftover: Buffer, proc: Proc, welcome: Welcomed, otherBuild: boolean, updatePending: boolean, adoption: boolean, then: (servedIt: boolean) => void): void {
+  // RW11 H5: a `doubted` host is asked in the same place what lives in it, so nothing can start there between its answer
+  // and its exit; without an answer it is served.
+  function serve(socket: Socket, leftover: Buffer, proc: Proc, welcome: Welcomed, otherBuild: boolean, updatePending: boolean, adoption: boolean, doubted: boolean, then: (servedIt: boolean) => void): void {
     const port = new SocketPort(socket, leftover, { log: (line) => log(`socket: ${line}`), ptyFrames: welcome.peer.capabilities.includes(PTY_FRAMES_CAPABILITY) }); // P5 O2 M4: the welcome's capability gate, as the server's
     if (idleArmed && !(idleArmed.pid === proc.pid && idleArmed.procStart === proc.procStart)) idleArmed = null;
-    const connection: Served = { port, proc, exitAsked: idleArmed ? 'idle' : null, handovers: new Map(), replaced: false, recycled: null, silent: null };
+    const connection: Served = { port, proc, exitAsked: idleArmed ? 'idle' : null, handovers: new Map(), replaced: false, recycled: null, silent: null, empty: null };
     served = connection;
     unserved = null;
     failures = 0;
     waitingFor = null;
-    if (otherBuild && connection.exitAsked === null) {
+    if (otherBuild && !doubted && connection.exitAsked === null) {
       log(`supervisor pid ${welcome.pid} runs build ${welcome.peer.build} with ${welcome.liveSessions} sessions live; serving it until they are idle`);
       askExit(connection, 'idle');
     }
@@ -838,6 +843,19 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       for (const data of held) for (const listener of listeners) listener(data);
       admitted(true);
     };
+    if (doubted && options.counted) {
+      early = [];
+      port.start();
+      void options.counted.live((name) => askHost(port, connection.handovers, name)).then((live) => {
+        if (served !== connection || stopped) return;
+        if (live !== 0) return report();
+        log(`supervisor pid ${proc.pid} runs build ${peer.build} with nothing live, asked itself; replacing it`);
+        connection.empty = { adoption };
+        askExit(connection, 'now');
+        port.close({ drain: true });
+      });
+      return;
+    }
     if (options.relayed || !peer.capabilities.includes(HOLDER_CAPABILITY)) {
       report();
       return port.start();
@@ -853,6 +871,23 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       log(why);
       connection.silent = { report: !adoption, why };
       port.close();
+    });
+  }
+
+  // One command on a port, answered through `answers`; an error when nothing answers within helloTimeoutMs.
+  function askHost(port: SocketPort, answers: Map<string, (data: unknown) => void>, name: string): Promise<HostResponse> {
+    const id = `transport-ask-${++handoverAsks}`;
+    return new Promise((resolve) => {
+      const settle = (response: HostResponse) => {
+        clearTimeout(timer);
+        answers.delete(id);
+        resolve(response);
+      };
+      const failed = (why: string) => settle({ t: 'res', id, ok: false, error: ipcError('internal', why) });
+      const timer = setTimeout(() => failed(`no answer within ${timing.helloTimeoutMs} ms`), timing.helloTimeoutMs);
+      answers.set(id, (data) => settle(data as HostResponse));
+      const request: HostRequest = { t: 'req', id, name, input: undefined };
+      if (!port.postMessage(request)) failed('the socket refused the request');
     });
   }
 
@@ -911,6 +946,10 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       return events.disconnected();
     }
     // P5 O16 panel fix (scalpel-3#1): never reported, so nothing is disconnected; unresponsive, as a silent lock holder is
+    if (connection.empty) {
+      awaitDeath = connection.proc;
+      return connection.empty.adoption ? undefined : launch(); // an adoption starts nothing
+    }
     if (connection.silent) return connection.silent.report ? failed('held_lock', connection.silent.why) : undefined;
     // P5 O2 M3: a recycle's drain has ended: a fresh attempt at once, with nothing reported. P5 O2 M5: unless the host
     // was asked to exit now (a stop-all, `exit now`): its close stays deliberate, so an on-demand host parks

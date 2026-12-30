@@ -45,7 +45,7 @@ export interface Setup {
   launchGate: LaunchGate; // C12
   browserBackend: (appSessionId: AppSessionId) => string | null; // E13: the session's cua socket
   owner: OwnerChannelLaunches | null; // P2-C (2026-10-09): the to-human lane's launch decision; null, launches go as they are
-  folders?: () => Pick<FolderBindings, 'again'> | null; // RW9 F6: the folders opened from another machine
+  folders?: () => Pick<FolderBindings, 'again' | 'forLaunch'> | null; // RW9 F6: the folders opened from another machine
   now: () => string;
   log: (message: string) => void;
   watchdogMs: number;

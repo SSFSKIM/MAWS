@@ -266,6 +266,8 @@ export const OFFERS: Offers = {
     'session.queue.promote': laneB('act'),
     'session.queue.setPaused': laneB('act'),
     'session.status': laneB('call'),
+    // Admitted like search; the endpoint judges view on the conversation before reading anything and again at send.
+    'history.window': { ...eachSession, executor: 'endpoint' },
     'session.events': laneB('call'),
     'session.content': laneB('call'), // RW5: a device that opened the launch light asks for the whole of it
     'session.recentContent': laneB('call'), // and, with the opening, for the newest
