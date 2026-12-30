@@ -286,7 +286,13 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       await expect(part(page, 'yours')).toContainText('added, and has options to fill in');
       expect([JSON.stringify(stubCalls(there)), holding(s.a.userData, [join(s.a.userData, 'claude-config'), s.here.dir]).join(), holding(scene.b.userData, []).join()].filter((text) => text.includes(PLANTED) || text.length > 0 && !text.startsWith('['))).toEqual([]);
       await expect(row('sheet-export')).toContainText(`only on ${NAME}`);
-      await expect(setup(page).getByRole('button', { name: 'Make it like this Mac…' }), 'nothing is left to bring').toHaveCount(0);
+      await setup(page).getByRole('button', { name: 'Make it like this Mac…' }).click();
+      const list = sheet(`Make ${NAME} like this Mac`);
+      await expect(list, 'what is left is the one that may be a key').toContainText(`Nothing goes to ${NAME}.`, { timeout: 60_000 });
+      await expect(list.getByRole('button', { name: `Change ${NAME}` })).toBeDisabled();
+      await list.getByRole('checkbox', { name: 'map-review' }).check();
+      await picture(page, 'may-be-a-key');
+      await list.getByRole('button', { name: 'Cancel' }).click();
     });
 
     await test.step('one thing from its row', async () => {
