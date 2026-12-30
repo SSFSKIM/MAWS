@@ -97,7 +97,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await d.is('away');
         await d.show('files');
         await d.save();
-        await quoting(expect(d.viewer().getByRole('alert')).toBeVisible({ timeout: 90_000 }), said);
+        await quoting(expect(d.viewer().getByRole('alert').filter({ hasText: 'Not saved' })).toBeVisible({ timeout: 90_000 }), said);
         await expect(d.firstLine()).toHaveText('typed on A');
         await s.shot('2-away');
         inFolder("git commit -q --allow-empty -m 'Made while A was away' && echo and again >> other.txt");
