@@ -44,7 +44,8 @@ export function ownerItemsOf(appSessionId: AppSessionId, marks: readonly OwnerMa
     if (kind === null) continue;
     const id = ownerItemIdOf(appSessionId, kind, mark.id);
     items.push({
-      id, appSessionId, sessionId: ctx.sessionId, kind, request: { requestId: null, toolUseId: null, taskId: null, agentId: null }, summary: summaryOf(kind, mark.head),
+      id, appSessionId, sessionId: ctx.sessionId, ...(mark.conversation !== null && { markConversation: mark.conversation }),
+      kind, request: { requestId: null, toolUseId: null, taskId: null, agentId: null }, summary: summaryOf(kind, mark.head),
       createdAt: mark.at, state: 'pending', stateChangedAt: mark.at, expiresAt: null, anchor: { messageUuid: mark.messageUuid as MessageUuid, blockIndex: mark.blockIndex, span: mark.span },
     });
     if (!mark.live || ctx.foreignHeld) quiet.push(id);

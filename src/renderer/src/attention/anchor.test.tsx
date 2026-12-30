@@ -45,7 +45,7 @@ const nine = pageScenario(file);
 const APP = nine.sessions.find((r) => r.title.text === 'Charter + research')!.appId as AppSessionId;
 const active = () => activeTab(useLayout.getState().main);
 const mark = { messageUuid: uuid('m2-u0'), blockIndex: 0, span: 0 };
-const anchor = { ...mark, conversation: null };
+const anchor = { ...mark, conversation: null, written: false };
 const NONE = { requestId: null, toolUseId: null, taskId: null, agentId: null };
 const owner = (kind: 'async_input' | 'essential_unread', summary: string, at = '2026-09-28T08:00:00.000Z'): AttentionItem =>
   item(APP, kind, at, { id: `${APP}:${kind}:x` as AttentionId, request: NONE, summary, anchor: mark });
@@ -166,8 +166,8 @@ describe('the conversation an item says', () => {
     setFar(APP, { said: null });
     off();
   });
-  const press = (sessionId: SessionId | null) => {
-    act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [{ ...owner('async_input', 'Question'), sessionId }] }, TEST_MACHINE));
+  const press = (sessionId: SessionId | null, markConversation?: SessionId) => {
+    act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [{ ...owner('async_input', 'Question'), sessionId, ...(markConversation !== undefined && { markConversation }) }] }, TEST_MACHINE));
     fake.event('attention.navigate', { appSessionId: bareOf(APP), attentionId: bareOf(owner('async_input', '').id), source: 'notification' });
   };
 
@@ -184,6 +184,22 @@ describe('the conversation an item says', () => {
     host.keep(NOW, []); // the item was raised anew after the clear, and says the conversation it was raised in
     press(NOW);
     await waitFor(() => expect(farOf(APP).said?.why).toBe('not-here'));
+  });
+
+  it('is the one the mark was written in, where the item says that, whichever its session is in now', async () => {
+    host.keep(NOW, []);
+    host.keep(BEFORE, history());
+    press(NOW, BEFORE);
+    await waitFor(() => expect(farOf(APP).said?.why).toBe('moved-on'));
+    expect(host.asked.map(({ ask }) => ask.of)).toEqual([{ conversation: BEFORE }]);
+    act(() => farOf(APP).said!.open!());
+    expect(farOf(APP).open?.window.held.conversation).toBe(BEFORE);
+  });
+
+  it('says the message isn’t in it any more, where the mark was written in it', async () => {
+    host.keep(NOW, []);
+    press(NOW, NOW);
+    await waitFor(() => expect(farOf(APP).said?.why).toBe('absent'));
   });
 
   it('is the session’s own where the item says none', async () => {

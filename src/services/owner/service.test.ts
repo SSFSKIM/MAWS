@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AttentionItem } from '@shared/graph/attention';
+import { AttentionItemSchema, type AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { answerText } from '@shared/owner/answer';
@@ -890,11 +890,30 @@ describe('the marks a transcript\u2019s summary carries (#1047)', () => {
   const AFTER = '2026-12-11T10:01:01.000Z'; // after the watermark
   const said = (kind: 'need-input' | 'essential', messageUuid: string, head: string, at = AFTER) => ({ kind, messageUuid: messageUuid as MessageUuid, blockIndex: 0, span: 0, head, at });
 
+  it('a mark names its original block’s conversation after a clear and restart; a legacy mark acquires none on replay', async () => {
+    const t = await harness();
+    const live = t.sim.assistant([QUESTION('Which region?')]);
+    const saved = said('essential', 'saved', 'A second key.');
+    const legacy = said('essential', 'legacy', 'An older key.');
+    t.service.transcriptMarks(app, [legacy], null);
+    const next = '5eed0000-0000-4000-8000-0000000000e2' as SessionId;
+    index.sessions.bindEngineId(app, next);
+    // A summary or follow already in flight can arrive after the record changed.
+    t.service.transcriptMarks(app, [saved, legacy], SID);
+    t.service.transcriptMarks(app, [saved, said('essential', 'new', 'A new key.')], next);
+    await t.restart();
+    const items = new Map(t.items().map(item => [item.anchor!.messageUuid as string, AttentionItemSchema.parse(item)]));
+    expect(items.get(live)?.markConversation).toBe(SID);
+    expect(items.get('saved')?.markConversation).toBe(SID);
+    expect(items.get('new')?.markConversation).toBe(next);
+    expect(items.get('legacy')).not.toHaveProperty('markConversation');
+  });
+
   it('stores each once, never live; projects an essential while a terminal holds the session, a question once none does, every item silent', async () => {
     const t = await harness({ launch: false });
     index.sessions.setHolder(SID, { kind: 'terminal', pid: 4242 });
     const marks = [said('essential', 't-4', 'The old key stops working tonight.'), said('need-input', 't-4b', 'Which region first?')];
-    t.service.transcriptMarks(app, marks);
+    t.service.transcriptMarks(app, marks, SID);
     const e = markIdOf(app, 'essential', { messageUuid: 't-4' as MessageUuid, blockIndex: 0, span: 0 });
     expect(index.ownerChannel.marks(app).map((m) => [m.id, m.kind, m.head, m.at, m.live, m.item, m.state])).toEqual([
       [e, 'essential', 'The old key stops working tonight.', AFTER, false, true, 'unread'],
@@ -904,7 +923,7 @@ describe('the marks a transcript\u2019s summary carries (#1047)', () => {
     expect(projection.items.map((i) => [i.id, i.kind, i.summary])).toEqual([[`${app}:essential_unread:${e}`, 'essential_unread', 'Must read — The old key stops working tonight.']]);
     expect(projection.silent).toEqual([projection.items[0]!.id]);
     const told = t.projections.length;
-    t.service.transcriptMarks(app, marks); // told again: nothing changes
+    t.service.transcriptMarks(app, marks, SID); // told again: nothing changes
     expect(t.projections.length).toBe(told);
     index.sessions.setHolder(SID, { kind: 'none' });
     expect(t.projections.at(-1)!.items.map((i) => i.kind).sort()).toEqual(['async_input', 'essential_unread']);
