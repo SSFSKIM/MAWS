@@ -121,7 +121,7 @@ describe('the question', () => {
       goesOn: [{ kind: 'session', session: 'b1' }, { kind: 'session', session: 'gone' }, { kind: 'page', session: 'b2' }],
     }));
     expect(dialog()!.getAttribute('aria-labelledby')).not.toBeNull();
-    expect(screen.getByRole('dialog', { name: 'End the older terminals on studio?', description: /Terminals other people opened there may be among them\.$/ })).toBe(dialog());
+    expect(screen.getByRole('dialog', { name: 'End the older terminals on studio?', description: /What runs in them ends with them\.\s*Terminals other people opened there may be among them\./ })).toBe(dialog());
     expect(within(within(dialog()!).getByRole('group', { name: 'Stops' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['pnpm dev in a terminal in atlas', 'A terminal in atlas, opened in a chat that isn’t started', 'A terminal in site, opened in Check the harbor links', 'A terminal in /']);
     expect(within(within(dialog()!).getByRole('group', { name: 'Goes on' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Redraw the coast', 'A session that isn’t listed here', 'A page an agent has open, in Check the harbor links']);
     expect(document.activeElement!.textContent, 'Enter alone ends nobody’s terminal').toBe('Cancel');

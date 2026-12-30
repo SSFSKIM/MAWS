@@ -69,8 +69,6 @@ export interface Question {
   /** The sentences beside what is listed, each on its own. */
   stops: readonly string[];
   goesOn: readonly string[];
-  /** What of other people's may end with it, which the machine tells nobody; null: nothing of theirs does. */
-  others: string | null;
   act: string;
 }
 const TITLE: Record<RestartPress, [title: (machine: string) => string, act: string]> = {
@@ -85,9 +83,9 @@ export function questionOf(press: RestartPress, why: Fault['why'], machine: stri
   const quiet = press === 'restart-chats' && why === 'record';
   const ends =
     press !== 'restart-chats' && (stops.length > 0 || !known.stops)
-      ? stops.length === 0
+      ? [...(stops.length === 0
         ? [press === 'end-older-terminals' ? 'Every older terminal there. Which ones run isn’t known.' : 'Every terminal there. Which ones run isn’t known.']
-        : ['What runs in them ends with them.', ...(known.stops ? [] : ['Others may end too. Which ones isn’t known.'])]
+        : ['What runs in them ends with them.', ...(known.stops ? [] : ['Others may end too. Which ones isn’t known.'])]), 'Terminals other people opened there may be among them.']
       : [
           ...(stops.length > 0 ? (known.stops ? [] : ['What else stops isn’t known.']) : [!known.stops ? 'What stops isn’t known.' : quiet ? 'No chat.' : 'Nothing.']),
           ...(quiet ? ['A side question that waits for its answer and a connector’s sign-in that is under way may end.'] : []),
@@ -102,7 +100,6 @@ export function questionOf(press: RestartPress, why: Fault['why'], machine: stri
       known.goesOn ? (goesOn.length > 0 ? [] : ['Nothing else of yours runs there.'])
       : goesOn.length > 0 ? ['There may be more that isn’t known here.']
       : [press === 'end-older-terminals' ? 'Chats, and terminals opened since.' : 'What goes on there isn’t known.'],
-    others: press === 'restart-chats' ? null : press === 'end-older-terminals' ? 'Terminals other people opened there may be among them.' : 'Other people’s work there may be interrupted.',
   };
 }
 /** Over a question that is asked anew, since what was shown isn't what is there. */

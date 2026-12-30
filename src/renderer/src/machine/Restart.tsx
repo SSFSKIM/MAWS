@@ -97,7 +97,7 @@ export function useRestart({ ref: machine, name }: MachineState, look: () => Pro
 function Question({ machine, name, open, onConfirm, onClose }: { machine: MachineRef; name: string; open: Open; onConfirm(): void; onClose(): void }) {
   const { press, asked, note, refused, sending } = open;
   const about = useId();
-  const { title, lead, stops, goesOn, others, act } = questionOf(press, open.why, name, asked);
+  const { title, lead, stops, goesOn, act } = questionOf(press, open.why, name, asked);
   if (refused !== null) {
     return (
       <Sheet title={title} describedBy={about} width="w-[min(480px,92vw)]" onClose={onClose}>
@@ -119,7 +119,6 @@ function Question({ machine, name, open, onConfirm, onClose }: { machine: Machin
           {lead !== null && <p className="m-0 mb-3 text-fg-muted">{lead}</p>}
           <Row label={MACHINE.stops} items={asked.stops} machine={machine} more={stops} />
           <Row label={MACHINE.goesOn} items={asked.goesOn} machine={machine} more={goesOn} />
-          {others !== null && <p className="m-0 border-t border-border pt-3 text-fg-muted">{others}</p>}
         </div>
       </SheetForm>
     </Sheet>

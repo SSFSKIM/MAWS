@@ -105,14 +105,13 @@ describe('the question', () => {
   const asked = (more: Partial<StopsAsked> = {}): StopsAsked => ({ answered: true, question: '1', can: 'yes', stops: [], goesOn: [], known: { stops: true, goesOn: true }, ...more });
   const TERMINAL = { kind: 'terminal', terminal: 'p', cwd: '/a' } as const;
   const CHAT = { kind: 'session', session: 's' } as const;
+  const OTHERS = 'Terminals other people opened there may be among them.';
 
   it('names the act and the machine, and what of other people’s may end with it', () => {
     expect(RESTART_PRESSES.map((press) => [questionOf(press, 'record', 'studio', asked()).title, questionOf(press, 'record', 'studio', asked()).act])).toEqual([
       ['Restart chats on studio?', 'Restart chats'], ['Restart terminals on studio?', 'Restart terminals'], ['End the older terminals on studio?', 'End terminals'],
     ]);
-    for (const known of [true, false]) expect(RESTART_PRESSES.map((press) => questionOf(press, press === 'restart-chats' ? 'record' : 'other-build', 'studio', asked({ known: { stops: known, goesOn: known } })).others)).toEqual([
-      null, 'Other people’s work there may be interrupted.', 'Terminals other people opened there may be among them.',
-    ]);
+    for (const known of [true, false]) expect(RESTART_PRESSES.map((press) => questionOf(press, press === 'restart-chats' ? 'record' : 'other-build', 'studio', asked({ stops: press === 'restart-chats' ? [] : [TERMINAL], known: { stops: known, goesOn: known } })).stops.includes(OTHERS))).toEqual([false, true, true]);
   });
 
   it('of chats that wait for a quiet moment says so beforehand, and what may end though no chat does', () => {
@@ -125,13 +124,13 @@ describe('the question', () => {
 
   it('says what isn’t known as that, and never as nothing', () => {
     const none = { known: { stops: false, goesOn: false } };
-    expect(questionOf('end-older-terminals', undefined, 'studio', asked(none))).toMatchObject({ stops: ['Every older terminal there. Which ones run isn’t known.'], goesOn: ['Chats, and terminals opened since.'] });
-    expect(questionOf('restart-terminals', 'other-build', 'studio', asked(none))).toMatchObject({ stops: ['Every terminal there. Which ones run isn’t known.'] });
+    expect(questionOf('end-older-terminals', undefined, 'studio', asked(none))).toMatchObject({ stops: ['Every older terminal there. Which ones run isn’t known.', OTHERS], goesOn: ['Chats, and terminals opened since.'] });
+    expect(questionOf('restart-terminals', 'other-build', 'studio', asked(none))).toMatchObject({ stops: ['Every terminal there. Which ones run isn’t known.', OTHERS] });
     expect(questionOf('restart-chats', 'record', 'studio', asked(none)).stops[0]).toBe('What stops isn’t known.');
     expect(questionOf('end-older-terminals', undefined, 'studio', asked({ ...none, stops: [TERMINAL], goesOn: [CHAT] }))).toMatchObject({
-      stops: ['What runs in them ends with them.', 'Others may end too. Which ones isn’t known.'], goesOn: ['There may be more that isn’t known here.'],
+      stops: ['What runs in them ends with them.', 'Others may end too. Which ones isn’t known.', OTHERS], goesOn: ['There may be more that isn’t known here.'],
     });
-    expect(questionOf('end-older-terminals', undefined, 'studio', asked({ stops: [TERMINAL] }))).toMatchObject({ stops: ['What runs in them ends with them.'], goesOn: ['Nothing else of yours runs there.'] });
+    expect(questionOf('end-older-terminals', undefined, 'studio', asked({ stops: [TERMINAL] }))).toMatchObject({ stops: ['What runs in them ends with them.', OTHERS], goesOn: ['Nothing else of yours runs there.'] });
   });
 });
 
