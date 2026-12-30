@@ -6,7 +6,7 @@ import { addressOf } from '@shared/machine/address';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { docOf, paragraph, textNode } from '../composer/editor/doc';
-import { draftOf } from '../composer/editor/drafts';
+import { draftOf, rememberingRemoteDrafts } from '../composer/editor/drafts';
 import { serializeDraft } from '../composer/editor/serialize';
 import { draftNameOf } from '../sidebar/drafts';
 import { withoutLine } from '../lane-b/remote-drafts';
@@ -18,10 +18,10 @@ import { startOf } from '../stores/starts';
 import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { heldFiles } from '../tools/code/files/tabs';
 import { openDialog, useDialogs } from './dialogs';
-import { spawnOnMachine } from './remote-spawn';
+import { firstSendPending, spawnOnMachine, spawnUnconfirmed } from './remote-spawn';
 import { connectReaderGrades } from './share/reader-connect';
-import { connectElsewhere, resetSpawnTargets, useRemoteSpawn } from './spawn-target';
-import { connectStarts, resetStarts, SHOWN_FIRST_MS } from './start-chat';
+import { connectElsewhere, resetSpawnTargets, startIsOut, useRemoteSpawn } from './spawn-target';
+import { connectStarts, resetStarts, SHOWN_FIRST_MS, useUnsent } from './start-chat';
 import { useSetup } from './store';
 
 const TAB = addressOf(TEST_MACHINE, 'new-secret' as AppSessionId);
@@ -234,10 +234,11 @@ it('cannot reveal another member’s parked layout when that chat is discarded i
   expect(view()).toEqual([null, [], undefined, undefined]);
 });
 
-it('takes no legacy spawn result into another member’s window', async () => {
+it.each(['brief', 'edit', 'attachment'])('holds a late legacy start for its writer without starting or sending again (%s)', async (kind) => {
   await leaveChat();
-  const doc = docOf([paragraph(textNode('private draft'))]);
-  const result = spawnOnMachine({ from: TAB, target: elsewhere, doc, s: serializeDraft(doc, { sessionId: null, cwd: '' }), intent: kept, mode: 'default' }, fake.client);
+  const doc = docOf([paragraph(textNode('private draft'))], kind === 'attachment' ? [{ id: 'file', kind: 'document', name: 'plan.pdf', mediaType: 'application/pdf', bytes: 3, data: 'JVBE', persisted: true }] : []);
+  const send = (draft: typeof doc) => spawnOnMachine({ from: TAB, target: elsewhere, doc: draft, s: serializeDraft(draft, { sessionId: null, cwd: '' }), intent: kept, mode: 'default' }, fake.client);
+  const result = send(doc);
   enter('b');
   void fake.reply('session.spawn', { status: 'ok', appSessionId: CHAT });
   await vi.advanceTimersByTimeAsync(1);
@@ -245,6 +246,38 @@ it('takes no legacy spawn result into another member’s window', async () => {
   expect(fake.invoked('session.intent.discard')).toEqual([]);
   expect(fake.invoked('browser.tabs.handOver')).toEqual([]);
   expect(view()).toEqual([null, [], undefined, undefined]);
+  expect(firstSendPending(CHAT)).toBe(false);
+
+  enter('a');
+  expect(startIsOut(TAB, elsewhere)).toBe(true); // even an upgraded machine must take the legacy path for this check
+  const now = kind === 'edit' ? docOf([paragraph(textNode('edited draft'))]) : doc;
+  const check = send(now);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fake.invoked('session.spawn')).toHaveLength(1); // main consumed the reply; a second ask would start a second session
+  await expect(check).resolves.toMatchObject({ started: true });
+  expect(useLayout.getState().spaces.has(CHAT)).toBe(true);
+  expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: TAB }]);
+  expect(spawnUnconfirmed(TAB)).toBe(false);
+  expect(firstSendPending(CHAT)).toBe(false);
+  expect(useUnsent.getState().unsent.has(CHAT)).toBe(kind === 'attachment');
+  if (kind !== 'brief') {
+    const drafts = rememberingRemoteDrafts({ load: async () => null, save: async () => true }, CHAT, () => true, fake.client);
+    await expect(drafts.load()).resolves.toMatchObject({ doc: now });
+  }
+});
+
+it('does not restore a late legacy start after another window discarded the chat and its writer mark', async () => {
+  await leaveChat();
+  const doc = docOf([paragraph(textNode('private draft'))]);
+  const result = spawnOnMachine({ from: TAB, target: elsewhere, doc, s: serializeDraft(doc, { sessionId: null, cwd: '' }), intent: kept, mode: 'default' }, fake.client);
+  enter('b');
+  useSetup.getState().applyIntentChanged({ appSessionId: TAB, intent: null });
+  void fake.reply('session.spawn', { status: 'ok', appSessionId: CHAT });
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+  enter('c');
+  expect(view()).toEqual([null, [], undefined, undefined]);
+  expect(startIsOut(TAB, elsewhere)).toBe(false);
 });
 
 it('stops recovery when the member changes while the chat is being found', async () => {

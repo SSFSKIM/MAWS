@@ -40,13 +40,19 @@ const UNCONFIRMED = 'maws.spawn.unconfirmed:';
 // `left` (the final review): the person chose another place (or machine) while it was held: the attempt is theirs no more
 // (no reload restores its place, no Send asks after it), but its number is kept, so the next start takes the next key and
 // main, which answers a key it still holds with that key's own attempt, never takes it for the old one.
-export type Unconfirmed = { target: SpawnTarget; input: SessionSpawnInput; attempt: number; open: boolean; unknown: boolean; left?: true };
+// A success delivered while the writer was away stays open for their next Send, even if the machine has since
+// upgraded to folder starts. That check uses `spawned` here: main already let go of its answer.
+export type Unconfirmed = { target: SpawnTarget; input: SessionSpawnInput; attempt: number; open: boolean; unknown: boolean; left?: true; spawned?: AppSessionId };
 export const unconfirmed = {
   get(tab: AppSessionId): Unconfirmed | null {
     const kept = sessionStorage.getItem(UNCONFIRMED + tab);
     return kept === null || !chatVisible(tab, true) ? null : (JSON.parse(kept) as Unconfirmed);
   },
   set: (tab: AppSessionId, value: Unconfirmed) => sessionStorage.setItem(UNCONFIRMED + tab, JSON.stringify(value)),
+  keepSuccess(tab: AppSessionId, asked: Unconfirmed, spawned: AppSessionId): void {
+    // No read as the new member, and never bring back an attempt the writer left or replaced.
+    if (sessionStorage.getItem(UNCONFIRMED + tab) === JSON.stringify(asked)) unconfirmed.set(tab, { ...asked, spawned });
+  },
   delete: (tab: AppSessionId) => sessionStorage.removeItem(UNCONFIRMED + tab),
   clear() {
     for (const key of Object.keys(sessionStorage)) if (key.startsWith(UNCONFIRMED)) sessionStorage.removeItem(key);
@@ -155,7 +161,11 @@ export function connectElsewhere(): () => void {
   };
   restoreHeldAttempts();
   all(useSetup.getState().intents);
-  return useSetup.subscribe((s, was) => void (s.intents !== was.intents && all(s.intents, was.intents)));
+  return useSetup.subscribe((s, was) => {
+    // A discard elsewhere also forgets the writer. Don't leave their attempt for the next reader to claim.
+    if (s.removed !== was.removed) for (const tab of s.removed) if (!was.removed.has(tab)) unconfirmed.delete(tab);
+    if (s.intents !== was.intents) all(s.intents, was.intents);
+  });
 }
 
 /** The machines of the attempts still held, chosen again (what loading the page does; tests: a reload). */
