@@ -49,8 +49,9 @@ export async function runCli(endpoint: Endpoint, command: string, args: readonly
       case 'local-enrollment': {
         const ctx = endpoint.enrollContext();
         const flags = args[0] === 'prompt' ? parse(normalizeWait(args.slice(1)), { name: { type: 'string' }, replace: { type: 'boolean' }, wait: { type: 'string' } }).values : null;
-        if (args[0] === 'watch' && ctx.state.attempt === null && ctx.state.enrollment?.state === 'hub-confirmed') await endpoint.syncAfter();
+        const legacy = args[0] === 'watch' && ctx.state.attempt === null && ctx.state.enrollment?.state === 'hub-confirmed' ? await endpoint.syncAfter() : undefined;
         const result = await localEnrollment(ctx, args[0] === 'watch' ? [] : args, secret, flags === null ? undefined : { name: flags.name, replace: flags.replace === true });
+        if (legacy?.refused && result.state === 'waiting' && !result.canEnd) result.problem = 'verification';
         return { code: EXIT.done, out: JSON.stringify(result) };
       }
       case 'enroll':

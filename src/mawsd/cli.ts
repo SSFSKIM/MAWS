@@ -34,7 +34,7 @@ import { readTolerant } from '@shared/ipc/tolerant';
 import { IDENTITY_FILE, readMachineRef } from '@shared/machine/identity-file';
 import { machineName } from '@shared/machine/identity';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets'; // board ticket 934: the budgets alone, not the endpoint
-import { enrollmentRefusals, readLocalEnrollment } from '@shared/machine/local-enrollment';
+import { enrollmentProblems, enrollmentRefusals, readLocalEnrollment } from '@shared/machine/local-enrollment';
 import { SUPERVISOR_FILES } from '../engine-host/supervisor-files';
 import { PTY_HOST_FILES } from '../pty-host/files';
 import { installDaemon, InstallRefusal, resolveLabel, uninstallDaemon, unitFor, type InstallDeps, type InstallResult } from './install';
@@ -571,14 +571,18 @@ async function followEnrollment(deps: CliDeps, link: MachineLink, sent: HostResp
   deps.out(`Compare these with the Mac that made the code. Approve there only if all three match.\nName    ${first.name}\nRef     ${first.ref}\nKey id  ${first.keyId}\n`);
   const until = waitS === null ? Infinity : deps.now() + waitS * 1000;
   let status = first;
-  if (status.state === 'waiting') deps.out('Waiting for approval. Ctrl-C stops this display only. This machine will keep checking.\n');
+  if (status.state === 'waiting') deps.out('Ctrl-C stops this display only. This machine will keep checking.\n');
+  let shown = '';
   while (status.state === 'waiting') {
+    const line = status.problem ? enrollmentProblems[status.problem] : 'Waiting for approval.';
+    if (shown !== line) deps.out(`${line}\n`);
+    shown = line;
     if (deps.now() >= until) return EXIT.notListed;
     await deps.sleep(Math.min(2000, until - deps.now()));
     const next = read(await link.request('daemon.endpoint', { command: 'local-enrollment', args: ['watch'] }, SYNC_TIMEOUT_MS));
     if (next.state === 'refused') return failed(deps, enrollmentRefusals[next.reason]);
     if (next.state === 'empty') return failed(deps, enrollmentRefusals.ended);
-    if (next.keyId !== first.keyId || next.ref !== first.ref) return failed(deps, enrollmentRefusals.changed);
+    if (next.keyId !== first.keyId || next.ref !== first.ref) return failed(deps, enrollmentRefusals.ended);
     status = next;
   }
   deps.out(`${first.name} was approved.\n`);

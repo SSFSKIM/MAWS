@@ -256,9 +256,9 @@ const ROW: ActionEntry = { selector: '[role="group"]', name: 'its row' };
 
 test.skip(!HARNESS_BUILT, "the seeded Org page needs a harness build's main (pnpm e2e:settings)");
 
+// No code in a trace or recording. Only an empty field and the public comparison may be pictured.
+test.use({ trace: 'off', video: 'off' });
 test.describe('Enroll this Mac', () => {
-  // A trace would retain a fill argument. Only the empty field and public comparison may be pictured.
-  test.use({ trace: 'off', video: 'off' });
   test('a Mac with no membership compares its own key, ends one attempt and follows approval of the next', async () => {
     const info = test.info();
     test.setTimeout(150_000);
@@ -283,7 +283,11 @@ test.describe('Enroll this Mac', () => {
           const sheet = page.getByRole('dialog', { name: ORG.here.title, exact: true });
           const close = sheet.getByRole('button', { name: ORG.close, exact: true });
           const enter = async (value: string) => {
-            await sheet.getByLabel(ORG.here.code).fill(value);
+            // Unlike fill, evaluate doesn't put the argument in a Playwright step's title.
+            await sheet.getByLabel(ORG.here.code).evaluate((input, text) => {
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            }, value);
             await sheet.getByRole('button', { name: ORG.here.next }).click();
           };
           await expect(open).toBeVisible();
@@ -332,6 +336,49 @@ test.describe('Enroll this Mac', () => {
       rmSync(scratch, { recursive: true, force: true });
     }
   });
+});
+
+test('the adding Mac offers the command for this build beside the code', async () => {
+  const userData = realpathSync(mkdtempSync(join(tmpdir(), 'maws-command-')));
+  try {
+    const { status, view } = seededOrg(readOrMintMachineRef(userData), userData, Date.now());
+    const fixture = join(userData, 'org-page.json');
+    writeFileSync(fixture, JSON.stringify({ status: { ...status, enrolling: null, pairing: null }, view, showInstallLine: true }));
+    const maws = await launchMaws({ userData, env: { [FIXTURE_ENV]: fixture } });
+    try {
+      const { app, page } = maws;
+      await menu(app, 'settings.open');
+      const panel = settingsDialog(page);
+      await panel.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: SECTIONS.org, exact: true }).click();
+      await panel.getByRole('button', { name: ORG.enrollAction, exact: true }).click();
+      await page.getByRole('option', { name: 'Enroll with a code…' }).click();
+      const sheet = page.getByRole('dialog', { name: ORG.enrollTitle, exact: true });
+      await sheet.getByLabel(ORG.machineName, { exact: true }).fill('studio');
+      await sheet.getByRole('button', { name: ORG.makeCode }).click();
+      await expect(sheet.getByText(ORG.enrollMac)).toBeVisible();
+      const line = sheet.getByText(/^curl -fsSL /);
+      await expect(line).toHaveText(/\/([0-9a-f]{40})\/scripts\/install-mawsd\.sh \| sh -s -- \1 \d{4}-\d{2}-\d{2}$/);
+      await expect(sheet.getByRole('button', { name: ORG.copyLinux })).toBeInViewport();
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((theme) => window.maws.invoke('settings.set', { theme }), theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: test.info().outputPath(`entry-line-${theme}.png`), animations: 'disabled' });
+      }
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())!;
+        window.setContentSize(1024, 600);
+        window.webContents.setZoomFactor(2);
+      });
+      const copy = sheet.getByRole('button', { name: ORG.copyLinux });
+      await copy.scrollIntoViewIfNeeded();
+      await expect(copy).toBeInViewport();
+      await expect(sheet.getByRole('button', { name: ORG.cancelEnrollment })).toBeInViewport();
+    } finally {
+      await maws.cleanup();
+    }
+  } finally {
+    rmSync(userData, { recursive: true, force: true });
+  }
 });
 
 test('org page: over a seeded org nothing in the section or its sheets scrolls sideways, and every action is drawn whole', async () => {

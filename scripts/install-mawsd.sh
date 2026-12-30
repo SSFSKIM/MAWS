@@ -125,7 +125,7 @@
   node=$current/runtime/bin/node
   if [ "$(readlink "$current" 2>/dev/null || :)" != "releases/$release" ] ||
       ! systemctl --user is-active --quiet mawsd.service || ! systemctl --user is-enabled --quiet mawsd.service ||
-      ! running; then
+      [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null || :)" != yes ] || ! running; then
     activate
     tries=30
     until running; do

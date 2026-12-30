@@ -30,10 +30,14 @@ export const enrollmentRefusals = {
   unconfirmed: 'The hub hasn’t confirmed the end. Check the connection and try again.',
 } as const;
 export type LocalRefusal = keyof typeof enrollmentRefusals;
+export const enrollmentProblems = {
+  posting: 'MAWS is still trying to send the key. Check the connection if the other Mac doesn’t show it.',
+  verification: 'MAWS couldn’t verify the org’s approval. Check the org and the code with an admin.',
+} as const;
 const identity = { name: z.string(), ref: z.string(), keyId: z.string() };
 export const LocalEnrollmentSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('empty') }),
-  z.strictObject({ state: z.literal('waiting'), ...identity, canEnd: z.boolean() }),
+  z.strictObject({ state: z.literal('waiting'), ...identity, canEnd: z.boolean(), problem: z.enum(['posting', 'verification']).optional() }),
   z.strictObject({ state: z.literal('approved'), ...identity }),
   z.strictObject({ state: z.literal('refused'), reason: z.enum(Object.keys(enrollmentRefusals) as LocalRefusal[]) }),
 ]);

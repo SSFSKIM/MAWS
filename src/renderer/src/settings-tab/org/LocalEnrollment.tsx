@@ -1,7 +1,7 @@
 // The other end of EnrollSheet. Reads only this Mac, independently of the member signed in here.
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { CommandInput } from '@shared/ipc/schema';
-import { enrollmentRefusals, type LocalEnrollment as Standing, type LocalRefusal } from '@shared/machine/local-enrollment';
+import { enrollmentProblems, enrollmentRefusals, type LocalEnrollment as Standing, type LocalRefusal } from '@shared/machine/local-enrollment';
 import { ipc } from '../../ipc/client';
 import { Sheet, SheetForm } from '../../sessions/Sheet';
 import { PRIMARY } from '../../sessions/ui';
@@ -38,7 +38,7 @@ export function LocalEnrollment() {
       setProblem(word.reason);
       return;
     }
-    if (waiting !== null && (word.state === 'empty' || word.keyId !== waiting.keyId)) setEnded(true);
+    if (open && waiting !== null && (word.state === 'empty' || word.keyId !== waiting.keyId)) setEnded(true);
     setStanding(word);
     if (act || phase !== word.state || problem === 'unavailable') setProblem(null);
   }
@@ -100,31 +100,33 @@ export function LocalEnrollment() {
               </button>
             )}
           >
-            {ended ? <p className="m-0">{words.ended}</p> : standing?.state === 'approved' ? (
-              <p className="m-0">{words.approved(standing.name)}</p>
-            ) : waiting ? (
-              <>
-                <p className="m-0">{words.compare}</p>
-                <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-ui-sm">
-                  {(['name', 'ref', 'keyId'] as const).map((key) => (
-                    <div key={key} className="contents">
-                      <dt className="text-fg-muted">{ORG.enrollFields[key]}</dt>
-                      <dd className="m-0 font-mono select-text">{waiting[key]}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <p className="m-0 text-ui-sm text-fg-muted">{waiting.canEnd ? words.wait : words.older}</p>
-              </>
-            ) : (
-              <>
-                <p className="m-0 text-ui-sm text-fg-muted">{words.enter}</p>
-                <label className="flex flex-col gap-1">
-                  {words.code}
-                  <input type="password" ref={field} autoFocus autoComplete="off" spellCheck={false} disabled={busy} className={INPUT} onChange={(e) => setEntered(Boolean(e.target.value.trim()))} />
-                </label>
-              </>
-            )}
-            {problem !== null && <p role="alert" className="m-0 text-ui-sm text-warning">{enrollmentRefusals[problem]}</p>}
+            <div className="flex max-h-[calc(82vh-136px)] flex-col gap-3 overflow-y-auto [&>*]:shrink-0">
+              {ended ? <p className="m-0">{words.ended}</p> : standing?.state === 'approved' ? (
+                <p className="m-0">{words.approved(standing.name)}</p>
+              ) : waiting ? (
+                <>
+                  <p className="m-0">{words.compare}</p>
+                  <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-ui-sm">
+                    {(['name', 'ref', 'keyId'] as const).map((key) => (
+                      <div key={key} className="contents">
+                        <dt className="text-fg-muted">{ORG.enrollFields[key]}</dt>
+                        <dd className="m-0 font-mono select-text">{waiting[key]}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="m-0 text-ui-sm text-fg-muted">{waiting.problem ? enrollmentProblems[waiting.problem] : waiting.canEnd ? words.wait : words.older}</p>
+                </>
+              ) : (
+                <>
+                  <p className="m-0 text-ui-sm text-fg-muted">{words.enter}</p>
+                  <label className="flex flex-col gap-1">
+                    {words.code}
+                    <input type="password" ref={field} autoFocus autoComplete="off" spellCheck={false} disabled={busy} className={INPUT} onChange={(e) => setEntered(Boolean(e.target.value.trim()))} />
+                  </label>
+                </>
+              )}
+              {problem !== null && <p role="alert" className="m-0 text-ui-sm text-warning">{enrollmentRefusals[problem]}</p>}
+            </div>
           </SheetForm>
         </Sheet>
       )}

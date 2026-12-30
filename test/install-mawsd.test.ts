@@ -20,6 +20,7 @@ beforeEach(() => {
   stub('uname', 'case "$1" in -m) echo x86_64;; *) echo Linux;; esac');
   stub('getconf', 'case "$1" in LONG_BIT) echo 64;; *) echo glibc 2.31;; esac');
   stub('systemctl', 'exit 0');
+  stub('loginctl', 'echo yes');
   stub('flock', 'exit 0');
   stub('setsid', 'shift; exec "$@"');
   stub('curl', `for arg; do case "$arg" in https:*) url=$arg;; esac; done
@@ -91,6 +92,9 @@ it('a second run with the right service already active does not restart it or ne
   expect(ran.text).toContain('/mawsd/bin/mawsd enroll');
   expect(ran.status).toBe(0);
   expect(readFileSync(join(home, 'requests'), 'utf8')).not.toContain('.tar.gz');
+  stub('loginctl', 'echo no');
+  stub('df', 'echo "fs 0 0 9999999 0 home"');
+  expect((await run(undefined, 'linger')).text).toContain('enable-linger');
 });
 
 it.each([['newer', /newer/], ['incomparable', /compare/], ['linger', /enable-linger/], ['no-user-manager', /systemd/]])('explains an install refusal: %s', async (why, words) => {

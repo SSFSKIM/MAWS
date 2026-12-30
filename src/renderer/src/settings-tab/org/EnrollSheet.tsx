@@ -48,8 +48,7 @@ export function linuxInstall(build: typeof __MAWS_SOURCE__) {
   return `curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/${path}/scripts/install-mawsd.sh | sh${pin}`;
 }
 
-function InstallLine() {
-  const [copied, setCopied] = useState(false);
+function InstallLine({ copied, copy }: { copied: boolean; copy(line: string): void }) {
   const line = linuxInstall(typeof __MAWS_SOURCE__ === 'undefined' ? null : __MAWS_SOURCE__);
   return (
     <>
@@ -57,7 +56,7 @@ function InstallLine() {
       <p className="m-0 text-fg-muted">{ORG.enrollLinux}</p>
       <div className="flex min-w-0 items-center gap-2">
         <span className="min-w-0 flex-1 rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{line}</span>
-        <button type="button" className={TEXT_ACTION} aria-label={copied ? ORG.copiedLinux : ORG.copyLinux} onClick={() => void navigator.clipboard.writeText(line).then(() => setCopied(true), () => setCopied(false))}>
+        <button type="button" className={TEXT_ACTION} aria-label={copied ? ORG.copiedLinux : ORG.copyLinux} onClick={() => copy(line)}>
           {copied ? ORG.copied : ORG.copyLinux}
         </button>
       </div>
@@ -199,7 +198,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   const tokens = useRef(0);
   const [name, setName] = useState('');
   const [run, setRun] = useState<EnrollRun>(() => (follow !== null && signIn !== null ? { at: 'running', owner: signIn, generation: follow, token: null, code: null } : { at: 'choosing', refused: null }));
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'code' | 'line' | null>(null);
   // An approval in flight, and its answer, each by the generation it was for: shown only beside that run.
   const [approving, setApproving] = useState<number | null>(null);
   const [outcome, setOutcome] = useState<{ generation: number; outcome: Outcome } | null>(null);
@@ -223,7 +222,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
     if (as === '' || own.ended || signIn === null) return;
     const token = ++tokens.current;
     if (replace === null) setName(as);
-    setCopied(false);
+    setCopied(null);
     setOutcome(null);
     setApproved(null);
     setNotEnded(null);
@@ -278,10 +277,10 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
     }
     onClose();
   };
-  const copy = (value: string) => {
+  const copy = (kind: 'code' | 'line', value: string) => {
     void navigator.clipboard.writeText(value).then(
-      () => open.current && setCopied(true),
-      (error: unknown) => console.error('[org] the enrollment code was not copied', (error as Error).message),
+      () => open.current && setCopied(kind),
+      () => open.current && setCopied(null),
     );
   };
 
@@ -312,7 +311,7 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
   return (
     <Sheet title={replace === null ? ORG.enrollTitle : ORG.reenrollTitle(replace.name)} width="w-[min(520px,90vw)]" onClose={close}>
       <SheetForm submitLabel={form.submit} submitClass={PRIMARY} canSubmit={form.can} onSubmit={form.act} cancelLabel={form.cancel} pressOnly={inTheWay !== null && !inTheWay.other.mine}>
-        <div className="flex flex-col gap-2 text-ui-sm leading-normal">
+        <div className={`flex flex-col gap-2 text-ui-sm leading-normal${code === null ? '' : ' max-h-[calc(82vh-136px)] overflow-y-auto [&>*]:shrink-0'}`}>
           {seen.at === 'choosing' ? (
             <>
               {replace === null ? (
@@ -386,12 +385,12 @@ export function EnrollSheet({ replace, follow, enrolling, may, signIn, onClose }
                 <>
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="max-h-28 min-w-0 flex-1 overflow-y-auto rounded-sm border border-border bg-bg-raised px-2 py-1 font-mono break-all text-fg select-all">{code.value}</span>
-                    <button type="button" className={TEXT_ACTION} onClick={() => copy(code.value)}>
-                      {copied ? ORG.copied : ORG.copy}
+                    <button type="button" className={TEXT_ACTION} onClick={() => copy('code', code.value)}>
+                      {copied === 'code' ? ORG.copied : ORG.copy}
                     </button>
                   </div>
                   <p className="m-0 text-fg-muted">{ORG.enrollCodeNote}</p>
-                  {replace === null ? <InstallLine /> : (
+                  {replace === null ? <InstallLine copied={copied === 'line'} copy={(line) => copy('line', line)} /> : (
                     <p className="m-0 text-fg-muted">
                       {ORG.enrollRun} <span className="font-mono text-fg">{ORG.enrollReplaceCommand}</span> {ORG.enrollReplacePaste}
                     </p>

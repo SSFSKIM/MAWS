@@ -85,7 +85,10 @@ function standing(ctx: EnrollContext): LocalEnrollment {
   const { state } = ctx;
   if (state.refusing !== null) return { state: 'refused', reason: 'storage' };
   const a = state.attempt;
-  if (a !== null) return { state: 'waiting', name: a.name, ref: a.ref, keyId: a.machineKey.keyId, canEnd: true };
+  if (a !== null) {
+    const problem = ctx.attempt.refused !== undefined ? 'verification' : a.posted === undefined ? 'posting' : undefined;
+    return { state: 'waiting', name: a.name, ref: a.ref, keyId: a.machineKey.keyId, canEnd: true, problem };
+  }
   const e = state.enrolled ? state.enrollment : null;
   if (e === null || state.machineKey === null) return { state: 'empty' };
   const identity = { name: e.name, ref: e.ref, keyId: state.machineKey.keyId };
@@ -107,7 +110,10 @@ export async function localEnrollment(ctx: EnrollContext, args: readonly string[
         if (!secret?.trim()) return { state: 'refused', reason: 'invalid' };
         if (!prompt && ctx.state.attempt !== null) return { state: 'refused', reason: 'changed' };
         if (!prompt && ctx.state.enrolled) return { state: 'refused', reason: 'already' };
-        await enrollWithHub(ctx, { code: secret, ...(prompt ?? { replace: false }) });
+        const sent = await enrollWithHub(ctx, { code: secret, ...(prompt ?? { replace: false }), follow: true });
+        // The watcher can finish while the key's POST is still on the way back. A replacement
+        // that lost then exposes the *old* listed key, which isn't approval of this request.
+        if (sent !== null && ctx.state.attempt?.id !== sent.id && ctx.state.enrollment?.enrollment !== sent.id) return { state: 'refused', reason: 'ended' };
       }
       return standing(ctx);
     });
@@ -183,11 +189,11 @@ export async function settleAttempt(ctx: EnrollContext, hub: string): Promise<vo
  * Steps 1–5: the redemption and the key's post. For an attempt (the hub's answer says so) they leave `attempt.json` alone
  * and answer it; for any other the state `hub-confirmed`, and null.
  */
-async function enrollWithHub(ctx: EnrollContext, input: { code: string; name?: string; replace: boolean }): Promise<(EnrollmentState & { id: string }) | null> {
+async function enrollWithHub(ctx: EnrollContext, input: { code: string; name?: string; replace: boolean; follow?: boolean }): Promise<(EnrollmentState & { id: string }) | null> {
   const { state, deps } = ctx;
   refuseIfRefused(state);
   const digest = createHash('sha256').update(input.code.trim()).digest('hex');
-  if (state.attempt?.code === digest) return postAttempt(ctx); // the same code again: the attempt it began goes on
+  if (state.attempt?.code === digest) return postAttempt(ctx, input.follow); // the same code again: the attempt it began goes on
   const held = state.enrolled ? state.enrollment : null;
   if (held !== null && !input.replace && inForce(ctx)) throw new EnrollError(`already enrolled as ${held.name} in ${held.org}: \`enroll --replace\` re-enrolls with a new key`, 'already');
   let code: ReturnType<typeof decodeEnrollmentCodeV2>;
@@ -229,7 +235,7 @@ async function enrollWithHub(ctx: EnrollContext, input: { code: string; name?: s
       },
       await importSigningKey(jwk),
     );
-    return postAttempt(ctx);
+    return postAttempt(ctx, input.follow);
   }
   const posted = await admittedRequest(deps, code.hub, MACHINE_KEY_PATH, credentials, { pub: key.pub, ref: ctx.ref, mac });
   if (posted.status !== 200 && posted.status !== 201) {
@@ -254,14 +260,18 @@ async function enrollWithHub(ctx: EnrollContext, input: { code: string; name?: s
 }
 
 /** The held attempt's key posted, or posted already. */
-async function postAttempt(ctx: EnrollContext): Promise<EnrollmentState & { id: string }> {
+async function postAttempt(ctx: EnrollContext, follow = false): Promise<EnrollmentState & { id: string }> {
   const a = ctx.state.attempt as AttemptFile;
   try {
     await ctx.attempt.post();
+    ctx.log(`endpoint: the hub holds the key of an attempt to enroll as ${a.name} in ${a.org}: it waits to be approved${ctx.state.enrolled ? ', and the machine goes on under the key it has' : ''}`);
   } catch (error) {
-    throw error instanceof KeyRefused ? new EnrollError(error.message, hubReason(error.refusal, 'key')) : error;
+    // A lost reply is not a lost enrollment. The watcher retries the same saved key, which
+    // the other Mac might already be comparing. A definitive refusal destroyed the attempt.
+    if (!follow || (ctx.state.attempt?.id !== a.id && ctx.state.enrollment?.enrollment !== a.id)) {
+      throw error instanceof KeyRefused ? new EnrollError(error.message, hubReason(error.refusal, 'key')) : error;
+    }
   }
-  ctx.log(`endpoint: the hub holds the key of an attempt to enroll as ${a.name} in ${a.org}: it waits to be approved${ctx.state.enrolled ? ', and the machine goes on under the key it has' : ''}`);
   return { id: a.id, state: 'hub-confirmed', name: a.name, org: a.org, ref: a.ref };
 }
 

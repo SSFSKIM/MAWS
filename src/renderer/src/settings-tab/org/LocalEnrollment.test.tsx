@@ -43,6 +43,18 @@ describe('the machine being added', () => {
     expect(screen.queryByRole('button', { name: /Enroll this Mac|Show enrollment/ })).toBeNull();
   });
 
+  it('shows a refused state beside the key and a later end outside the sheet does not hide a fresh input', async () => {
+    let standing: unknown = { ...waiting, problem: 'verification' };
+    renderSection({ state: 'none' }, { 'org.localEnrollment': () => standing });
+    fireEvent.click(await button('Show enrollment…'));
+    expect(await screen.findByText(/couldn’t verify/i)).toBeTruthy();
+    expect(await button('End enrollment')).toBeTruthy();
+    fireEvent.click(await button('Close'));
+    standing = { state: 'empty' };
+    fireEvent.click(await screen.findByRole('button', { name: 'Enroll this Mac…' }, { timeout: 5000 }));
+    expect(await screen.findByLabelText('Enrollment code')).toBeTruthy();
+  });
+
   it('clears even an invalid code and never echoes it on refusal', async () => {
     renderSection({ state: 'none' }, { 'org.localEnrollment': (input: { action: string }) => input.action === 'start' ? { state: 'refused', reason: 'invalid' } : { state: 'empty' } });
     fireEvent.click(await button('Enroll this Mac…'));

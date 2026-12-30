@@ -70,6 +70,7 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Copy Linux command' }));
     await vi.waitFor(() => expect(copied).toHaveBeenCalledWith(line));
     expect(line).not.toContain(CODE);
+    expect(await within(sheet).findByRole('button', { name: 'Linux command copied' })).toBeTruthy();
     expect(within(sheet).getByText('Shown once, here only.')).toBeTruthy();
     expect(within(sheet).getByText(`The code works until ${formatClock(Date.parse(EXPIRES))}.`)).toBeTruthy();
     expect(within(sheet).getByText('Waiting for gpu-box to post its key…')).toBeTruthy();
@@ -77,6 +78,7 @@ describe('Settings › Org: the enrollment sheet (M4b)', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Copy' }));
     await vi.waitFor(() => expect(copied).toHaveBeenCalledWith(CODE));
     expect(await within(sheet).findByRole('button', { name: 'Copied' })).toBeTruthy();
+    expect(await within(sheet).findByRole('button', { name: 'Copy Linux command' })).toBeTruthy();
 
     // the machine posted its key: what to compare, and the code gone for good
     emit(signing(ROOT, { enrolling: enrolling({ candidate: CANDIDATE }) }));
