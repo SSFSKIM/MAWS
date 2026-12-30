@@ -189,7 +189,29 @@ describe('the reads of a session’s fold summaries', () => {
     expect(s.sent()).toBe(1);
   });
 
-  it('a refusal for the key stops it as unknown_command does', async () => {
+  it('forgets remote summaries on loss of view, then reads them afresh in the same round', async () => {
+    const s = track(setup());
+    s.reads.mount(APP);
+    await s.fake.reply('ownerChannel.folds', { runs: [S1], version: 'a'.repeat(64) });
+    await s.clock.to(3_000);
+    await s.fake.fail('ownerChannel.folds', 'No view', 'internal', { refusal: 'grade' });
+    expect(s.held()).toBeUndefined();
+    await s.clock.to(8_000);
+    expect(s.fake.invoked('ownerChannel.folds').at(-1)).toEqual({ appSessionId: APP });
+    await s.fake.reply('ownerChannel.folds', { runs: [S2], version: 'b'.repeat(64) });
+    expect(s.held()).toEqual([S2]);
+  });
+
+  it('tries again on remount after a temporary refusal', async () => {
+    const s = track(setup());
+    const off = s.reads.mount(APP);
+    await s.fake.fail('ownerChannel.folds', 'Unavailable', 'internal', { refusal: 'unavailable' });
+    off();
+    s.reads.mount(APP);
+    expect(s.sent()).toBe(2);
+  });
+
+  it('not-offered stops the key as unknown_command does', async () => {
     const s = track(setup());
     s.reads.mount(APP);
     await s.fake.fail('ownerChannel.folds', 'Not yet: the owner channel', 'internal', { refusal: 'not-offered' });

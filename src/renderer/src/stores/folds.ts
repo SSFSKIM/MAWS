@@ -8,7 +8,7 @@
 //   (`foldsMoved`); each return of the window's focus reads once each key a view mounts;
 // - one read is out for a key at a time: reads that fall due while one is out are sent as one when it answers;
 // - a successful read is taken whole (fewer runs than before among it: the mod rewrote or removed its file); a read
-//   that fails, or answers `runs: null` (the file unreadable), changes nothing;
+//   that times out or answers `runs: null` changes nothing. A refusal clears the remote copy;
 // - an answer for a key with no mount left, or older than a read sent after it, is dropped; the last mount's going
 //   cancels the key's timers;
 // - a daemon that does not know the command (`unknown_command`) or refuses it (an older build's `not-offered`) stops
@@ -91,6 +91,14 @@ export function createFoldReads({ client = ipc, after = afterTimeout, onFocus = 
     key.due = false;
   };
 
+  const forgetRemote = (appSessionId: AppSessionId, key: Key) => {
+    if (key.version === undefined) return;
+    delete key.version;
+    const runs = new Map(store.getState().runs);
+    runs.delete(appSessionId);
+    store.setState({ runs });
+  };
+
   const read = (appSessionId: AppSessionId) => {
     const key = keys.get(appSessionId);
     if (key === undefined || key.mounts === 0 || stopped.has(appSessionId)) return;
@@ -109,10 +117,14 @@ export function createFoldReads({ client = ipc, after = afterTimeout, onFocus = 
           key.version = version;
           store.setState((s) => ({ runs: new Map(s.runs).set(appSessionId, runs) }));
         }
-      } else if (result.error.code === 'unknown_command' || refused(result.error.issues)) {
-        stopped.add(appSessionId);
-        settle(key);
-        return;
+      } else {
+        const refusal = (result.error.issues as { refusal?: unknown } | undefined)?.refusal;
+        if (refusal != null || result.error.code === 'unknown_command') forgetRemote(appSessionId, key);
+        if (result.error.code === 'unknown_command' || refusal === 'not-offered') {
+          stopped.add(appSessionId);
+          settle(key);
+          return;
+        }
       }
       if (key.due) {
         key.due = false;
@@ -151,12 +163,7 @@ export function createFoldReads({ client = ipc, after = afterTimeout, onFocus = 
         released = true;
         key.mounts -= 1;
         if (key.mounts > 0) return;
-        if (key.version !== undefined) {
-          delete key.version;
-          const runs = new Map(store.getState().runs);
-          runs.delete(appSessionId);
-          store.setState({ runs });
-        }
+        forgetRemote(appSessionId, key);
         settle(key);
         if ([...keys.values()].every((each) => each.mounts === 0)) {
           offFocus?.();
@@ -175,9 +182,6 @@ export function createFoldReads({ client = ipc, after = afterTimeout, onFocus = 
     },
   };
 }
-
-// A refusal of the command for the key (an older build's `not-offered`, a remote route's), which a later read gets too.
-const refused = (issues: unknown): boolean => typeof issues === 'object' && issues !== null && (issues as { refusal?: unknown }).refusal != null;
 
 /** The window's reads. */
 export const foldReads = createFoldReads();
