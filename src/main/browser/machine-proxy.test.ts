@@ -14,7 +14,7 @@ afterEach(() => {
 const listen = (server: Server) => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => (stops.push(() => (server.close(), server.closeAllConnections())), resolve((server.address() as AddressInfo).port))));
 
 /** A machine whose port 5173 is `server`'s: a byte carrier in place of the link. */
-async function machine(serve: (req: IncomingMessage, body: string, res: import('node:http').ServerResponse) => void) {
+async function machine(serve: (req: IncomingMessage, body: string, res: import('node:http').ServerResponse) => void, refuse: (near: NearEnd) => void = (near) => void near.resetAndDestroy()) {
   const asked: { method: string; url: string; headers: IncomingMessage['headers']; raw: string[]; body: string }[] = [];
   const server = createServer((req, res) => {
     let body = '';
@@ -31,7 +31,7 @@ async function machine(serve: (req: IncomingMessage, body: string, res: import('
     allowed: (asked) => asked === 5173 || asked === 6000,
     connect: (to, near: NearEnd, opened) => {
       reached.push(to);
-      if (to === 6000) return void near.resetAndDestroy(); // nothing listens there
+      if (to === 6000) return refuse(near); // nothing listens there
       const far = connect(port, '127.0.0.1', () => {
         opened?.();
         near.on('data', (chunk: Buffer) => far.write(chunk));
@@ -108,6 +108,24 @@ describe('the browser’s proxy to a machine', () => {
     }
     expect(m.reached).toEqual([]);
     await expect(through(m.proxy, 'http://localhost:6000/'), 'one nothing listens on').rejects.toThrow();
+  });
+
+  it.each<[string, (near: NearEnd) => void]>([
+    ['at once', (near) => near.resetAndDestroy()],
+    ['at once, with no error', (near) => near.destroy()], // no Node version tells http of this one
+    ['a microtask later', (near) => queueMicrotask(() => near.resetAndDestroy())],
+    ['a tick later', (near) => process.nextTick(() => near.resetAndDestroy())],
+    ['a turn later', (near) => setImmediate(() => near.resetAndDestroy())],
+    ['once the request is on its way', (near) => setTimeout(() => near.resetAndDestroy(), 20)],
+  ])('resets the page’s request and its tunnel when the machine refuses %s', async (_when, refuse) => {
+    const m = await machine((_req, _body, res) => res.end('page'), refuse);
+    for (let i = 0; i < 20; i += 1) {
+      let over = false;
+      void through(m.proxy, 'http://localhost:6000/', i % 2 === 0 ? {} : { method: 'POST', body: 'a=b' }).catch(() => (over = true));
+      const { seen } = await tunnel(m.proxy, 'localhost:6000');
+      await until(() => over && seen.closed);
+      expect(seen.text).toBe('');
+    }
   });
 
   it('hands an event stream on as it comes, and lets go of it with the page', async () => {

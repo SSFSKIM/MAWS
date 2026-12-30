@@ -5,7 +5,7 @@
 // way: its heading names the port and machine, why is under it, and Try again asks for the port again.
 import type { BrowserTab } from '@shared/browser/tab';
 import { ipc } from '../../../ipc/client';
-import { navigate } from '../actions';
+import { closeTab, navigate } from '../actions';
 import { BROWSER_COPY } from '../copy';
 import { refusalWords, useNamed } from '../forward';
 import { PAGE_BUTTON, PageFrame } from './PageFrame';
@@ -22,7 +22,7 @@ export function CrashPage({ tabId, reason }: { tabId: string; reason: string }) 
   );
 }
 
-export function ViewFailedPage({ tabId, failed }: { tabId: string; failed: NonNullable<BrowserTab['failed']> }) {
+export function ViewFailedPage({ tab: { tabId, canGoBack }, failed }: { tab: Pick<BrowserTab, 'tabId' | 'canGoBack'>; failed: NonNullable<BrowserTab['failed']> }) {
   const { message, forward } = failed;
   const machine = useNamed(forward?.machine ?? ipc.localMachine);
   const retry = (label: string) => (
@@ -34,10 +34,10 @@ export function ViewFailedPage({ tabId, failed }: { tabId: string; failed: NonNu
   );
   if (failed.unsent) {
     return (
-      <PageFrame page="failed" heading={BROWSER_COPY.unsentHeading} summary={BROWSER_COPY.unsent}>
+      <PageFrame page="failed" heading={BROWSER_COPY.unsentHeading} summary={BROWSER_COPY.unsent[failed.unsent]}>
         <div className="mt-3">
-          <button type="button" className={PAGE_BUTTON} onClick={() => navigate(tabId, 'back')}>
-            {BROWSER_COPY.unsentBack}
+          <button type="button" className={PAGE_BUTTON} onClick={() => (canGoBack ? navigate(tabId, 'back') : closeTab(tabId))}>
+            {canGoBack ? BROWSER_COPY.unsentBack : BROWSER_COPY.unsentClose}
           </button>
         </div>
       </PageFrame>

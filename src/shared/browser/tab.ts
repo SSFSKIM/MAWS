@@ -79,7 +79,7 @@ export const BrowserTabSchema = z.strictObject({
   // here: whose, the port (null: an address no port of that machine can be opened for), and why; Retry clears it. `unsent`: what a form
   // sends could not be carried to a page of another machine, or from one
   failed: z
-    .strictObject({ message: z.string(), forward: z.strictObject({ machine: MachineRefSchema, port: port.nullable(), why: z.enum(FORWARD_REFUSALS).nullable() }).optional(), unsent: z.literal(true).optional() })
+    .strictObject({ message: z.string(), forward: z.strictObject({ machine: MachineRefSchema, port: port.nullable(), why: z.enum(FORWARD_REFUSALS).nullable() }).optional(), unsent: z.enum(['part', 'moved']).optional() })
     .nullable(),
   unresponsive: z.boolean(),
   blockedPopups: count, // window.open calls the gate denied since the last navigation

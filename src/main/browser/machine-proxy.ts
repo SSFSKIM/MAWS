@@ -102,9 +102,15 @@ export async function startMachineProxy({ allowed, connect }: MachineProxyDeps):
     if (port === null || !allowed(port)) return void req.socket.resetAndDestroy();
     const { pathname, search } = new URL(url);
     const { near, far } = joinedEnds();
+    let answered = false;
+    // Heard from before `connect`, which may refuse at once: http takes a socket up a tick later, and says nothing of one closed by then.
+    far.once('close', () => {
+      if (!answered) req.socket.resetAndDestroy();
+    });
     connect(port, near);
     const there = request({ createConnection: () => far, method: req.method, path: pathname + search, headers: carried(req) as unknown as Record<string, string>, setHost: false });
     there.on('response', (answer) => {
+      answered = true;
       res.sendDate = false;
       res.writeHead(answer.statusCode ?? 502, answer.statusMessage, carried(answer));
       res.flushHeaders(); // an event stream is open before its first event

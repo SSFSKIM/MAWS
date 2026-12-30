@@ -18,6 +18,7 @@ import { useMachines } from '../../stores/machines';
 const A = 'app-a' as AppSessionId;
 let main: ReturnType<typeof installFakeMain>;
 const navigations = () => main.callsOf('browser.tabs.navigate');
+const closed = () => main.callsOf('browser.tabs.close');
 
 beforeEach(() => {
   resetBrowser();
@@ -58,11 +59,19 @@ describe('the pages', () => {
   });
 
   it('a form that couldn’t be carried whole to or from another machine: that it wasn’t sent, and the way back to it', () => {
-    show({ failed: { message: 'm', unsent: true } });
+    show({ canGoBack: true, failed: { message: 'm', unsent: 'part' } });
     expect(screen.getByRole('heading', { name: BROWSER_COPY.unsentHeading })).toBeTruthy();
-    expect(screen.getByText(BROWSER_COPY.unsent)).toBeTruthy();
+    expect(screen.getByText(BROWSER_COPY.unsent.part)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: BROWSER_COPY.unsentBack }));
     expect(navigations()).toEqual([{ tabId: T1, to: 'back' }]);
+  });
+
+  it('a form that wasn’t sent in a new tab has no page to go back to there: the tab closes', () => {
+    show({ canGoBack: false, failed: { message: 'm', unsent: 'moved' } });
+    expect(screen.getByText(BROWSER_COPY.unsent.moved)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: BROWSER_COPY.unsentClose }));
+    expect(navigations()).toEqual([]);
+    expect(closed()).toEqual([{ tabId: T1 }]);
   });
 
   it('an address no port can be opened for offers nothing to try', () => {

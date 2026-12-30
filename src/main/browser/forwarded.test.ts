@@ -13,6 +13,7 @@ import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { forwardedTabs, OWN_PORTS_MAX, withMachines, type BrowserForwards } from './forwarded';
 import { MachineStorage } from './machine-storage';
+import { Navigator } from './navigation';
 import { TabStore } from './tabs';
 
 const S = 'OtherMachineRef0000/App-R' as AppSessionId; // a remote session's key (machines.ts)
@@ -50,6 +51,10 @@ function contents(partition: string, opener: object | null = null) {
     navigationHistory: {
       getAllEntries: () => [...history.entries],
       getActiveIndex: () => history.index,
+      getEntryAtIndex: (at: number) => history.entries[at],
+      canGoBack: () => history.index > 0,
+      canGoForward: () => history.index < history.entries.length - 1,
+      goBack: () => void (history.index -= 1),
       restore: (to: { entries: Entry[]; index: number }) => {
         history.entries = [...to.entries];
         history.index = to.index;
@@ -60,7 +65,7 @@ function contents(partition: string, opener: object | null = null) {
 }
 type Contents = ReturnType<typeof contents>;
 
-function world({ answer = async () => YES }: { answer?: (machine: MachineRef, port: number) => Promise<Granted> } = {}) {
+function world({ answer: first = async () => YES }: { answer?: (machine: MachineRef, port: number) => Promise<Granted> } = {}) {
   const userData = mkdtempSync(join(tmpdir(), 'maws-forwarded-'));
   stops.push(() => rmSync(userData, { recursive: true, force: true }));
   const live = new Set<string>();
@@ -69,17 +74,18 @@ function world({ answer = async () => YES }: { answer?: (machine: MachineRef, po
   const lost: string[] = [];
   const refusals = new Map<string, IpcError>(); // a port's, by its machine
   let clock = 1_000_000;
+  const world = { answer: first };
   const forwards: BrowserForwards = {
     async grant(machine, port) {
       asked.push([machine, port]);
-      const result = await answer(machine, port);
+      const result = await world.answer(machine, port);
       if (result.ok) live.add(`${machine} ${port}`);
       return result;
     },
     granted: (machine, port) => live.has(`${machine} ${port}`),
     release: (machine, port) => void released.push([machine, port]),
     refusal: (machine, port) => refusals.get(`${machine} ${port}`) ?? null,
-    open: async (machine, port) => (await answer(machine, port)).ok ? { ok: true, value: { localPort: 50000 + port } } : ({ ok: false, error: { code: 'internal', message: 'no' } } as never),
+    open: async (machine, port) => (await world.answer(machine, port)).ok ? { ok: true, value: { localPort: 50000 + port } } : ({ ok: false, error: { code: 'internal', message: 'no' } } as never),
   };
   const storages = new MachineStorage({ userData, allowed: () => true, connect: () => {}, log: () => {}, startProxy: async () => ({ port: 1, credentials: { username: 'u', password: 'p' }, close: () => {} }) });
   const opened = new Set<string>();
@@ -128,7 +134,13 @@ function world({ answer = async () => YES }: { answer?: (machine: MachineRef, po
     expect(await forwarded.sent(details, { get: async () => [] })).toEqual({ cancel: true });
     await settle();
   };
-  return { store, forwarded, storages, refusals, send, live, asked, released, lost, open, entry, page, ask, commit, show, settle, machines, why, userData, pass: (ms: number) => void (clock += ms), used: (tabId: string) => entry(tabId).input.emit({ kind: 'key', source: 'human', at: clock, activation: true } as never) };
+  const navigator = new Navigator({
+    store, history: { visit: () => {}, setTitle: () => {} }, favicons: { resolve: async () => null }, emit: () => {}, seam: { line: () => {}, openExternal: () => {} },
+    resend: (one, url) => forwarded.resend(one, url),
+  });
+  /** As `browser.tabs.setMachine` does it (register.ts), of a tab that shows no loopback address. */
+  const setMachine = (tabId: string, machine: MachineRef) => void store.update(tabId, { machine });
+  return Object.assign(world, { store, navigator, setMachine, forwarded, storages, refusals, send, live, asked, released, lost, open, entry, page, ask, commit, show, settle, machines, why, userData, pass: (ms: number) => void (clock += ms), used: (tabId: string) => entry(tabId).input.emit({ kind: 'key', source: 'human', at: clock, activation: true } as never) });
 }
 
 describe('a page of a tab of another machine is that machine’s or is not shown', () => {
@@ -414,7 +426,7 @@ describe('from one storage into another', () => {
     expect(await w.ask(id, url, { from: 'https://example.com', method: 'POST', uploadData: [{ bytes: Buffer.from('x') }, part] })).toEqual({ cancel: true });
     await w.settle();
     expect([w.machines(id), w.page(id).loadURL.mock.calls]).toEqual([null, []]);
-    expect(w.forwarded.refused(w.entry(id), url)).toMatchObject({ unsent: true });
+    expect(w.forwarded.refused(w.entry(id), url)).toMatchObject({ unsent: 'part' });
   });
 
   it('lets nothing go out of the wrong storage that has gone on since it was asked', async () => {
@@ -436,15 +448,20 @@ describe('from one storage into another', () => {
       w.page(id).history.entries[1]!.pageState = 'typed at the site';
       return { w, id };
     };
-    const kept = await typed();
-    kept.w.store.travel(kept.id, 0);
-    expect(states(kept.w, kept.id)).toEqual([[PAGE, 'typed on B'], [WEB, 'typed at the site']]);
-    for (const [machine, change] of [[THIRD, (w: ReturnType<typeof world>, id: string) => w.store.update(id, { machine: THIRD })], [null, (w: ReturnType<typeof world>, id: string) => w.store.update(id, { machine: LOCAL })], [OTHER, (w: ReturnType<typeof world>) => w.storages.settle(new Map())]] as const) {
+    const { w: b, id: tab } = await typed();
+    expect(states(b, tab), 'the view of the site’s page holds nothing that was typed on B').toEqual([[PAGE, undefined], [WEB, 'typed at the site']]);
+    expect(b.navigator.navigate(tab, 'back')).toBe(true);
+    expect([b.machines(tab), states(b, tab)], 'and B’s page has it again').toEqual([OTHER, [[PAGE, 'typed on B'], [WEB, undefined]]]);
+    for (const [machine, change] of [
+      [THIRD, (w: ReturnType<typeof world>, id: string) => w.setMachine(id, THIRD)],
+      [null, (w: ReturnType<typeof world>, id: string) => w.setMachine(id, LOCAL)],
+      [OTHER, (w: ReturnType<typeof world>) => w.storages.settle(new Map())],
+    ] as const) {
       const { w, id } = await typed();
       change(w, id);
-      w.store.travel(id, 0);
+      expect(w.navigator.navigate(id, 'back')).toBe(true);
       expect(w.machines(id)).toBe(machine);
-      expect(states(w, id)).toEqual([[PAGE, undefined], [WEB, 'typed at the site']]);
+      expect([w.page(id).history.index, states(w, id)[0]]).toEqual([0, [PAGE, undefined]]);
     }
     // a tab unloaded unseen, its page state kept in memory
     const w = world();
@@ -457,6 +474,110 @@ describe('from one storage into another', () => {
     w.storages.settle(new Map());
     w.store.resume(id);
     expect(states(w, id)).toEqual([[PAGE, undefined]]);
+  });
+
+  // what waits for the machine's yes, or for its headers, is for whom it was sent
+  it.each(['while the port is opened', 'before it is loaded again', 'once it is'])('sends a form to nobody else when the tab is set to another machine %s, and says so', async (when) => {
+    const w = world();
+    const id = w.open(WEB);
+    await w.show(id, WEB);
+    w.used(id);
+    const url = 'http://localhost:5173/pay';
+    let opened: () => void = () => {};
+    if (when === 'while the port is opened') w.answer = () => new Promise((resolve) => (opened = () => resolve(YES)));
+    const asked = w.ask(id, url, { id: 700, from: 'https://example.com', method: 'POST', uploadData: [{ bytes: Buffer.from('a=b') }] });
+    const headers = async () => w.forwarded.sent({ id: 700, url, method: 'POST', requestHeaders: { 'Content-Type': 'text/plain' }, webContents: w.page(id) as unknown as WebContents }, { get: async () => [] });
+    if (when === 'while the port is opened') {
+      w.setMachine(id, THIRD);
+      opened();
+      expect(await asked).toEqual({ cancel: true });
+    } else {
+      expect(await asked).toBeUndefined();
+      const stopped = headers();
+      if (when === 'before it is loaded again') w.setMachine(id, THIRD);
+      expect(await stopped).toEqual({ cancel: true });
+      await w.settle();
+      if (when === 'once it is') {
+        expect(w.machines(id)).toBe(OTHER);
+        w.store.update(id, { machine: THIRD });
+        expect(await w.ask(id, url, { method: 'POST', uploadData: [{ bytes: Buffer.from('a=b') }] })).toEqual({ cancel: true });
+      }
+    }
+    await w.settle();
+    expect(w.forwarded.refused(w.entry(id), url)).toMatchObject({ unsent: 'moved' });
+    expect([...w.asked.map(([machine]) => machine)]).toEqual([OTHER]);
+  });
+
+  it('leaves an address a site went to for the person to open when the tab was set to another machine meanwhile', async () => {
+    const w = world();
+    const id = w.open(WEB);
+    await w.show(id, WEB);
+    w.used(id);
+    let opened: () => void = () => {};
+    w.answer = () => new Promise((resolve) => (opened = () => resolve(YES)));
+    const asked = w.ask(id, 'http://localhost:5173/back?code=1', { from: 'https://example.com' });
+    w.setMachine(id, THIRD);
+    opened();
+    expect(await asked).toEqual({ cancel: true });
+    await w.settle();
+    expect(w.why(id, 'http://localhost:5173/back?code=1')).toEqual({ machine: THIRD, port: 5173, why: 'unasked' });
+    expect(w.entry(id).storage).toBe(DEFAULT_PARTITION);
+  });
+
+  describe('a form that a site sends to a port the tab doesn’t have', () => {
+    const url = 'http://localhost:5173/callback';
+    const parts = [{ bytes: Buffer.from('code=1') }];
+    const refusedForm = async (w = world()) => {
+      const id = w.open(WEB);
+      await w.show(id, WEB);
+      await w.send(id, url, parts, 'text/plain');
+      expect([w.page(id).loadURL.mock.calls.length, w.why(id, url)]).toEqual([1, { machine: OTHER, port: 5173, why: 'unasked' }]);
+      w.store.loadFailed(id, { url, code: -20, description: 'ERR_BLOCKED_BY_CLIENT', canGoBack: true, canGoForward: false });
+      return { w, id };
+    };
+
+    it('is sent as it was once the person says Open, from the page that sent it, and once', async () => {
+      const { w, id } = await refusedForm();
+      expect(w.navigator.navigate(id, 'reload')).toBe(true);
+      expect([w.machines(id), w.page(id).loadURL.mock.calls]).toEqual([OTHER, [[url, { postData: [{ type: 'rawData', bytes: parts[0]!.bytes }], extraHeaders: 'content-type: text/plain' }]]]);
+      expect(await w.ask(id, url, { id: 800, method: 'POST', uploadData: parts })).toBeUndefined();
+      expect(await w.forwarded.sent({ id: 800, url, method: 'POST', requestHeaders: {}, webContents: w.page(id) as unknown as WebContents }, { get: async () => [] })).toMatchObject({ requestHeaders: { Origin: 'https://example.com', 'Sec-Fetch-Site': 'cross-site' } });
+      w.store.loadFailed(id, { url, code: -101, description: 'ERR_CONNECTION_RESET', canGoBack: true, canGoForward: false });
+      w.navigator.navigate(id, 'reload');
+      expect(w.page(id).loadURL).toHaveBeenLastCalledWith(url);
+    });
+
+    it('is kept over a no of the machine’s, too, and dropped once the tab goes anywhere else, or is reloaded for the agent', async () => {
+      const { w, id } = await refusedForm();
+      w.answer = async () => ({ ok: false, error: { code: 'host_unavailable', message: 'not connected' } });
+      w.navigator.navigate(id, 'reload');
+      await w.send(id, url, parts, 'text/plain');
+      expect(w.why(id, url)?.why).toBe('unreachable');
+      w.store.loadFailed(id, { url, code: -20, description: 'ERR_BLOCKED_BY_CLIENT', canGoBack: true, canGoForward: false });
+      w.answer = async () => YES;
+      w.navigator.navigate(id, 'reload');
+      expect(w.page(id).loadURL.mock.calls.at(-1)).toHaveLength(2);
+      const gone = await refusedForm();
+      await gone.w.show(gone.id, WEB);
+      expect(gone.w.forwarded.resend(gone.w.entry(gone.id), url)).toBe(false);
+      const agent = await refusedForm();
+      agent.w.navigator.reloadForAgent(agent.id);
+      expect([agent.w.page(agent.id).loadURL.mock.calls, urls(agent.w, agent.id)]).toEqual([[], [[WEB, url], 1]]); // by its address
+    });
+
+    it('is not sent where the storage it was for is gone, and is said not to be sent, not to be opened, where a part of it can’t be', async () => {
+      const { w, id } = await refusedForm();
+      w.storages.settle(new Map());
+      w.navigator.navigate(id, 'reload');
+      expect([w.entry(id).tab.failed, w.page(id).loadURL.mock.calls.length]).toMatchObject([{ unsent: 'moved' }, 1]);
+      const other = world();
+      const tab = other.open(WEB);
+      await other.show(tab, WEB);
+      const dir = mkdtempSync(join(tmpdir(), 'maws-form-'));
+      stops.push(() => rmSync(dir, { recursive: true, force: true }));
+      expect(await other.ask(tab, url, { from: 'https://example.com', method: 'POST', uploadData: [{ file: join(dir, 'x'.repeat(5000)) }] })).toEqual({ cancel: true }); // a file that can't be read at all: ENAMETOOLONG
+      expect(other.forwarded.refused(other.entry(tab), url)).toMatchObject({ unsent: 'part' });
+    });
   });
 
   it('goes back to the page it left when nothing comes of it: stopped, or a file', async () => {

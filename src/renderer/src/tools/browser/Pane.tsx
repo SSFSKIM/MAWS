@@ -273,7 +273,7 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
 // What the pane draws for the tab's state; nothing over a live page but its picture while a layer covers it.
 function TabPage({ tab }: { tab: BrowserTab }) {
   const placeholder = useBrowser((s) => s.placeholders.get(tab.tabId) ?? null);
-  if (tab.failed) return <ViewFailedPage tabId={tab.tabId} failed={tab.failed} />;
+  if (tab.failed) return <ViewFailedPage tab={tab} failed={tab.failed} />;
   if (tab.crashed) return <CrashPage tabId={tab.tabId} reason={tab.crashed.reason} />;
   if (tab.loadError) {
     const on = whoseLocalhost({ url: tab.loadError.url, machine: tab.machine }, ipc.localMachine);

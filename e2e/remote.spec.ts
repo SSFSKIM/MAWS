@@ -2577,6 +2577,19 @@ for (const carrier of ['relay', 'direct'] as const) {
         never();
         await goTo(`localhost:${port}`);
         await pageSays(`Served from ${folder}`, 'B’s page');
+        // a site in a tab that never had B's port: what its form sends waits for the person, and goes as it was
+        const { tab: fresh } = await invoke<{ tab: Tab }>(page, 'browser.tabs.open', { appSessionId: owner.chat, url: elsewhere, select: true, machine: b.ref }, owner.machine);
+        await pageSays('Who are you?', 'the site in a new tab', elsewhere);
+        await inPage('document.getElementById("text").submit()', elsewhere);
+        await quoting(expect(web().getByText('The page tried to open this port by itself')).toBeVisible({ timeout: 30_000 }), said);
+        await web().locator('[data-browser-page="forward-failed"]').getByRole('button', { name: 'Open', exact: true }).click();
+        const sent = () => a!.app.evaluate(async ({ webContents }, url) => {
+          const view = webContents.getAllWebContents().find((w) => w.getURL() === url);
+          return view === undefined ? null : ((await view.executeJavaScript('document.body.innerText')) as string);
+        }, `http://localhost:${port}/form`).catch(() => null);
+        await quoting(expect.poll(sent, { timeout: 30_000, message: 'the form after Open' }).toContain('Sent POST text/plain who=A'), said);
+        await invoke(page, 'browser.tabs.close', { tabId: fresh.tabId });
+        never();
       });
 
       await test.step('the link cut: the shell and the page wait, a page asked meanwhile says B is away, and both go on after', async () => {

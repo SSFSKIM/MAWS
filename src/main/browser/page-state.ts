@@ -8,7 +8,6 @@ import type { NavigationEntry, WebContents } from 'electron';
 export interface PageHistory {
   entries: NavigationEntry[];
   index: number; // the active entry's, within `entries`
-  storage?: string; // the partition of the view it was read from (tabs.ts)
 }
 
 export interface ScrollOffsets {

@@ -230,7 +230,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     agent: { owns: (entry) => cua.downloads.owns(entry), started: (entry, download) => cua.downloads.started(entry, download) },
   });
   const favicons = new Favicons((partition, url, init) => partitions.session(partition).fetch(url, init));
-  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url), mayFetch: (entry: TabEntry, icon: string) => forwarded.mayFetch(entry, icon) }) });
+  const navigator = new Navigator({ store, history: data.history, favicons, emit, seam, ...(forwarded && { refused: (entry: TabEntry, url: string) => forwarded.refused(entry, url), resend: (entry: TabEntry, url: string) => forwarded.resend(entry, url), mayFetch: (entry: TabEntry, icon: string) => forwarded.mayFetch(entry, icon) }) });
   const childPreferences = tabWebPreferences();
   // RW9 F5: the page of a link, or of a tab, in the system browser: another machine's through a port of this Mac's
   const openExternal = (tab: BrowserTab, url: string): void => {

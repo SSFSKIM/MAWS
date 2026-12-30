@@ -35,8 +35,9 @@ function lab(timing: Partial<RemoteForwardsTiming> = {}, answer: (act: FakeAct) 
     const off = onState(listener);
     return () => (watching -= 1, off());
   };
+  let held = link;
   const forwards = createRemoteForwards({
-    remote: () => link,
+    remote: () => held,
     listen: async (onConnection) => {
       const real: LocalListener = await listenLoopback((socket) => (accepted.push(socket), onConnection(socket)));
       const seen = { port: real.port, closed: false };
@@ -51,7 +52,7 @@ function lab(timing: Partial<RemoteForwardsTiming> = {}, answer: (act: FakeAct) 
   });
   stops.push(() => forwards.stop());
   const open = () => forwards.open({ machine: MINI, port: PORT }) as Promise<CommandResult<CommandName>>;
-  return { link, forwards, listeners, accepted, open, watching: () => watching };
+  return { relink: () => void (held = new FakeLink()), link, forwards, listeners, accepted, open, watching: () => watching };
 }
 
 const localPort = (result: CommandResult<CommandName>) => (result as { ok: true; value: { localPort: number } }).value.localPort;
@@ -219,6 +220,26 @@ describe('forwarded ports (P5 O7 M3)', () => {
     await sleep(100);
     expect(l.link.acts).toHaveLength(2);
     expect(l.link.streams).toHaveLength(1);
+  });
+
+  it('keeps the machine’s no past the forward when the whole link is withdrawn, as Chromium tells of the reset later; until it has another link, or grants again', async () => {
+    const l = lab();
+    await l.forwards.grant({ machine: MINI, port: PORT });
+    const { near } = joinedEnds();
+    l.forwards.connect(MINI, PORT, near);
+    await until(() => l.link.streams.length === 1);
+    l.link.streams[0].sink.closed('removed');
+    l.link.end('removed');
+    expect(l.forwards.granted(MINI, PORT)).toBe(false);
+    expect(forwardRefusal(l.forwards.refusal(MINI, PORT)!)).toBe('grade');
+    // enrolled anew
+    l.relink();
+    expect(l.forwards.refusal(MINI, PORT)).toBeNull();
+    l.forwards.linksChanged();
+    const again = lab();
+    await again.forwards.grant({ machine: MINI, port: PORT });
+    again.link.end('removed'); // no connection was open to be told
+    expect(again.forwards.refusal(MINI, PORT)).not.toBeNull();
   });
 
   // the browser says it in the tab in place of the reset (src/main/browser/forwarded.ts)

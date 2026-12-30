@@ -56,6 +56,7 @@ export interface NavigatorDeps {
   emit: BrowserEmit;
   seam: Pick<BrowserSeam, 'line' | 'openExternal'>;
   refused?(entry: TabEntry, url: string): BrowserTab['failed']; // RW9 F5: why the browser itself refused this load (forwarded.ts)
+  resend?(entry: TabEntry, url: string): boolean; // RW9 F5: sends again a form that was refused at `url` (forwarded.ts)
   mayFetch?(entry: TabEntry, icon: string): boolean; // RW9 F5: whether main may ask for an icon the page names (forwarded.ts)
   now?(): number;
 }
@@ -114,7 +115,7 @@ export class Navigator {
         return true;
       }
       case 'reload':
-        return this.reload(entry);
+        return this.reload(entry, true);
       case 'stop': {
         if (!wc) return false;
         if (entry.tab.unresponsive) {
@@ -202,7 +203,7 @@ export class Navigator {
 
   // The reload's body, the person's (`navigate`, after its stamp) and the agent's (`reloadForAgent`) alike: the failed URL,
   // or the tab's own when there is no live document to reload (crashed, or no view at all), else the document's reload.
-  private reload(entry: TabEntry): boolean {
+  private reload(entry: TabEntry, person = false): boolean {
     const { store } = this.deps;
     const { tabId, loadError, crashed, url } = entry.tab;
     const wc = entry.view?.webContents ?? null;
@@ -211,6 +212,7 @@ export class Navigator {
       const checked = validateBrowserUrl(again);
       if (checked.ok) {
         this.typed.delete(entry);
+        if (person && loadError !== null && this.deps.resend?.(entry, again)) return true;
         return store.load(tabId, checked.url);
       }
       if (!wc) return false;

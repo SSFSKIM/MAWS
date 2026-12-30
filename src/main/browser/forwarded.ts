@@ -19,9 +19,10 @@
 //   sign-in elsewhere comes back to one by itself, in that tab or in the pop-up it opened, and no other tab's site does.
 // - A page belongs in one storage (`storageFor`): a loopback address of such a tab in its machine's, any other in the
 //   tab's own partition. A main-frame request in the wrong one is stopped and made again in the right one with the tab's
-//   history (`TabStore.cross`, `.travel`), carrying what the server would have seen of a page that sent it (`sent`). What a
-//   form sends goes along whole, with its type, or not at all, and the tab says so. A web page in a popup whose opener
-//   still holds it stays where its opener is, since `window.opener` can't reach into another storage.
+//   history (`TabStore.load`, `.travel`), carrying what the server would have seen of a page that sent it (`sent`). What a
+//   form sends goes along whole, with its type, to where it was sent, or not at all, and the tab says so; one refused is
+//   kept for the person's yes (`resend`). A web page in a popup whose opener still holds it stays where its opener is,
+//   since `window.opener` can't reach into another storage.
 // - A program outside the browser is given a page of the machine by a listener of this Mac's (`outside`).
 import { statSync } from 'node:fs';
 import type { BeforeSendResponse, CallbackResponse, Cookies, LoadURLOptions, OnBeforeRequestListenerDetails, OnBeforeSendHeadersListenerDetails } from 'electron';
@@ -55,6 +56,11 @@ type Asked = Pick<OnBeforeRequestListenerDetails, 'id' | 'url' | 'resourceType' 
 type Use = { machine: MachineRef; port: number; own: boolean };
 /** A page's request made again in another storage: the page that sent it. */
 type Sender = { origin: string; referrer: string };
+/** Whose page a request is for, fixed when it was asked: the tab may be set to another machine, or the storage deleted, while it waits. */
+type Bound = { machine: MachineRef | null; storage: string };
+type Going = Bound & { details: Asked; sender: Sender | null };
+/** What a page sent, made again by us: to where it was sent, or not at all. */
+type Again = Bound & { url: string; form?: LoadURLOptions; sender: Sender | null };
 
 export interface ForwardedTabs {
   rule(details: Asked, partition: string): Answer | Promise<Answer>;
@@ -64,6 +70,8 @@ export interface ForwardedTabs {
   sent(details: Pick<OnBeforeSendHeadersListenerDetails, 'id' | 'url' | 'method' | 'requestHeaders'> & Partial<Pick<OnBeforeSendHeadersListenerDetails, 'webContents'>>, cookies: Pick<Cookies, 'get'>): BeforeSendResponse | Promise<BeforeSendResponse> | undefined;
   /** Whether main may fetch an icon the tab's page names: one on another machine's loopback for that machine's page alone. */
   mayFetch(entry: TabEntry, icon: string): boolean;
+  /** The person asked again for what was refused: a form that went there is sent as it was. False: nothing was kept, it is loaded by its address. */
+  resend(entry: TabEntry, url: string): boolean;
   /** Why the tab's load of `url` was refused here, once. */
   refused(entry: TabEntry, url: string): Failed | null;
   /** Whether a tab has the machine's port open. */
@@ -90,13 +98,16 @@ function bodyOf({ uploadData }: Asked): NonNullable<LoadURLOptions['postData']> 
   if (uploadData === undefined) return null; // Chromium gives an empty body as no parts
   const parts = uploadData.map((part): NonNullable<LoadURLOptions['postData']>[number] | null => {
     if (!part.file) return part.bytes ? { type: 'rawData', bytes: part.bytes } : null;
-    const changed = statSync(part.file, { throwIfNoEntry: false })?.mtimeMs; // Chromium sends no file that has changed since
-    return changed === undefined ? null : { type: 'file', filePath: part.file, offset: 0, length: -1, modificationTime: changed / 1000 };
+    try {
+      return { type: 'file', filePath: part.file, offset: 0, length: -1, modificationTime: statSync(part.file).mtimeMs / 1000 }; // Chromium sends no file that has changed since
+    } catch {
+      return null; // gone, or not to be read
+    }
   });
   return parts.every((part) => part !== null) ? parts : null;
 }
 
-type Store = Pick<TabStore, 'entry' | 'entryOf' | 'onUpdated' | 'onViewDestroying' | 'all' | 'cross' | 'travel'>;
+type Store = Pick<TabStore, 'entry' | 'entryOf' | 'onUpdated' | 'onViewDestroying' | 'all' | 'load' | 'travel' | 'update'>;
 
 export interface ForwardedTabsDeps {
   store: Store;
@@ -117,6 +128,9 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
   const refusals = new WeakMap<TabEntry, { url: string; failed: Failed }>();
   /** A form's request on its way to be stopped once its headers say what type its body is. */
   const forms = new WeakMap<TabEntry, { id: number; stopped(contentType: string | undefined): void }>();
+  const goings = new WeakMap<TabEntry, Going>(); // each tab's last page request
+  const agains = new WeakMap<TabEntry, Again & { view: TabEntry['view'] }>(); // on its way, in the view it was loaded in
+  const kept = new WeakMap<TabEntry, Again>(); // a form refused, for the person's yes, until the tab goes anywhere else
   const uses = new Map<TabEntry, Map<string, Use>>();
   const senders = new WeakMap<TabEntry, Sender & { url: string }>(); // of the request about to be made again
   const sentAs = new Map<number, Sender>(); // and by its number, once it was
@@ -169,6 +183,7 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     else if (loading.delete(entry)) asking.delete(entry); // it came, failed, was stopped or was a download: only a page that came is the machine's
     if (entry.view !== null) settle(entry);
   });
+  store.onViewDestroying((entry) => void kept.delete(entry));
   store.onViewDestroying((entry) => queueMicrotask(() => settle(entry))); // a page going into another storage has its new view by then
 
   // ---- the rule -------------------------------------------------------------------------------------------------------
@@ -197,11 +212,55 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     return { cancel: true };
   }
 
+  /** A form that will not be sent: `part`, a part of it can't be sent again; `moved`, it was for where the tab no longer goes. */
+  function unsent(entry: TabEntry, url: string, why: NonNullable<Failed['unsent']>): CallbackResponse {
+    log(`[browser] tab ${entry.tab.tabId}: a form is not sent to ${originOf(url)}: ${why}`);
+    refusals.set(entry, { url, failed: { message: 'the form was not sent', unsent: why } });
+    return { cancel: true };
+  }
+
+  const stands = (entry: TabEntry, url: string, { machine, storage }: Bound): boolean => elsewhere(entry.tab, url) === machine && (machine === null || storageFor(entry, url) === storage);
+
+  /** The tab means another machine than the request was for: a form isn't sent there, and an address is the person's to open. */
+  function moved(entry: TabEntry, { url, method }: Pick<Asked, 'url' | 'method'>): CallbackResponse {
+    if (method === 'POST') return unsent(entry, url, 'moved');
+    return refuse(entry, url, { machine: elsewhere(entry.tab, url) ?? local, port: loopbackPort(url), why: 'unasked' }, 'the tab was set to another machine meanwhile');
+  }
+
+  /** The form's request is let through to its headers, which say the type of its body, and stopped there (`sent`); before anything is sent. */
+  function formOf(entry: TabEntry, details: Asked, then: (form: LoadURLOptions) => void): Answer {
+    const postData = bodyOf(details);
+    if (postData === null) return unsent(entry, details.url, 'part');
+    forms.set(entry, { id: details.id, stopped: (type) => then({ postData, ...(type !== undefined && { extraHeaders: `content-type: ${type}` }) }) });
+    return undefined;
+  }
+
+  const senderOf = ({ url, initiatorOrigin, referrer }: Asked): Sender | null =>
+    initiatorOrigin !== undefined && initiatorOrigin !== originOf(url) ? { origin: initiatorOrigin, referrer: referrer ?? '' } : null;
+
+  /** A refusal the person can lift: what a form sent is kept for then. */
+  function refuseFor(entry: TabEntry, { details, machine, storage, sender }: Going, forward: Parameters<typeof refuse>[2], message: string): Answer {
+    const { url } = details;
+    if (details.method !== 'POST') return refuse(entry, url, forward, message);
+    return formOf(entry, details, (form) => {
+      refuse(entry, url, forward, message);
+      kept.set(entry, { url, machine, storage, form, sender });
+    });
+  }
+
+  function again(entry: TabEntry, what: Again): void {
+    const url = askableUrl(what.url);
+    if (what.sender !== null) senders.set(entry, { ...what.sender, url });
+    store.load(entry.tab.tabId, url, what.form);
+    agains.set(entry, { ...what, url, view: entry.view });
+  }
+
   const grant = (machine: MachineRef, port: number) =>
     forwards.grant(machine, port).catch((error: unknown): CommandResult<CommandName> => ({ ok: false, error: ipcError('internal', error instanceof Error ? error.message : String(error)) }));
 
   /** The request as it is, where its page belongs in this storage; else stopped, and the page loaded where it does. */
-  function placed(entry: TabEntry, details: Asked, redirected: boolean): Answer | Promise<Answer> {
+  function placed(entry: TabEntry, going: Going, redirected: boolean): Answer | Promise<Answer> {
+    const { details, machine, storage, sender: from } = going;
     const { id, url, initiatorOrigin } = details;
     const sender = senders.get(entry);
     if (sender !== undefined) {
@@ -213,8 +272,8 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
       const askable = askableUrl(url);
       return storages.ready(entry.storage).then((ready) => {
         if (ready) return askable === url ? undefined : { redirectURL: askable };
-        const machine = storages.machineOf(entry.storage);
-        return machine === null ? { cancel: true } : refuse(entry, url, { machine, port: loopbackPort(url), why: null }, 'this Mac could not make a way to it');
+        const there = storages.machineOf(entry.storage);
+        return there === null ? { cancel: true } : refuseFor(entry, going, { machine: there, port: loopbackPort(url), why: null }, 'this Mac could not make a way to it');
       });
     }
     const { view } = entry;
@@ -223,20 +282,11 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     const go = (form?: LoadURLOptions) =>
       later(() => {
         if (store.entry(entry.tab.tabId) !== entry || entry.view !== view || requests.get(entry) !== id) return; // it has gone on since
+        if (!stands(entry, url, going)) return void moved(entry, details); // said once Chromium tells that it was stopped
         if (at !== null) return void store.travel(entry.tab.tabId, at);
-        if (initiatorOrigin !== undefined && initiatorOrigin !== originOf(url)) senders.set(entry, { origin: initiatorOrigin, referrer: details.referrer ?? '', url: askableUrl(url) });
-        store.cross(entry.tab.tabId, askableUrl(url), form);
+        again(entry, { url, machine, storage, form, sender: from });
       });
-    if (at === null && details.method === 'POST') {
-      const postData = bodyOf(details);
-      if (postData === null) {
-        log(`[browser] tab ${entry.tab.tabId}: a form is not sent to ${originOf(url)}: a part of it can't be sent again`);
-        refusals.set(entry, { url, failed: { message: 'a part of the form can’t be sent again', unsent: true } });
-        return { cancel: true };
-      }
-      forms.set(entry, { id, stopped: (type) => go({ postData, ...(type !== undefined && { extraHeaders: `content-type: ${type}` }) }) });
-      return undefined; // stopped with its headers, before anything is sent (`sent`)
-    }
+    if (at === null && details.method === 'POST') return formOf(entry, details, go);
     go();
     return { cancel: true };
   }
@@ -245,24 +295,32 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     const { id, url } = details;
     const redirected = requests.get(entry) === id;
     requests.set(entry, id);
+    kept.delete(entry);
+    const last = agains.get(entry);
+    agains.delete(entry);
+    const made = last !== undefined && last.view === entry.view && withoutHash(last.url) === withoutHash(url) ? last : null;
+    if (made !== null && !stands(entry, url, made)) return moved(entry, details);
     const machine = elsewhere(entry.tab, url);
+    const going: Going = { details, machine, storage: storageFor(entry, url), sender: made?.sender ?? (redirected ? goings.get(entry)?.sender : null) ?? senderOf(details) };
+    goings.set(entry, going);
     const asked = machine === null || askedFor(entry, machine, redirected);
     asking.set(entry, machine);
     loading.delete(entry);
     refusals.delete(entry);
-    if (machine === null) return placed(entry, details, redirected);
+    if (machine === null) return placed(entry, going, redirected);
     const port = loopbackPort(url);
     if (port === null) return refuse(entry, url, { machine, port: null, why: 'unnamed' }, 'no port of it can be opened');
     if (holds(entry, machine, port)) {
       use(entry, machine, port, false);
-      return placed(entry, details, redirected);
+      return placed(entry, going, redirected);
     }
-    if (!asked) return refuse(entry, url, { machine, port, why: 'unasked' }, 'a page went there by itself');
+    if (!asked) return refuseFor(entry, going, { machine, port, why: 'unasked' }, 'a page went there by itself');
     return grant(machine, port).then((result) => {
       if (requests.get(entry) !== id || entry.view === null || store.entry(entry.tab.tabId) !== entry) return { cancel: true };
-      if (!result.ok) return refuse(entry, url, { machine, port, why: forwardRefusal(result.error) }, result.error.message);
+      if (!stands(entry, url, going)) return moved(entry, details);
+      if (!result.ok) return refuseFor(entry, going, { machine, port, why: forwardRefusal(result.error) }, result.error.message);
       use(entry, machine, port, false);
-      return placed(entry, details, redirected);
+      return placed(entry, going, redirected);
     });
   }
 
@@ -337,13 +395,14 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     },
     sent({ id, url, method, requestHeaders, webContents }, cookies) {
       const entry = webContents ? store.entryOf(webContents) : undefined;
+      if (entry && requests.get(entry) !== id) return { cancel: true }; // the tab has gone on since
       const form = entry && forms.get(entry);
       if (entry && form?.id === id) {
         forms.delete(entry);
         form.stopped(Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === 'content-type')?.[1]);
         return { cancel: true };
       }
-      if (entry && storageFor(entry, url) !== entry.storage) return { cancel: true }; // it has gone on since
+      if (entry && storageFor(entry, url) !== entry.storage) return moved(entry, goings.get(entry)?.details ?? { url, method });
       const sender = sentAs.get(id);
       if (sender === undefined) return undefined;
       return (async () => {
@@ -361,6 +420,14 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
         }
         return { requestHeaders: headers };
       })();
+    },
+    resend(entry, url) {
+      const form = kept.get(entry);
+      kept.delete(entry);
+      if (form?.url !== url) return false;
+      if (stands(entry, url, form)) again(entry, form);
+      else store.update(entry.tab.tabId, { failed: { message: 'the form was not sent', unsent: 'moved' } });
+      return true;
     },
     refused(entry, url) {
       const refusal = refusals.get(entry);

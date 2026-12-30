@@ -51,8 +51,12 @@ export const BROWSER_COPY = {
   viewFailedHeading: 'This page could not be opened',
   viewFailed: (message: string) => message,
   unsentHeading: 'This form was not sent',
-  unsent: 'It has a file that can’t be carried between this Mac and the other machine',
+  unsent: {
+    part: 'It has a file that can’t be carried between this Mac and the other machine',
+    moved: 'This tab’s localhost was changed while it was being sent',
+  },
   unsentBack: 'Back to the form',
+  unsentClose: 'Close tab', // a new tab the form was sent in: the form is in the one it came from
 
   // ---- the chrome (Task 3.3; Design §4) ----
   tabs: 'Browser tabs',
