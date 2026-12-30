@@ -17,7 +17,9 @@
 //
 // P5 O7 M6: `each-session`, a machine-wide read whose answer is per session (`attention.list`, `session.search`): it names
 // no target (the machine), and its answer is cut per session against each one's placement by its record alone
-// (`recordedPlacement`), with no read of the engine host, which would wake a parked one for every session listed.
+// (`recordedPlacement`), with no read of the engine host, which would wake a parked one for every session listed. That
+// record may be a terminal session's, and what is sent of another engine session than it names: whose-session.ts says
+// (docs/protocol/whose-session.md, RW10 X8).
 //
 // P5 O12 M11 (docs/doperpowers/plans/2026-10-27-p5-o12-sminos-owners.md, M11's Decisions): a lane B session's placement
 // also answers who spawned it, the `launchedBy` of the spine record it read, beside the target and never inside it, so the

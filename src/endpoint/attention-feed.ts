@@ -14,7 +14,8 @@
 // How. The feed keeps the machine's items as `attention.list` answered them and each `attention.changed` replaced them
 // since (the changes heard while that read is out are laid over its answer), each session's placement by its record
 // (`session.get`, then each `session.changed`; targets.ts' `recordedPlacement`, never the engine host, which a read would
-// wake; a read during which records were heard keeps all of them, each of which must allow the member: fix wave 2), what the device was given of each session, and the one output queued and not yet taken (`pending`).
+// wake; whose each item is from there is whose-session.ts', RW10 X8: a device that asks, `sub {terminal: true}`, is given
+// a terminal session's items too, each under the id the machine lists its session by; a read during which records were heard keeps all of them, each of which must allow the member: fix wave 2), what the device was given of each session, and the one output queued and not yet taken (`pending`).
 //
 // Output crosses no change of rights (fix wave 1). The device's credit can hold what is queued for as long as it likes, so
 // a decision made when a message was queued is not one about when it leaves. The feed queues one output at a time (the

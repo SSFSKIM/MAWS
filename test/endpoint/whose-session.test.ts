@@ -9,6 +9,8 @@ import type { SessionId } from '@shared/graph/ids';
 import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import type { Access, Share } from '../../src/endpoint/sources';
+import { whose } from '../../src/endpoint/whose-session';
+import type { Placement } from '../../src/endpoint/targets';
 import { summary, tempDir } from '../support/index-fixture';
 import { evs, laneAMember, makeOrg, of, openRemote, sleep, sminos, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
@@ -289,5 +291,24 @@ describe('a session that moves to the background with a request open', () => {
     await until(() => evs(b, 'att').length === 1, 'the item, once it can be shown to be theirs');
     expect(bodies(b)).toEqual([{ appSessionId: APP, items: [before] }]);
     expect(await search(b, { query: 'said' })).toEqual([{ appSessionId: APP, snippet: 'said before' }]);
+  });
+});
+
+describe('a record that moves while it is read', () => {
+  const at = (session: string): Placement => ({ target: { lane: 'B', session, appSessionId: APP } });
+  const holding = (...sessions: string[]) => ({
+    terminal: (session: string) => (session === E ? { launch: 'L1' } : null),
+    holds: (placement: unknown) => sessions.includes((placement as { target: { session: string } }).target.session),
+  });
+
+  it('goes to who holds every session it was seen to be', () => {
+    const seen = [at('eng-before'), at(RUN)];
+    expect(whose(holding(RUN), seen, { session: RUN }, 'view')).toBeNull();
+    expect(whose(holding('eng-before', RUN), seen, { session: RUN }, 'view')).toEqual({ lane: 'B', address: APP });
+  });
+
+  it('is no terminal’s where it wasn’t one all along', () => {
+    expect(whose(holding(RUN, E), [at(RUN), at(E)], { session: null }, 'view')).toBeNull();
+    expect(whose(holding(RUN, E), [at(E)], { session: null }, 'view')).toEqual({ lane: 'A', address: E });
   });
 });
