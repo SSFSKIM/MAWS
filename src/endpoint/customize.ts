@@ -95,7 +95,7 @@ export class Customizer {
         work.at = null;
         work.ends.push(end);
         // the command of one that asks isn't among the words the file may hold
-        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }) });
+        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }), ...(end.unset && { unset: true }) });
         // the engine host ended, or this can't be written down any more: what hadn't begun isn't done
         if (read?.success !== true || !written) {
           work.ends.push(...items.slice(at + 1).map((): End => (written ? { is: 'not-begun' } : { is: 'refused', why: 'unwritten' })));
@@ -184,11 +184,11 @@ export class Customizer {
       } catch {
         continue; // the last one, cut in the middle
       }
-      const { items, at, is, why } = said;
+      const { items, at, is, why, unset } = said;
       if (typeof items === 'number' && Number.isSafeInteger(items) && items > 0 && items <= 1024 && ends.length === 0) ends.push(...Array.from({ length: items }, (): End => ({ is: 'not-begun' })));
       if (typeof at !== 'number' || ends[at] === undefined) continue;
       const word = ENDS.find((end) => end === is);
-      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }) };
+      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }), ...(unset === true && { unset: true as const }) };
     }
     return ends.length === 0 ? null : ends;
   }

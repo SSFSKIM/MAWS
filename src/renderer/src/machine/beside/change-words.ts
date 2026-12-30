@@ -2,13 +2,13 @@
 // goes and what came of it. The things themselves are named as the page names them.
 import type { End, WhyRefused } from '@shared/customized/act';
 import type { Beside } from '@shared/customized/beside';
-import type { Changing, Do, Listed, Thing } from '@shared/customized/list';
+import type { Changing, Do, Listed, Option, Thing } from '@shared/customized/list';
 import { refusalWords } from '@shared/machine/restart-words';
 import { atWords, listed as named, runsWords } from './words';
 
 export interface Act { thing: Thing; label: string }
 const ACTS: Record<Do, string> = {
-  'plugin-add': 'Add…', 'plugin-update': 'Update…', 'plugin-on': 'Turn on…', 'plugin-off': 'Turn off…', 'plugin-remove': 'Remove…',
+  'plugin-add': 'Add…', 'plugin-update': 'Update…', 'plugin-on': 'Turn on…', 'plugin-off': 'Turn off…', 'plugin-set': 'Its options…', 'plugin-remove': 'Remove…',
   'marketplace-add': 'Add…', 'marketplace-update': 'Update…', 'marketplace-remove': 'Remove…',
 };
 export const nameOf = ({ do: act, id }: Thing): string => (act.startsWith('plugin') && id.lastIndexOf('@') > 0 ? id.slice(0, id.lastIndexOf('@')) : id);
@@ -17,19 +17,21 @@ const marketOf = (id: string): string => id.slice(id.lastIndexOf('@') + 1);
 /** What each plugin and marketplace offers, by its row's key; the one it is most likely opened for first. */
 export function actsOf({ plugins, marketplaces }: Beside): ReadonlyMap<string, Act[]> {
   const acts = (id: string, ...all: Do[]): Act[] => all.map((each) => ({ thing: { do: each, id }, label: ACTS[each] }));
+  const options = (here: { options?: true | undefined } | null): Do[] => (here?.options === true ? ['plugin-set'] : []); // what they are is read on this Mac
   const used = new Set(plugins.rows.filter(({ there }) => there !== null).map(({ id }) => marketOf(id)));
   return new Map([
-    ...plugins.rows.map(({ id, here, there }): [string, Act[]] => [`plugin ${id}`,
+    ...plugins.rows.map(({ id, here, there, values }): [string, Act[]] => [`plugin ${id}`,
       there === null ? acts(id, 'plugin-add')
       : !there.on ? acts(id, 'plugin-on', 'plugin-update', 'plugin-remove')
-      : here !== null && here.version !== there.version ? acts(id, 'plugin-update', 'plugin-off', 'plugin-remove')
-      : acts(id, 'plugin-off', 'plugin-update', 'plugin-remove')]),
+      : here !== null && here.version !== there.version ? acts(id, 'plugin-update', ...options(here), 'plugin-off', 'plugin-remove')
+      : values.length > 0 && here?.options === true ? acts(id, 'plugin-set', 'plugin-update', 'plugin-off', 'plugin-remove')
+      : acts(id, 'plugin-off', 'plugin-update', ...options(here), 'plugin-remove')]),
     // Claude Code takes a marketplace's plugins with it, so one that has some there isn't removed from here
     ...marketplaces.rows.filter(({ withPlugin }) => !withPlugin).map(({ id, is }): [string, Act[]] => [`marketplace ${id}`, is === 'absent' ? acts(id, 'marketplace-add') : used.has(id) ? acts(id, 'marketplace-update') : acts(id, 'marketplace-update', 'marketplace-remove')]),
   ]);
 }
 /** Whether the whole list would have a line (main makes it: src/main/machines/setup-list.ts). */
-export const anyToList = ({ plugins, marketplaces }: Beside): boolean => plugins.rows.some(({ is, here }) => here !== null && is !== 'same' && is !== 'unknown') || marketplaces.rows.some(({ is, withPlugin }) => is === 'absent' && !withPlugin);
+export const anyToList = ({ plugins, marketplaces }: Beside): boolean => plugins.rows.some(({ is, here, there, values }) => here !== null && (is === 'absent' || (is === 'different' && there !== null && (here.version !== there.version || here.on !== there.on || (values.length > 0 && here.options === true))))) || marketplaces.rows.some(({ is, withPlugin }) => is === 'absent' && !withPlugin);
 
 export const CHANGE = {
   all: 'Make it like this Mac…',
@@ -43,7 +45,10 @@ export const CHANGE = {
   going: (machine: string) => `Asking ${machine}…`,
   making: 'Making the list…',
   read: 'Read it…',
+  fill: 'Fill in…',
+  fillOf: (name: string) => `Fill in the options of ${name}`,
   readOf: (name: string) => `Read the command of ${name}`,
+  typed: (title: string, machine: string) => `${title}, for ${machine}`,
   command: (machine: string) => `Its marketplace asks to run this on ${machine}:`,
   done: (names: string[], also: string[]) => `${named(names)}${also.length === 0 ? '' : `. ${named(also)} came with ${names.length - also.length === 1 ? 'it' : 'them'}`}`,
   parts: { undone: 'Not done', yours: 'Left to you', done: 'Done', unknown: 'Not known' },
@@ -61,6 +66,7 @@ export function askedOf(machine: string, of: Thing | null, ticked: number): Aske
     case 'plugin-update': case 'marketplace-update': return say(`Update ${name} on ${machine}`, `Update on ${machine}`);
     case 'plugin-on': return say(`Turn on ${name} on ${machine}`, 'Turn on');
     case 'plugin-off': return say(`Turn off ${name} on ${machine}`, 'Turn off', 'It stays there, and is no part of new chats.');
+    case 'plugin-set': return say(`The options of ${name} on ${machine}`, `Set on ${machine}`);
     case 'plugin-remove': return say(`Remove ${name} from ${machine}`, `Remove from ${machine}`, `What it kept on ${machine} goes with it. This Mac’s stays.`, true);
     case 'marketplace-remove': return say(`Remove ${name} from ${machine}`, `Remove from ${machine}`, null, true);
   }
@@ -91,16 +97,24 @@ export function lineOf(thing: Listed, machine: string): { words: string; runs: s
       break;
     case 'plugin-on': sentences.push('Turned on'); break;
     case 'plugin-off': sentences.push(thing.group === 'otherwise' ? 'On there, off here' : 'Turned off'); break;
+    case 'plugin-set': sentences.push(thing.group === 'otherwise' ? 'Its options are otherwise there' : 'Its options'); break;
     case 'plugin-remove': sentences.push(`Plugin from ${marketOf(thing.id)}`); break;
     case 'marketplace-update': sentences.push('What it offers is read anew. Its plugins stay at their versions'); break;
     case 'marketplace-remove': sentences.push(`No plugin on ${machine} is from it`); break;
   }
+  const copied = thing.options.filter(({ is }) => is === 'copied');
+  if (copied.length > 0) sentences.push(`With ${named(copied.map(({ title, value }) => `${title} ${value}`))}`);
+  const there = thing.options.filter(({ is }) => is === 'there');
+  if (there.length > 0) sentences.push(`${named(there.map(({ title }) => title))} ${there.length === 1 ? 'is' : 'are'} set on ${machine} itself`);
   if (thing.needs.length > 0) sentences.push(`Brings ${named(thing.needs.map((id) => nameOf({ do: 'plugin-add', id })))}, which it needs`);
   const code = thing.do === 'plugin-add' || thing.do === 'plugin-update' || thing.do === 'plugin-on';
   if (code && thing.runs === null) sentences.push('What of it runs by itself isn’t known');
   const runs = code && thing.runs !== null && thing.runs.length > 0 ? runsWords(thing.runs) : null;
   return { words: `${sentences.join('. ')}${runs === null ? '' : '.'}`, runs };
 }
+
+/** What an option that doesn't go by itself says beside its box or its field. */
+export const optionWords = ({ is, title }: Option, machine: string): string => (is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${title}, which may be a key. Tick it to send it too`);
 
 /** Why there is no list, or why nothing of it was done. */
 export function whyNot(why: string, machine: string): string {
@@ -115,7 +129,7 @@ export function whyNot(why: string, machine: string): string {
 }
 
 const DONE: Record<Do, string> = {
-  'plugin-add': 'added', 'plugin-update': 'updated', 'plugin-on': 'turned on', 'plugin-off': 'turned off', 'plugin-remove': 'removed',
+  'plugin-add': 'added', 'plugin-update': 'updated', 'plugin-on': 'turned on', 'plugin-off': 'turned off', 'plugin-set': 'set up', 'plugin-remove': 'removed',
   'marketplace-add': 'added', 'marketplace-update': 'updated', 'marketplace-remove': 'removed',
 };
 const REFUSED = (machine: string): Record<WhyRefused, string> => ({
@@ -128,6 +142,7 @@ const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   right: `You may not change ${machine} any more`,
   'read-only': `${machine} takes no changes now`,
   unwritten: `${machine} couldn’t write down that it began, so it was left. Its disk may be full`,
+  values: 'It doesn’t take these options',
   time: 'It took too long and was ended',
   claude: `Claude Code on ${machine} refused it`,
 });
@@ -142,6 +157,7 @@ export function endOf(thing: Changing['things'][number], machine: string, stands
   };
   if (end === null) return { part: 'unknown', words: stands === 'going' ? '' : 'what became of it isn’t known' };
   if (end.is === 'refused') return { part: 'undone', words: REFUSED(machine)[end.why ?? 'claude'] };
+  if (end.is === 'done' && (thing.asks === true || end.unset === true)) return { part: 'yours', words: `${DONE[thing.do]}, ${end.unset === true ? 'and it didn’t take its options' : 'and has options to fill in'}` };
   const [part, words] = said[end.is];
   return { part, words };
 }
@@ -155,8 +171,8 @@ export function goingHead(machine: string, { things: all, sent }: Changing, up: 
   };
 }
 /** "5 of 7 things were done at 10:44 AM." */
-export function cameWords(changing: Changing, machine: string, now: number): string {
-  const done = changing.things.filter((thing) => endOf(thing, machine, changing.stands).part === 'done').length;
+export function cameWords(changing: Changing, now: number): string {
+  const done = changing.things.filter(({ end }) => end?.is === 'done' || end?.is === 'already').length;
   const at = changing.over === null ? '' : ` at ${atWords(Date.parse(changing.over), now)}`;
   const all = changing.things.length;
   if (all === 1) return done === 1 ? `${nameOf(changing.things[0]!)} was ${DONE[changing.things[0]!.do]}${at}.` : `${nameOf(changing.things[0]!)} wasn’t ${DONE[changing.things[0]!.do]}.`;

@@ -9,6 +9,7 @@ import { CustomizeArgsSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILIT
 import { beside } from '@shared/customized/beside';
 import type { Customized } from '@shared/customized/contract';
 import { ChangeAnswerSchema, ChangingSchema, ListAnswerSchema, type ListAnswer, type Thing } from '@shared/customized/list';
+import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { MachineRef } from '@shared/machine/ref';
 import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
@@ -18,7 +19,7 @@ import type { HeldLook } from './customized';
 import { ActTable, type ActHandle, type ActRequest } from './remote/acts';
 import type { CallResult } from './remote/link';
 import { timingOf } from './remote/timing';
-import { createMachineSetups, MACHINE_SETUPS_FILE, type MachineSetups } from './setups';
+import { createMachineSetups, MACHINE_SETUPS_FILE, type Given, type MachineSetups } from './setups';
 
 const T0 = Date.parse('2026-12-30T10:00:00.000Z');
 const KEY = 'a'.repeat(64);
@@ -87,6 +88,7 @@ class App {
   mine = true;
   held: HeldLook | null = heldAt(T0);
   markets: Marketplace[] | null = [];
+  options: PluginOption[] = [];
   confirming: () => boolean | Promise<boolean> = () => true;
   readonly setups: MachineSetups;
   readonly logs: string[] = [];
@@ -99,7 +101,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, now: () => Date.now(), log: (line) => void this.logs.push(line),
+      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }
@@ -200,6 +202,32 @@ describe('the list', () => {
     expect(await app.change(second)).toEqual({ is: 'sent' });
     expect(await app.change(second)).toEqual({ is: 'refused', why: 'changed' });
     expect(app.machine.asked).toHaveLength(1);
+  });
+});
+
+describe('an option', () => {
+  it('goes along where it is plain, by its own tick or typed where not, and is in no record and no answer', async () => {
+    const app = new App(new Machine());
+    Object.assign(app.held!.here.look.plugins.rows[0]!, { options: true });
+    app.options = [{ name: 'region', title: 'Region', secret: false, several: false, required: false, set: true, value: 'eu' }, { name: 'hook', title: 'Hook', secret: false, several: false, required: false, set: true, value: 'https://h.test/?k=PLANTED' }, { name: 'key', title: 'Key', secret: true, several: false, required: true, set: true, value: null }];
+    const list = await app.list();
+    expect(JSON.stringify(list)).not.toContain('PLANTED');
+    const question = (list as { question: string }).question;
+    const press = async (options: Given[]) => { const answering = app.setups.change(MINI, question, [0], options); await settle(); return answering; };
+    for (const bad of [{ at: 0, name: 'nobody', value: 'x' }, { at: 0, name: 'key' }, { at: 0, name: 'hook', value: 'another' }, { at: 0, name: 'region', value: 'us' }]) expect(await press([bad])).toEqual({ is: 'refused', why: 'changed' });
+    expect(app.machine.asked).toEqual([]);
+    app.machine.ends = [DONE];
+    await press([{ at: 0, name: 'hook' }]);
+    expect(app.machine.asked[0]!.items[0]).toMatchObject({ values: { region: 'eu', hook: 'https://h.test/?k=PLANTED' } });
+    expect((await app.changing())!.things).toEqual([{ do: 'plugin-add', id: 'new@tools', asks: true, end: DONE }]);
+    expect(readFileSync(file(), 'utf8')).not.toMatch(/PLANTED|"eu"/);
+    const again = (await app.list({ do: 'plugin-add', id: 'new@tools' })) as { question: string };
+    const answering = app.setups.change(MINI, again.question, [0], [{ at: 0, name: 'key', value: 'PLANTED-typed' }, { at: 0, name: 'hook' }]);
+    await settle();
+    await answering;
+    expect(app.machine.asked[1]!.items[0]).toMatchObject({ values: { key: 'PLANTED-typed' } });
+    expect((await app.changing())!.things).toEqual([{ do: 'plugin-add', id: 'new@tools', end: DONE }]);
+    expect(`${readFileSync(file(), 'utf8')}${app.logs.join()}`).not.toContain('PLANTED');
   });
 });
 

@@ -62,6 +62,10 @@ export function commandLine<A extends PluginsAction>(action: A, input: PluginsAc
   throw new Error(`unknown plugins action ${String(action)}`);
 }
 
+/** RW10 G11: a plugin's options set from standard input (`runner.ts` `configure`), and told. Outside `PLUGINS_ACTIONS`, since no operation of the windows' runs it. */
+export const configureLine = (plugin: string): string[] => ['plugin', 'configure', positional(plugin), '--values-stdin', '--json'];
+export const optionsLine = (plugin: string): string[] => ['plugin', 'configure', positional(plugin), '--json'];
+
 // P4-AGG M4 (docs/doperpowers/specs/2026-10-24-plugin-aggregator-design.md, Design "Adding", Connectors): the engine's
 // `claude mcp add|remove` for a remote server, run by the same runner as the plugin verbs. The CLI has no `--json`: its
 // result is the line it prints (`mcpOutcome` in the engine host). A name holds letters, digits, hyphens and underscores

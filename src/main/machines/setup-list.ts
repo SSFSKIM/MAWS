@@ -1,17 +1,19 @@
 // What of a comparison can go to the other machine, as a list to look over (RW10 G11, P2; docs/doperpowers/specs/2026-12-30-
 // rw10-g11-machine-setup-design.md, "Make it like this Mac"). Each line has the item that would be sent for it, made from the
 // two statements that were shown and nothing read since: what goes is what was looked over.
-import { marketplaceWord, marksOfSource, pluginWord, SourceSchema, type Item } from '@shared/customized/act';
+import { marketplaceWord, marksOfSource, pluginWord, SourceSchema, ValuesSchema, type Item, type Values } from '@shared/customized/act';
 import type { Beside } from '@shared/customized/beside';
 import type { Look } from '@shared/customized/contract';
-import type { Listed, Thing } from '@shared/customized/list';
+import type { Listed, Option, Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
 import { plainAddress, plainText } from '@shared/customized/plain';
+import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 
 /** What was shown, and this Mac's own marketplaces with their sources, which the window never has. */
-export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[] }
-export interface Planned { listed: Listed; item: Item | null }
+export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>> }
+/** `own`: this Mac's values that go only if each is ticked. */
+export interface Planned { listed: Listed; item: Item | null; own: Values }
 
 const marketOf = (id: string): string => id.slice(id.lastIndexOf('@') + 1);
 
@@ -23,11 +25,14 @@ export function laterOf(here: string | null, there: string | null): 'here' | 'th
   return null;
 }
 
-export function planOf({ key, beside, here, there, markets }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
+/** Whether a value is plainly no secret, and means the same on another machine. */
+const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value) || plainAddress(value));
+
+export function planOf({ key, beside, here, there, markets, options }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
   const mark = marksUnder(key);
   const planned: Planned[] = [];
-  const line = (thing: Thing, item: Item | null, given: Partial<Listed>): void => {
-    planned.push({ item, listed: { ...thing, at: planned.length, group: 'asked', ticked: item !== null, from: null, runs: null, needs: [], versions: null, on: false, command: agreed?.text ?? null, no: null, ...given } });
+  const line = (thing: Thing, item: Item | null, given: Partial<Listed>, own: Values = {}): void => {
+    planned.push({ item, own, listed: { ...thing, at: planned.length, group: 'asked', ticked: item !== null, from: null, runs: null, needs: [], options: [], versions: null, on: false, command: agreed?.text ?? null, no: null, ...given } });
   };
   const accept = agreed === undefined ? {} : { accept: agreed.sha256 };
   /** Where a marketplace of this Mac can be had from there, or why it can't. */
@@ -45,6 +50,28 @@ export function planOf({ key, beside, here, there, markets }: Shown, of?: Thing,
 
   const needsOf = (id: string): string[] => (here.plugins.rows.find((each) => each.id === id)?.needs ?? []).filter((need) => !there.plugins.rows.some((each) => each.id === need));
 
+  const home = here.folder.slice(0, here.folder.lastIndexOf('/')) || '/';
+  /** The options that go beside a line, what goes with it, and what only if it is ticked. `of` null: all of them. */
+  const optionsOf = (id: string, of: ReadonlySet<string> | null, toType: boolean): { options: Option[]; values?: Values; own: Values } => {
+    const [copied, own]: [Values, Values] = [{}, {}];
+    const said = (options?.[id] ?? []).flatMap(({ name, title, secret, several, required, set, value }): Option[] => {
+      const as = (is: Option['is'], shown: string | null = null): Option[] => [{ name, title, is, value: shown, required }];
+      if (secret) return toType && (set || required) ? as('typed') : [];
+      if (!set) return toType && required ? as(several ? 'there' : 'typed') : [];
+      if (of !== null && !of.has(name)) return [];
+      if (several || value === null || !ValuesSchema.safeParse({ [name]: value }).success) return as('there');
+      const goes = plain(value, home);
+      (goes ? copied : own)[name] = value;
+      return goes ? as('copied', value) : as('chosen');
+    });
+    return { options: said, own, ...(Object.keys(copied).length > 0 && { values: copied }) };
+  };
+  /** Those that are set here and aren't there. */
+  const lacking = (id: string): Set<string> => {
+    const theirs = there.plugins.rows.find((each) => each.id === id)?.set;
+    return new Set(theirs == null ? [] : here.plugins.rows.find((each) => each.id === id)?.set?.map(({ name }) => name).filter((name) => !theirs.some((each) => each.name === name)));
+  };
+
   for (const row of beside.plugins.rows) {
     const { id } = row;
     if (of !== undefined && of.id !== id) continue;
@@ -54,22 +81,35 @@ export function planOf({ key, beside, here, there, markets }: Shown, of?: Thing,
       const market = there.marketplaces.rows.find((each) => each.name === marketOf(id));
       const mine = here.marketplaces.rows.find((each) => each.name === marketOf(id));
       const at = market === undefined ? source(marketOf(id)) : market.mark !== mine?.mark ? { no: 'other-marketplace' as const } : { market: marketplaceWord(mark, market) };
-      line({ do: 'plugin-add', id }, 'no' in at ? null : { do: 'plugin-add', id, was: 'absent', ...at, ...accept }, { group: of === undefined ? 'added' : 'asked', runs: row.here?.runs ?? null, needs: needsOf(id), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) });
+      const { options: beside, own, ...set } = 'no' in at ? { options: [], own: {} } : optionsOf(id, null, true);
+      line({ do: 'plugin-add', id }, 'no' in at ? null : { do: 'plugin-add', id, was: 'absent', ...at, ...accept, ...set }, { options: beside, group: of === undefined ? 'added' : 'asked', runs: row.here?.runs ?? null, needs: needsOf(id), on: true, ...('no' in at ? { no: at.no } : 'from' in at && { from: said(at.from) }) }, own);
       continue;
     }
     if (was === 'absent') continue;
     const { runs, version } = row.there!;
     if (of !== undefined) {
       if (of.do === 'plugin-update') line(of, { do: 'plugin-update', id, was, ...accept }, { runs, needs: needsOf(id), versions: { here: row.here?.version ?? null, there: version } });
-      else if (of.do === 'plugin-on' || of.do === 'plugin-off' || of.do === 'plugin-remove') line(of, { do: of.do, id, was }, { runs: of.do === 'plugin-on' ? runs : null, on: of.do === 'plugin-on' });
+      else if (of.do === 'plugin-set') {
+        const { options: beside, own, values = {} } = optionsOf(id, new Set(row.values), true);
+        if (beside.length > 0) line(of, { do: 'plugin-set', id, was, values }, { options: beside }, own);
+      } else if (of.do === 'plugin-on' || of.do === 'plugin-off' || of.do === 'plugin-remove') line(of, { do: of.do, id, was }, { runs: of.do === 'plugin-on' ? runs : null, on: of.do === 'plugin-on' });
       continue;
     }
     if (row.is !== 'different' || row.here === null) continue;
     const on = row.here.on && !row.there!.on;
     const other = row.here.version !== null && version !== null && row.here.version !== version;
-    if (other && later !== 'there') line({ do: 'plugin-update', id }, { do: 'plugin-update', id, was, ...(on && { on: true as const }) }, { group: later === 'here' ? 'raised' : 'otherwise', ticked: later === 'here', runs: row.here.runs, needs: needsOf(id), versions: { here: row.here.version, there: version }, on });
-    else if (on) line({ do: 'plugin-on', id }, { do: 'plugin-on', id, was }, { group: 'raised', runs, on });
+    const values = new Set(row.values);
+    const less = lacking(id);
+    if (other && later !== 'there') {
+      const { options: beside, own, ...set } = optionsOf(id, less, false);
+      line({ do: 'plugin-update', id }, { do: 'plugin-update', id, was, ...(on && { on: true as const }), ...set }, { options: beside, group: later === 'here' ? 'raised' : 'otherwise', ticked: later === 'here', runs: row.here.runs, needs: needsOf(id), versions: { here: row.here.version, there: version }, on }, own);
+    } else if (on) line({ do: 'plugin-on', id }, { do: 'plugin-on', id, was }, { group: 'raised', runs, on });
     else if (!row.here.on && row.there!.on) line({ do: 'plugin-off', id }, { do: 'plugin-off', id, was }, { group: 'otherwise', ticked: false });
+    else if (values.size > 0 && row.here.options === true) {
+      const { options: beside, own, values: set = {} } = optionsOf(id, values, false);
+      const raised = [...values].every((name) => less.has(name));
+      if (beside.length > 0) line({ do: 'plugin-set', id }, { do: 'plugin-set', id, was, values: set }, { group: raised ? 'raised' : 'otherwise', ticked: raised && Object.keys(set).length > 0, options: beside }, own);
+    }
   }
   for (const { id, is, withPlugin } of beside.marketplaces.rows) {
     if (of !== undefined ? of.id !== id : is !== 'absent' || withPlugin) continue;

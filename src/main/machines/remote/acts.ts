@@ -214,6 +214,7 @@ const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
   'session.send.waited', 'session.delete', 'session.worktree.remove', 'session.bash', 'session.memoryAppend',
   TERMINAL_WAKING_SEND, // A wake may already have started the session. Ask about that operation, never create another.
   'machine.restart', // RW11 H5: what stops was read before it, and may be other things by now
+  'machine.customize', // RW10 G11: made from a look
 ]);
 /**
  * RW6: whether a failure sminos reports may have run all the same: its own word for that (`unconfirmed`), a run its restart

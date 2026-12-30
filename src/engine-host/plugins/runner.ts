@@ -24,10 +24,10 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import type { PluginsOperationEvent, PluginsOutcome } from '@shared/ipc/schema/plugins';
-import { ADD_JSON_STDIN_VERSION, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type PluginsActionInputs, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
+import { ADD_JSON_STDIN_VERSION, configureLine, holdsValueSlot, isMcpAction, isMcpEntryAdd, mcpStdinOf, mcpValueSlotsOf, PLUGINS_SCOPES, runnerCommandLine, type McpAction, type McpActionInputs, type PluginsAction, type PluginsActionInputs, type RunnerAction, type RunnerActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
 import { compareVersions } from '../engine-compat';
-import { CONFIGURATION_UNREAD, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, tooOldForEntry, withheldLine, type CliRun } from './cli-result';
+import { CONFIGURATION_UNREAD, configureOutcome, mcpOutcome, mutationOutcome, resultOf, SPAWN_WITHHELD, tooOldForEntry, withheldLine, type CliRun } from './cli-result';
 import { RELOADING_ACTIONS, reloadAfter, SETTLE_MS, type ReloadTarget } from './reload-after';
 
 export { SETTLE_MS };
@@ -96,6 +96,7 @@ interface Operation {
   values: readonly string[] | null; // UX wave U11g: a custom add's value slots, under the rule about values; null for every other operation
   check: PreRunCheck | null; // UX wave U11g
   stdin: string | null; // a custom add's entry, which its CLI reads there and nowhere else
+  read: ((run: CliRun) => PluginsOutcome) | null; // what its output comes to, where it isn't a verb's of `PLUGINS_ACTIONS`
   told: ((outcome: PluginsOutcome) => void) | null; // RW10 G11: `one`'s, which hears the outcome alone
 }
 
@@ -228,7 +229,7 @@ export class PluginsRunner {
     const i = input as { plugin?: string; source?: string; name?: string };
     const mcp = isMcpAction(action) ? (input as McpActionInputs[McpAction]) : null;
     const values = mcp !== null && isMcpEntryAdd(mcp) ? mcpValueSlotsOf(mcp) : null;
-    const op: Operation = { opId: randomUUID(), action, input, argv, cwd, target: i.plugin ?? i.source ?? i.name ?? '', binary, state: 'queued', abort: null, group: null, latest: null, values, check: check ?? null, stdin: mcp === null ? null : mcpStdinOf(mcp), told: null };
+    const op: Operation = { opId: randomUUID(), action, input, argv, cwd, target: i.plugin ?? i.source ?? i.name ?? '', binary, state: 'queued', abort: null, group: null, latest: null, values, check: check ?? null, stdin: mcp === null ? null : mcpStdinOf(mcp), read: null, told: null };
     this.hold(() => this.operations.set(op.opId, op));
     this.queue = this.queue
       .then(() => new Promise<void>((resolve) => this.timers.setTimeout(resolve, 0))) // after the receipt's answer is posted
@@ -243,9 +244,18 @@ export class PluginsRunner {
    * once for a whole list). `ref` hears the operation's id at once, for a cancel.
    */
   async one<A extends PluginsAction>(action: A, input: PluginsActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
-    if (this.closed) throw new Error('the engine host is stopping: no plugin operation starts');
+    return this.quietly({ action, input: input as RunnerActionInputs[A], argv: runnerCommandLine(action, input as RunnerActionInputs[A]), cwd, binary, check, stdin: null, read: null }, ref);
+  }
+
+  /** RW10 G11: a plugin's own options set, as `one` runs its own; they go on standard input, and nothing Claude Code says of them is told. */
+  async configure(plugin: string, values: Readonly<Record<string, string>>, cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome> {
+    return this.quietly({ action: 'update', input: { plugin }, argv: configureLine(plugin), cwd, binary, check, stdin: JSON.stringify(values), read: configureOutcome }, ref);
+  }
+
+  private quietly(given: Pick<Operation, 'action' | 'input' | 'argv' | 'cwd' | 'binary' | 'check' | 'stdin' | 'read'>, ref: (opId: string) => void): Promise<PluginsOutcome> {
+    if (this.closed) return Promise.reject(new Error('the engine host is stopping: no plugin operation starts'));
     return new Promise((told) => {
-      const op: Operation = { opId: randomUUID(), action, input: input as RunnerActionInputs[A], argv: runnerCommandLine(action, input as RunnerActionInputs[A]), cwd, target: '', binary, state: 'queued', abort: null, group: null, latest: null, values: null, check, stdin: null, told };
+      const op: Operation = { ...given, opId: randomUUID(), target: '', state: 'queued', abort: null, group: null, latest: null, values: null, told };
       this.hold(() => this.operations.set(op.opId, op));
       ref(op.opId);
       this.queue = this.queue.then(() => this.run(op)).catch(() => this.finish(op, { ok: false, error: { code: 'no_result', message: 'the run failed', failureCode: null, shownCommand: null } }));
@@ -349,7 +359,7 @@ export class PluginsRunner {
       if (op.values !== null && (stream === 'stdout' || withheldLine(raw, op.values) !== null)) return;
       emit({ phase: 'output', line });
     };
-    const read = (run: CliRun): PluginsOutcome => (isMcpAction(op.action) ? mcpOutcome(op.action, op.input as McpActionInputs[McpAction], run) : mutationOutcome(run)); // P4-AGG M4
+    const read = (run: CliRun): PluginsOutcome => (op.read !== null ? op.read(run) : isMcpAction(op.action) ? mcpOutcome(op.action, op.input as McpActionInputs[McpAction], run) : mutationOutcome(run)); // P4-AGG M4
     const refused = op.check === null ? null : await this.checkBefore(op, op.check); // UX wave U11g: a refusal starts nothing
     const outcome: PluginsOutcome = refused ?? (await this.exec(op.argv, op.cwd, hear, op).then((ended) => ('refused' in ended ? ended.refused : 'failed' in ended ? this.failedOutcome(op, ended) : read(ended.run))));
     op.state = 'ended';

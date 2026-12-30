@@ -23,7 +23,7 @@ const studio = (more: Partial<MachineState> = {}): MachineState => ({
   ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: AT, generation: 1, owner: true, mine: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: [MACHINE_SAYS_CAPABILITY, MACHINE_CUSTOMIZE_CAPABILITY], build: '1.4.2+b',
   said: { heard: { at: AT, live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { platform: 'darwin', needs: NEEDS, parts: { maws: { is: 'ok', version: '1.4.2' }, chats: { is: 'ok' }, claude: { is: 'ok', looked: AT } } } } }, ...more,
 });
-const line = (over: Partial<Listed>): Listed => ({ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], versions: null, on: false, command: null, no: null, ...over });
+const line = (over: Partial<Listed>): Listed => ({ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], options: [], versions: null, on: false, command: null, no: null, ...over });
 const THINGS: Listed[] = [
   line({ from: 'github.com/cartographers/maps', runs: ['hooks', 'servers'], needs: ['tile-core@cartographers'], on: true }),
   line({ at: 1, id: 'kept-here@mine', ticked: false, no: 'folder' }),
@@ -170,6 +170,25 @@ describe('one thing', () => {
     expect(sheet.getByLabelText('Its marketplace asks to run this on studio:').textContent).toBe('npm ci');
     expect(sheet.getByRole('button', { name: 'Add to studio' })).not.toBe(document.activeElement);
   });
+});
+
+it('has a plugin’s secret typed and its own tick for what may be a key, and tells what is left to fill in', async () => {
+  await page();
+  fireEvent.click(within(row('map-review')).getByRole('button', { name: 'Add map-review' }));
+  const option = { required: false, value: null };
+  await answers('customization.list', { is: 'list', question: 'q4', things: [line({ group: 'asked', options: [{ ...option, name: 'region', title: 'Region', is: 'copied', value: 'eu' }, { ...option, name: 'hook', title: 'Hook', is: 'chosen' }, { ...option, name: 'key', title: 'API key', is: 'typed' }, { ...option, name: 'tags', title: 'Tags', is: 'there' }] })] });
+  const sheet = within(screen.getByRole('dialog', { name: 'Add map-review to studio' }));
+  expect(sheet.getByText('Plugin from cartographers. With Region eu. Tags is set on studio itself')).toBeTruthy();
+  const field = sheet.getByLabelText<HTMLInputElement>('API key, for studio');
+  expect(field.type).toBe('password');
+  fireEvent.change(field, { target: { value: 'typed-here' } });
+  fireEvent.click(sheet.getByRole('checkbox', { name: 'Hook' }));
+  fireEvent.click(sheet.getByRole('button', { name: 'Add to studio' }));
+  expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q4', ticked: [0], options: [{ at: 0, name: 'key', value: 'typed-here' }, { at: 0, name: 'hook' }] }]);
+  await answers('customization.change', { is: 'sent' });
+  await answers('customization.changing', changing({ stands: 'over', over: AT, now: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', asks: true, end: { is: 'done' } }] }));
+  expect(document.querySelector('[data-machine-part="yours"]')!.textContent).toBe('Left to youmap-reviewadded, and has options to fill in');
+  expect(screen.getByText(/^map-review was added at/)).toBeTruthy();
 });
 
 it('a machine whose MAWS is older, or that doesn’t answer, offers nothing', async () => {

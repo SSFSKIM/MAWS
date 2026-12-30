@@ -112,6 +112,7 @@ export const PluginManifestViewSchema = z.strictObject({
   name: z.string().nullable(), displayName: z.string().nullable(), version: z.string().nullable(), marketplaceVersion: z.string().nullable(),
   description: z.string().nullable(), author: z.string().nullable(), license: z.string().nullable(), keywords: z.array(z.string()),
   needs: z.array(z.string()).optional(), // RW10 G11: the plugins it depends on, `name` or `name@marketplace`; absent: none is named
+  options: z.literal(true).optional(), // RW10 G11: it has options of its own to set (`userConfig`)
   components: z.strictObject({
     mcpServers: z.array(z.strictObject({ name: z.string(), transport: z.enum(['stdio', 'http', 'sse', 'ws', 'unknown']) })), mcpBundles: z.number().int().nonnegative(),
     agents: z.array(ManifestItemSchema),

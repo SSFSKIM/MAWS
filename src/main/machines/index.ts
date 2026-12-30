@@ -159,9 +159,13 @@ export function startMachines(deps: MachinesDeps): Machines {
             const answer = await deps.invokeOwn('marketplaces.list', { cwd: folder }, { client: mainClient, target: local }) as CommandResult<'marketplaces.list'>;
             return answer.ok ? answer.value.marketplaces : null;
           },
+          async options(plugins) {
+            const answer = await deps.invokeOwn('customization.options', { plugins: [...plugins] }, { client: mainClient, target: local }) as CommandResult<'customization.options'>;
+            return answer.ok ? answer.value.plugins : {};
+          },
         }));
         deps.register('customization.list', ({ machine, look, of, agreed }) => changes.list(machine as MachineRef, look, of, agreed));
-        deps.register('customization.change', ({ machine, question, ticked }) => changes.change(machine as MachineRef, question, ticked));
+        deps.register('customization.change', ({ machine, question, ticked, options }) => changes.change(machine as MachineRef, question, ticked, options));
         deps.register('customization.changing', ({ machine, stop }) => changes.changing(machine as MachineRef, stop === true));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
         for (const store of [said.departures, presses.departures, setups.departures]) departures.add(store); // RW11 H3

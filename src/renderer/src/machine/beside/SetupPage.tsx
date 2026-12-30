@@ -94,7 +94,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
   if (read === null && why === null) return <p role="status" className="m-0 flex items-center gap-2 text-fg-muted"><span aria-hidden className={SPINNER} />{BESIDE.looking}</p>;
   const at = read === null ? null : Date.parse(read.at);
   const head = why !== null ? unreadHead(name, why, at === null ? null : atWords(at, now)) : headOf(name, read!.beside);
-  const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, name, now)] } : head;
+  const told = why === null && changing !== null ? { ...head, more: [cameWords(changing, now)] } : head;
   const able = entry.capabilities?.includes(MACHINE_CUSTOMIZE_CAPABILITY) === true;
   const can = up && why === null && able;
   const acts = can ? actsOf(read!.beside) : null;
@@ -121,7 +121,7 @@ function Setup({ entry, up, now }: { entry: MachineState; up: boolean; now: numb
       {change.dialog}
       {read !== null && (
         <div className="mt-[26px] border-b border-border">
-          {why === null && changing !== null && <CameOfIt changing={changing} name={name} read={can ? (thing, digest) => void change.begin(thing, digest) : null} />}
+          {why === null && changing !== null && <CameOfIt changing={changing} name={name} begin={can ? (thing, digest) => void change.begin(thing, digest) : null} fills={(id) => read.beside.plugins.rows.some((row) => row.id === id && row.here?.options === true && row.there !== null)} />}
           {sectionsOf(read.beside, name, now).map((section) => <Kind key={section.name} section={section} open={up && why === null ? (path, label) => void openFolder({ machine, path, label }) : null} machine={name} folder={read.beside.folder} acts={acts} begin={(thing) => void change.begin(thing)} />)}
         </div>
       )}

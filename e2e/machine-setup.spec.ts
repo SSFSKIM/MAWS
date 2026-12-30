@@ -95,7 +95,7 @@ async function stage(direct: boolean, without?: string): Promise<Stage> {
     });
     undo.push(() => scene.stop());
     await scene.b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' }, sessions: { archiveInactiveDays: 7 } } });
-    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, HERE) });
+    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin, MAWS_E2E_STEP_UP: 'accept' }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, HERE) });
     a.page.setDefaultTimeout(30_000);
     undo.push(() => a.cleanup());
     await expect.poll(async () => value(await invoke(a.page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.state ?? null, { timeout: 60_000, message: `the link to ${NAME}\n${scene.b.log().slice(-3000)}` }).toBe('up');

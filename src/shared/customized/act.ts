@@ -23,10 +23,18 @@ export const SourceSchema = z.string().min(1).max(2048).refine((source) => /^[\w
 /** The digest of a command that a marketplace asked for and the person read. */
 const Accept = z.string().regex(/^[0-9a-f]{64}$/).optional();
 
+export const OPTION_BOUNDS = { name: 128, value: 8192, count: 64 } as const;
+const OptionName = z.string().regex(/^[A-Za-z_][\w.-]{0,127}$/).refine((name) => name !== '__proto__');
+/** Options of a plugin by their names, as Claude Code takes them: each a line of text. One can be a key, so they are in the act and on Claude Code's standard input, and in no record, log or answer. */
+export const ValuesSchema = z.record(OptionName, z.string().max(OPTION_BOUNDS.value).refine((value) => !/[\r\n\0]/.test(value))).refine((values) => Object.keys(values).length <= OPTION_BOUNDS.count);
+export type Values = z.infer<typeof ValuesSchema>;
+const Options = ValuesSchema.optional(); // set once the rest of it is done
+
 export const ItemSchema = z.discriminatedUnion('do', [
   // `from`: where its marketplace is, which wasn't there; else `market`, that one's own word as it was there
-  z.strictObject({ do: z.literal('plugin-add'), id: Plugin, was: z.literal('absent'), from: SourceSchema.optional(), market: Word.optional(), accept: Accept }).refine(({ from, market }) => (from === undefined) !== (market === undefined)),
-  z.strictObject({ do: z.literal('plugin-update'), id: Plugin, was: Word, on: z.literal(true).optional() /* and turned on */, accept: Accept }),
+  z.strictObject({ do: z.literal('plugin-add'), id: Plugin, was: z.literal('absent'), from: SourceSchema.optional(), market: Word.optional(), accept: Accept, values: Options }).refine(({ from, market }) => (from === undefined) !== (market === undefined)),
+  z.strictObject({ do: z.literal('plugin-update'), id: Plugin, was: Word, on: z.literal(true).optional() /* and turned on */, accept: Accept, values: Options }),
+  z.strictObject({ do: z.literal('plugin-set'), id: Plugin, was: Word, values: ValuesSchema }),
   z.strictObject({ do: z.literal('marketplace-add'), id: Name, was: z.literal('absent'), from: SourceSchema }),
   z.strictObject({ do: z.enum(['plugin-on', 'plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
@@ -53,11 +61,13 @@ export const WHY_REFUSED = [
   'right', // the right to it went meanwhile
   'read-only', // the machine takes no change now
   'unwritten', // its beginning couldn't be written down
+  'values', // the plugin takes no such value
   'time', // it took too long and was ended
   'claude', // Claude Code there refused it
 ] as const;
 export type WhyRefused = (typeof WHY_REFUSED)[number];
-export const EndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_REFUSED).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
+/** `unset`: it is done, and its options weren't taken. */
+export const EndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_REFUSED).optional(), unset: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
 export type End = z.infer<typeof EndSchema>;
 
 /** The act's result, an end for each item in its order. */

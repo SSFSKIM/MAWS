@@ -23,7 +23,7 @@ const Why = z.strictObject({ side: Side, of: z.enum(UNTOLD) });
 const Newer = z.strictObject({ side: Side, at: z.number() }).nullable();
 const part = <T extends z.ZodType>(row: T) => z.strictObject({ read: z.strictObject({ here: z.boolean(), there: z.boolean() }), rows: z.array(row) });
 
-const Installed = z.strictObject({ version: z.string().nullable(), on: z.boolean(), runs: z.array(z.string()).nullable() /* what of it runs by itself; null: that isn't known */ });
+const Installed = z.strictObject({ version: z.string().nullable(), on: z.boolean(), runs: z.array(z.string()).nullable() /* what of it runs by itself; null: that isn't known */, options: z.literal(true).optional() /* it has options to set */ });
 const PluginSchema = z.strictObject({
   id: z.string(), is: Is,
   here: Installed.nullable(), there: Installed.nullable(),
@@ -83,7 +83,7 @@ function plugins(here: Look, there: Look): Beside['plugins'] {
     const faulty = t?.faulty === true && h?.faulty !== true;
     const is: State = h === null || t === null ? (h?.on === false ? 'same' : alone(h)) // to install it would turn it on
       : faulty || values.length > 0 || h.on !== t.on || (h.version !== null && t.version !== null && h.version !== t.version) ? 'different' : 'same';
-    const said = (row: typeof h) => row && { version: row.version, on: row.on, runs: row.runs };
+    const said = (row: typeof h) => row && { version: row.version, on: row.on, runs: row.runs, ...(row.options === true && { options: true as const }) };
     return { id, is, here: said(h), there: said(t), faulty, values };
   }) };
 }

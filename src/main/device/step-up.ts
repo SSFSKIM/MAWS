@@ -381,6 +381,8 @@ function sentenceOf(action: string): string | null {
       return 'Change who can reach a session on';
     case 'machine.restart':
       return 'Restart a part of MAWS on';
+    case 'machine.customize':
+      return 'Change plugins on';
     case 'forward.open':
       return 'Forward a port from';
     case 'artifacts.grantConnectorTool':
@@ -402,6 +404,15 @@ export function renderAction(a: Action, view: NamingView = null): StepUpPrompt {
   return renderNamed(a, machineNames(view));
 }
 
+/** RW10 G11: a list of changes thing by thing. An option can be a key, so it is told by its name; the look's key says nothing to a person and isn't told. */
+function customizeLines({ items }: Action['args']): string[] {
+  return (Array.isArray(items) ? (items as unknown[]) : []).map((item, at) => {
+    const { do: act, id, values, ...more } = item as Record<string, unknown>;
+    const names = typeof values === 'object' && values !== null ? Object.keys(values) : [];
+    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => name !== 'was' && name !== 'market').map(([name, value]) => `${name} ${json(value)}`), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : [])].join(', ');
+  });
+}
+
 function renderNamed(a: Action, names: ReadonlyMap<string, string>): StepUpPrompt {
   const machine = machineLabel(a.machine, names);
   const lines = [`Action: ${shown(a.action)}`, `Machine: ${machine.detail}`, `Org: ${shown(a.org)}`, `Device: ${shown(a.device)}`];
@@ -412,6 +423,7 @@ function renderNamed(a: Action, names: ReadonlyMap<string, string>): StepUpPromp
     const d = a.requestDigest;
     lines.push(`Request: ${shown(d.tool)} ${shown(d.request)} in session ${shown(d.session)}, input SHA-256 ${shown(d.input_sha256)}`);
   }
+  if (a.action === 'machine.customize') return { summary: `${sentenceOf(a.action)} ${machine.message}`, text: [...lines, ...customizeLines(a.args)].join('\n') };
   // An undefined value is absent from the canonical form the signature covers, so it is not shown either.
   for (const name of Object.keys(a.args).filter((key) => a.args[key] !== undefined).sort()) lines.push(`${/^[A-Za-z0-9_.-]+$/.test(name) ? name : json(name)}: ${json(a.args[name])}`);
   return { summary: `${sentenceOf(a.action) ?? `${shown(a.action)} on`} ${machine.message}`, text: lines.join('\n') };

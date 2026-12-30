@@ -102,6 +102,9 @@ export const BesideAnswerSchema = z.discriminatedUnion('is', [
 ]);
 export type BesideAnswer = z.infer<typeof BesideAnswerSchema>;
 
+export const PluginOptionSchema = z.strictObject({ name: z.string(), title: z.string(), secret: z.boolean(), several: z.boolean(), required: z.boolean(), set: z.boolean(), value: z.string().nullable() /* null: it isn't set, or is a secret */ });
+export type PluginOption = z.infer<typeof PluginOptionSchema>;
+
 export const commands = {
   'customization.inventory': { input: z.strictObject({ cwd: AbsolutePath.nullable() }), output: CustomizationInventorySchema, owner: 'engine-host' },
   'customization.serverEndpoints': { input: z.strictObject({ cwd: AbsolutePath.nullable() }), output: z.strictObject({ servers: z.array(CustomizationEndpointSchema), pluginServers: z.array(CustomizationPluginEndpointSchema).optional() /* UX wave U11h (§A): absent from an earlier build */ }), owner: 'engine-host' }, // P4-AGG M4, main-only
@@ -110,6 +113,8 @@ export const commands = {
   // machine, done here; its end where it can be ended; and the list is over, so this machine's chats read their plugins again
   'customization.apply': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative(), key: LookInputSchema.shape.key, item: ItemSchema }), output: EndSchema, owner: 'engine-host' },
   'customization.applyStop': { input: z.strictObject({ op: z.string().min(1).max(256), at: z.number().int().nonnegative() }), output: z.strictObject({ stopped: z.boolean() }), owner: 'engine-host' },
+  // and main's own (P2): the options of plugins of this Mac, as Claude Code tells them, a secret's without its value
+  'customization.options': { input: z.strictObject({ plugins: z.array(z.string().min(1).max(256)).max(256) }), output: z.strictObject({ plugins: z.record(z.string(), z.array(PluginOptionSchema)) }), owner: 'engine-host' },
   'customization.applied': { input: z.void(), output: z.void(), owner: 'engine-host' },
   // RW10 G11: another machine's setup beside this Mac's (src/main/machines/customized.ts), looked at now on both
   'customization.beside': { input: z.strictObject({ machine: MachineRefSchema }), output: BesideAnswerSchema, owner: 'main' },

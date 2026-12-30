@@ -5,9 +5,17 @@ import { MachineRefSchema } from '../machine/ref';
 import { EndSchema, ItemSchema } from './act';
 
 export type Do = z.infer<typeof ItemSchema>['do'];
-const DoSchema = z.enum(['plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove'] as const satisfies readonly Do[]);
+const DoSchema = z.enum(['plugin-add', 'plugin-update', 'plugin-on', 'plugin-off', 'plugin-set', 'plugin-remove', 'marketplace-add', 'marketplace-update', 'marketplace-remove'] as const satisfies readonly Do[]);
 const ThingSchema = z.strictObject({ do: DoSchema, id: z.string().min(1).max(256) });
 export type Thing = z.infer<typeof ThingSchema>;
+
+/**
+ * An option of a plugin beside its line. `copied`: this Mac's, and it goes with the line. `chosen`: this Mac's too, but it may
+ * be a key or lead to one, so it goes only if it is ticked by itself. `typed`: a secret, which is read nowhere: it can be
+ * typed for the machine. `there`: it can't be sent from here.
+ */
+export const OptionSchema = z.strictObject({ name: z.string(), title: z.string(), is: z.enum(['copied', 'chosen', 'typed', 'there']), value: z.string().nullable() /* a copied one's */, required: z.boolean() });
+export type Option = z.infer<typeof OptionSchema>;
 
 /**
  * One line of the list. `group`: it isn't there; it is behind this Mac's there, and nothing of it is lost; or it is
@@ -20,6 +28,7 @@ export const ListedSchema = ThingSchema.extend({
   from: z.string().nullable(), // where it comes from, where that is new to the machine
   runs: z.array(z.string()).nullable(), // what of it runs by itself there; null: that isn't known
   needs: z.array(z.string()), // the plugins that aren't there and come with it, as far as this Mac's own names them
+  options: z.array(OptionSchema),
   versions: z.strictObject({ here: z.string().nullable(), there: z.string().nullable() }).nullable(), // of an update
   on: z.boolean(), // it is turned on with it
   command: z.string().nullable(), // what its marketplace asks to run there, which was read and is agreed to with the list
@@ -37,7 +46,9 @@ export const ListAnswerSchema = z.discriminatedUnion('is', [
 ]);
 export type ListAnswer = z.infer<typeof ListAnswerSchema>;
 
-export const ChangeInputSchema = z.strictObject({ machine: MachineRefSchema, question: z.string(), ticked: z.array(z.number().int().nonnegative()).min(1).max(256) });
+export const ChangeInputSchema = z.strictObject({ machine: MachineRefSchema, question: z.string(), ticked: z.array(z.number().int().nonnegative()).min(1).max(256),
+  options: z.array(z.strictObject({ at: z.number().int().nonnegative(), name: z.string().max(128), value: z.string().max(8192).optional() /* typed; else this Mac's, which was ticked */ })).max(256).optional(),
+});
 /** `refused`: nothing was done there. `sent`: it left, and `customization.changing` says what comes of it. */
 export const ChangeAnswerSchema = z.discriminatedUnion('is', [z.strictObject({ is: z.enum(['over', 'sent']) }), z.strictObject({ is: z.literal('refused'), why: z.string() })]);
 export type ChangeAnswer = z.infer<typeof ChangeAnswerSchema>;
@@ -47,7 +58,7 @@ export const ChangingSchema = z.strictObject({
   sent: z.string(),
   stands: z.enum(['going', 'over', 'lost']),
   over: z.string().nullable(), // when it was known
-  things: z.array(ThingSchema.extend({ end: EndSchema.nullable() })),
+  things: z.array(ThingSchema.extend({ end: EndSchema.nullable(), asks: z.literal(true).optional() /* an option of it was left to be filled in */ })),
   now: z.number().int().nonnegative().nullable(), // the one at work
   stopping: z.boolean(),
   also: z.array(z.string()), // the plugins that came with them, by the look after it

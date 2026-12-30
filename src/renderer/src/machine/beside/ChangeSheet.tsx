@@ -2,15 +2,17 @@
 // one row alike: the machine by its name, each thing with what of it runs there, and one button. The list is main's
 // (src/main/machines/setups.ts), made from the look on the page, so what is ticked here is what goes.
 import { useId, useState, type ReactNode } from 'react';
-import type { ListAnswer, Listed, Thing } from '@shared/customized/list';
+import type { ListAnswer, Listed, Option, Thing } from '@shared/customized/list';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { Sheet, SheetForm } from '../../sessions/Sheet';
-import { CHOICE, DANGER, PRIMARY } from '../../sessions/ui';
-import { askedOf, CHANGE, lineOf, nameOf, whyNot } from './change-words';
+import { CHOICE, DANGER, FIELD, PRIMARY } from '../../sessions/ui';
+import { askedOf, CHANGE, lineOf, nameOf, optionWords, whyNot } from './change-words';
 
 type List = Extract<ListAnswer, { is: 'list' }>;
-interface Open { of: Thing | null; list: List; ticked: ReadonlySet<number>; note: string | null; sending: boolean }
+/** Options that were ticked or typed, by their line and name; what is typed is here alone, and gone with the sheet. */
+type Given = ReadonlyMap<string, { at: number; name: string; value?: string }>;
+interface Open { of: Thing | null; list: List; ticked: ReadonlySet<number>; given: Given; note: string | null; sending: boolean }
 export interface Change {
   /** `agreed`: the digest of the command that the thing's marketplace asks to run. */
   begin(of: Thing | null, agreed?: string): Promise<void>;
@@ -38,12 +40,13 @@ export function useChange({ machine, name, look, again, sent }: { machine: Machi
     let list = await ask(look, of, agreed);
     if (list?.is === 'none' && list.why === 'look') list = await ask(await again(), of, agreed); // another window looked since
     setMaking(false);
-    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).map(({ at }) => at)), note: null, sending: false });
+    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).map(({ at }) => at)), given: new Map(), note: null, sending: false });
     else setTold(whyNot(list?.why ?? 'failed', name));
   };
   const confirm = async (from: Open) => {
     setOpen({ ...from, sending: true, note: null });
-    const answer = await ipc.invoke('customization.change', { machine, question: from.list.question, ticked: [...from.ticked] });
+    const options = [...from.given.values()].filter(({ at, value }) => from.ticked.has(at) && value !== '');
+    const answer = await ipc.invoke('customization.change', { machine, question: from.list.question, ticked: [...from.ticked], ...(options.length > 0 && { options }) });
     const said = answer.ok ? answer.value : { is: 'refused' as const, why: 'failed' };
     if (said.is === 'refused' && said.why === 'step-up-cancelled') return setOpen((now) => now && { ...now, sending: false, note: whyNot(said.why, name) });
     setOpen(null);
@@ -52,21 +55,30 @@ export function useChange({ machine, name, look, again, sent }: { machine: Machi
   };
   return {
     begin, making, told,
-    dialog: open === null ? null : <Question name={name} open={open} onTick={(ticked) => setOpen({ ...open, ticked })} onConfirm={() => void confirm(open)} onClose={() => setOpen(null)} />,
+    dialog: open === null ? null : <Question name={name} open={open} onSet={(next) => setOpen({ ...open, ...next })} onConfirm={() => void confirm(open)} onClose={() => setOpen(null)} />,
   };
 }
 
 const ORDER = ['added', 'raised', 'otherwise', 'asked'] as const;
-function Question({ name, open, onTick, onConfirm, onClose }: { name: string; open: Open; onTick(ticked: ReadonlySet<number>): void; onConfirm(): void; onClose(): void }) {
-  const { of, list, ticked, note, sending } = open;
+/** Whether anything of a line goes: one of options alone needs one of them. */
+const says = (thing: Listed, given: Given): boolean => thing.do !== 'plugin-set' || thing.options.some(({ is, name }) => is === 'copied' || (given.has(`${thing.at} ${name}`) && given.get(`${thing.at} ${name}`)!.value !== ''));
+function Question({ name, open, onSet, onConfirm, onClose }: { name: string; open: Open; onSet(next: Partial<Pick<Open, 'ticked' | 'given'>>): void; onConfirm(): void; onClose(): void }) {
+  const { of, list, ticked, given, note, sending } = open;
   const about = useId();
   const { title, lead, act, danger } = askedOf(name, of, ticked.size);
   const groups = CHANGE.groups(name);
-  const tick = (at: number) => { const next = new Set(ticked); if (!next.delete(at)) next.add(at); onTick(next); };
+  const tick = (at: number) => { const next = new Set(ticked); if (!next.delete(at)) next.add(at); onSet({ ticked: next }); };
+  const give = (at: number, option: string, value: string | boolean) => {
+    const next = new Map(given);
+    if (value === false) next.delete(`${at} ${option}`);
+    else next.set(`${at} ${option}`, { at, name: option, ...(typeof value === 'string' && { value }) });
+    onSet({ given: next });
+  };
+  const going = list.things.filter((each) => ticked.has(each.at));
   const command = list.things.find((each) => each.command !== null)?.command ?? null;
   return (
     <Sheet title={title} describedBy={about} width="w-[min(620px,92vw)]" onClose={onClose} data-setup-change={of === null ? 'all' : of.do}>
-      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && ticked.size > 0} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? CHANGE.going(name) : null} submitClass={danger ? DANGER : PRIMARY}>
+      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && going.length > 0 && going.every((each) => says(each, given))} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? CHANGE.going(name) : null} submitClass={danger ? DANGER : PRIMARY}>
         <div id={about}>
           {note !== null && <p role="alert" className="m-0 mb-3 text-fg">{note}</p>}
           {lead !== null && <p className="m-0 mb-3 text-fg-muted">{lead}</p>}
@@ -74,7 +86,7 @@ function Question({ name, open, onTick, onConfirm, onClose }: { name: string; op
             {ORDER.map((group) => [group, list.things.filter((each) => each.group === group)] as const).filter(([, things]) => things.length > 0).map(([group, things]) => (
               <section key={group} aria-label={groups[group] || undefined} className="border-t border-border py-2.5">
                 {groups[group] !== '' && <h3 className="m-0 mb-1.5 text-ui-sm font-normal text-fg-muted">{groups[group]}</h3>}
-                <ul className="m-0 list-none p-0">{things.map((each) => <Line key={each.at} thing={each} machine={name} alone={of !== null} ticked={ticked.has(each.at)} onTick={() => tick(each.at)} />)}</ul>
+                <ul className="m-0 list-none p-0">{things.map((each) => <Line key={each.at} thing={each} machine={name} alone={of !== null} ticked={ticked.has(each.at)} onTick={() => tick(each.at)} given={given} onGive={(option, value) => give(each.at, option, value)} />)}</ul>
               </section>
             ))}
           </div>
@@ -91,11 +103,12 @@ function Question({ name, open, onTick, onConfirm, onClose }: { name: string; op
   );
 }
 
-function Line({ thing, machine, alone, ticked, onTick }: { thing: Listed; machine: string; alone: boolean; ticked: boolean; onTick(): void }) {
+function Line({ thing, machine, alone, ticked, onTick, given, onGive }: { thing: Listed; machine: string; alone: boolean; ticked: boolean; onTick(): void; given: Given; onGive(option: string, value: string | boolean): void }) {
   const { words, runs } = lineOf(thing, machine);
   const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{CHANGE.runs}</span> {runs}</>}</span>;
   const can = thing.no === null;
-  if (alone) return <li className="py-[3px]">{says}</li>;
+  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed').map((option) => <OptionLine key={option.name} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
+  if (alone) return <li className="py-[3px]">{says}{options}</li>;
   return (
     <li>
       <label className={`grid grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${can ? '' : 'text-fg-muted'}`}>
@@ -103,6 +116,31 @@ function Line({ thing, machine, alone, ticked, onTick }: { thing: Listed; machin
         <span className={`truncate ${ticked ? 'text-fg' : 'text-fg-muted'}`} title={thing.id}>{nameOf(thing)}</span>
         {says}
       </label>
+      {ticked && options}
     </li>
+  );
+}
+
+/** One option of a plugin that doesn't go by itself: a box for this Mac's, or a field for a secret. */
+function OptionLine({ option, machine, alone, given, onGive }: { option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
+  const id = useId();
+  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine)}</span>;
+  const grid = `grid items-baseline gap-x-2.5 py-1 ${alone ? 'grid-cols-[minmax(0,150px)_minmax(0,1fr)]' : 'grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)]'}`;
+  if (option.is === 'chosen') return (
+    <label className={alone ? 'grid grid-cols-[14px_minmax(0,136px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1' : `${grid} ml-6`}>
+      <input type="checkbox" aria-label={option.title} aria-describedby={id} className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={given !== undefined} onChange={(event) => onGive(event.target.checked)} />
+      <span className="truncate" title={option.name}>{option.title}</span>
+      {words}
+    </label>
+  );
+  return (
+    <div className={grid}>
+      {!alone && <span />}
+      <span className="truncate" title={option.name}>{option.title}</span>
+      <span className="flex min-w-0 flex-col gap-1">
+        <input type="password" autoComplete="off" spellCheck={false} aria-label={CHANGE.typed(option.title, machine)} aria-describedby={id} className={FIELD} value={given?.value ?? ''} onChange={(event) => onGive(event.target.value)} />
+        {words}
+      </span>
+    </div>
   );
 }

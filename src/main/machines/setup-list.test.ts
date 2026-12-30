@@ -6,6 +6,7 @@ import { beside } from '@shared/customized/beside';
 import type { Customized, Look } from '@shared/customized/contract';
 import type { Thing } from '@shared/customized/list';
 import { marksUnder } from '@shared/customized/marks';
+import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { laterOf, planOf, type Shown } from './setup-list';
 
@@ -91,6 +92,33 @@ it('names what comes with a plugin and isn’t there', () => {
   const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0'], ['needed@tools', '1.0.0']] }, { markets: [MINE], plugins: [['there@tools', '1.0.0']] });
   of.here.plugins.rows[0]!.needs = ['needed@tools', 'there@tools', 'else@other'];
   expect(lines(of).find(({ listed }) => listed.id === 'p@tools')!.listed.needs).toEqual(['needed@tools', 'else@other']);
+});
+
+it('has a plugin’s options by what may be said of each: the plain go along, one that may be a key alone, a secret only typed', () => {
+  const option = (name: string, value: string | null, more: Partial<PluginOption> = {}): PluginOption => ({ name, title: name.toUpperCase(), secret: false, several: false, required: false, set: value !== null, value, ...more });
+  const OPTIONS = [option('region', 'eu'), option('site', 'https://site.test/a'), option('token', 'sk-ant-PLANTED0123456789abcdef'), option('hook', 'https://site.test/a?key=PLANTED'), option('folder', '/home/me/PLANTED'), option('unset', null), option('key', null, { secret: true, set: true }), option('other', null, { secret: true }), option('tags', 'a, b', { several: true }), option('must', null, { required: true })];
+  const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0']] }, { markets: [MINE] });
+  const [line] = planOf({ ...of, options: { 'p@tools': OPTIONS } });
+  expect(line!.listed.options.map(({ name, is, value }) => [name, is, value])).toEqual([['region', 'copied', 'eu'], ['site', 'copied', 'https://site.test/a'], ['token', 'chosen', null], ['hook', 'chosen', null], ['folder', 'chosen', null], ['key', 'typed', null], ['tags', 'there', null], ['must', 'typed', null]]);
+  expect(line!.item).toMatchObject({ do: 'plugin-add', values: { region: 'eu', site: 'https://site.test/a' } });
+  expect(line!.own).toEqual({ token: 'sk-ant-PLANTED0123456789abcdef', hook: 'https://site.test/a?key=PLANTED', folder: '/home/me/PLANTED' });
+  expect(JSON.stringify([line!.listed, line!.item])).not.toContain('PLANTED');
+});
+
+it('brings an option that isn’t set there, and leaves one that is set otherwise to be ticked', () => {
+  const set = (values: Record<string, string>) => Object.entries(values).map(([name, value]) => ({ name, mark: mark(['plugin', 'p@tools', name], value) }));
+  const both = (here: Record<string, string>, there: Record<string, string>, version = '1.0.0') => {
+    const of = shown({ markets: [MINE], plugins: [['p@tools', '1.0.0']] }, { markets: [MINE], plugins: [['p@tools', version]] });
+    Object.assign(of.here.plugins.rows[0]!, { set: set(here), options: true });
+    of.there.plugins.rows[0]!.set = set(there);
+    of.beside = beside({ look: of.here, maws: { read: true, rows: [], connectors: [] } }, { look: of.there, maws: { read: true, rows: [], connectors: [] } });
+    const options = Object.entries(here).map(([name, value]): PluginOption => ({ name, title: name, secret: false, several: false, required: false, set: true, value }));
+    return planOf({ ...of, options: { 'p@tools': options } }).map(({ listed, item }) => [listed.group, listed.do, listed.ticked, item !== null && 'values' in item ? item.values : null]);
+  };
+  expect(both({ region: 'eu' }, {})).toEqual([['raised', 'plugin-set', true, { region: 'eu' }]]);
+  expect(both({ region: 'eu', zoom: '4' }, { region: 'us' })).toEqual([['otherwise', 'plugin-set', false, { region: 'eu', zoom: '4' }]]);
+  expect(both({ region: 'eu', zoom: '4' }, { region: 'us' }, '0.9.0'), 'with an update only what isn’t set there').toEqual([['raised', 'plugin-update', true, { zoom: '4' }]]);
+  expect(both({}, { region: 'us' })).toEqual([]);
 });
 
 it('agrees to a command only with the one that was read', () => {

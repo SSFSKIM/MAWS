@@ -299,7 +299,7 @@ async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<stri
   return {
     read: listed.length <= LOOK_BOUNDS.rows,
     rows: byId(listed.map((row, at) => ({
-      id: row.id, version: (row.readFromFolder === null ? row.version : (row.folderVersion ?? row.version))?.slice(0, LOOK_BOUNDS.name) ?? null, on: row.enabled, faulty: row.errors.length > 0, runs: runsOf(at), ...needsOf(row.id, at),
+      id: row.id, version: (row.readFromFolder === null ? row.version : (row.folderVersion ?? row.version))?.slice(0, LOOK_BOUNDS.name) ?? null, on: row.enabled, faulty: row.errors.length > 0, runs: runsOf(at), ...needsOf(row.id, at), ...(views[at]?.options === true && { options: true as const }),
       set: own === null ? null : Object.entries(record(record(configs[row.id])?.options) ?? {}).filter(([name]) => named(name)).map(([name, value]) => ({ name, mark: l.mark(['plugin', row.id, name], l.tilde(value)) })),
     }))),
   };

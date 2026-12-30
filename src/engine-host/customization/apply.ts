@@ -5,9 +5,10 @@
 // looked at again in that queue right before Claude Code is started: what isn't as it was shown is left. What came of it
 // is what the listing says afterwards, and Claude Code's own words are read here for the reason alone and go nowhere.
 import { createHash } from 'node:crypto';
-import { marketplaceWord, marksOfSource, pluginWord, type End, type Item, type WhyRefused } from '@shared/customized/act';
+import { marketplaceWord, marksOfSource, pluginWord, type End, type Item, type Values, type WhyRefused } from '@shared/customized/act';
 import { marksUnder } from '@shared/customized/marks';
 import type { HostOn } from '@shared/host/runtime';
+import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { PluginsOutcome } from '@shared/ipc/schema/plugins';
 import type { PluginsAction, PluginsActionInputs } from '@shared/plugins/cli';
 import type { BinaryCheck } from '../binary-info';
@@ -17,6 +18,10 @@ import { lookAtPlugins, type LookDeps } from './look';
 export interface ApplyDeps extends LookDeps {
   binary(): Promise<BinaryCheck>;
   one<A extends PluginsAction>(action: A, input: PluginsActionInputs[A], cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome>;
+  /** Sets a plugin's options, in the same queue. */
+  configure(plugin: string, values: Values, cwd: string, binary: string, check: PreRunCheck, ref: (opId: string) => void): Promise<PluginsOutcome>;
+  /** What Claude Code says of one's options. */
+  options(plugin: string, cwd: string): Promise<PluginOption[]>;
   cancel(opId: string): boolean;
   reloadAll(cwd: string): void;
 }
@@ -39,6 +44,7 @@ function endOf({ error }: Failed): End {
   }
   if (code === 'cancelled') return { is: 'stopped' };
   if (code === 'timeout') return refused('time');
+  if (failureCode === 'values_refused') return refused('values');
   if (failureCode === 'already_in_goal_state') return { is: 'already' };
   const said = `${failureCode ?? ''} ${message}`;
   if (/polic|managed settings|not allowed|blocked by/i.test(said)) return refused('org');
@@ -138,6 +144,19 @@ export class Applying {
       return refused('other-marketplace');
     };
 
+    /** Its options, once the rest is done; null: they were taken. */
+    const set = async (values: Values, check: PreRunCheck): Promise<End | null> => {
+      if (this.#stopped) return { is: 'stopped' };
+      const outcome = await this.deps.configure(item.id, values, cwd, binary, check, (opId) => { this.#opId = opId; });
+      this.#opId = null;
+      return outcome.ok ? null : endOf(outcome);
+    };
+
+    if (item.do === 'plugin-set') {
+      let halted: End | null = null;
+      const end = await set(item.values, async () => ((halted = halts(await look())) === null ? null : HALTED));
+      return halted ?? end ?? { is: 'done' };
+    }
     if (item.do === 'marketplace-add') {
       const end = await brought(item.id, item.from);
       if (end !== null) return end;
@@ -164,7 +183,9 @@ export class Applying {
         if (on !== null && on.is !== 'already') return on;
       }
     }
-    return there(await look()) === false ? refused('claude') : { is: 'done' };
+    if (there(await look()) === false) return refused('claude');
+    if (item.do !== 'plugin-add' && item.do !== 'plugin-update') return { is: 'done' };
+    return item.values === undefined || (await set(item.values, () => Promise.resolve(null))) === null ? { is: 'done' } : { is: 'done', unset: true };
   }
 }
 
@@ -175,6 +196,13 @@ export function registerApply(on: HostOn, deps: ApplyDeps): void {
   const applying = new Applying(deps);
   on('customization.apply', async ({ op, at, key, item }) => applying.one(tokenOf(op, at), key, item));
   on('customization.applyStop', async ({ op, at }) => ({ stopped: applying.stop(tokenOf(op, at)) }));
+  on('customization.options', async ({ plugins }) => {
+    const env = await deps.captureEnv();
+    const told: [string, PluginOption[]][] = [];
+    const next = plugins.values(); // each is a run of Claude Code: a few at a time
+    await Promise.all(Array.from({ length: 4 }, async () => { for (const id of next) told.push([id, await deps.options(id, env.HOME || '/').catch(() => [])]); }));
+    return { plugins: Object.fromEntries(told) };
+  });
   on('customization.applied', async () => {
     const env = await deps.captureEnv();
     deps.reloadAll(env.HOME || '/');

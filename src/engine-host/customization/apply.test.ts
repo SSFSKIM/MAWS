@@ -6,13 +6,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { EndSchema, marketplaceWord, pluginWord, type Item } from '@shared/customized/act';
 import { marksUnder } from '@shared/customized/marks';
-import { commandLine } from '@shared/plugins/cli';
+import { commandLine, configureLine, optionsLine } from '@shared/plugins/cli';
 import type { StubPlugin, StubState } from '../../../test/support/plugin-cli-stub';
-import { marketplacesOf, mutationOutcome, pluginRowsOf } from '../plugins/cli-result';
+import { configureOutcome, marketplacesOf, mutationOutcome, optionsOf, pluginRowsOf } from '../plugins/cli-result';
 import { Applying, type ApplyDeps } from './apply';
 import { lookAtPlugins } from './look';
 
-const { run } = createRequire(__filename)('../../../test/support/plugin-cli-script.js') as { run(argv: string[], state: StubState, ctx: { cwd: string; configHome: string }): { stdout: string; stderr: string; code: number; state: StubState } };
+const { run } = createRequire(__filename)('../../../test/support/plugin-cli-script.js') as { run(argv: string[], state: StubState, ctx: { cwd: string; configHome: string; input?: string | undefined }): { stdout: string; stderr: string; code: number; state: StubState } };
 const KEY = 'a'.repeat(64);
 const mark = marksUnder(KEY);
 const plugin = (name: string, version = '1.0.0', more: Partial<StubPlugin> = {}): StubPlugin => ({ name, version, description: null, ...more });
@@ -32,8 +32,8 @@ beforeEach(async () => {
 });
 afterEach(() => rm(home, { recursive: true, force: true }));
 
-const claude = (argv: string[]) => {
-  const out = run(argv, state, { cwd: home, configHome: join(home, '.claude') });
+const claude = (argv: string[], input?: string) => {
+  const out = run(argv, state, { cwd: home, configHome: join(home, '.claude'), input });
   state = out.state;
   return out;
 };
@@ -51,6 +51,15 @@ const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
     ran.push(argv.slice(1).join(' '));
     return mutationOutcome(claude(argv));
   },
+  configure: async (id, values, _cwd, _binary, check, ref) => {
+    ref('op');
+    meanwhile();
+    const refused = await check();
+    if (refused !== null) return refused;
+    ran.push(configureLine(id).slice(1).join(' '));
+    return configureOutcome(claude(configureLine(id), JSON.stringify(values)));
+  },
+  options: (id) => Promise.resolve(optionsOf(claude(optionsLine(id)))),
   cancel: () => true, reloadAll: () => {}, ...over,
 });
 /** The words of what is there now, as a look would have them. */
@@ -158,15 +167,40 @@ it('says why in a word of its own, and passes on nothing Claude Code printed but
 
 it('is stopped where it is, and only by who asked for it', async () => {
   const cancelled: string[] = [];
-  let applying!: Applying;
+  let applying: Applying | null = null;
   const one: ApplyDeps['one'] = (_action, _input, _cwd, _binary, _check, ref) => {
     ref('op');
-    expect(applying.stop('another')).toBe(false);
-    expect(applying.stop('op 0')).toBe(true);
+    expect(applying!.stop('another')).toBe(false);
+    expect(applying!.stop('op 0')).toBe(true);
     return Promise.resolve({ ok: false, error: { code: 'cancelled', message: '', failureCode: null, shownCommand: null } });
   };
   applying = new Applying(deps({ one, cancel: (opId) => cancelled.push(opId) > 0 }));
   expect(await applying.one('op 0', KEY, add('sketch-kit@tide-tools', 'tide-tools/plugins'))).toEqual({ is: 'stopped' });
   expect(cancelled).toEqual(['op']);
-  expect(applying.stop('op 0')).toBe(false);
+  expect(applying!.stop('op 0')).toBe(false);
+});
+
+it('sets a plugin’s options once it is there, says when they weren’t taken, and quotes nothing', async () => {
+  const userConfig = { region: { type: 'string', title: 'Region' }, zoom: { type: 'number', title: 'Zoom' }, key: { type: 'string', title: 'API key', sensitive: true, required: true }, tags: { type: 'string', title: 'Tags', multiple: true } };
+  const [market] = state.marketplaces;
+  market!.plugins.push(plugin('maps', '1.0.0', { userConfig }));
+  const add = async (values?: Record<string, string>): Promise<Item> => ({ do: 'plugin-add', id: 'maps@tide-tools', was: 'absent', market: (await shown()).marketplace('tide-tools'), ...(values && { values }) });
+  const act = async (item: Item) => EndSchema.parse(await new Applying(deps()).one('op 0', KEY, item));
+  expect(await act(await add({ region: 'eu', key: 'PLANTED-key' }))).toEqual({ is: 'done' });
+  expect(state.options).toEqual({ 'maps@tide-tools': { region: 'eu', key: 'PLANTED-key' } });
+  expect(ran).toEqual(['install maps@tide-tools --scope user --json', 'configure maps@tide-tools --values-stdin --json']);
+  expect(await deps().options('maps@tide-tools', home)).toEqual([
+    { name: 'region', title: 'Region', secret: false, several: false, required: false, set: true, value: 'eu' }, { name: 'zoom', title: 'Zoom', secret: false, several: false, required: false, set: false, value: null },
+    { name: 'key', title: 'API key', secret: true, several: false, required: true, set: true, value: null }, { name: 'tags', title: 'Tags', secret: false, several: true, required: false, set: false, value: null },
+  ]);
+  const set = async (values: Record<string, string>, was?: string): Promise<Item> => ({ do: 'plugin-set', id: 'maps@tide-tools', was: was ?? (await shown()).plugin('maps@tide-tools'), values });
+  expect(await act(await set({ zoom: '4' }))).toEqual({ is: 'done' });
+  expect(await act(await set({ zoom: 'PLANTED-word' }))).toEqual({ is: 'refused', why: 'values' });
+  const was = (await shown()).plugin('maps@tide-tools');
+  meanwhile = () => void (state.installed.find(({ id }) => id === 'maps@tide-tools')!.version = '1.1.0');
+  expect(await act(await set({ zoom: '5' }, was)), 'another by the time it is its turn').toEqual({ is: 'changed' });
+  expect(state.options!['maps@tide-tools']!.zoom).toBe('4');
+  meanwhile = () => {};
+  state.installed = state.installed.filter(({ id }) => id !== 'maps@tide-tools');
+  expect(await act(await add({ nobody: 'x' })), 'it is there without them').toEqual({ is: 'done', unset: true });
 });

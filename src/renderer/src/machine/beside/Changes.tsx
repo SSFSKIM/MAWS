@@ -81,26 +81,34 @@ export function UnderWay({ changing, name, up, onStop }: { changing: Changing; n
   );
 }
 
-/** What came of the last one, over how the machine is now. `read`: the command that a marketplace asks to run is read, and agreed to or not. */
-export function CameOfIt({ changing, name, read }: { changing: Changing; name: string; read: ((thing: Thing, digest: string) => void) | null }) {
+/** What came of the last one, over how the machine is now. `begin`: what is left is asked about, a command by its digest. `fills`: the plugin's options can be. */
+export function CameOfIt({ changing, name, begin, fills }: { changing: Changing; name: string; begin: ((thing: Thing, digest?: string) => void) | null; fills(id: string): boolean }) {
   const ends = changing.things.map((thing) => ({ thing, ...endOf(thing, name, changing.stands) }));
   const of = (part: EndPart) => ends.filter((each) => each.part === part);
+  const next = ({ thing }: (typeof ends)[number]): { label: string; name: string; go(): void } | null => {
+    const command = thing.end?.command;
+    if (begin === null) return null;
+    if (command !== undefined) return { label: CHANGE.read, name: CHANGE.readOf(nameOf(thing)), go: () => begin({ do: thing.do, id: thing.id }, command.sha256) };
+    return thing.end?.is === 'done' && fills(thing.id) ? { label: CHANGE.fill, name: CHANGE.fillOf(nameOf(thing)), go: () => begin({ do: 'plugin-set', id: thing.id }) } : null;
+  };
   const done = [...of('done').map(({ thing }) => nameOf(thing)), ...changing.also.map((id) => nameOf({ do: 'plugin-add', id }))];
   return (
     <>
       {(['undone', 'yours', 'unknown'] as const).map((part) => of(part).length > 0 && (
         <Part key={part} label={CHANGE.parts[part]} name={part}>
           <ul className="m-0 list-none p-0">
-            {of(part).map(({ thing, words }) => (
-              <li key={`${thing.do} ${thing.id}`} className="flex min-w-0 items-start gap-2.5 px-2 py-[5px]">
+            {of(part).map((each) => {
+              const { thing, words } = each;
+              const act = next(each);
+              return <li key={`${thing.do} ${thing.id}`} className="flex min-w-0 items-start gap-2.5 px-2 py-[5px]">
                 <span className="flex h-5 shrink-0 items-center">{part === 'undone' ? <Warning /> : <Ring />}</span>
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate" title={thing.id}>{nameOf(thing)}</span>
                   <span className="text-ui-sm text-fg-muted">{words}</span>
                 </span>
-                {thing.end?.command !== undefined && read !== null && <button type="button" aria-label={CHANGE.readOf(nameOf(thing))} className={`${ROW_ACT} ml-auto shrink-0`} onClick={() => read({ do: thing.do, id: thing.id }, thing.end!.command!.sha256)}>{CHANGE.read}</button>}
-              </li>
-            ))}
+                {act !== null && <button type="button" aria-label={act.name} className={`${ROW_ACT} ml-auto shrink-0`} onClick={act.go}>{act.label}</button>}
+              </li>;
+            })}
           </ul>
         </Part>
       ))}

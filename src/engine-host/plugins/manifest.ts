@@ -713,6 +713,7 @@ export async function readManifestView(key: ManifestItemRef, anchors: ManifestAn
     view.marketplaceVersion = listed?.version ?? null;
     const needs = [...new Set([file, entry].flatMap((from) => needsOf(from?.dependencies)))];
     if (needs.length > 0) view.needs = needs;
+    if ([file, entry].some((from) => isRecord(from?.userConfig) && Object.keys(from.userConfig).length > 0)) view.options = true;
 
     // what it contains, in the order What's inside summarises it
     if (plugin !== null) {
