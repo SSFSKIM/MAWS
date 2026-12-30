@@ -151,7 +151,7 @@ This document had its one architectural review on 30 December: ten findings, all
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| H1 | spec | — | — | not-dispatched | X12 lands first |
+| H1 | spec | `c5cd9af1ed` | `rw11-h1` | in-flight | X12 lands first |
 | H2 | direct | — | — | not-dispatched | H1's X12, H3's attempt |
 | H3 | spec | `fd0423dc11` | `rw11-h3` | in-flight | The attempt lands first |
 | H5 | spec | — | — | not-dispatched | H1's X12, H3 |
