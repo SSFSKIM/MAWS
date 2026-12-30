@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { SessionRecord } from '@shared/graph/session';
 import type { AcquireOutcome } from '@shared/sessions/setup';
 import { advancePoint, pointFileName, pointOf, readPointFile } from '@shared/sessions/point';
-import type { PressedOn, Undelivered, WakingWhy } from '@shared/sessions/waking';
+import { undeliveredWhy, type PressedOn, type Undelivered, type WakingWhy } from '@shared/sessions/waking';
 import { transcriptPathOf } from './context';
 import type { Setup } from './setup-steps';
 
@@ -32,24 +32,8 @@ export async function pressedWake(s: Setup, userData: string, record: SessionRec
 
 /** An acquisition's end as what became of the press's words; null: the session is ready for them. */
 export function undeliveredOf(outcome: AcquireOutcome): Undelivered | null {
-  const no = (why: WakingWhy, said?: string): Undelivered => ({ step: 'undelivered', why, ...(said !== undefined && { said }) });
-  switch (outcome.status) {
-    case 'ready':
-      return null;
-    case 'needs_trust':
-      return no('trust');
-    case 'relay_unreachable':
-      return no('relay');
-    case 'held':
-      return no('elsewhere');
-    case 'archived':
-      return no('archived');
-    case 'missing_directory':
-      return no('cwd');
-    case 'refused':
-      return outcome.reason === 'no_engine_session' ? no('moved') : no('failed', outcome.message);
-    case 'invalid':
-    case 'failed':
-      return no('failed', outcome.message);
-  }
+  if (outcome.status === 'ready') return null;
+  if (outcome.status === 'refused' && outcome.reason === 'no_engine_session') return { step: 'undelivered', why: 'moved' };
+  const why = undeliveredWhy(outcome.status);
+  return { step: 'undelivered', why, ...(why === 'failed' && 'message' in outcome && { said: outcome.message }) };
 }

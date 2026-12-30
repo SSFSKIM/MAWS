@@ -35,7 +35,7 @@ export function fakeIntents(invoke: (name: string, input: unknown, opts?: unknow
     if (!answer.ok) {
       const issues = answer.error.issues as { unknown?: unknown } | undefined;
       const unsure = answer.error.code === 'timeout' || issues?.unknown !== undefined;
-      return set(id, unsure ? { stands: 'unknown', why: unknownWords(null) } : { stands: 'not-sent', why: notSentWords(answer.error.message) });
+      return set(id, unsure ? { stands: 'unknown', why: unknownWords(null) } : { stands: 'not-sent', why: notSentWords(answer.error.message), code: ((answer.error.issues as { refusal?: string } | null | undefined)?.refusal ?? null) });
     }
     const value = (answer.value ?? {}) as { state?: string; reason?: string; message?: string; uuid?: string; messageUuid?: string; queueId?: string };
     if (value.state === 'refused') return set(id, { stands: 'not-sent', why: notSentWords(value.reason ?? value.message ?? '') });

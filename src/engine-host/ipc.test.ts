@@ -1386,6 +1386,44 @@ describe('maws.* commands (E1 M1)', () => {
     await host.ipc.table.get(id)!.exited;
   });
 
+  // RW10 G2: an app from before `pressed` starts the session again for a stale press and seals it for the launch it then
+  // finds. An act pressed on launch 1 that arrives at launch 3 is refused here, and nothing of it reaches the engine.
+  it('a stale answer to an ask, and a stale Stop of a task, reach nothing of a later launch', async () => {
+    const transports: ScriptedTransport[] = [];
+    const host = engineHost({ spawn: () => (transports.push(scriptedTransport({ onWrite: autoResponder(handshakeResponder()) })), transports.at(-1)!), checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
+    const id = 'app-ipc' as AppSessionId;
+    const launch = async (n: number) => {
+      await host.call('session.launch', { spec: spec() });
+      await until(() => transports.length === n && host.statuses(id).at(-1)?.process === 'ready', `launch ${n} ready`);
+      return transports[n - 1]!;
+    };
+    const one = await launch(1);
+    const question = { id: 'q1', question: 'Proceed?', modality: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] };
+    const asked = (name: string, tool: string) => ({ type: 'control_request', request_id: name, request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ask', arguments: { blocking: true, questions: [question] }, _meta: { 'claudecode/toolUseId': tool } } } } });
+    one.push(asked('mcp-1', 'toolu_one'));
+    one.push({ type: 'system', subtype: 'task_started', task_id: 'task-one', task_type: 'local_bash', description: 'a build' });
+    await until(() => host.ipc.table.get(id)!.asks().length === 1 && host.ipc.table.get(id)!.hasTask('task-one'), 'the ask and the task of launch 1');
+    for (const n of [2, 3]) {
+      transports.at(-1)!.exit(0);
+      await host.ipc.table.get(id)!.exited;
+      await launch(n);
+    }
+    const three = transports[2]!;
+    three.push(asked('mcp-3', 'toolu_three'));
+    three.push({ type: 'system', subtype: 'task_started', task_id: 'task-three', task_type: 'local_bash', description: 'another build' });
+    await until(() => host.ipc.table.get(id)!.asks().length === 1 && host.ipc.table.get(id)!.hasTask('task-three'), 'the ask and the task of launch 3');
+    const wrote = three.writes.length;
+    const answers = [{ id: 'q1', question: 'Proceed?', status: 'answered' as const, value: ['Yes'] }];
+    expect(await host.call('maws.ask.answer', { appSessionId: id, askId: 'toolu_one', answers })).toEqual({ outcome: 'not_pending' });
+    await expect(host.call('session.stopTask', { appSessionId: id, taskId: 'task-one' as never })).rejects.toMatchObject({ ipcError: { message: 'That task had already ended.', issues: { refusal: 'not-live' } } });
+    expect(three.writes.length).toBe(wrote);
+    expect(host.ipc.table.get(id)!.asks()).toHaveLength(1);
+    void host.call('session.stopTask', { appSessionId: id, taskId: 'task-three' as never }).catch(() => {}); // the script doesn’t answer it
+    await until(() => three.requestsOf('stop_task').length === 1, 'the Stop of its own task');
+    three.exit(0);
+    await host.ipc.table.get(id)!.exited;
+  });
+
   // G6: the pending ask is host memory, so a window that reloads (and so lost everything it held) lists it again and
   // answers it; answers that do not fit are invalid input and change nothing
   it('lists a pending ask to any caller and answers it by command; a mismatched answer is invalid_input', async () => {

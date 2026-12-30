@@ -18,7 +18,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { Intent, IntentSend } from '@shared/ipc/schema/intent';
-import { LINE_AFTER_MS, notSentWords } from '@shared/intent/words';
+import { LINE_AFTER_MS, notSentWords, STOPPED_THERE } from '@shared/intent/words';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
 import { beganHere, handing, intentOf, pressHere, standLine, tellWords } from '../stores/intents';
 import { rowsGiven } from './rows';
@@ -81,12 +81,13 @@ function takeTurn(to: AppSessionId): { before: Promise<void>; over(): void } {
 
 interface Way { take(): void; taken(): boolean; answer(result: HumanPromptResult, error?: unknown): void }
 
-async function run(client: MawsBridge, one: { id: string; press: number }, input: Pick<PressInput, 'to' | 'conversation' | 'box'>, go: Go, way: Way): Promise<void> {
+async function run(client: MawsBridge, one: { id: string; press: number }, input: Pick<PressInput, 'to' | 'conversation' | 'box'> & { resume?: true | undefined }, go: Go, way: Way): Promise<void> {
   const { id } = one;
   const turn = takeTurn(input.to);
   let handed = false;
   let unknown = false;
   let theirs: string | undefined; // the command's own words for why it did not go, which main's record says already
+  let stopped = false; // a person stopped its session there: its line alone asks whether to start it (RW10 G2)
   let less = false; // some of it is in the session already
   const press: Press = {
     id,
@@ -108,12 +109,14 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
     },
     async send(name, asked) {
       handed = true;
-      const sent = client.invoke('intent.send', { ...one, name, input: asked });
+      // RW10 G2: the person said to start what was stopped there
+      const sent = client.invoke('intent.send', { ...one, name, input: input.resume && (name === 'session.send' || name === 'session.steer') ? { ...asked, resume: 'stopped' as const } : asked });
       turn.over();
       const answered = await sent;
       const result = (answered.ok ? answered.value : answered) as CommandResult<typeof name>;
       unknown = unsure(result);
       theirs = reasonIn(result);
+      stopped = !result.ok && (result.error.issues as { refusal?: unknown } | null | undefined)?.refusal === STOPPED_THERE;
       return result;
     },
   };
@@ -163,7 +166,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
   }
   // main's record has the reason; what this window knows better of it is told: whom to ask, and what went in before
   if (!unknown && why !== undefined && (less || (!failed && why !== theirs))) void end('not-sent', notSentWords(why));
-  if (input.box !== undefined || unknown || less) return way.take();
+  if (input.box !== undefined || unknown || less || stopped) return way.take();
   if (!way.taken()) void client.invoke('intent.close', { ...one, as: 'edit' }); // its field says it, and keeps the words
   way.answer(result, error);
 }
@@ -217,5 +220,5 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
 }
 
 /** Send again: main gave this window the message as a new press (`intent.again`); its line stands. */
-export const pressAgain = (client: MawsBridge, intent: Intent, conversation: string | null, go: Go, box: PressedBox): Promise<void> =>
-  run(client, { id: intent.id, press: intent.press }, { to: intent.to as AppSessionId, conversation, box }, go, { take: () => {}, taken: () => true, answer: () => {} });
+export const pressAgain = (client: MawsBridge, intent: Intent, conversation: string | null, go: Go, box: PressedBox, resume?: true): Promise<void> =>
+  run(client, { id: intent.id, press: intent.press }, { to: intent.to as AppSessionId, conversation, box, resume }, go, { take: () => {}, taken: () => true, answer: () => {} });

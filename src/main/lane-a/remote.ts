@@ -69,13 +69,14 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { GRACE_MS } from '@shared/intent/words'; // RW6
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
-import type { CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, EventName, EventPayload, Shown } from '@shared/ipc/schema';
+import { STARTED_AGAIN, wakingWords } from '@shared/sessions/waking'; // RW10 G2
 import { failureWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
 import { onThisChannel } from '../machines/remote/this-channel';
-import { REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
+import { REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, STOPS_ANY, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
 import { modeOf } from '@shared/lane-a/mode';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
@@ -91,7 +92,7 @@ import type { StatedSessions } from '../sessions/stated';
 import type { KeptSessions } from '../sessions/kept';
 import { KeptView } from './kept-view';
 import { controlOf, linkView, sendFate } from './remote-outcomes';
-import { NO_BRIDGE, RemoteFold, type StatusRead } from './remote-state';
+import { NO_BRIDGE, NOT_RUNNING, RemoteFold, type StatusRead } from './remote-state';
 
 export type LaneACommand = Extract<CommandName, `laneA.${string}`>;
 type LaneAEvent = Extract<EventName, `laneA.${string}`>;
@@ -318,7 +319,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const w = primary(s);
     if (w === null) return null;
     const deliveries = [...s.deliveries.values()].map((d): LaneADelivery => ({ key: d.key, at: d.at, state: d.state, ...(d.uuid !== undefined && { uuid: d.uuid }), ...(d.reason !== undefined && { reason: d.reason }), ...(d.code !== undefined && { code: d.code }) }));
-    return w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    const state = w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted: [...s.accepted] });
+    return state.reason === NOT_RUNNING ? { ...state, reason: wakingWords('no-wake', s.link.name) } : state; // RW10 G2: G8 starts one
   }
 
   /**
@@ -363,7 +365,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (s === null || state === null) return refused('no-bridge', NOT_OPEN);
     const link = state.link!;
     if (link.reason !== null) return refused(link.refusal !== null ? 'refused' : link.clientClass === 'web-cards' ? 'class' : 'offline', link.reason);
-    if (state.bridge !== 'live' || state.launch === null) return refused('no-bridge', state.reason ?? NO_BRIDGE);
+    if (state.bridge !== 'live' || state.launch === null) return refused(state.reason === wakingWords('no-wake', s.link.name) ? 'no-wake' : 'no-bridge', state.reason ?? NO_BRIDGE);
     const op = rpc === null ? undefined : OP_OF[rpc];
     if (op !== undefined && !state.ops.includes(op)) return refused('unsupported', `not in this session’s sminos${state.sminos === null ? '' : ` (${state.sminos})`}`);
     return { s, state, launch: state.launch };
@@ -381,7 +383,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       if (!attempt.open()) return refused('withdrawn', 'it was taken back before it went');
       const live = liveFor(s, rpc);
       if ('s' in live || now() >= attempt.pressedAt + GRACE_MS) return live;
-      if (live.state !== 'refused' || (live.code !== 'offline' && live.code !== 'no-bridge') || s.watches.size === 0) return live;
+      if (live.state !== 'refused' || (live.code !== 'offline' && live.code !== 'no-bridge' && live.code !== 'no-wake') || s.watches.size === 0) return live;
       await new Promise((resolve) => setTimeout(resolve, LIVE_LOOK_MS));
     }
   }
@@ -419,26 +421,28 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     });
   }
 
-  async function control(s: Session | null, rpc: string, args: Fields = {}, target?: string, by: { attempt?: Attempt; client?: ClientRef } = {}): Promise<ControlResult> {
+  /** `shown` (RW10 G2): what the window it was pressed in showed: the act is that launch's, and no other's. */
+  async function control(s: Session | null, rpc: string, args: Fields = {}, target?: string, by: { attempt?: Attempt; client?: ClientRef; shown?: Shown | null } = {}): Promise<ControlResult> {
     const live = await liveWithin(s, rpc, by.attempt);
     if (!('s' in live)) return live;
+    if (by.shown === null || (by.shown !== undefined && by.shown.launch !== live.launch)) return refused('context', by.shown?.launch == null ? NOT_OPEN : STARTED_AGAIN(live.s.link.name));
     return controlOf(await act(live, rpc, args, { target, ...by }), live.s.link.name, rpc);
   }
 
   /**
    * RW6: a Stop on what the window showed, held against the state every window of the session draws. An sminos before
-   * `interrupt.turn` stops the launch's running turn, whichever that is as the command lands. Every refusal here is the
-   * whole sentence, as main's are for a remote Stop.
+   * `interrupt.turn` would stop the launch's running turn, whichever that is as the command lands, so none is sent to one
+   * (RW10 G2). Every refusal here is the whole sentence, as main's are for a remote Stop.
    */
   async function interrupt(s: Session | null, presented: LaneAPresentedStop | undefined, client: ClientRef): Promise<ControlResult> {
     const live = liveFor(s, 'interrupt');
     if (!('s' in live)) return live;
-    if (presented === undefined) return control(s, 'interrupt', {}, undefined, { client });
     const machine = live.s.link.name;
+    if (presented === undefined) return refused('not-presented', failureWords('session.interrupt', NOT_OPEN));
     const stale = staleStop(presented, live.state, machine);
     if (stale !== null) return refused(stale.code, failureWords('session.interrupt', stale.message));
-    const compares = live.state.controls[TURN_CONTROL]?.available === true;
-    const result = await control(s, 'interrupt', compares && typeof presented.turn === 'string' ? { turn: presented.turn } : {}, undefined, { client });
+    if (live.state.controls[TURN_CONTROL]?.available !== true || typeof presented.turn !== 'string') return refused('not-offered', failureWords('session.interrupt', STOPS_ANY(machine)));
+    const result = await control(s, 'interrupt', { turn: presented.turn }, undefined, { client });
     // the machine's own refusals of the launch sealed, and of the turn named
     return result.state === 'refused' && (result.code === 'context' || result.code === 'turn-ended') ? refused(result.code, failureWords('session.interrupt', TURN_ENDED(machine))) : result;
   }
@@ -832,9 +836,9 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     return { outcome: 'refused', code: result.code, message: result.message };
   }
 
-  async function model(s: Session | null, change: { model?: string | null; effort?: string | null }): Promise<ControlResult> {
+  async function model(s: Session | null, change: { model?: string | null; effort?: string | null }, shown: Shown | null): Promise<ControlResult> {
     // Only what changed: sminos's RPC keeps the other from a live read under its own per-session lock.
-    const result = await control(s, 'model', { ...(change.model !== undefined && { model: change.model }), ...(change.effort !== undefined && { effort: change.effort }) });
+    const result = await control(s, 'model', { ...(change.model !== undefined && { model: change.model }), ...(change.effort !== undefined && { effort: change.effort }) }, undefined, { shown });
     if (s !== null && s.watches.size > 0 && result.state !== 'refused') void hydrate(s);
     return result;
   }
@@ -852,6 +856,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       throw new Error(REVOKED_WORDS(link.name));
     }
     const s = sessionOf(link, id, name === 'laneA.watch');
+    const shown = ctx.shown ?? null; // RW10 G2
     switch (name) {
       case 'laneA.state':
         return s === null ? null : stateOf(s);
@@ -880,17 +885,17 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.answer':
         return answer(s, String(input.request), input.answer as RequestAnswer, ctx.client, input.presented as LaneAPresentedAnswer | undefined);
       case 'laneA.model':
-        return model(s, input as { model?: string | null; effort?: string | null });
+        return model(s, input as { model?: string | null; effort?: string | null }, shown);
       case 'laneA.command':
         return control(s, 'command', { name: input.name, ...(input.args !== '' && { args: input.args }) }, String(input.name), { attempt: ctx.attempt });
       case 'laneA.btw':
-        return control(s, 'btw', { prompt: input.prompt });
+        return control(s, 'btw', { prompt: input.prompt }, undefined, { shown });
       case 'laneA.compact':
-        return control(s, 'compact', input.instructions === undefined ? {} : { instructions: input.instructions });
+        return control(s, 'compact', input.instructions === undefined ? {} : { instructions: input.instructions }, undefined, { shown });
       case 'laneA.stopAgent':
-        return control(s, 'stop-agent', { agentId: input.agentId }, String(input.agentId));
+        return control(s, 'stop-agent', { agentId: input.agentId }, String(input.agentId), { shown });
       case 'laneA.tell':
-        return control(s, 'tell', { agentId: input.agentId, text: input.text }, String(input.agentId));
+        return control(s, 'tell', { agentId: input.agentId, text: input.text }, String(input.agentId), { shown });
       case 'laneA.stopTask':
         return refused('unsupported', STOP_TASK_GAP);
       case 'laneA.media':

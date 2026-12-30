@@ -408,7 +408,7 @@ export class Actions {
    * here, so an end in between leaves an id that never came. A right taken away while it starts keeps the words back.
    */
   async #pressed(channel: RemoteChannel, { action }: ActMessage, decision: Granted, fingerprint: string, dispatch: EndpointServices['dispatch']): Promise<unknown> {
-    const { appSessionId, conversation, content, uploads, resume } = action.args as CommandInput<'session.send.waking'>;
+    const { appSessionId, conversation, content, uploads, resume, steer } = action.args as CommandInput<'session.send.waking'>;
     const { opId, opCreated } = action;
     const undelivered = (why: WakingWhy) => ({ state: 'done', result: { step: 'undelivered', why } });
     const target = decision.target;
@@ -429,7 +429,7 @@ export class Actions {
     if (engineSessionId !== conversation) return undelivered('moved');
     if (this.#stopping || decision.stands?.() === false) return undelivered('busy');
     const answer = await dispatch('engine-host', 'host.op', {
-      opId, opCreated, member: channel.member, device: channel.device, fingerprint, name: 'session.send', context: { launchId, engineSessionId }, input: read.args,
+      opId, opCreated, member: channel.member, device: channel.device, fingerprint, name: steer ? 'session.steer' : 'session.send', context: { launchId, engineSessionId }, input: read.args,
     });
     if (!answer.ok) return { state: 'unknown', reason: answer.error.code };
     this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));

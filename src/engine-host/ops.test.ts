@@ -333,12 +333,13 @@ describe('through the engine host’s handlers (a replayed session)', () => {
     expect(await host.call('host.op', answer('op-answer-00000002', { context: { ...context, launchId: 'an-earlier-launch' } }))).toEqual({ state: 'refused', reason: 'context' });
     expect(await host.call('host.op', answer('op-answer-00000003', { context: { ...context, engineSessionId: 'before-a-clear' } }))).toEqual({ state: 'refused', reason: 'context' });
     // RL2's request-bound answer: bound to an event the session did not raise for this request, refused as a
-    // digest that differs; bound to the event the session raised for it (its broker item's), delivered
-    expect(await host.call('host.op', answer('op-answer-00000005', { input: { ...input, presentedEventId: `${requested.id}-earlier` } }))).toEqual({ state: 'refused', reason: 'digest-mismatch' });
-    const delivered = await host.call('host.op', answer('op-answer-00000004', { input: { ...input, presentedEventId: requested.id } }));
+    // digest that differs; bound to the event the session raised for it (its broker item's), delivered. RW10 G2: with no
+    // digest beside it, for the event's id names the request
+    expect(await host.call('host.op', answer('op-answer-00000005', { requestDigest: undefined, input: { ...input, presentedEventId: `${requested.id}-earlier` } }))).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    const delivered = await host.call('host.op', answer('op-answer-00000004', { requestDigest: undefined, input: { ...input, presentedEventId: requested.id } }));
     expect(delivered).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
     // The reseal is answered from the ledger: run again, the broker would say `not_pending`.
-    expect(await host.call('host.op', answer('op-answer-00000004', { input: { ...input, presentedEventId: requested.id } }))).toEqual(delivered);
+    expect(await host.call('host.op', answer('op-answer-00000004', { requestDigest: undefined, input: { ...input, presentedEventId: requested.id } }))).toEqual(delivered);
     await vi.waitFor(() => expect(host.events(id).some((e) => e.kind === 'turn.ended')).toBe(true), { timeout: 5_000 });
     expect(host.events(id).filter((e) => e.kind === 'permission.resolved')).toHaveLength(1);
     expect(await host.call('host.opQuery', { opId: 'op-answer-00000004', opCreated: iso(Date.now()), tombstoneIfAbsent: true })).toMatchObject({ state: 'done', member: 'm-a', target: id, name: 'session.answer' });

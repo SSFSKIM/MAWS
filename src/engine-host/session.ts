@@ -88,6 +88,7 @@ import type { ConnectorLocalKey } from './connectors/local-key'; // P3-HD
 import { CHECKPOINT_ROWS, isRequested, type Checkpoint } from './session-stream'; // P5 O16 M3c fix wave 1; P5 O15 M2b (§L): the checkpoints
 import type { Stage, StagedJournal, StagingStore } from './prestart'; // ticket 851, M2
 import type { Promotion } from './transport'; // ticket 851, M2
+import type { ConversationPoint } from '@shared/sessions/conversation'; // RW10 G2
 import { ConversationKeeper } from './conversation-point'; // RW6
 import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
@@ -640,6 +641,18 @@ export class EngineSession {
   start(): Promise<void> {
     this.starting ??= this.run().catch((error: unknown) => this.log(`start failed: ${messageOf(error)}`));
     return this.starting;
+  }
+
+  /** RW10 G2: whether the engine named this task since it was launched. */
+  hasTask(taskId: string): boolean {
+    return this.tracker.tasksSeen.has(taskId);
+  }
+
+  /** RW10 G2: whether the conversation still stands, at rest, where a press on another machine saw it. */
+  async standsAt(point: ConversationPoint): Promise<boolean> {
+    await this.point?.catchUp();
+    this.noteConversation();
+    return this.point?.stands(point) === true;
   }
 
   // One line straight to the engine. Until it names the row we hold the queue, but never put the words in it:

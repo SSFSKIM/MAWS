@@ -247,7 +247,8 @@ const c3Commands = {
   'session.applyFlagSettings': host(input({ settings: z.record(z.string(), z.unknown()) }), z.void()),
   'session.stopTask': host(input({ taskId: TaskIdSchema }), z.void()),
   'session.rewind': host(input({ targetMessageUuid: MessageUuidSchema, lastSeenMessageUuid: MessageUuidSchema, files: z.boolean() }), RewindOutcomeSchema),
-  'session.rewindFiles': host(input({ userMessageUuid: MessageUuidSchema, dryRun: z.boolean() }), RewindFilesOutcomeSchema),
+  // RW10 G2: `point`, where the conversation stood as it was pressed on another machine: nothing is restored once it went on
+  'session.rewindFiles': host(input({ userMessageUuid: MessageUuidSchema, dryRun: z.boolean(), point: z.strictObject({ name: z.string().min(1), mark: z.string().min(1) }).optional() }), RewindFilesOutcomeSchema),
   'session.setCwd': host(input({ path: z.string(), trust: z.strictObject({ accepted: z.literal(true), directory: z.string() }).nullable() }), SetCwdResponseSchema),
   'session.renameSession': host(input({ title: z.string() }), z.void()),
   // operations: a receipt at the flushed write, completion through session.operation
@@ -1075,11 +1076,11 @@ export const U4A_SESSION_COMMANDS = Object.keys(u4aCommands) as (keyof typeof u4
 const rw6Commands = {
   'session.send.waited': host(input({ ...WaitedSchema.shape, by: z.number().int().optional() }), WaitedOutcomeSchema),
   // RW10 G2 (src/shared/sessions/waking.ts): a person's Send to an app session with no process, on another machine. The
-  // endpoint wakes it and hands the words to the engine host as `session.send`, under this operation's id. `conversation`,
+  // endpoint wakes it and hands the words to the engine host as `session.send` (`steer`: as `session.steer`), under this operation's id. `conversation`,
   // the engine session it was pressed in; `resume`, they said to start one that was stopped.
   'session.send.waking': host(
-    input({ conversation: z.string().min(1), content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: z.literal(true).optional() }),
-    z.union([UndeliveredSchema, SendOutputSchema]),
+    input({ conversation: z.string().min(1), content: SendContentSchema, uploads: SendUploadsSchema.optional(), resume: z.literal(true).optional(), steer: z.literal(true).optional() }),
+    z.union([UndeliveredSchema, SendOutputSchema, MessageUuidOutput]),
   ),
 } as const;
 export const RW6_SESSION_COMMANDS = Object.keys(rw6Commands) as (keyof typeof rw6Commands)[];

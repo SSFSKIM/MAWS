@@ -18,6 +18,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { controlOf, sendFate } from '../lane-a/remote-outcomes';
 import { outcomeAsResult, unconfirmedStop } from '../lane-b/remote-outcomes';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
+import { isUndelivered, WAKING_SEND, wakingWords } from '@shared/sessions/waking'; // RW10 G2
 import type { MainContext } from '../ipc/router';
 import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
@@ -48,10 +49,18 @@ const isSend = (name: string): name is IntentSend => name === 'session.send' || 
 
 const notAnswered = (why: string): string => `Not answered: ${why}`; // as a card's own refusals read (../lane-b/remote-outcomes.ts)
 
+/** RW10 G2: a Send that starts its session: it went, as any send does, or its machine says why nothing did. */
+function fateOfWaking(outcome: ActOutcome, machine: string): Fate {
+  const said = outcome.state === 'done' && isUndelivered(outcome.result) ? outcome.result : null;
+  if (said !== null) return { is: 'not-sent', why: notSentWords(wakingWords(said.why, machine, said.said)), code: said.why };
+  return fateOf('session.send', outcomeAsResult(WAKING_SEND, machine, outcome), machine);
+}
+
 /** What an act's outcome says became of what it carried, whatever that was: a message, a Stop or an answer. */
 export function fateOfAct(name: string, outcome: ActOutcome, machine: string): Fate {
   if (outcome.state === 'unknown' && outcome.reason === 'closed') return { is: 'later' };
   if (name === WAITED_SEND) return fateOfWaited(outcome, machine);
+  if (name === WAKING_SEND) return fateOfWaking(outcome, machine);
   if (name === 'laneA.send') return fateOfDelivery({ key: null, ...sendFate(outcome, machine) }, machine);
   if (name === 'laneA.command') return fateOf(name, { ok: true, value: controlOf(outcome, machine, 'command') } as CommandResult<CommandName>, machine);
   if (name === 'laneA.interrupt' || name === 'laneA.answer') {

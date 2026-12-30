@@ -9,6 +9,7 @@
 // The tab and Peers read one answer. A terminal session's is its own sminos's to give (G8); until then its press is refused
 // `no-wake`. The words are RW10's X11's: `undelivered`, and why.
 import * as z from 'zod';
+import type { AcquireOutcome } from './setup';
 import { ConversationPointSchema } from './conversation';
 
 /** An endpoint lists it that takes `session.send.waking`, and `pressed` on `session.acquire`. */
@@ -29,6 +30,7 @@ export const WAKES_FIRST: ReadonlySet<string> = new Set(['session.send.waited', 
  */
 export const WAKING_WHY = ['stopped', 'moved', 'archived', 'elsewhere', 'cwd', 'trust', 'relay', 'failed', 'busy', 'older', 'no-wake'] as const;
 export type WakingWhy = (typeof WAKING_WHY)[number];
+export const isWakingWhy = (value: unknown): value is WakingWhy => (WAKING_WHY as readonly unknown[]).includes(value);
 
 /** `why` is read as any word: a newer machine's code this build doesn't know is drawn as the step alone. */
 export const UndeliveredSchema = z.object({ step: z.literal('undelivered'), why: z.string(), said: z.string().optional() });
@@ -61,10 +63,49 @@ export function wakingWords(why: string, machine: string, said?: string): string
     case 'older':
       return `MAWS on this Mac is older than on ${machine}, and can’t start this session there. Update MAWS here`;
     case 'no-wake':
-      return `this session was started in a terminal, and can’t be started from here yet. Start it on ${machine}`;
+      return `the session isn’t running on ${machine}, and a terminal’s session can’t be started from here yet`;
     case 'failed':
       return said === undefined ? `${machine} couldn’t start the session` : `${machine} couldn’t start the session: ${said}`;
     default:
       return `${machine} didn’t take it`;
   }
 }
+
+const WHY_OF: Readonly<Record<Exclude<AcquireOutcome['status'], 'ready'>, WakingWhy>> = {
+  needs_trust: 'trust', relay_unreachable: 'relay', held: 'elsewhere', archived: 'archived', missing_directory: 'cwd', refused: 'failed', invalid: 'failed', failed: 'failed',
+};
+/** Why an acquisition that ended with `status` left the session as it was. */
+export const undeliveredWhy = (status: unknown): WakingWhy => (typeof status === 'string' && Object.hasOwn(WHY_OF, status) ? WHY_OF[status as keyof typeof WHY_OF] : 'failed');
+
+/** What wasn't done, of the acts that belong to a launch or to a conversation at rest. */
+const NOT: Readonly<Record<string, string>> = {
+  'session.acquire': 'Not started', 'session.send': 'Not sent', 'session.steer': 'Not sent', 'session.stopTask': 'Not stopped',
+  'maws.ask.answer': 'Not answered', 'maws.pane.answer': 'Not answered', 'session.sideQuestion': 'Not asked', 'side.question.clear': 'Not cleared',
+  'session.rewind': 'Not rewound', 'session.rewindFiles': 'Files not restored', 'session.reloadPlugins': 'Not reloaded', 'session.mcpReconnect': 'Not reconnected',
+  'session.steer.cancel': 'Not taken back', 'session.steer.sendNow': 'Not sent now', 'session.generateTitle': 'No title made', 'session.forget': 'Not removed',
+};
+/** A press on what an earlier launch of the session showed. */
+export const STARTED_AGAIN = (machine: string): string => `the session on ${machine} has started again since`;
+/** The sentence of a press that ended with nothing done. */
+export const notPressedWords = (command: string, why: string): string => `${NOT[command] ?? 'Not changed'}: ${why}`;
+
+export const REWIND_ACTS: ReadonlySet<string> = new Set(['session.rewind', 'session.rewindFiles']);
+/**
+ * The settings and commands this Mac too would start the engine for. One starts it on another machine only where it was
+ * pressed on that conversation shown at rest, which the machine checks (`session.acquire`'s `pressed`).
+ */
+export const WAKES_AT_REST: ReadonlySet<string> = new Set([
+  'session.setModel', 'session.setEffort', 'session.setThinking', 'session.setPermissionMode', 'session.sideQuestion',
+  'session.mcpToggle', 'session.mcpReconnect', 'session.reloadPlugins', ...REWIND_ACTS,
+]);
+/** Those that belong to the launch they were pressed on: with it gone they start nothing, and touch no successor. */
+export const LAUNCH_ACTS: ReadonlySet<string> = new Set([
+  'session.queue.edit', 'session.queue.promote', 'session.queue.setPaused', 'session.queue.hold', 'session.queue.remove',
+  'session.steer.cancel', 'session.steer.sendNow', 'session.stopTask', 'maws.ask.answer', 'maws.pane.answer', 'side.question.clear',
+  'session.forget', 'session.setKeep', 'session.generateTitle',
+]);
+/** The acts a window says what it showed for. A Stop, an answer and a send carry their own. */
+export const PRESSED_ON_ACTS: ReadonlySet<string> = new Set([
+  'session.acquire', ...WAKES_AT_REST, ...LAUNCH_ACTS,
+  'laneA.model', 'laneA.btw', 'laneA.compact', 'laneA.stopAgent', 'laneA.tell', // a terminal's, for its own launch (src/main/lane-a/remote.ts)
+]);

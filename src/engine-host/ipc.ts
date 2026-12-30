@@ -947,11 +947,16 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       await controls.applyFlagSettings(client, { settings });
     }),
   );
-  handle('session.stopTask', async ({ appSessionId, taskId }) => bounded(async () => void (await controls.stopTask(ready(appSessionId).client, { task_id: taskId }))));
+  // RW10 G2: a Stop made on a task of an earlier launch, which an older app starts the session again for, asks nothing of this one
+  handle('session.stopTask', async ({ appSessionId, taskId }) => bounded(async () => {
+    const { client } = ready(appSessionId);
+    if (!sessionOf(appSessionId).hasTask(taskId)) throw new HostCommandError({ code: 'internal', message: 'That task had already ended.', issues: { refusal: 'not-live' } });
+    await controls.stopTask(client, { task_id: taskId });
+  }));
   handle('session.rewind', async ({ appSessionId, targetMessageUuid, lastSeenMessageUuid, files }) =>
     bounded(() => rewind(sessionOf(appSessionId), { targetMessageUuid: targetMessageUuid as never, lastSeenMessageUuid: lastSeenMessageUuid as never, files })),
   );
-  handle('session.rewindFiles', async ({ appSessionId, userMessageUuid, dryRun }) => bounded(() => rewindFiles(sessionOf(appSessionId), { userMessageUuid: userMessageUuid as never, dryRun })));
+  handle('session.rewindFiles', async ({ appSessionId, userMessageUuid, dryRun, point }) => bounded(() => rewindFiles(sessionOf(appSessionId), { userMessageUuid: userMessageUuid as never, dryRun, ...(point && { point }) })));
   handle('session.setCwd', async ({ appSessionId, path, trust }) =>
     bounded(async () => {
       const { session, client } = ready(appSessionId);
