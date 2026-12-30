@@ -8,6 +8,7 @@ export const HistoryWindowInputSchema = z.strictObject({
   of: HistoryOfSchema,
   agent: AgentIdSchema.optional(),
   from: HistoryFromSchema,
+  results: z.literal(true).optional(), // X10: include the identity of an omitted payload only when asked
   maxBytes: z.number().int().min(HISTORY_WINDOW_MIN_ASK).max(HISTORY_WINDOW_MAX_ASK),
 });
 export type HistoryWindowInput = z.infer<typeof HistoryWindowInputSchema>;
@@ -22,7 +23,7 @@ export const ResultRefSchema = z.strictObject({
   item: z.discriminatedUnion('is', [
     z.strictObject({ is: z.literal('spill'), toolUseId: ToolUseIdSchema }),
     z.strictObject({ is: z.literal('job'), taskId: TaskIdSchema, toolUseId: ToolUseIdSchema.optional() }),
-    z.strictObject({ is: z.literal('event'), event: EventIdSchema }),
+    z.strictObject({ is: z.literal('event'), event: EventIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
     z.strictObject({ is: z.literal('message'), message: MessageUuidSchema }),
     z.strictObject({ is: z.literal('call'), kind: z.enum(['tool.result', 'tool.use']), toolUseId: ToolUseIdSchema }),
   ]),

@@ -39,7 +39,7 @@ function Load({ window, stub, branch, label }: { window: FarWindow; stub: Sessio
     const unavailable = new ResultError('This result isn’t available.');
     try {
       const event = await buffer.read(ipc, window.machine as MachineRef, {
-        of: { conversation: stub.sessionId }, branch, agent: window.agentId, item: { is: 'event', event: stub.id },
+        of: { conversation: stub.sessionId }, branch, agent: window.agentId, item: { is: 'event', event: stub.id, digest: window.held.digests.get(stub.id) },
       }, () => held.current && window.held.branch === branch && window.held.omitted.has(stub.id));
       if (event.kind !== stub.kind || event.id !== stub.id) throw unavailable;
       if (!window.complete(branch, event)) throw unavailable;

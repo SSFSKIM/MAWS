@@ -62,6 +62,7 @@ export function withHistoryGap<P extends { events: SessionEvent[]; historyUnavai
 // saying so, just after its last row, where they were; its id names that row, so the same page read again draws one.
 export function withOmittedBar<P extends { events: SessionEvent[]; omitted?: { events: number; bytes: number; items?: OmittedItem[] } }>(page: P, bareApp: string, words: (omitted: { events: number; bytes: number }) => string, reader?: (item: OmittedItem, gap: SessionEvent) => () => Promise<void>): P {
   if (page.omitted === undefined) return page;
+  let missing = page.omitted;
   if (reader && page.omitted.items?.length) {
     const gaps = page.omitted.items.map(item => {
       const gap = historyGapEvent(bareApp, 'result:' + item.event, item.at, item.conversation, item.kind === 'user.message' ? 'Load attachment' : 'Open full result');
@@ -69,10 +70,11 @@ export function withOmittedBar<P extends { events: SessionEvent[]; omitted?: { e
       return gap;
     });
     if (gaps.length === page.omitted.events) return { ...page, events: [...page.events, ...gaps] };
-    page = { ...page, events: [...page.events, ...gaps], omitted: { ...page.omitted, events: page.omitted.events - gaps.length } };
+    missing = { ...page.omitted, events: page.omitted.events - gaps.length };
+    page = { ...page, events: [...page.events, ...gaps] };
   }
   const last = page.events.at(-1);
-  const bar = historyGapEvent(bareApp, `omitted:${last?.id ?? 'none'}`, last?.at ?? new Date().toISOString(), last?.sessionId ?? (bareApp as SessionId), words(page.omitted));
+  const bar = historyGapEvent(bareApp, `omitted:${last?.id ?? 'none'}`, last?.at ?? new Date().toISOString(), last?.sessionId ?? (bareApp as SessionId), words(missing));
   return { ...page, events: [...page.events, bar] };
 }
 

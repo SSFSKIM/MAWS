@@ -56,14 +56,14 @@ it('renews an expired window at the same occurrence and never joins bytes from i
   const command = 'history.result';
   const read = async (version?: string) => {
     const id = 'part' + ++n;
-    await remote.channel.send({ t: 'call', name: command, id, input: { of: { conversation: 'e' }, branch: 'expired', item: { is: 'event', event: 'original' }, length: 4, offset: version ? 4 : 0, ...(version && { version }) } });
+    await remote.channel.send({ t: 'call', name: command, id, input: { of: { conversation: 'e' }, branch: 'expired', item: { is: 'event', event: 'original', digest: 'a'.repeat(64) }, length: 4, offset: version ? 4 : 0, ...(version && { version }) } });
     return (await waitFor(remote, m => m.t === 'result' && m.id === id, command)).output;
   };
   let body = 'original';
   f.host.reads.set(command, (input) => {
     const { branch, item, version } = input as { branch?: string; item: { event: string }; version?: string };
     if (branch) return { is: 'stale' };
-    if (item.event !== 'original') return { is: 'gone', why: 'absent' };
+    if (item.event !== 'original' || (item as { digest?: string }).digest !== 'a'.repeat(64)) return { is: 'gone', why: 'absent' };
     return { is: 'part', bytes: 8, offset: version ? 4 : 0, length: 4, content: version ? 'tail' : 'head', truncated: !version, version: body };
   });
   const first = await read() as { version: string };

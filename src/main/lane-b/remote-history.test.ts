@@ -90,7 +90,7 @@ describe('readEventsInPages within a byte budget', () => {
         const end = input.before === undefined ? all.length : all.findIndex((e) => e.id === input.before);
         let start = end;
         while (start > 0 && size(all.slice(start - 1, end)) <= bound) start--;
-        if (start === end && end > 0) return { ok: true, output: { events: [], lastSeq: 0, complete: true, earlier: all[end - 1].id, omitted: { events: 1, bytes: size(all[end - 1]), seq: null, ...(input.results && { items: [{ conversation: 'c1', event: all[end - 1].id, kind: 'user.message', at: all[end - 1].at }] }) } } };
+        if (start === end && end > 0) return { ok: true, output: { events: [], lastSeq: 0, complete: true, earlier: all[end - 1].id, omitted: { events: 1, bytes: size(all[end - 1]), seq: null, ...(input.results === true && { items: [{ conversation: 'c1', event: all[end - 1].id, kind: 'user.message', at: all[end - 1].at }] }) } } };
         return { ok: true, output: { events: all.slice(start, end), lastSeq: 0, complete: true, ...(start > 0 && { earlier: all[start].id }) } };
       }
       const rows = source.rows!.filter((row) => input.afterSeq === null || row[0].seq! > (input.afterSeq as number));

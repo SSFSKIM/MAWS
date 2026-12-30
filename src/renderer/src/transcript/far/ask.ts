@@ -2,6 +2,7 @@
 // as a `HistoryHost`, so that the tests and the harness stand a synthetic one in its place.
 import { HISTORY_WINDOW_MAX_ASK, PLACES_CAPABILITY, type HistoryAnswer, type HistoryFrom, type HistoryOf } from '@shared/graph/history-place';
 import type { AgentId } from '@shared/graph/ids';
+import { RESULTS_CAPABILITY } from '@shared/ipc/schema/history';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { useMachines } from '../../stores/machines';
@@ -38,7 +39,11 @@ const refusalOf = (error: { issues?: unknown }) => (error.issues as { refusal?: 
 
 export const ipcHistory: HistoryHost = {
   async ask(machine, { of, agent, from }) {
-    const result = await ipc.invoke('history.window', { of, from, maxBytes: WINDOW_BYTES, ...(agent !== undefined && { agent }) }, { machine: machine as MachineRef });
+    const input = { of, from, maxBytes: WINDOW_BYTES, ...(agent !== undefined && { agent }) };
+    const target = { machine: machine as MachineRef };
+    const results = machine === ipc.localMachine || useMachines.getState().machines.get(target.machine)?.capabilities?.includes(RESULTS_CAPABILITY);
+    let result = await ipc.invoke('history.window', results ? { ...input, results: true } : input, target);
+    if (results && !result.ok && (result.error.code === 'invalid_input' || refusalOf(result.error) === 'malformed')) result = await ipc.invoke('history.window', input, target);
     if (result.ok) return result.value;
     if (refusalOf(result.error) === 'not-offered') return { is: 'older' };
     if (isNoMachine(machine)) return { is: useMachines.getState().left.has(machine as MachineRef) ? 'unavailable' : 'no-maws' }; // one that left may well run it

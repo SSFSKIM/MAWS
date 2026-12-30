@@ -34,7 +34,7 @@ export async function readResult(client: Pick<MawsBridge, 'invoke'>, machine: Ma
       case 'gone': throw new ResultError('This result is no longer here.');
       case 'stale':
         // Local asks go straight to the host. The remote endpoint renews under its original binding.
-        if (ask.branch && 'localMachine' in client && client.localMachine === machine) {
+        if (ask.branch && (ask.version || ask.item.is !== 'event' || ask.item.digest) && 'localMachine' in client && client.localMachine === machine) {
           ask = { ...ask, branch: undefined };
           break;
         }

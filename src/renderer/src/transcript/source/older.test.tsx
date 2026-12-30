@@ -129,7 +129,8 @@ describe('a disk-backed session paged in from its newest window', () => {
     const gap = () => store.getState().rows(APP).find(r => r.kind === 'gap');
     await vi.waitFor(() => expect(gap()?.open).toBeTypeOf('function'));
     expect(loads).toBe(0);
-    await gap()!.open!();
+    const open = gap()!.open!;
+    await Promise.all([open(), open()]);
     await vi.waitFor(() => expect(store.getState().rows(APP).some(r => r.kind === 'assistant_text' && JSON.stringify(r).includes('the distinctive middle'))).toBe(true));
     expect(gap()).toBeUndefined();
     expect(loads).toBe(1);

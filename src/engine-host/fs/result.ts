@@ -65,17 +65,17 @@ export class ResultBodies {
 }
 
 function bodyPage(ask: ResultRead, { bytes, version }: Body): ResultAnswer {
+  if (ask.item.is === 'event' && ask.item.digest && ask.item.digest !== version) return changed;
   const offset = start(ask, bytes.length);
   return offset > bytes.length ? changed : page(ask, version, bytes.length, offset, bytes.subarray(offset, offset + ask.length + 3));
 }
 
 // Reject links below the known store root, even a link into another session on this machine.
 // macOS spells the same temporary root /tmp or /private/tmp.
-async function filePage(ask: ResultRead, root: string, reported: string): Promise<ResultAnswer> {
+async function filePage(ask: ResultRead, root: string, reported: string, conversation: string): Promise<ResultAnswer> {
   if (!isAbsolute(reported) || normalize(reported) !== reported) return gone;
   const realRoot = await realpath(root);
   const name = basename(reported);
-  const { conversation } = ask.of;
   if (basename(conversation) !== conversation || conversation === '.' || conversation === '..') return gone;
   const directory = dirname(reported);
   const under = [root, realRoot].find(base => directory.startsWith(base + sep));
@@ -169,18 +169,36 @@ export async function resultPage(source: PlaceSource, branch: HistoryBranch, ask
     if (key && bytes.length > ask.length) cache.put(key, body);
     return bodyPage(ask, body);
   }
+  // A continued conversation may keep an agent's own sidecar in the original store. Only the
+  // verified host listing can choose that transcript; the caller supplies no path or predecessor.
+  const physical = ask.agent ? basename(transcript, '.jsonl') : ask.of.conversation;
   try {
     if (item.is === 'spill') {
       if (event.kind !== 'tool.result' || event.toolUseId !== item.toolUseId || !event.spillPath) return gone;
-      return await filePage(ask, dirname(transcript), event.spillPath);
+      return await filePage(ask, dirname(transcript), event.spillPath, physical);
     }
     let path: string | null = null;
-    if (event.kind === 'task.notification' && event.taskId === item.taskId) path = event.outputFile;
+    if (event.kind === 'task.notification' && event.taskId === item.taskId) {
+      path = event.outputFile;
+      if (!path) {
+        // A stopped job may have only a partial log. Its notification can omit the original
+        // location; use only this very launch, on this branch, with both identities unchanged.
+        const tool = event.toolUseId ?? item.toolUseId;
+        const launch = branch.positions.findLast(p => {
+          if (p >= first) return false;
+          const fields = index.fields(p);
+          return fields.kind === 'tool.result' && fields.backgroundTaskId === item.taskId && (!tool || fields.toolUseId === tool);
+        });
+        if (launch === undefined || !(await source.pages.readAt([launch], rows))) return gone;
+        event = rows.get(launch);
+        if (!event || event.sessionId !== ask.of.conversation || event.agentId !== (ask.agent ?? null)) return gone;
+      }
+    }
     if (event.kind === 'tool.result' && (event.structured as { backgroundTaskId?: unknown } | null)?.backgroundTaskId === item.taskId) {
       const content = typeof event.content === 'string' ? event.content : event.content.map(block => block.type === 'text' ? block.text : '').join('');
       path = /Output is being written to: (\S+)/.exec(content)?.[1]?.replace(/\.$/, '') ?? null;
     }
-    return path ? await filePage(ask, paths.taskOutput, path) : gone;
+    return path ? await filePage(ask, paths.taskOutput, path, physical) : gone;
   } catch {
     return gone; // no disclosure of paths or errors from an untrusted marker
   }

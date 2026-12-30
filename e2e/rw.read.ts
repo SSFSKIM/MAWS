@@ -1,4 +1,5 @@
 // X10. A real peer's transcript, terminal and result bytes under the same key-echo load as rw.results.
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,7 +10,7 @@ import { NativeRoute } from '../test/support/rw/route';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { cleanupAll, linkOf, trust } from './support/remote-latency-page';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
-import { seedTranscript, slugOf } from './support/side-replay';
+import { rgbPng, seedTranscript, slugOf } from './support/side-replay';
 
 for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impaired']) {
   test(`a key beside a large result from a terminal, ${carrier} ${speed}`, async () => {
@@ -26,7 +27,11 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
     writeFileSync(output, 'log '.repeat(300_000) + 'finished');
     const row = { parentUuid: null, isSidechain: false, type: 'user', uuid: 'efa0b0c0-0000-4000-8000-000000000002', timestamp: new Date().toISOString(), sessionId: engine, cwd, version: '2.1.312' };
     const result = { ...row, uuid: 'efa0b0c0-0000-4000-8000-000000000003', parentUuid: row.uuid, toolUseResult: { backgroundTaskId: taskId }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'job', content: `Output is being written to: ${output}.` }] } };
-    const data = 'QUFB'.repeat(1_410_000);
+    // Repetition packs almost to nothing. Use an actual PNG whose compressed bytes still fill the link.
+    const pixels = randomBytes((1400 * 3 + 1) * 1050);
+    for (let y = 0; y < 1050; y++) pixels[y * (1400 * 3 + 1)] = 0;
+    const data = rgbPng(1400, 1050, pixels).toString('base64');
+    const wanted = createHash('sha256').update(data).digest('hex');
     const image = { ...row, message: { role: 'user', content: [{ type: 'text', text: 'Review this.' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data } }] } };
     let scene: RemoteScene | undefined;
     let client: MawsLaunch | undefined;
@@ -47,7 +52,7 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
       client = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(route.direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
       const { page } = client;
       await expect.poll(async () => (await linkOf(page, ref))?.carrier, { timeout: 60_000 }).toBe(carrier);
-      const measured = await page.evaluate(async ([machine, path, conversation, message, task]) => {
+      const measured = await page.evaluate(async ([machine, path, conversation, message, task, digest]) => {
         const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
         async function ask<T>(command: string, input: unknown): Promise<T> {
           const result = await window.maws.invoke(command as never, input as never, machine) as { ok: boolean; value?: T; error?: { message: string } };
@@ -110,17 +115,20 @@ for (const carrier of ['direct', 'relay']) for (const speed of ['quick', 'impair
         const all = async () => {
           if (!(await readBody(job)).endsWith('finished')) throw new Error('short log');
           for (const scope of [{}, { agent: 'side' }]) {
-            const first = await read<HistoryAnswer>('history.window', { ...scope, from: { around: { message } }, maxBytes: 8192 });
+            const first = await read<HistoryAnswer>('history.window', { ...scope, from: { around: { message } }, maxBytes: 8192, results: true });
             if (first.is !== 'window' || !first.omitted?.length) throw new Error('window: ' + first.is);
-            const item = { is: 'event', event: first.omitted[0]!.event };
+            const item = { is: 'event', event: first.omitted[0]!.event, digest: first.omitted[0]!.digest };
             const full = await readBody(item, { ...scope, branch: first.branch });
-            if (JSON.parse(full).content[1].source.data !== 'QUFB'.repeat(1_410_000)) throw new Error('wrong picture');
+            const bytes = new TextEncoder().encode(JSON.parse(full).content[1].source.data as string);
+            const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+            if (Array.from(sum, n => n.toString(16).padStart(2, '0')).join('') !== digest) throw new Error('wrong picture');
           }
         };
         const [loaded] = await Promise.all([keys(), all()]);
         return { quiet, loaded, extra: loaded - quiet, elapsed: Math.round(performance.now() - start) };
-      }, [ref, cwd, engine, row.uuid, taskId] as const);
+      }, [ref, cwd, engine, row.uuid, taskId, wanted] as const);
       console.log('X10 read', JSON.stringify({ carrier, speed, ...measured, traffic: route.traffic }));
+      expect(route.traffic.down).toBeGreaterThan(8 * 1024 ** 2);
       expect(measured.extra).toBeLessThanOrEqual(100);
       expect((await linkOf(page, ref))?.carrier).toBe(carrier);
     } finally {

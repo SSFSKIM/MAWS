@@ -90,6 +90,15 @@ it('reads a running job by the task in the result, fresh at the tail, then to it
   expect(await read({ ...job, taskId: 'other' })).toMatchObject({ is: 'gone' });
 });
 
+it('keeps the launch file after a stopped notification without a path, and never changes tool use', async () => {
+  await runningJob();
+  const prompt = '<task-notification><task-id>task1</task-id><tool-use-id>tool1</tool-use-id><status>stopped</status><summary>Stopped</summary></task-notification>';
+  await store.appendLines(store.transcriptPath(session), [JSON.stringify({ type: 'attachment', uuid: 'n1', parentUuid: 'r1', timestamp: '2026-09-28T10:03:00.000Z', attachment: { type: 'queued_command', commandMode: 'task-notification', source_uuid: 'stopped-1', prompt } })]);
+  const job = { is: 'job', taskId: 'task1', toolUseId: 'tool1' };
+  expect(await read(job, { tail: true })).toMatchObject({ is: 'part', content: '3456' });
+  expect(await read({ ...job, toolUseId: 'other' })).toMatchObject({ is: 'gone' });
+});
+
 it('finds a running job by task alone only on the selected branch, before its notification', async () => {
   await runningJob();
   const job = { is: 'job', taskId: 'task1' };
@@ -139,12 +148,14 @@ it('serves an oversized ended child picture only on that child and branch', asyn
   await setup(row({}));
   let first;
   do {
-    first = await host.historyWindow({ of, agent, from: { end: true }, maxBytes: 8192 });
+    first = await host.historyWindow({ of, agent, from: { end: true }, maxBytes: 8192, results: true });
     if (first.is === 'reading') await new Promise(resolve => setTimeout(resolve, 5));
   } while (first.is === 'reading');
   expect(first).toMatchObject({ is: 'window', omitted: [{ picture: 4_230_000 }] });
   if (first.is !== 'window') throw new Error('no window');
-  const item = { is: 'event', event: first.omitted![0]!.event };
+  const item = { is: 'event', event: first.omitted![0]!.event, digest: first.omitted![0]!.digest };
+  expect(item.digest).toMatch(/^[a-f0-9]{64}$/);
+  expect(await read({ ...item, digest: '0'.repeat(64) }, { agent })).toEqual({ is: 'changed' });
   expect(await read(item, { agent, branch: 'old' })).toEqual({ is: 'stale' });
   expect(await read(item)).toMatchObject({ is: 'gone' });
   let version;

@@ -74,6 +74,7 @@ export async function sendHistoryWindow(
     };
     const raw = 'item' in ask ? ask.version?.slice(44) : undefined;
     if (raw !== undefined && ('item' in ask && (!raw || bound(raw) !== ask.version))) return refuse();
+    if (!('item' in ask) && !ctx.engineHostOffers(ENGINE_RESULTS_CAPABILITY)) delete ask.results;
     const read = 'item' in ask
       ? await dispatch('engine-host', 'history.result', { ...ask, version: raw })
       : await dispatch('engine-host', 'history.window', { ...ask, of: { conversation, exact: true } });
@@ -82,7 +83,7 @@ export async function sendHistoryWindow(
     // The cursor of a reading expires on release or host restart. Resolve this exact occurrence on
     // the current branch, never an index position. Its original reader, request and byte version still
     // bind the continuation, and the host still requires membership in the active branch.
-    if ('item' in ask && ask.branch && answer.is === 'stale') {
+    if ('item' in ask && ask.branch && answer.is === 'stale' && (raw || ask.item.is !== 'event' || ask.item.digest)) {
       if (moved || admit(ctx, channel, decision, ask.of, first)?.stamp !== admission.stamp) return refuse();
       const renewed = await dispatch('engine-host', 'history.result', { ...ask, branch: undefined, version: raw });
       if (!renewed.ok) return refuse();

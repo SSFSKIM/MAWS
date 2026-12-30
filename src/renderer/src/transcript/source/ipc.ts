@@ -579,14 +579,20 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
   };
   const atOf = (event: SessionEvent) => Date.parse(event.at);
   const reader = (item: OmittedItem, gap: SessionEvent) => {
-    const body = new EventReading();
-    return async () => {
+    let body = new EventReading();
+    let active: Promise<void> | null = null;
+    const open = async () => {
       const event = await body.read(client, machineOf(appSessionId), {
         of: { conversation: item.conversation }, item: { is: 'event', event: item.event },
       }, () => pager.holds(gap));
       if (event.id !== item.event || event.kind !== item.kind || event.at !== item.at) throw new ResultError('This result changed. Open it again.');
       pager.complete(gap, event);
     };
+    // A second view, or a remounted virtual row, joins the one read already consuming this prefix.
+    return () => active ??= open().catch((error: unknown) => {
+      if (!(error instanceof ResultError && error.retry)) body = new EventReading();
+      throw error;
+    }).finally(() => { active = null; });
   };
   const pager = new HistoryPager(
     async (before, seek) => {

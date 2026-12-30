@@ -1,5 +1,6 @@
 // The bounded part of X9. An edge names a gap in a branch, optionally inside its next event's
 // text. At the very end it is still a gap, so asking after it again can read new work.
+import { createHash } from 'node:crypto';
 import type { SessionEvent } from '@shared/graph/events';
 import { pieceText, withPieceText, type HistoryAnswer, type HistoryEdge, type HistoryStretch } from '@shared/graph/history-place';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
@@ -163,7 +164,12 @@ export async function placeWindow(source: PlaceSource, list: HistoryBranch, ask:
     const image = event.kind === 'user.message' && Array.isArray(event.content) ? event.content.find(b => b.type === 'image') : undefined;
     const data = (image?.source as { data?: unknown } | undefined)?.data;
     const picture = typeof data === 'string' ? Math.max(0, Math.floor(data.length * 3 / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)) : undefined;
-    const omitted = !text || attached ? [{ event: event.id, bytes: bytes(event), ...(picture !== undefined && { picture }) }] : undefined;
+    // The same id can name a rewrite. Only readers asking for X10 get the payload witness;
+    // the previous history schema is strict, also on older app/daemon pairs.
+    const payload = !text || attached ? JSON.stringify(event) : null;
+    const omitted = payload === null ? undefined : [{ event: event.id, bytes: Buffer.byteLength(payload), ...(ask.results && {
+      digest: createHash('sha256').update(payload).digest('hex'), ...(picture !== undefined && { picture }),
+    }) }];
     if (!text) {
       const stub = withoutPayload(event);
       if (!stub) return { is: 'unavailable' };
