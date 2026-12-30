@@ -79,7 +79,8 @@ import type { PressedOn } from '@shared/sessions/waking'; // RW10 G2
 import { RewindNotes, type ConversationAct } from './rewind-note'; // P5 O3-D M4
 import { SpawnerProofs } from './spawner-proof'; // P5 O12 M11
 import { untilLaunching } from './until-launching'; // U9 (M2)
-import { ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
+import { HostCommandError } from '@shared/host/runtime';
+import { ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_PRESTART_CAPABILITY } from '@shared/host/socket-protocol'; // ticket 851, M3
 import { PrestartRequests, prestartLaunch, prestartShapeRefusal, skipped, type PrestartAnswer } from './prestart'; // ticket 851, M3
 import type { LaunchSpec } from '@shared/engine/launch-spec'; // ticket 851, M3's review
 
@@ -1131,6 +1132,10 @@ export class SessionService {
   async acquireFromAnotherMachine(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, pressed?: PressedOn): Promise<AcquireOutcome> {
     this.log(`acquire ${appSessionId} (${reason}, from another machine${pressed === undefined ? ', which names no press' : ''})`);
     const mayStart = async (record: SessionRecord) => {
+      // A command must not start the chat before discovering that the host cannot take it.
+      if (pressed?.host !== undefined && (pressed.host !== ENGINE_COMPOSER_ACTS_CAPABILITY || !(await this.hostLists(pressed.host)))) {
+        throw new HostCommandError({ code: 'host_unavailable', message: 'The engine host is finishing an update.', issues: { refusal: 'host-older' } });
+      }
       if (pressed !== undefined) return pressedWake(this.s, this.deps.userData, record, pressed, false);
       if (this.deps.released?.(appSessionId) !== true) throw new WakeRefused('older');
     };
