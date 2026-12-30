@@ -25,7 +25,8 @@ import type { SetupResources, StartOutcome } from '@shared/sessions/setup';
 import type { TrustState } from '@shared/sessions/trust';
 import { isNoClient, NO_CLIENT_REASON } from '@shared/client/port';
 import type { ClientRef, Reader } from '@shared/ipc/client';
-import type { ArchiveOutcome, DeleteOutcome, StartOptions } from '@shared/ipc/schema/session';
+import { ENGINE_DELETE_CAPABILITY } from '@shared/host/socket-protocol';
+import type { ArchiveOutcome, DeleteOutcome, DeleteShown, StartOptions } from '@shared/ipc/schema/session';
 import { emptyProgress, HostError, hostCall, STOP_WAIT_MS, WATCHDOG_MS, type SessionServiceDeps } from './context';
 import { DeletionManifests, type DeletionManifest } from './delete-manifest';
 import { checkAdditionalDirectories, checkLocation, sessionDirectoryOf, trustDirectoryOf, type RuleVerdict } from './intent-rules';
@@ -1446,10 +1447,17 @@ export class SessionService {
     if (record !== null && record.engineSessionId !== null) this.deps.releaseEnd?.({ session: record.engineSessionId, cwd: record.directory });
   }
 
-  remove(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteOutcome> {
+  private async checkRemoteDelete(): Promise<void> {
+    if (!(await this.hostLists(ENGINE_DELETE_CAPABILITY))) throw new Error('MAWS is finishing an update. Try again in a moment.');
+    if (!this.deps.checkTrash) throw new Error('This machine has no Trash. Nothing was deleted.');
+    await this.deps.checkTrash().catch(() => { throw new Error('This machine can’t use its Trash. Nothing was deleted.'); });
+  }
+
+  remove(appSessionId: AppSessionId, stopIfLive: boolean, shown?: DeleteShown): Promise<DeleteOutcome> {
     return this.serial(appSessionId, async () => {
+      if (shown) await this.checkRemoteDelete();
       const retiring = this.deps.index.sessions.get(appSessionId); // MAWS #974: read before the record goes
-      const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive);
+      const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive, shown);
       if (outcome.status === 'deleted') {
         this.endRelease(retiring); // MAWS #974
         await this.rewinds.clear(appSessionId); // P5 O3-D M4: no conversation to repair
@@ -1462,7 +1470,10 @@ export class SessionService {
 
   // What a delete would move, for its sheet; a delete interrupted half-way, for the session's tab ("Finish deleting"
   // is `session.delete` again; "Keep" drops the manifest and leaves what did not move where it is).
-  previewDeletion = async (appSessionId: AppSessionId) => previewDeletion(await this.ready(), appSessionId);
+  previewDeletion = async (appSessionId: AppSessionId, remote = false) => {
+    if (remote) await this.checkRemoteDelete();
+    return previewDeletion(await this.ready(), appSessionId, remote);
+  };
   listDeletions = async (): Promise<DeletionManifest[]> => this.ready().then(() => this.manifests.list());
   keepDeletion = (appSessionId: AppSessionId): Promise<void> => this.serial(appSessionId, () => this.manifests.remove(appSessionId));
 

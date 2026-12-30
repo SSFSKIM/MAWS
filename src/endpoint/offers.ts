@@ -508,6 +508,9 @@ export const OFFERS: Offers = {
     // it comes as a call and a machine that takes nothing from others answers it: admitted at `view`, and answered only to
     // who owns the session, as the `checkout` feed tells its changes to them alone (calls.ts, plane-feeds.ts).
     'session.fates': { ...laneBMachine('call'), grade: 'view' },
+    // As for fates, the call also checks session ownership, before and after its read.
+    'session.deletions.preview': { ...laneBMachine('call'), grade: 'view', owners: true },
+    'session.delete': { ...laneBMachine('act'), owners: true, accepts: (input) => isFields(input, ['appSessionId', 'stopIfLive', 'shown']) && input.shown !== undefined },
     // P5 O7 M5b: the read open's rows, both on the `artifact` rule: an artifact page's request (`view`, the artifact from
     // the open's URL), and its document channel, `view` by effect, an `edit` open taking `manage` (by-effect.ts).
     'artifacts.fetch': { kind: 'stream', stream: 'http', executor: 'endpoint', target: 'artifact', grade: 'view', accepts: isHttpOpen },

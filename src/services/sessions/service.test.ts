@@ -855,6 +855,26 @@ describe('session service', () => {
       expect(h.index.sessions.get(record.appId)).toBeNull();
     });
 
+    it('a remote delete cannot stop a later launch, delete a newer conversation or run without a Trash', async () => {
+      const { record, transcript } = conversation();
+      const id = record.appId;
+      const live = { cwd: h.work, engineSessionId: SID };
+      h.host.reserve(id, { ...live, launchId: 'first' });
+      const preview = await h.service.previewDeletion(id, true);
+      expect(preview).toMatchObject({ shown: { conversation: SID, launch: 'first' } });
+      h.host.reserve(id, { ...live, launchId: 'second' });
+      await expect(h.service.remove(id, true, preview.shown)).rejects.toThrow(/changed/);
+      expect(h.host.calledWith('session.stop')).toEqual([]);
+      h.host.table.delete(id);
+      const idle = await h.service.previewDeletion(id, true);
+      expect(idle.shown).toEqual({ conversation: SID, launch: null });
+      h.host.capabilities = [];
+      await expect(h.service.previewDeletion(id, true)).rejects.toThrow(/update/);
+      await expect(h.service.remove(id, false, idle.shown)).rejects.toThrow(/update/);
+      expect(existsSync(transcript)).toBe(true);
+      expect(h.trashed).toEqual([]);
+    });
+
     it('previews what a delete would move: the transcript, its subagent transcripts and its recordings, moving nothing', async () => {
       const { record, dir, transcript } = conversation();
       writeFileSync(join(dir, SID, 'subagents', 'agent-a1.jsonl'), '');

@@ -214,6 +214,7 @@ export interface SpineDeps {
   // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 8): the app bundles the
   // attached apps told (mawsd's front); none when absent
   appBundles?: () => readonly string[];
+  checkTrash?(): Promise<void>;
   trash(path: string): Promise<void>; // the OS trash; the root applies the e2e seam (trashFor) itself
   shell: ShellSource; // the login shell's environment, this process's one owner of it (LoginShell)
   env: NodeJS.ProcessEnv;
@@ -756,6 +757,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       shellAnswered: () => deps.shell.answered(),
       env: lastingEnv, // and each answer of the shell after it (setEnvironment, below)
       emit: bus.emit,
+      checkTrash: deps.checkTrash,
       trash: trashFor(deps.env, deps.trash), // the e2e seam (MAWS_E2E_TRASH_DIR) or the OS trash
       port: deps.clientPort, // session.revealPath
       replay: ReplaySeam.fromEnv(deps.env, deps.devRoot), // the e2e seam (MAWS_E2E_REPLAY_FIXTURES)

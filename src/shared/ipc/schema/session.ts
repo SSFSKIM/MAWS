@@ -177,6 +177,10 @@ export const PrestartOwnerSchema = z.string().min(1).max(256);
 // when the host's reply (its generation) never came back
 export const PrestartRequestSchema = z.string().min(1).max(64);
 
+// A remote Delete belongs to the conversation and launch the machine showed before confirmation.
+const DeleteShownSchema = z.strictObject({ conversation: z.string().min(1), launch: z.string().min(1).nullable() });
+export type DeleteShown = z.infer<typeof DeleteShownSchema>;
+
 const c3Commands = {
   // lifecycle and state
   // P2-E1 start (2026-10-09): `artifactScope`, a side thread's ancestors nearest first (D10), a sibling of the spec so the
@@ -211,7 +215,7 @@ const c3Commands = {
   // step as the stop); otherwise nothing happens and the answer says `skipped`. `unlessWorking`, a
   // person's archive: stops only a process that waits for the next prompt, decided and answered alike; a message waiting
   // in its queue holds it too, and a host of a build before it refuses the input rather than judge by less
-  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional(), unlessWorking: z.literal(true).optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
+  'session.stop': host(input({ reason: z.enum(['stop', 'archive']), ifIdle: z.boolean().optional(), unlessWorking: z.literal(true).optional(), shown: DeleteShownSchema.optional() }), z.strictObject({ exited: z.boolean(), code: z.number().int().nullable(), signal: z.string().nullable(), skipped: z.literal(true).optional() })),
   'session.pendingRequest': host(input({ requestId: RequestIdSchema }), z.strictObject({ event: SessionEventSchema.nullable() })),
   'session.catalog': host(input({}), CatalogSchema),
   // the composer: sends, the app queue, steer, interrupt, answers, `!` and `#`
@@ -773,7 +777,7 @@ const c10Commands = {
   // renderer resumes the record with `session.start`
   'session.takeOverPane': { input: z.strictObject({ pid: z.number().int().positive() }), output: z.strictObject({ ptyId: PtyIdSchema, label: z.string() }).nullable(), owner: 'machine' },
   'session.takeOver': { input: z.strictObject({ appSessionId: AppSessionIdSchema, holder: ForeignHolderSchema, paneId: PtyIdSchema.nullable().optional() }), output: TakeOverOutcomeSchema, owner: 'machine' }, // P5 O6 M2: the pane `session.takeOverPane` answered, a PtyId (lowered like any)
-  'session.delete': { input: z.strictObject({ appSessionId: AppSessionIdSchema, stopIfLive: z.boolean() }), output: DeleteOutcomeSchema, owner: 'machine' },
+  'session.delete': { input: z.strictObject({ appSessionId: AppSessionIdSchema, stopIfLive: z.boolean(), shown: DeleteShownSchema.optional() }), output: DeleteOutcomeSchema, owner: 'machine' },
   // validators never transform: the service trims; a title that is only whitespace is refused here
   'session.rename': {
     input: z.strictObject({ appSessionId: AppSessionIdSchema, title: z.string().max(200).refine((title) => title.trim().length > 0, 'a title is not empty') }),
@@ -789,7 +793,7 @@ const c10Commands = {
   // its recordings; every path); nothing moves
   'session.deletions.preview': {
     input: appSessionC10,
-    output: z.strictObject({ transcript: z.string().nullable(), subagents: z.number().int(), recordings: z.number().int(), paths: z.number().int(), store: z.string() }), // store: the config home the engine reads, `~`-abbreviated under the home directory
+    output: z.strictObject({ transcript: z.string().nullable(), subagents: z.number().int(), recordings: z.number().int(), paths: z.number().int(), store: z.string(), shown: DeleteShownSchema.optional() }), // store: the config home the engine reads, `~`-abbreviated under the home directory
     owner: 'machine',
   },
 } as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

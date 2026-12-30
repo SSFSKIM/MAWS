@@ -248,6 +248,11 @@ export class Queries {
     let target: SessionTarget | null = null;
     let launchedBy: Spawner | undefined; // P5 O12 M11
     const done = value.state === 'done' ? { outcome: outcomeOf(value.outcome) } : {};
+    // The operation removed its own target. The same member, still an owner of this machine, can ask
+    // whether it finished. The paths that moved are not part of that receipt.
+    if (owner === 'machine' && value.name === 'session.delete' && isObject(done.outcome) && done.outcome.state === 'done' && isObject(done.outcome.result) && done.outcome.result.status === 'deleted') {
+      return { state: 'done', outcome: { state: 'done', result: { status: 'deleted', trashed: [] } }, binding: { member: value.member, target: null, name: value.name } };
+    }
     // A terminal draft's claim names the engine session directly. Never resolve it as a record of a successor.
     if (owner === 'machine' && value.name === 'session.terminalDraft.set' && isText(value.target)) {
       return { state: value.state as string, ...done, binding: { member: value.member, target: { lane: 'A', session: value.target }, name: value.name } };

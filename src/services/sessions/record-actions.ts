@@ -9,7 +9,7 @@ import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { Lineage, SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import type { FirstMessage, ForkTarget, Location, SetupIntent } from '@shared/sessions/intent';
-import type { ArchiveOutcome, DeleteOutcome } from '@shared/ipc/schema/session';
+import type { ArchiveOutcome, DeleteOutcome, DeleteShown } from '@shared/ipc/schema/session';
 import type { CommandOutput } from '@shared/ipc/schema';
 import { isTranscriptMissing } from '@shared/ipc/schema/fs';
 import { EffortSchema } from '@shared/engine/launch-spec';
@@ -80,14 +80,20 @@ export async function deleteRecord(
   io: { manifests: DeletionManifests; trash: (path: string) => Promise<void> },
   appSessionId: AppSessionId,
   stopIfLive: boolean,
+  shown?: DeleteShown,
 ): Promise<DeleteOutcome> {
   const seen = recordOf(s, appSessionId);
+  if (shown && seen.engineSessionId !== shown.conversation) throw new Error(DELETE_CHANGED);
   let verdict = await authorityOf(s, seen);
+  const live = shown && await reservationOf(s.dispatch, appSessionId);
+  if (shown && ((live?.launchId ?? null) !== shown.launch || (live && live.engineSessionId !== shown.conversation))) throw new Error(DELETE_CHANGED);
   if (verdict.live === 'foreign') return { status: 'held', holder: verdict.holder };
   if (verdict.live === 'self') {
     if (!stopIfLive) return { status: 'live' };
     if ((await reservationOf(s.dispatch, appSessionId)) !== null) {
-      const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive' });
+      if (shown && !shown.launch) throw new Error(DELETE_CHANGED);
+      const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive', ...(shown && { shown }) });
+      if (stopped.skipped) throw new Error(DELETE_CHANGED);
       if (!stopped.exited) return { status: 'stop_unconfirmed', detail: 'the session has not exited yet; try again in a moment' };
     }
     verdict = await authorityOf(s, seen);
@@ -97,6 +103,7 @@ export async function deleteRecord(
   if ('held' in settled) return { status: 'held', holder: settled.held };
   if ('unread' in settled) return { status: 'stop_unconfirmed', detail: UNSETTLED };
   const record = settled.record;
+  if (shown && record.engineSessionId !== shown.conversation) throw new Error(DELETE_CHANGED);
   const described = s.sessions.describedSessionOf(appSessionId);
 
   const existing = await io.manifests.get(appSessionId);
@@ -175,9 +182,18 @@ function storeLabel(env: NodeJS.ProcessEnv): string {
 }
 
 // `session.deletions.preview`: what `session.delete` would move, and the store it moves from, for its sheet; nothing moves.
-export async function previewDeletion(s: Setup, appSessionId: AppSessionId): Promise<{ transcript: string | null; subagents: number; recordings: number; paths: number; store: string }> {
+const DELETE_CHANGED = 'The session changed. Close this dialog and check it again.';
+export async function previewDeletion(s: Setup, appSessionId: AppSessionId, remote = false): Promise<CommandOutput<'session.deletions.preview'>> {
   const record = recordOf(s, appSessionId);
   const store = storeLabel(s.env);
+  if (remote) {
+    const conversation = record.engineSessionId;
+    const live = await reservationOf(s.dispatch, appSessionId);
+    if (!conversation || (live && live.engineSessionId !== conversation) || recordOf(s, appSessionId).engineSessionId !== conversation) throw new Error(DELETE_CHANGED);
+    const holder = await authorityOf(s, record);
+    if (holder.live === 'foreign' || (holder.live === 'self' && !live)) throw new Error('Another process is using this conversation. Close it there first.');
+    return { ...(await describeConversation(projectDirOf(s, record), conversation)), store, shown: { conversation, launch: live?.launchId ?? null } };
+  }
   if (record.engineSessionId === null) return { transcript: null, subagents: 0, recordings: 0, paths: 0, store };
   return { ...(await describeConversation(projectDirOf(s, record), record.engineSessionId)), store };
 }

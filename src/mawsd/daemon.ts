@@ -178,7 +178,7 @@ import { refusalLog } from './refusal-log';
 import { SpineReaders } from './spine-readers';
 import { discoveryWake } from './discovery-wake';
 import { sminosHome } from '../services/lane-a/discovery'; // the question sheet's C6.3: the watch's home, as the page server finds it
-import { trashPath } from './trash';
+import { checkTrash, trashPath } from './trash';
 import { createCuaSockets, type CuaSocketInspection, type CuaSockets } from './cua-socket'; // P5 O5 M5
 import type { CuaBrokerInspection } from './cua-broker'; // P5 O17 M8: a type alone, the chunk stays deferred
 import { browserCapability, createSessionCapabilities, headlessReason, type HeadlessFacts } from './session-capabilities'; // P5 O5 M5
@@ -570,6 +570,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       // ticket 851, M3's review (finding 1): a prestart's spec names the same path, with nothing set up for a draft
       browserSocketPath: (appSessionId) => (cua === null ? null : daemonCuaSocketPath(cuaDir, appSessionId)),
       appBundles: () => front.appBundles(), // UX wave U6e: MAWS's own folders, as the apps told them (decision 8)
+      checkTrash: () => checkTrash({ platform, home: homedir(), env }),
       trash: (path) => trashPath(path, { platform, home: homedir(), env }), // D10: mawsd's own move into the user's trash
       shell,
       env,
