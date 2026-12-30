@@ -16,6 +16,7 @@ import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mi
 import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { nameOfRow } from '../transcript/model/keys';
+import { beginsBefore, rowNamesOf } from '../transcript/model/partly'; // RW10 G13
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
 import type { TranscriptSource, WholeResult } from '../transcript/source/types';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
@@ -183,6 +184,8 @@ export interface TranscriptStore {
   // RW5: brings the events of a turn, or these, whole where the key holds them light (`model/cut.ts`), for what acts on
   // them: a copy, an edit, a review, a result opened. `whole` at once where all of them are, as for any other source.
   bringWhole(key: string, what: TurnId | readonly EventId[]): Promise<WholeResult>;
+  /** RW10 G13: of a turn that is only partly here, the rest of its events, as light as they come. */
+  bringTurn(key: string, turn: TurnId): Promise<WholeResult>;
 }
 
 const NO_ROWS: Row[] = [];
@@ -483,6 +486,11 @@ export function createTranscriptStore() {
       let staged: TranscriptState | null = attached.restartUi === null ? null : fresh(key, attached.agentId, attached.restartUi);
       let stagedAt = 0;
       const attachment = attachSource(attached.source, {
+        start() { // RW10 G13
+          const from = attached.source.from?.();
+          if (staged !== null) staged = { ...staged, from };
+          else if (entry(key)!.state.from !== from) put(key, { state: { ...entry(key)!.state, from } });
+        },
         apply(events) {
           if (staged !== null) {
             staged = applyEvents(staged, events);
@@ -594,7 +602,7 @@ export function createTranscriptStore() {
         const state = entry(key)?.state;
         return state?.cut ? new Set(which(state).flatMap((id) => lightFrom(state, id, true))) : new Set<EventId>();
       };
-      if (older?.ahead === undefined || older.whole === undefined || !entry(key)?.state.cut) return;
+      if (older?.ahead === undefined || older.whole === undefined) return;
       const waiting = light((state) => state.order.filter((id) => state.turns.get(id)!.state === 'open' && !state.turns.get(id)!.accepted));
       if (waiting.size > 0) void older.whole(waiting);
       whenIdle(() => {
@@ -685,11 +693,22 @@ export function createTranscriptStore() {
     // RW5: a jump to a row that waits for its content: the ids of a light launch's rows are the whole one's, so what is
     // held says which turn has it. The turn's content and all after it is read, and the jump asked again, unless another
     // jump was meanwhile.
+    // RW10 G13: of a launch held from a place on, one that is older is first read back to, by the name of what it is drawn from.
     const bringRow = (key: string, id: RowId | CellId, options: JumpOptions) => {
-      const { cut } = entry(key)!.state;
-      if (cut === null || cut.unread.size === 0) return;
       const { state, jump: before } = entry(key)!;
-      const turn = options.turnId ?? locate(allExpandedRows({ ...state, cut: null }), id)?.row.turnId ?? null;
+      const { cut } = state;
+      const name = nameOfRow(id);
+      const older = attachments.get(key)?.source.older;
+      const turn = options.turnId ?? locate(allExpandedRows({ ...state, from: undefined, cut: null }), id)?.row.turnId ?? null;
+      if (state.from !== undefined && older?.back !== undefined && (turn === null || beginsBefore(state, turn) !== null)) {
+        if (turn === null && name === null) return;
+        void (turn === null ? older.back({ row: name! }) : get().bringTurn(key, turn)).then(async (outcome) => {
+          await attachments.get(key)?.settled;
+          if ((outcome === 'read' || outcome === 'whole') && entry(key)?.jump === before) jump(key, id, options, false);
+        });
+        return;
+      }
+      if (cut === null || cut.unread.size === 0) return;
       const light = turn === null ? [] : lightFrom(state, turn);
       if (light.length === 0) return;
       void get().bringWhole(key, light).then((outcome) => {
@@ -1082,13 +1101,7 @@ export function createTranscriptStore() {
         if (cell !== undefined && jumpToCell(key, cell, turnId ?? turn)) return true;
         const events = state.turns.get(turn)!.events.filter((event) => 'messageUuid' in event && event.messageUuid === message);
         const named = events.filter((event) => block !== undefined && event.kind === 'assistant.block.complete' && event.blockIndex === block);
-        const names = [...named, ...events].flatMap((event) => {
-          if (event.kind === 'user.message') return [`user:${message}`];
-          if (event.kind === 'tool.use' || event.kind === 'tool.result') return [`call:${event.toolUseId}`];
-          if (event.kind !== 'assistant.block.complete') return [];
-          const id = 'id' in event.block && typeof event.block.id === 'string' ? event.block.id : null;
-          return [event.block.type === 'tool_use' ? `call:${id}` : `${event.block.type === 'text' ? 'text' : 'think'}:${event.apiMessageId}:${event.blockIndex}`];
-        });
+        const names = [...named, ...events].flatMap(rowNamesOf);
         const rows = expandedTurnRows(state, turn);
         const cells = rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
         const found = names.flatMap((name) => {
@@ -1165,7 +1178,23 @@ export function createTranscriptStore() {
 
       loadOlder: (key) => attachments.get(key)?.source.older?.loadOlder(),
 
+      async bringTurn(key, turn) {
+        for (;;) {
+          const attached = attachments.get(key);
+          if (attached === undefined) return 'stopped';
+          await attached.settled;
+          const begins = entry(key) === undefined ? null : beginsBefore(entry(key)!.state, turn);
+          if (begins === null) return 'whole';
+          const outcome = (await attachments.get(key)?.source.older?.back?.(begins)) ?? 'failed';
+          if (outcome !== 'read') return outcome === 'none' ? 'whole' : outcome;
+        }
+      },
+
       async bringWhole(key, what) {
+        if (typeof what === 'string') {
+          const outcome = await get().bringTurn(key, what);
+          if (outcome !== 'whole') return outcome;
+        }
         const light = (): readonly EventId[] => {
           const state = entry(key)?.state;
           const { cut } = state ?? {};

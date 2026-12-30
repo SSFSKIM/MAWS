@@ -29,6 +29,7 @@ import { sameTasks, withStatuses, type StatusedMeta } from '../../lane-a/agents/
 import { watchLaneA } from '../../lane-a/watches';
 import { forgetLaneAAgents, heldByOrigin, useLaneA } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
+import type { PartLaunch } from '../../lane-b/open-launch'; // RW10 G13
 import { agentWorkClient } from './client';
 import { applySnapshot, applyTaskEvents, emptyGraph, markExited, mergeRuns, mergeSidecars, removeTask, setStopping, TASK_EVENT_KINDS, withWaiting, type TaskGraph } from './model/task-graph';
 
@@ -101,6 +102,8 @@ interface Watch {
   remote: boolean; // P5 O9 M9: bound to another machine's plane (the remote feed), not this machine's reads
   waiting: EngineSessionStatus['backgroundTasks']; // the agents the latest status lists as waiting on work of their own
   laid: { reads: TaskGraph; agents: readonly LaneAAgent[] | null; waiting: EngineSessionStatus['backgroundTasks']; published: TaskGraph } | null; // U8d: the last overlay published
+  before: TaskGraph; // RW10 G13: as the launch began: what is told in part is folded from there each time
+  removed: Set<TaskId>; // and what the engine said it no longer knows, which its events don't say
   binding: number; // bumped at each rebind, so a disk read the old binding started is dropped
 }
 
@@ -114,7 +117,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
   const watches = new Map<AppSessionId, Watch>();
   const watchOf = (id: AppSessionId): Watch => {
     let w = watches.get(id);
-    if (!w) watches.set(id, (w = { watchers: 0, offs: [], wire: false, held: null, generation: 0, cursorN: Infinity, frozen: null, status: null, settle: new Map(), workflowTimer: null, initializing: false, remote: false, binding: 0, waiting: NONE, laid: null }));
+    if (!w) watches.set(id, (w = { watchers: 0, offs: [], wire: false, held: null, generation: 0, cursorN: Infinity, frozen: null, status: null, settle: new Map(), workflowTimer: null, initializing: false, remote: false, before: emptyGraph(), removed: new Set(), binding: 0, waiting: NONE, laid: null }));
     return w;
   };
 
@@ -197,6 +200,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
           if (!e.pendingStops.has(taskId)) return;
           const pendingStops = new Map(e.pendingStops);
           pendingStops.delete(taskId);
+          w.removed.add(taskId);
           write(id, { graph: removeTask(readsOf(id), taskId), pendingStops }); // the engine answered success for an id it no longer knows
         }, STOP_SETTLE_MS),
       );
@@ -245,6 +249,26 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       settleEnded(id);
     };
 
+    // RW10 G13: a launch held in part is folded again from its start each time more of it is told, in the place of what was
+    // read of it; what the disk, the status and the person say of its tasks is laid on again.
+    const applyPart = (id: AppSessionId, { events, launchId }: PartLaunch) => {
+      const w = watchOf(id);
+      const e = read(id);
+      if (launchId !== e.launchId) return; // its status is still to come, and reads it
+      const own = events.filter((ev) => ev.seq !== null && launchOf(ev.id) === launchId);
+      let graph = applySnapshot(applyTaskEvents(w.before, own), w.status?.backgroundTasks ?? []);
+      if (w.status?.process === 'exited') graph = markExited(graph, w.status.exit?.at ?? nowIso());
+      for (const taskId of w.removed) graph = removeTask(graph, taskId);
+      for (const taskId of e.pendingStops.keys()) if (graph.tasks.get(taskId)?.status === 'running') graph = setStopping(graph, taskId, true);
+      const last = own.at(-1);
+      w.frozen = null;
+      w.cursorN = last === undefined ? Infinity : placeInRow(last.id);
+      write(id, { graph, lastSeq: last?.seq ?? null });
+      remergeDisk(id);
+      settleEnded(id);
+      checkAbsence(id);
+    };
+
     const onBatch = (id: AppSessionId, events: SessionEvent[]) => {
       const w = watchOf(id);
       if (!w.wire) return; // a disk-only session reads no wire
@@ -276,7 +300,8 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
         .then(
           (snapshot) => {
             if (w.generation !== generation) return;
-            applyWire(id, snapshot.events, snapshot.lastSeq);
+            if (snapshot.part === undefined) applyWire(id, snapshot.events, snapshot.lastSeq);
+            else applyPart(id, snapshot.part);
             replayHeld();
             write(id, { phase: 'live', error: null });
             remergeDisk(id);
@@ -353,6 +378,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
           patch.lastSeq = null;
           relaunched = true;
         }
+        [w.before, w.removed] = [graph, new Set()];
         patch.launchId = status.launchId;
       }
       graph = applySnapshot(graph, status.backgroundTasks); // after the relaunch's exit mark, so the new launch's tasks stay running
@@ -399,7 +425,11 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       w.remote = false;
       const client = agentWorkClient();
       // RW5: a whole launch is what `startWire` asks for itself
-      w.offs.push(client.onSession(id, { events: ({ how, events }) => how !== 'whole' && onBatch(id, events), readAgain: () => w.wire && startWire(id) }));
+      w.offs.push(client.onSession(id, {
+        events: ({ how, events }) => how !== 'whole' && onBatch(id, events),
+        part: ({ launch }) => void (w.wire && w.held === null && applyPart(id, launch)), // while a read of its own is out, that is what counts
+        readAgain: () => w.wire && startWire(id),
+      }));
       // The current status first, the launch check among it, so a relaunch while nobody watched resets the cursor
       // before any snapshot is read.
       w.initializing = true;

@@ -170,7 +170,9 @@ function shownAbove(state: TranscriptState, edge: Edge, row: Row): boolean {
 /** RW5: the turns whose rows are drawn, all or their end: those from the one that holds the last unread event on. */
 export function drawnTurns(state: TranscriptState): readonly TurnId[] {
   const edge = edgeOf(state);
-  return edge === null ? state.order : state.order.slice(Math.max(edge.loose === null ? edge.turn : edge.turn + 1, 0));
+  const order = edge === null ? state.order : state.order.slice(Math.max(edge.loose === null ? edge.turn : edge.turn + 1, 0));
+  const { from } = state;
+  return from === undefined ? order : order.filter((id) => state.turns.get(id)!.events.some((event) => !beforePlace(event, from)));
 }
 /** RW5: the events the state holds light from the turn on, whose content brings its rows; the turn's own alone with `alone`, its heads and its child agents' among them. */
 export function lightFrom(state: TranscriptState, id: TurnId, alone = false): EventId[] {

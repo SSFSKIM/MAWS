@@ -66,6 +66,18 @@ export function withOmittedBar<P extends { events: SessionEvent[]; omitted?: { e
   return { ...page, events: [...page.events, bar] };
 }
 
+/** The history with the app's own events it lacks, each at its time. */
+export function withAppEvents(app: SessionEvent[], events: SessionEvent[]): SessionEvent[] {
+  const missing = app.filter((event) => !events.some((e) => e.id === event.id));
+  if (missing.length === 0) return events;
+  const out = [...events];
+  for (const event of missing) {
+    const at = out.findIndex((e) => Date.parse(e.at) > Date.parse(event.at));
+    out.splice(at < 0 ? out.length : at, 0, event);
+  }
+  return out;
+}
+
 export class HistoryPager implements OlderPages {
   readonly state = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
   private held: SessionEvent[] = []; // the store's history in order, kept only while older history remains
@@ -76,6 +88,7 @@ export class HistoryPager implements OlderPages {
   private inFlight: Promise<void> | null = null; // the older page on its way
   private seekRun = 0; // a seek started, stopped or superseded since makes a walk in flight stale
   private seeking = false; // a walk is on its way: the reader's own pages wait for it
+  private behind = false; // RW10 G13: the launch in front of this history is not all here, or what is before it isn't known (launch.ts)
 
   constructor(
     private readonly fetchPage: (before: EventId, seek?: MessageUuid) => Promise<Page>,
@@ -95,17 +108,54 @@ export class HistoryPager implements OlderPages {
 
   // The source's snapshot answered from the host: the store starts over from `events`.
   // `cronHistory`: what the snapshot's newest window carried of its older history's cron calls (none once whole);
-  // `olderMessage`: whether that history holds a message to the person.
-  started(events: SessionEvent[], earlier: EventId | null, cronHistory: readonly SessionEvent[] = NO_EVENTS, olderMessage = false): void {
+  // `olderMessage`: whether that history holds a message to the person. `behind`: what is before `events` is asked for by
+  // another first (launch.ts), which then gives the whole history anew (`remade`), or where this one's begins (`began`).
+  started(events: SessionEvent[], earlier: EventId | null, cronHistory: readonly SessionEvent[] = NO_EVENTS, olderMessage = false, behind = false): void {
     this.generation += 1;
     this.earlier = earlier;
-    this.held = earlier === null ? [] : [...events];
-    this.state.setState({ more: earlier !== null, loadingOlder: false, olderFailed: null, cronHistory: earlier === null ? NO_EVENTS : cronHistory, olderMessage: earlier !== null && olderMessage });
+    this.behind = behind;
+    this.held = this.keeps ? [...events] : [];
+    this.state.setState({ more: earlier !== null, loadingOlder: false, olderFailed: null, cronHistory: earlier === null ? NO_EVENTS : cronHistory, olderMessage: this.keeps && olderMessage });
   }
 
   // Events the source handed the store after its snapshot.
   delivered(events: readonly SessionEvent[]): void {
-    if (this.earlier !== null) this.held.push(...events);
+    if (this.keeps) this.held.push(...events);
+  }
+
+  private get keeps(): boolean {
+    return this.earlier !== null || this.behind;
+  }
+
+  /** RW10 G13: what the store has now, in order, while more is before it. */
+  get history(): readonly SessionEvent[] {
+    return this.held;
+  }
+
+  /** RW10 G13: the history as it is now, more of it before what was held: the store rebuilds the key from it. */
+  remade(events: SessionEvent[], earlier: EventId | null, olderMessage: boolean, behind: boolean): void {
+    this.generation += 1;
+    [this.earlier, this.behind, this.held] = [earlier, behind, events];
+    this.rebuild(events, olderMessage);
+  }
+
+  /** RW10 G13: where the transcript before the launch ends, or that there is none. */
+  began(earlier: EventId | null, olderMessage: boolean): void {
+    [this.earlier, this.behind] = [earlier, false];
+    const aside = earlier === null ? this.place([], true) : [];
+    if (aside.length > 0) return this.rebuild([...aside, ...this.held], false);
+    if (!this.keeps) this.held = [];
+    this.holdsOlder(olderMessage);
+  }
+
+  /** RW10 G13: whether what is older holds a message to the person. */
+  holdsOlder(olderMessage: boolean): void {
+    this.state.setState({ more: this.earlier !== null, olderMessage: this.keeps && olderMessage });
+  }
+
+  /** RW10 G13: the next page's cursor in the transcript. */
+  get cursor(): EventId | null {
+    return this.earlier;
   }
 
   // RW5: events of the history as they are now whole (launch.ts), in the place of the light ones held.
@@ -119,7 +169,7 @@ export class HistoryPager implements OlderPages {
   takeRebuilt(): SessionEvent[] | null {
     const events = this.rebuilt;
     this.rebuilt = null;
-    if (events !== null) this.held = this.earlier === null ? [] : [...events];
+    if (events !== null) this.held = this.keeps ? [...events] : [];
     return events;
   }
 
@@ -218,13 +268,16 @@ export class HistoryPager implements OlderPages {
   // begin with, which says what is older still.
   private take(oldest: Page, events: SessionEvent[]): void {
     this.earlier = oldest.earlier ?? null;
-    const history = [...this.place(events, this.earlier === null), ...this.held];
+    this.rebuild([...this.place(events, this.earlier === null), ...this.held], oldest.olderMessage === true);
+  }
+
+  private rebuild(history: SessionEvent[], olderMessage: boolean): void {
     // With no store attached the page is let go: the next snapshot asks the host for the newest window again (the
     // batches of the time between were never held).
     this.rebuilt = this.rebuilds.size > 0 ? history : null;
     if (this.rebuilt === null) this.started([], null);
     for (const listener of [...this.rebuilds]) listener(); // the store stages the rebuild first, then the view hears the page
-    this.state.setState((state) => ({ more: this.earlier !== null, loadingOlder: false, revision: state.revision + 1, olderMessage: this.earlier !== null && oldest.olderMessage === true }));
+    this.state.setState((state) => ({ more: this.earlier !== null, loadingOlder: false, revision: state.revision + 1, olderMessage: this.keeps && olderMessage }));
   }
 
   private async load(before: EventId, generation: number): Promise<void> {

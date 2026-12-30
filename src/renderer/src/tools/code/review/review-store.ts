@@ -449,7 +449,7 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
     if (turnKey === null || turnId === null) return null;
     const entry = useTranscriptStore.getState().entries[turnKey];
     // RW5: a turn held light is above the first row drawn; its own rows say that it is, and it is read whole below
-    return entry ? { divider: dividerOf(entry.state.cut === null ? entry.rows : (turnRows(entry.state, turnId) ?? entry.rows), turnId), activity } : null;
+    return entry ? { divider: dividerOf(entry.state.cut === null && entry.state.from === undefined ? entry.rows : (turnRows(entry.state, turnId) ?? entry.rows), turnId), activity } : null;
   }, [turnKey, turnId, activity]);
   const partial = turn?.divider?.partial !== undefined;
   const { state: bringing, retry: bringAgain } = useWhole(turnKey ?? '', partial ? turnId : null);

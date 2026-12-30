@@ -9,7 +9,7 @@ import { sendContentRefusal } from '@shared/engine/session-state-store';
 import { liveEventIdOf, type LiveEventId } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
-import type { Told } from '../../lane-b/open-launch'; // RW5
+import type { PartLaunch, Told } from '../../lane-b/open-launch'; // RW5
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
 import { agentWorkClient } from './client';
@@ -168,15 +168,26 @@ export function createRelayStore() {
     // heard; of another launch, that the process the steers went to is gone.
     const onTold = (id: AppSessionId, told: Told) => {
       if (told.how !== 'whole') return onBatch(id, told.events);
+      onLaunch(id, told.opening.launchId, told.events, told.opening.lastSeq);
+    };
+    // RW10 G13: one told in part may begin after the last event heard here: it is read back to there first, and tells all
+    // since. What can't be read back is passed over, as what isn't there says nothing.
+    const onPart = (id: AppSessionId, { launchId, from, beginning, events }: PartLaunch) => {
+      const heard = watches.get(id)?.heard ?? null;
+      const tell = () => onLaunch(id, launchId, events, liveEventIdOf(events.at(-1)?.id ?? '')?.seq ?? from.seq);
+      if (heard === null || heard.launchId !== launchId || beginning || from.seq < heard.seq || (from.seq === heard.seq && from.idx <= heard.n + 1)) return tell();
+      void agentWorkClient().backTo(id, { seq: heard.seq, idx: Math.min(heard.n, Number.MAX_SAFE_INTEGER) }).then((read) => void (read || tell()));
+    };
+    const onLaunch = (id: AppSessionId, launchId: string, events: SessionEvent[], lastSeq: number) => {
       const w = watches.get(id);
       const heard = w?.heard ?? null;
       if (w === undefined || heard === null) return;
-      w.heard = { launchId: told.opening.launchId, seq: told.opening.lastSeq, n: Infinity };
+      w.heard = { launchId, seq: lastSeq, n: Infinity };
       const missed = ({ id: eventId }: SessionEvent) => {
         const at = liveEventIdOf(eventId);
         return at !== null && (at.seq > heard.seq || (at.seq === heard.seq && at.n > heard.n));
       };
-      if (told.opening.launchId === heard.launchId) return onBatch(id, told.events.filter(missed));
+      if (launchId === heard.launchId) return onBatch(id, events.filter(missed));
       for (const [key, relay] of ofSession(id)) {
         if (!isPending(relay.state)) continue;
         release(key, relay);
@@ -198,7 +209,7 @@ export function createRelayStore() {
       let w = watches.get(id);
       if (!w) {
         const watch: SessionWatch = { off: () => {}, lastSeq: null, heard: standing(id), rounds: [], inFlight: 0, buffered: [] };
-        watch.off = agentWorkClient().onSession(id, { events: (told) => onTold(id, told), readAgain() {} }); // the whole launch, which the transcript or the panel asks for again, says it
+        watch.off = agentWorkClient().onSession(id, { events: (told) => onTold(id, told), part: ({ launch }) => onPart(id, launch), readAgain() {} }); // the whole launch, which the transcript or the panel asks for again, says it
         watches.set(id, (w = watch));
       }
       return w;

@@ -73,8 +73,8 @@ const readAsWindow = (payload: never): never => {
 };
 
 export class LaunchWindow {
-  /** How it was told so far: launches opened light, tails, words that it is to ask again, histories read. */
-  readonly heard = { light: 0, tails: 0, lost: 0, histories: 0 };
+  /** How it was told so far: launches opened light, tails, words that it is to ask again, histories read, parts told again. */
+  readonly heard = { light: 0, tails: 0, lost: 0, histories: 0, parts: 0 };
   /** Every event drawn since the launch was last opened, in the order it was told. */
   told: SessionEvent[] = [];
   state: TranscriptState = createState(null, null);
@@ -86,13 +86,15 @@ export class LaunchWindow {
   #held: SessionEvent[][] | null = null;
   #moved = false;
   #light = false;
-  readonly #client: Pick<MawsBridge, 'invoke' | 'on'>;
+  readonly #client: Pick<MawsBridge, 'invoke' | 'on' | 'onSessionEvents'>;
 
   /** `listen` hears every event of the session's machine, in order. */
   constructor(readonly app: string, invoke: (name: CommandName, input: unknown) => Promise<CommandResult<CommandName>>, listen: (listener: (name: EventName, payload: never) => void) => () => void) {
     this.#client = {
       invoke: invoke as MawsBridge['invoke'],
       on: ((name: EventName, listener: (payload: never) => void) => listen((said, payload) => void (said === name && listener(said === 'session.opened' ? readAsWindow(payload) : payload)))) as unknown as MawsBridge['on'],
+      onSessionEvents: ((_interest: unknown, listener: (batch: never, from: never) => void) =>
+        listen((said, payload) => void (said === 'session.eventBatch' && (payload as { appSessionId: string }).appSessionId === app && listener(payload, {} as never)))) as unknown as MawsBridge['onSessionEvents'],
     };
     const pager = new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {});
     pager.onRebuild(() => void this.open());
@@ -106,9 +108,16 @@ export class LaunchWindow {
       if (events === null) void this.open();
       else this.#draw(events);
     };
-    const onSessionEvents = ((_interest: unknown, listener: (batch: never, from: never) => void) =>
-      listen((said, payload) => void (said === 'session.eventBatch' && (payload as { appSessionId: string }).appSessionId === app && listener(payload, {} as never)))) as unknown as MawsBridge['onSessionEvents'];
-    listenToLaunch({ on: this.#client.on, onSessionEvents }, { appSessionId: app as AppSessionId }, {
+    listenToLaunch(this.#client, { appSessionId: app as AppSessionId }, {
+      takesBack: true,
+      part: ({ launch }) => { // RW10 G13
+        if (this.#opening || this.opens === 0) return;
+        if (this.#held !== null) return void (this.#moved = true);
+        if (!this.pages.isNews(launch)) return;
+        this.heard.parts += 1;
+        this.#start(this.pages.again(launch).events, true);
+        this.pages.hasLanded();
+      },
       events: (told) => {
         if (told.how === 'whole') return;
         if (told.how === 'missed') return missed(told.opening);
@@ -128,9 +137,9 @@ export class LaunchWindow {
     this.#moved = false;
     this.pages.forget();
     let drawn = false;
-    await openLaunch(this.#client, this.app as AppSessionId, ({ opening }) => {
+    await openLaunch(this.#client, this.app as AppSessionId, (launch) => {
       if (run !== this.#run) return;
-      const events = this.pages.opened(opening);
+      const events = launch.part === undefined ? this.pages.opened(launch.opening) : (this.pages.openedPart(launch.part)?.events ?? null);
       if (events === null) return;
       drawn = true;
       this.#held = [];
@@ -154,7 +163,7 @@ export class LaunchWindow {
     this.told = [];
     this.#light = light;
     this.heard[light ? 'light' : 'histories'] += 1;
-    this.state = createState(null, null);
+    this.state = createState(null, null, this.pages.from);
     this.#draw(events);
   }
 
@@ -170,8 +179,9 @@ export class LaunchWindow {
     this.state = applyEvents(this.state, fresh);
   }
 
-  /** What of its content is light now, read; the heads too. */
+  /** What of the launch is older than what is here, and what of its content is light now, read; the heads too. */
   async readAll(): Promise<void> {
+    await this.pages.back({ seq: 0, idx: -1 });
     const { unread, heads } = this.state.cut ?? {};
     if (unread !== undefined && unread.size > 0) await this.pages.whole([...unread]);
     if (heads !== undefined && heads.size > 0) await this.pages.whole([...heads]);

@@ -225,7 +225,8 @@ export function connectShell(
     // P5 O7 M10 (A): the turns another machine's session streams here, which no digest says (this machine's do)
     listenToLaunch(client, { kinds: ['turn.started', 'turn.ended'] }, {
       events: ({ appSessionId, events }, { machine }) => void (connected && machine !== local && sessions().applyTurnsSeen({ appSessionId, events })),
-      readAgain() {}, // the latest turn seen stands until the whole launch tells a later one
+      part: ({ appSessionId, launch }, { machine }) => void (connected && machine !== local && sessions().applyTurnsSeen({ appSessionId, events: launch.events })),
+      readAgain() {}, // the latest turn seen stands until the launch, told next, tells a later one
     }),
     on('attention.changed', (e, { machine }) => attention().applyChanged(e, machine)),
     on('attention.notified', (e) => attention().applyNotified(e)),

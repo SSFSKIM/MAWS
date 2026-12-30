@@ -17,7 +17,7 @@ import { IpcCommandError } from '../../ipc/query';
 import { untilKnown } from '../../lane-b/late-outcome'; // RW6
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { listenToLaunch, openLaunch, type LaunchReader } from '../../lane-b/open-launch'; // RW5
+import { eventsOf, listenToLaunch, openLaunch, readEarlier, type LaunchPlace, type LaunchReader, type PartLaunch } from '../../lane-b/open-launch'; // RW5
 import { stopSessionTask } from '../../session/controls/controls-for'; // P5 O9 M4
 
 export interface AgentWorkClient {
@@ -28,8 +28,10 @@ export interface AgentWorkClient {
   tasks(machine: MachineRef, listId: string, appSessionId: AppSessionId | null): Promise<PersistedTask[]>;
   readSpill(machine: MachineRef, input: FsReadSpillInput): Promise<FsReadSpillOutput>; // P5 O6 M4: the machine whose disk holds it
   // The launch's events after a row, up to and with row `lastSeq`. RW5: or the launch as it was opened (lane-b/open-launch.ts),
-  // its long texts cut and `lastSeq` null, for a row's later events can follow it.
-  events(appSessionId: AppSessionId, afterSeq: number | null): Promise<{ events: SessionEvent[]; lastSeq: number | null }>;
+  // its long texts cut and `lastSeq` null, for a row's later events can follow it; and as `part`, where that isn't all of it.
+  events(appSessionId: AppSessionId, afterSeq: number | null): Promise<{ events: SessionEvent[]; lastSeq: number | null; part?: PartLaunch }>;
+  // RW10 G13: of a launch held in part, the pages back to a place, told to its readers; false where they can't be had
+  backTo(appSessionId: AppSessionId, place: LaunchPlace): Promise<boolean>;
   agentEvents(appSessionId: AppSessionId, agentId: AgentId): Promise<SessionEvent[]>; // fs.agentEvents: a child's transcript so far, following it (later events on session.eventBatch); debt wave 4, the relay's receipt
   unfollowAgent(appSessionId: AppSessionId, agentId: AgentId): Promise<void>; // fs.unfollow for that child only: releases the follow agentEvents started
   steer(appSessionId: AppSessionId, content: string, priority: 'next'): Promise<{ messageUuid: MessageUuid }>; // the relay never sends 'now'
@@ -64,11 +66,12 @@ function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
     async events(appSessionId, afterSeq) {
       // main holds another machine's; what came since a row of one of this Mac's is less than the launch
       if (afterSeq === null || machineOf(appSessionId) !== bridge.localMachine) {
-        let opened: SessionEvent[] = [];
-        if (await openLaunch(bridge, appSessionId, ({ opening }) => (opened = opening.events))) return { events: opened, lastSeq: null };
+        let opened: { events: SessionEvent[]; part?: PartLaunch } = { events: [] };
+        if (await openLaunch(bridge, appSessionId, (launch) => (opened = { events: eventsOf(launch), part: launch.part }))) return { ...opened, lastSeq: null };
       }
       return valueOf(await bridge.invoke('session.events', { appSessionId, afterSeq, limit: null }));
     },
+    backTo: (appSessionId, { seq, idx }) => readEarlier(bridge, appSessionId, ({ from }) => from.seq < seq || (from.seq === seq && from.idx <= idx)).then((read) => read !== 'gone', () => false),
     agentEvents: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.agentEvents', { appSessionId, agentId })).events,
     unfollowAgent: async (appSessionId, agentId) => valueOf(await bridge.invoke('fs.unfollow', { appSessionId, agentId })),
     steer: async (appSessionId, content, priority) => valueOf(await untilKnown(bridge, await bridge.invoke('session.steer', { appSessionId, content, priority }))),

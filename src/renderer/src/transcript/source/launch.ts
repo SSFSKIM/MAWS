@@ -9,6 +9,12 @@
 // What was opened, and what came of the launch since where that could not be told an event at a time, is handed to it
 // (`opened`, `goesOn`) by the source, which hears both in their place among the session's events (lane-b/open-launch.ts).
 //
+// RW10 G13 (docs/doperpowers/specs/2026-12-30-rw10-g13-first-answer-design.md): a long launch opens from a place on
+// (`openedPart`), what is before it a page of the launch at a time (`LaunchParts`), once what is here is read. Each is told
+// with all the window holds of it (`again`), from which the store rebuilds the key, what was read of the content standing.
+// What such an opening's witnesses lack is not on its way: they are read, and never drawn. And neither such an opening
+// nor a short launch's waits for where the transcript before it ends: that is asked once what came is painted (the seam).
+//
 // A call or a result too large for an opening or a page is a *head* (`model/cut.ts`): its cell is drawn and is not
 // waited for, and its rest is read once the reader opens it (`whole`). What else is too large for a page, a message with
 // a picture in it, is read by itself.
@@ -17,19 +23,27 @@ import { CONTENT_MAX_BYTES, type ContentPage, type OpeningAnswer } from '@shared
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
-import { liveEventIdOf } from '@shared/graph/event-id';
+import { beforePlace, liveEventIdOf } from '@shared/graph/event-id';
 import { CONTENT_STEP, isLight, isUndrawn, marked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
 import { presentationOf } from '../model/classify';
 import { asHead, asShort, cutLength, isHead } from '../model/cut';
-import type { HistoryPager } from './older';
+import { rowNamesOf } from '../model/partly';
+import { readEarlier, readSeam, type PartLaunch } from '../../lane-b/open-launch';
+import { withAppEvents, type HistoryPager } from './older';
 import type { OlderPages, OlderPagesState, SeekResult, WholeResult } from './types';
 
 /** The whole events after `after` up to `through`, whole rows within `maxBytes`; null when the launch is not there any more. */
-export type ReadContent = (range: { launchId: string; after: number; through: number; maxBytes: number }) => Promise<ContentPage | null>;
+export type ReadContent = (range: { launchId: string; build?: string; after: number; through: number; maxBytes: number }) => Promise<ContentPage | null>;
 
 /** The newest of what an opening leaves light, asked with it: null where there is none, or the host doesn't know the read. */
 export type ReadRecent = () => Promise<{ launchId: string; page: ContentPage } | null>;
+
+/** The launch before what is held of it, which every reader of the session hears; and the transcript before the launch. */
+export interface LaunchParts {
+  earlier(enough: ((launch: PartLaunch) => boolean) | null): Promise<'read' | 'none' | 'gone'>;
+  seam(launch: { launchId: string; build: string }): Promise<{ earlier: EventId | null; olderMessage: boolean } | null>;
+}
 
 /** How many steps of what came while nobody could be told of it are read without being asked for: the reader had come that far. */
 const MISSED_STEPS = 4;
@@ -48,6 +62,8 @@ export class LaunchPages implements OlderPages {
   private launch: readonly OpeningEvent[] = []; // as it was opened: where a message stands in it
   private tools = new Map<ToolUseId, string>(); // its calls, by what they called: as opened, and those that came live since
   private parts: number[] = []; // the first row of each telling of what came later: what lies between two of them came live, whole
+  private part: PartLaunch | null = null; // the launch as it was told last, where it isn't all here
+  private seam: { launchId: string; build: string } | null = null; // where the transcript before this launch ends is still to be asked
   private missed = new Set<EventId>(); // of what the last ones told, what is read without being asked for
   private steps = 0; // and how many more reads that may take
   private kept: { launchId: string; events: Map<EventId, SessionEvent> } | null = null; // what was read of the launch, for the key opened again
@@ -67,6 +83,7 @@ export class LaunchPages implements OlderPages {
     private readonly read: ReadContent,
     private readonly step = CONTENT_STEP,
     private readonly readRecent: ReadRecent | null = null,
+    private readonly launchParts: LaunchParts | null = null,
   ) {
     pager.state.subscribe(() => this.tell());
   }
@@ -81,6 +98,8 @@ export class LaunchPages implements OlderPages {
     this.launch = [];
     this.tools = new Map();
     this.parts = [];
+    this.part = null;
+    this.seam = null;
     this.missed = new Set();
     this.recent = false;
     this.drawn.now();
@@ -98,18 +117,107 @@ export class LaunchPages implements OlderPages {
     if (launchId === this.unreadable) return null;
     this.launchId = launchId;
     if (this.kept?.launchId !== launchId) this.kept = { launchId, events: new Map() };
+    if (opening.build !== undefined && opening.earlier === undefined) this.seam = { launchId, build: opening.build };
     const events = this.taken(opening);
-    this.recent = this.readRecent !== null && this.unread.size > 0 && this.kept.events.size === 0;
+    this.begin();
+    return events;
+  }
+
+  /** The launch as it was opened from a place on; null as of `opened`. */
+  openedPart(part: PartLaunch): ReturnType<LaunchPages['again']> | null {
+    const { launchId } = part;
+    if (launchId === this.unreadable) return null;
+    this.launchId = launchId;
+    if (this.kept?.launchId !== launchId) this.kept = { launchId, events: new Map() };
+    const now = this.again(part);
+    this.begin();
+    return now;
+  }
+
+  /** Whether the part tells what isn't here yet. */
+  isNews(part: PartLaunch): boolean {
+    return this.part?.launchId !== part.launchId || this.part.build !== part.build || this.part.revision !== part.revision;
+  }
+
+  /**
+   * The history from a launch that is held in part, as it is now: its events as `opened` gives them, the app's rows where
+   * they stand, and what else the key was told since (a gap's bar, a loss's end) after what it followed. `aside`: rows older
+   * than the launch, for the transcript's pages; `earlier`, those pages' cursor.
+   */
+  again(part: PartLaunch): { events: SessionEvent[]; aside: SessionEvent[]; earlier: EventId | null; olderMessage: boolean } {
+    const was = this.part;
+    this.part = part;
+    this.seam = part.olderMessage === null ? { launchId: part.launchId, build: part.build } : null;
+    this.launch = part.events;
+    this.parts = part.parts.map(({ at }) => at.seq);
+    [this.unread, this.heads] = [new Map(), new Map()];
+    for (const event of part.events) if (event.kind === 'tool.use') this.tools.set(event.toolUseId, event.toolName);
+    const light = part.parts.map(({ lightThrough }) => lightThrough);
+    const own = part.events.map((event) => (beforePlace(event, part.from) ? event : this.placed(event, () => light[this.partOf(event)] ?? null)));
+    // one that was read to its beginning before has the transcript's pages in front of it, which go on from where they are
+    const stands = part.beginning && was?.beginning === true && was.launchId === part.launchId;
+    const [front, after] = this.told(new Set(part.rows.map(({ id }) => id)));
+    const events = [...(stands ? front : []), ...own.flatMap((event) => [event, ...(after.get(event.id) ?? [])])];
+    const earlier = stands ? this.pager.cursor : (part.earlier ?? null);
+    const first = part.beginning && earlier === null ? undefined : events.find((event) => !beforePlace(event, part.from));
+    const placed = first === undefined ? part.rows : part.rows.filter((row) => Date.parse(row.at) >= Date.parse(first.at));
+    this.tell();
+    return { events: withAppEvents(placed, events), aside: part.beginning && !stands ? part.rows.filter((row) => !placed.includes(row)) : [], earlier, olderMessage: part.olderMessage === true };
+  }
+
+  // What the store was told that is no event of a launch, by the one it came after; and what came before them all
+  private told(rows: ReadonlySet<EventId>): [front: SessionEvent[], after: Map<EventId, SessionEvent[]>] {
+    const front: SessionEvent[] = [];
+    const after = new Map<EventId, SessionEvent[]>();
+    let last: EventId | null = null;
+    for (const event of this.pager.history) {
+      if (event.seq !== null) last = event.id;
+      else if (rows.has(event.id)) continue;
+      else if (last === null) front.push(event);
+      else after.set(last, [...(after.get(last) ?? []), event]);
+    }
+    return [front, after];
+  }
+
+  /** Whether more of the launch, or what is before it, is still to be asked for (`HistoryPager.started`'s `behind`). */
+  get behind(): boolean {
+    return this.part !== null || this.seam !== null;
+  }
+
+  /** The place the launch is held from, while it isn't all here. */
+  get from(): PartLaunch['from'] | undefined {
+    return this.part === null || this.part.beginning ? undefined : this.part.from;
+  }
+
+  // What waits until what was opened is on screen
+  private begin(): void {
+    this.recent = this.readRecent !== null && this.unread.size > 0 && this.kept!.events.size === 0;
     this.early = 0;
     this.drawn.now();
-    if (this.recent) {
+    if (this.recent || this.seam !== null) {
       let now = () => {};
       const wait = new Promise<void>((resolve) => (now = resolve));
       const late = setTimeout(now, DRAWN_WAIT_MS);
       this.drawn = { wait, now: () => (clearTimeout(late), now()) };
     }
-    return events;
+    const { seam } = this;
+    if (seam !== null) void this.drawn.wait.then(() => (this.seam === seam ? this.readSeam() : undefined)).catch(() => {}); // asked again as the reader gets there
   }
+
+  // Where the transcript before the launch ends; asked once, whoever wants it first.
+  private async readSeam(): Promise<void> {
+    const { seam, generation } = this;
+    if (seam === null || this.launchParts === null) return;
+    this.asked ??= this.launchParts.seam(seam).finally(() => (this.asked = null));
+    const answer = await this.asked;
+    if (generation !== this.generation) throw STALE;
+    if (this.seam === null || this.seam.launchId !== seam.launchId) return;
+    this.seam = null;
+    if (this.part === null) this.pager.began(answer?.earlier ?? null, answer?.olderMessage === true);
+    else if (answer !== null) this.pager.holdsOlder(answer.olderMessage || this.part.olderMessage === true);
+    this.tell();
+  }
+  private asked: ReturnType<LaunchParts['seam']> | null = null;
 
   /** What came of the launch after what the key holds, as `opened` gives it; null when the key holds another, or one that was not opened so. */
   goesOn(opening: OpeningAnswer): SessionEvent[] | null {
@@ -144,17 +252,19 @@ export class LaunchPages implements OlderPages {
     const opened = marked(all, light);
     this.launch = [...this.launch, ...opened];
     for (const event of opened) if (event.kind === 'tool.use') this.tools.set(event.toolUseId, event.toolName);
-    const events = opened.map((event): SessionEvent => {
-      if (!isLight(event) || isUndrawn(event)) return event;
-      const whole = this.kept?.events.get(event.id);
-      if (whole !== undefined) return whole;
-      // the light events after `lightThrough` are light for their size, not their age
-      if (event.seq! > (lightThrough ?? -1) && this.canStandAsHead(event)) return this.stand(event);
-      this.unread.set(event.id, event);
-      return event;
-    });
+    const events = opened.map((event) => this.placed(event, () => lightThrough));
     this.tell();
     return events;
+  }
+
+  private placed(event: OpeningEvent, lightThrough: () => number | null): SessionEvent {
+    if (!isLight(event) || isUndrawn(event)) return event;
+    const whole = this.kept?.events.get(event.id);
+    if (whole !== undefined) return whole;
+    // the light events after `lightThrough` are light for their size, not their age
+    if (event.seq! > (lightThrough() ?? -1) && this.canStandAsHead(event)) return this.stand(event);
+    this.unread.set(event.id, event);
+    return event;
   }
 
   onContent(listener: (events: SessionEvent[]) => void): () => void {
@@ -163,11 +273,38 @@ export class LaunchPages implements OlderPages {
   }
 
   loadOlder(): void {
-    if (this.unread.size === 0) return this.pager.loadOlder();
+    if (this.unread.size === 0) {
+      if (this.from !== undefined) return void (this.loading > 0 || this.page(null));
+      if (this.seam === null || this.part !== null) return this.pager.loadOlder();
+      return void (this.loading > 0 || this.bring(() => this.readSeam()).then((outcome) => outcome === 'read' && this.pager.loadOlder()));
+    }
     if (this.loading > 0) return;
     void this.bring(async () => {
       if (!(await this.takeRecent())) await this.newest([...this.unread.values()]);
     });
+  }
+
+  /** The launch's page before what is here, or those until `enough`; the source hears them as every reader does, and gives the store the history anew. */
+  private page(enough: ((launch: PartLaunch) => boolean) | null): Promise<'read' | 'failed' | 'stopped'> {
+    return this.bring(async () => {
+      if ((await this.launchParts!.earlier(enough)) === 'gone') throw STALE;
+    });
+  }
+
+  /** The history was given anew, with what the page on its way brought: its rows come with the word that they came. */
+  hasLanded(): void {
+    this.landed = this.loading > 0;
+    this.tell();
+    if (this.seam !== null) void this.readSeam().catch(() => {});
+  }
+  private landed = false;
+
+  async back(to: { seq: number; idx: number } | { row: string }): Promise<'read' | 'none' | 'failed' | 'stopped'> {
+    if (this.from === undefined) return 'none';
+    const holds = ({ events, from }: PartLaunch) =>
+      'row' in to ? events.some((event) => !beforePlace(event, from) && rowNamesOf(event).includes(to.row)) : from.seq < to.seq || (from.seq === to.seq && from.idx <= to.idx);
+    const outcome = await this.page(holds);
+    return outcome === 'read' && this.part !== null && !holds(this.part) ? 'none' : outcome;
   }
 
   /**
@@ -188,12 +325,12 @@ export class LaunchPages implements OlderPages {
       const unread = [...this.unread.values()].filter((event) => ids.has(event.id) && this.partOf(event) === part);
       let room = this.step * 0.8 - this.early; // of a guess at their size; the read's own bound is the step
       const fits = unread.slice(unread.findLastIndex((event) => (room -= bytesOf(event)) < 0) + 1);
-      if (fits.length > 0) this.take((await this.page(fits[0]!.seq! - 1, fits.at(-1)!.seq!, this.step)).events);
+      if (fits.length > 0) this.take((await this.content(fits[0]!.seq! - 1, fits.at(-1)!.seq!, this.step)).events);
       if (fits.length < unread.length) return;
       const heads = [...this.heads.values()].filter((event) => ids.has(event.id)).reverse();
       for (const seq of new Set(heads.map((event) => event.seq!))) { // a row is read whole
         if ((room -= heads.reduce((bytes, event) => bytes + (event.seq === seq ? bytesOf(event) : 0), 0)) < 0) return;
-        this.take((await this.page(seq - 1, seq, this.step)).events);
+        this.take((await this.content(seq - 1, seq, this.step)).events);
       }
     }, false);
   }
@@ -234,7 +371,26 @@ export class LaunchPages implements OlderPages {
   }
 
   // A message in the launch is reached by reading back to it; one before it, once the launch is read, in the transcript.
+  // One the launch is not known to hold is looked for in its pages first.
   async seek(target: MessageUuid, progress?: (share: number) => void): Promise<SeekResult> {
+    const holds = ({ events, from }: PartLaunch) => events.some((event) => !beforePlace(event, from) && ofMessage(event, target));
+    if (this.part !== null && this.from !== undefined && !holds(this.part)) {
+      const run = ++this.seekRun;
+      const outcome = await this.page((launch) => run !== this.seekRun || holds(launch));
+      if (run !== this.seekRun || outcome === 'stopped') return { outcome: 'stopped' };
+      if (outcome === 'failed') return { outcome: 'failed', error: this.failed ?? '' };
+      const rest = await this.sought(target, progress);
+      return rest.outcome === 'held' ? { outcome: 'found' } : rest;
+    }
+    return this.sought(target, progress);
+  }
+
+  private async sought(target: MessageUuid, progress?: (share: number) => void): Promise<SeekResult> {
+    if (this.seam !== null && this.part === null && !this.launch.some((event) => ofMessage(event, target))) {
+      const run = ++this.seekRun;
+      const outcome = await this.next(() => this.readSeam());
+      if (run !== this.seekRun || outcome === 'stopped') return { outcome: 'stopped' };
+    }
     const at = this.launch.find((event) => ofMessage(event, target))?.seq ?? null;
     const left = () => [...this.unread.values()].filter((event) => at === null || event.seq! >= at);
     const total = left().length;
@@ -261,6 +417,7 @@ export class LaunchPages implements OlderPages {
   private bring(read: () => Promise<void>, asked = true): Promise<'read' | 'failed' | 'stopped'> {
     this.loading += 1;
     this.failed = null;
+    this.landed = false;
     this.tell();
     return this.next(read, { asked });
   }
@@ -302,7 +459,7 @@ export class LaunchPages implements OlderPages {
   }
 
   // The telling an event came with. A read that ran from one's to another's would carry all that came live between them.
-  private partOf(event: LightEvent | undefined): number {
+  private partOf(event: OpeningEvent | undefined): number {
     return event === undefined ? -1 : this.parts.findLastIndex((from) => event.seq! >= from);
   }
 
@@ -318,7 +475,7 @@ export class LaunchPages implements OlderPages {
     const seqs = events.map((event) => event.seq!);
     const through = Math.max(...seqs);
     for (let after = Math.min(...seqs) - 1; after < through; ) {
-      const page = await this.page(after, through, this.step);
+      const page = await this.content(after, through, this.step);
       const to = page.complete ? through : page.lastSeq;
       if (to <= after) throw new Error('the session’s host sent no content');
       this.take(page.events);
@@ -333,15 +490,15 @@ export class LaunchPages implements OlderPages {
 
   // One event by itself, which a page has no room for. One too large even so stays a head, or ends where it was cut.
   private async alone(event: LightEvent): Promise<void> {
-    const page = await this.page(event.seq! - 1, event.seq!, CONTENT_MAX_BYTES);
+    const page = await this.content(event.seq! - 1, event.seq!, CONTENT_MAX_BYTES);
     this.take(page.events);
     if (this.unread.has(event.id)) this.replace([asShort(event)]);
   }
 
-  private async page(after: number, through: number, maxBytes: number): Promise<ContentPage> {
+  private async content(after: number, through: number, maxBytes: number): Promise<ContentPage> {
     const { generation, launchId } = this;
     if (launchId === null) throw STALE;
-    const page = await this.read({ launchId, after, through, maxBytes });
+    const page = await this.read({ launchId, after, through, maxBytes, ...(this.part !== null && { build: this.part.build }) });
     if (generation !== this.generation) throw STALE;
     if (page === null || page.historyUnavailable === true) {
       if (page !== null) this.unreadable = launchId; // its journal is gone or unreadable: `session.events` answers what is left, and says what is not
@@ -383,7 +540,8 @@ export class LaunchPages implements OlderPages {
   private tell(over = false): void {
     const older = this.pager.state.getState();
     const next: OlderPagesState = this.launchId === null ? older : {
-      ...older, more: older.more || this.unread.size > 0, loadingOlder: older.loadingOlder || (!over && this.loading > 0), olderFailed: this.failed ?? older.olderFailed, ...(this.unread.size > 0 && { unread: true as const }),
+      ...older, more: older.more || this.unread.size > 0 || this.from !== undefined || (this.part === null && this.seam !== null), loadingOlder: older.loadingOlder || (!over && !this.landed && this.loading > 0),
+      olderFailed: this.failed ?? older.olderFailed, ...((this.unread.size > 0 || this.from !== undefined) && { unread: true as const }),
     };
     this.state.setState(next, true);
   }
@@ -396,7 +554,7 @@ function bytesOf(event: LightEvent): number {
 }
 
 /** The pages of an app session. */
-export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invoke'>, appSessionId: AppSessionId): LaunchPages =>
+export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invoke' | 'on' | 'onSessionEvents'>, appSessionId: AppSessionId): LaunchPages =>
   new LaunchPages(pager, async (range) => {
     const result = await client.invoke('session.content', { appSessionId, ...range, after: range.after < 0 ? null : range.after });
     if (result.ok) return result.value.page;
@@ -405,4 +563,7 @@ export const launchPages = (pager: HistoryPager, client: Pick<MawsBridge, 'invok
   }, CONTENT_STEP, async () => {
     const result = await client.invoke('session.recentContent', { appSessionId, maxBytes: CONTENT_STEP });
     return result.ok ? result.value.recent : null; // the reader's own step asks as ever
+  }, {
+    earlier: (enough) => readEarlier(client, appSessionId, enough),
+    seam: (launch) => readSeam(client, appSessionId, launch),
   });
