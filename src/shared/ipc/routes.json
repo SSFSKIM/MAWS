@@ -433,6 +433,8 @@
   "session.ui.scroll",
   "session.ui.select",
   "session.update",
+  "session.worktree.preview",
+  "session.worktree.remove",
   "side.question.clear",
   "side.question.list",
   "side.screenshot.preview",
