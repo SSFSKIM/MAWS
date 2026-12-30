@@ -63,6 +63,8 @@ export interface MachinesSaid {
   check(machine: MachineRef, chats?: readonly string[]): Promise<boolean>;
   /** Asks whether terminals run on there in an older service. `chats`: those not started yet that hold some for this app. */
   older(machine: MachineRef, chats?: readonly string[]): Promise<void>;
+  /** The start its mawsd named last under this person and these keys, and whether that is its word on the channel there is now. */
+  start(machine: MachineRef): { start: string; live: boolean } | null;
   /** Every event that a session of another machine says to this app's windows. */
   heard(machine: MachineRef, name: EventName, payload: EventPayload<EventName>): void;
   readonly departures: DepartureStore;
@@ -470,6 +472,11 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
         follows.tries.add(tried);
         follows.link.probe('person');
       });
+    },
+    start(machine) {
+      const one = held.get(machine);
+      const bound = deps.bound(machine);
+      return one?.mark === undefined || bound.is !== 'bound' || bound.binding !== one.under ? null : { start: one.mark.start, live: one.live };
     },
     heard(machine, name, payload) {
       if (name === 'session.changed') {

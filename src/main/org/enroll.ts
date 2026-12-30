@@ -9,7 +9,7 @@
 //   carries the hub, the token, the head's roots and recovery key, the name and 32 random bytes `k` (base64url). It is
 //   in the start's answer alone: `k` and the token live in this module's memory, no status carries either, and a
 //   relaunch ends the enrollment.
-// - Polling: every ENROLL_POLL_MS, the key posted under the enrollment. `404 no-key` (and no answer, and anything else
+// - Polling: the key posted under the enrollment (schedule below; an SSH answer brings a poll forward). `404 no-key` (and no answer, and anything else
 //   the hub may later take back) keeps polling; `403 not-yours` and `404 unknown-enrollment` end it. A key posted under
 //   another name, or whose MAC isn't under `k` (`verifyEnrollmentMac`, which also holds every field to its grammar), is
 //   not this enrollment's and is passed over.
@@ -128,6 +128,8 @@ export interface Enrollment {
   sweep(): Promise<void>;
   /** `by`: the caller's path; another owner's generation reads `stale`, and an `ssh` one needs its recorded match. */
   approve(input: { generation: number; digest: string }, by: EnrollOwner): Promise<SignResult>;
+  /** SSH heard the key was posted. Ask now, through the same checks as the timer. */
+  posted(generation: number): Promise<void>;
   /** The SSH run compared the machine's keys with the candidate `digest` names, of generation `generation`. */
   matched(generation: number, digest: string): void;
   /** Ends it; a signing in flight sees it ended at its next check and reads `stale` (or `cancelled` after Touch ID). */
@@ -321,7 +323,10 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
   }
 
   function schedule(r: Run): void {
-    r.timer = setTimeout(() => void tick(r), timing.ENROLL_POLL_MS);
+    // A person is comparing the two screens. Keep the slower watch after the key arrives, and for SSH,
+    // which tells us when to ask. Each next read is scheduled only once the last has answered.
+    const comparing = r.owner === 'sheet' && r.candidate === null && now() < r.expires;
+    r.timer = setTimeout(() => void tick(r), comparing ? Math.min(1_000, timing.ENROLL_POLL_MS) : timing.ENROLL_POLL_MS);
     (r.timer as { unref?: () => void }).unref?.();
   }
 
@@ -351,6 +356,16 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     await r.polling;
     r.polling = null;
     if (standing(r)) schedule(r);
+  }
+
+  async function posted(generation: number): Promise<void> {
+    const r = run;
+    if (r === null || r.owner !== 'ssh' || r.generation !== generation) return;
+    // That read may predate the post. Let it finish before bringing its next poll forward.
+    if (r.polling !== null) await r.polling;
+    if (!live(r) || r.candidate !== null || r.polling !== null) return;
+    stop(r);
+    await tick(r);
   }
 
   /** The key's ref is the one its name is bound to for the life of the org, and a re-enrollment's is the machine's. */
@@ -722,5 +737,5 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
     };
   }
 
-  return { status, running: () => starting !== null || (run !== null && live(run)), mayEnroll, checkName, start, endAttempt, endRun, attemptsOf, sweep, approve, matched, dropped, cancel, cancelRun, close };
+  return { status, running: () => starting !== null || (run !== null && live(run)), mayEnroll, checkName, start, endAttempt, endRun, attemptsOf, sweep, approve, posted, matched, dropped, cancel, cancelRun, close };
 }

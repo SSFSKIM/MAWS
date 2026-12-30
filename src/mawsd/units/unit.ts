@@ -85,6 +85,24 @@ export class LingerError extends UnitError {
   }
 }
 
+// RW11 H5: the manager is still at what it was asked for, or doesn't say that it isn't: whoever waited for it gave up, and it
+// goes on by itself. Nothing is to be put back beneath it, and nobody can say yet what runs.
+export class UnderWayError extends UnitError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnderWayError';
+  }
+}
+
+// RW11 H5: the activation failed and mawsd doesn't run: the one of before had stopped by then and didn't come up again, or
+// none had run. `mawsd install --json` answers it as `not-running`; any other failure means that what ran before runs.
+export class NotRunningError extends UnitError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotRunningError';
+  }
+}
+
 // Runs a command that must succeed, or throws naming it and what it said.
 export function must(run: CommandRunner, command: string, args: readonly string[]): CommandResult {
   const result = run(command, args);

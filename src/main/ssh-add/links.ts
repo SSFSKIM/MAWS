@@ -10,10 +10,7 @@
 // the held head no longer lists is dropped at the next read; with no head held (signed out) nothing is dropped, since
 // that says nothing of the org.
 //
-// `updateOffered` is §10's rule for Update mawsd, computed here in main so the window holds none of it: a Linux link,
-// its machine's connection up with a build that is not this app's, not a machine a delegation certified, and no record,
-// made by this very app build, of that very build as newer, as one it cannot order, or as one of no readable release:
-// that build is the record's full commit when it was read, else the commit the machine was seen running then.
+// Whether an update is offered is ../upkeep/offers.ts's (RW11 H5), which asks here what a run already found out.
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as z from 'zod';
@@ -111,31 +108,13 @@ export function listedLinks(links: Links, head: { lists(ref: string): unknown; h
   return head.held() ? links.read(listed) : links.read(null).filter((link) => listed(link.ref));
 }
 
-/** The commit a handshake's build text names (`<version>+<commit>`), or null. */
-export const buildCommit = (build: string | undefined): string | null => (build === undefined ? null : (/\+([0-9a-f]{7,40})$/.exec(build)?.[1] ?? null));
-
 /**
- * §10: whether to offer Update mawsd for a link. `machine` is the machine's state (its connection, and its endpoint's
- * build while an RL2 link is up); `app` is this app's build: its full commit (null for a tree with no git) and the
- * abbreviated one its own build text carries.
+ * How the build `there` (a commit, its handshake's) stood to the app build `app` when a run compared the two; null where
+ * none did. A record names its build by the full commit when it has one, and only then by the commit seen running; one that
+ * names neither tells of no build.
  */
-export function updateOffered(input: {
-  link: LinkRecord;
-  machine: { state: string; build?: string } | null;
-  certified: boolean;
-  app: { sha: string | null; commit: string };
-}): boolean {
-  const { link, machine, app } = input;
-  if (link.platform !== 'linux' || input.certified || machine === null || machine.state !== 'up') return false;
-  const there = buildCommit(machine.build);
-  if (there === null) return false;
-  const same = app.sha !== null ? app.sha.startsWith(there) : app.commit === there;
-  if (same) return false;
-  const record = link.mawsd;
-  if (record === null || app.sha === null || record.against !== app.sha) return true;
-  if (record.stands !== 'newer' && record.stands !== 'incomparable' && record.stands !== 'unknown') return true;
-  // only that very build is hidden: by its full commit when the record has one, and only then by the commit seen running
-  // (a record that names neither hides none)
-  const names = (commit: string | null | undefined) => commit != null && (commit.startsWith(there) || there.startsWith(commit));
-  return !(record.sha !== null ? names(record.sha) : names(record.build));
+export function recordedStanding({ mawsd }: LinkRecord, there: string, app: string): NonNullable<LinkRecord['mawsd']>['stands'] | null {
+  if (mawsd === null || mawsd.against !== app) return null;
+  const named = mawsd.sha ?? mawsd.build ?? null;
+  return named !== null && (named.startsWith(there) || there.startsWith(named)) ? mawsd.stands : null;
 }

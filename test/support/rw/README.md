@@ -6,6 +6,7 @@ runs in a gate but its own unit tests. What it measured is in the design's ledge
 
 | What | How |
 |---|---|
+| [A working day](#rw10s-working-day): twenty sessions, both routes, faults, old builds, peer mail and life | `pnpm e2e:rw-day` |
 | [One journey between two machines](#rw8s-journey), with faults | `pnpm e2e:rw-proof` |
 | [Peers](#functional-checks-no-timing-verdict): local delivery, loopback spawn and replicated membership | `playwright test -c e2e/rw.config.ts -g 'X2:'` |
 | [A peer’s lifecycle](../../../e2e/rw.life.ts): stop, wake and retire beside a held launch, recover lost answers | `scripts/rw-life.sh` |
@@ -17,6 +18,32 @@ runs in a gate but its own unit tests. What it measured is in the design's ledge
 is started with. It refuses a catalog that differs from its own copy, so a changed scenario takes a new `version` there and
 in doperpowers' `sminos/tests/rw2/catalog.json.gz`. So it still lists cells that nothing plays any more (including the
 retired peer RPC cases and `machine/*` except `upload`), and shapes that nothing reads.
+
+## RW10's working day
+
+On a clean hosted checkout with dependencies installed and Python 3.10 or newer, `pnpm e2e:rw-day` builds
+the [journey](../../../scripts/rw-day.sh) and its older counterparts. No account or live engines. Two private
+profiles run on **one** host, direct and via a local relay. A hosted Mac plays Mac to Mac, Linux under Xvfb plays
+Linux to Linux. Neither proves the mixed-OS route, native notifications or actual sleep. The sleep step cuts the
+link and advances the wake observer by an hour. The app must really quit and restart.
+
+The [day](../../../e2e/rw.day.ts) interleaves local and remote sessions, follows requests through a cut and
+host deaths, crosses two 32,768-message histories, and checks the draft after relaunch. Its older-host and
+older-app runs test different refusals. The companion scenes follow requests, attachments, tools and agents
+to the session that received them, including an answer with no tab and a reply after closing the card. The
+agent's mail and lifecycle use real sminos daemons and their own paths, not the app's transport. The previous
+lifecycle pair is **after** message fate; the baseline for rest is **before** RW10.
+
+Allow four quiet ten-minute windows, plus the scenes. Read `RW_REST` and `RW_DAY` in the log and
+`test-results/day-{before,current}/rw-day/*/cost.json` beside the pictures. CPU and wakes count the app and
+both profiles' MAWS processes, not sminos, simulated engines or the hub. Linux counts voluntary context
+switches on threads present at both edges, **not** Mac wakeups. Up/down count the chosen route, allBytes
+includes discovery. Shared runners give observations, not latency verdicts.
+
+To repeat one part set `RW_DAY_PART=before|old-host|old-app|current|supervision|work|peers|life`.
+`scripts/rw-day.sh --built` takes this checkout's plain build. On the pool the corresponding pinned
+doperpowers checkouts can also be passed as bare Git outputs in `test-results/{day,old,life}.git`;
+otherwise the script fetches the exact commits.
 
 ## RW8's journey
 

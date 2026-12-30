@@ -18,8 +18,7 @@
 //   then answers as a cancelled confirmation), and `slot` is what a refusal that kept the state leaves in the signer's slot. The
 //   file's `enroll` is read again at each start, so one launch can take scenes that need different enrollments (the
 //   words rig's); the rest of the file is read once, at launch;
-// - `machines`: the machines up over RL2 and the build each one's handshake named, for the Update mawsd mark; a machine
-//   an update finished on comes back with this scene's build, as a real one reconnects after its mawsd restarts.
+// - `machines`: the machines up over RL2 and the build each one's handshake named, which a run's link is written with.
 //
 // Only a harness build's main contains this module's call (app.ts's guard on `__MAWS_HARNESS_BUILD__`).
 import { existsSync, readFileSync, rmSync } from 'node:fs';
@@ -62,12 +61,7 @@ export interface SshAddScene {
   packs: string;
   build: Scene['build'];
   port: EnrollPort;
-  /** The scene's machines up over RL2, as `machines.list` would say them. */
-  machines(): Array<{ ref: MachineRef; state: 'up'; build: string }>;
-  onMachines(listener: () => void): () => void;
   observedBuild(ref: string): string | null;
-  /** An update finished on `ref`: it comes back with this scene's build. */
-  updated(ref: string): void;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
@@ -107,7 +101,6 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
   let approvals = [...(enroll?.approvals ?? [])];
   let slot: { ref: string; keyId: string } | null = null;
   const changed = new Set<() => void>();
-  const machinesChanged = new Set<() => void>();
   const builds = new Map(scene.machines.map((m) => [m.ref, m.build]));
   const say = () => [...changed].forEach((listener) => listener());
   const refuse = (reason: Extract<EnrollStartResult, { ok: false }>['reason']) => ({ ok: false as const, reason, detail: 'the e2e scene' });
@@ -152,6 +145,7 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
       changed.add(listener);
       return () => void changed.delete(listener);
     },
+    posted: async () => {},
     matched: () => {},
     async approve({ generation }): Promise<SignResult> {
       const candidate = enrolling?.generation === generation ? enrolling.candidate : null;
@@ -213,16 +207,6 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
     packs: scene.packs,
     build: scene.build,
     port,
-    machines: () => [...builds].map(([ref, build]) => ({ ref, state: 'up' as const, build })),
-    onMachines(listener) {
-      machinesChanged.add(listener);
-      return () => void machinesChanged.delete(listener);
-    },
     observedBuild: (ref) => builds.get(ref as MachineRef) ?? null,
-    updated(ref) {
-      if (!builds.has(ref as MachineRef)) return;
-      builds.set(ref as MachineRef, `0.0.0+${scene.build.sha.slice(0, 9)}`);
-      [...machinesChanged].forEach((listener) => listener());
-    },
   };
 }

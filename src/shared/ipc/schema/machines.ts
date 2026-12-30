@@ -9,6 +9,7 @@ import { PressedSchema, RESTART_PRESSES, RestartAnswerSchema, StopsAnswerSchema 
 import { MachineRefSchema } from '../../machine/ref';
 import { StopsInputSchema } from '../../machine/restart';
 import { FactsSchema, MaySchema } from '../../machine/says';
+import { UpkeepSchema } from '../../machine/update';
 import type { CommandSpec } from './common';
 import { MACHINE_RIGHTS } from './remote';
 
@@ -58,6 +59,8 @@ export const MachineStateSchema = z.strictObject({
   // RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): the restarts asked for from here whose end
   // isn't known, or is worth a word. Main-to-renderer only.
   pressed: z.array(PressedSchema).optional(),
+  // RW11 H5: what became of an update, a start or a restart this app asked for over SSH (../../machine/update). Main-to-renderer only.
+  upkeep: UpkeepSchema.optional(),
   // This machine's home (main's, which its daemon shares), which `~` in a link the window opens names; absent for every
   // other machine, whose home no link or handshake says yet, so a `~` link of its session is left as written.
   // Main-to-renderer only.

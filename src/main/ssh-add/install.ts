@@ -3,7 +3,8 @@
 // 5fc131cb7).
 //
 // A27's steps after the fetch, and nothing with sudo:
-// 2. the free space the check read is compared with what the pack needs: the archive and twice its unpacked size;
+// 2. the free space the check read is compared with what the pack needs: the archive and twice its unpacked size. Where it is
+//    too little, what ended attempts left there is cleared first, and the space is read again;
 // 3. and 4. on one channel, one `sh` script owns a directory made for this upload alone,
 //    `~/.local/share/maws/mawsd/upload/<32 random hex>/` (0700): it makes it, unpacks the archive streamed on its stdin
 //    into it with the machine's tar, runs `mawsd install --json --unprivileged --if-newer` from the unpacked pack with
@@ -20,6 +21,7 @@
 //    as `status`'s is, so the two are compared as they are.
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import type { Confirmed } from '@shared/daemon/confirmed';
 import type { SshSession } from '../ssh';
 import { SshTimeout } from '../ssh';
 import { DEFAULT_LABEL } from '../../mawsd/units/unit';
@@ -34,6 +36,11 @@ export interface InstallDeps {
   sleep?: (ms: number) => Promise<void>;
   uploadIdleMs?: number; // UPLOAD_IDLE_MS, for a test
   activateMs?: number; // ACTIVATE_MS, for a test
+  // RW11 H5 (../upkeep): what `mawsd install` is told besides; the room it needs over the pack's own; and what is asked before the
+  // last piece of the archive is let go: where it throws, that piece never leaves, and nothing begins there
+  confirmed?: Confirmed;
+  room?: number;
+  lettingGo?: () => Promise<void>;
   redact?: (text: string) => string; // applied to what the machine printed, whole, before it is clipped into a failure's text
 }
 
@@ -55,10 +62,21 @@ const TAIL = 4_000;
 const tail = (text: string) => (text.length > TAIL ? text.slice(-TAIL) : text).trim();
 
 // The one script of steps 3 and 4: `$1` the upload root, `$2` this upload's directory, `$3` the pack's release, `$4` the
-// profile the check read. The directory is 0700 by the umask, its parents too. 90 and 91: the directory or the unpack
+// profile the check read, `$5` the KiB that what follows the unpacking needs, `$6` how many 64 KiB of the archive come
+// before the piece that is held back (`-`: none is). The directory is 0700 by the umask, its parents too. 90 and 91: the directory or the unpack
 // failed. Its last command's exit is the install's, and the EXIT trap keeps it. The install names the checked profile and
 // the canonical label itself (A20, A27): a login environment's MAWS_USER_DATA or MAWS_MAWSD_LABEL would otherwise point
 // the canonical unit at a profile nobody checked, or make a scratch unit that runs from this directory and skips the lock.
+// What follows `$6` is passed on to the install as it is (an update's `--update <confirmed>`), and with it the moment this
+// machine began to wait for that piece, in seconds of its own running: an update's time counts from there, its unpacking
+// too, for this Mac counts from when it let the piece go. dd takes whole blocks and not a byte more; where it can't, the
+// moment is the copy's beginning.
+//
+// An upload whose `sh` was killed leaves its directory, which would keep the next one from finding room. Whoever is at one
+// names it in its command line, from before it is there until its last program has ended, so one that no process names is
+// nobody's; where the processes can't be read none is touched. (No `!` beside a word: a csh reads its history there.)
+const ENDED_SH =
+  'ended() { [ -r /proc/self/cmdline ] || return 0; for one in "$1"/*; do name=${one##*/}; printf "%s\\n" "$name" | grep -qxE "[0-9a-f]{32}" && [ -d "$one" ] && [ ! -L "$one" ] || continue; printf "%s\\n" "$name" | grep -qsF -f - /proc/[0-9]*/cmdline || rm -rf -- "$one"; done; }';
 export const UPLOAD_AND_INSTALL = [
   'set -u',
   'dir=$2',
@@ -70,16 +88,48 @@ export const UPLOAD_AND_INSTALL = [
   'trap "exit 143" TERM',
   'umask 077',
   'mkdir -p "$1" || exit 90',
+  ENDED_SH,
+  'ended "$1"',
   // the directory is claimed before it is made, so a signal between the two still removes it; a mkdir that fails
   // drops the claim, since what is there then is not this script's (its 32 random hex make that another's only by chance)
   'made=yes',
   'mkdir "$dir" || { made=; exit 90; }',
-  'tar -xzf - -C "$dir" || exit 91',
+  'blocks=$6',
+  'since=',
+  '[ "$blocks" = - ] || [ ! -r /proc/uptime ] || read -r since rest </proc/uptime',
+  'took() { [ "$blocks" != - ] || exec cat; [ "$blocks" = 0 ] || dd bs=65536 count="$blocks" iflag=fullblock 2>/dev/null; [ -z "$since" ] || cat /proc/uptime >"$dir/.since"; exec cat; }',
+  'took | tar -xzf - -C "$dir" || { [ "$(df -Pk "$dir" | awk "NR == 2 { print \\$4 }")" -lt "$5" ] 2>/dev/null && printf "maws-upload-full\\n" >&2; exit 91; }',
   'printf "maws-upload-unpacked\\n" >&2',
   'unset MAWS_USER_DATA MAWS_MAWSD_LABEL',
-  `"$dir/$3/runtime/bin/node" "$dir/$3/out/main/mawsd.js" --profile "$4" --label ${DEFAULT_LABEL} install --json --unprivileged --if-newer </dev/null`,
+  'release=$3',
+  'profile=$4',
+  'shift 6',
+  '[ ! -s "$dir/.since" ] || read -r since rest <"$dir/.since"',
+  '[ -z "$since" ] || set -- "$@" --since "${since%%.*}"',
+  `"$dir/$release/runtime/bin/node" "$dir/$release/out/main/mawsd.js" --profile "$profile" --label ${DEFAULT_LABEL} install --json --unprivileged --if-newer "$@" </dev/null`,
 ].join('; '); // one physical line (A16): a csh login shell refuses a newline inside the quotes
+// Room made where there is too little: `$1` the upload root, `$2` mawsd's directory, `$3` the pack's release. What an ended
+// install left of a copy goes only while the installs' lock is held, for another may be at it now.
+const MAKE_ROOM = [
+  'set -u',
+  ENDED_SH,
+  'ended "$1"',
+  'swept() { flock --exclusive --timeout 20 9 || return 0; for one in "$2"/releases/.*.staged; do [ ! -d "$one" ] || rm -rf -- "$one"; done; }',
+  '[ ! -d "$2/releases" ] || swept "$1" "$2" 9>>"$2/install.lock"',
+  'printf "free=%s\\n" "$(df -Pk "$HOME" | awk "NR == 2 { print \\$4 }")"',
+  '[ ! -e "$2/releases/$3/package.json" ] || echo lies=yes',
+].join('; ');
+const MAKE_ROOM_MS = 60_000;
+
+/** What is free there once nothing of an ended attempt lies about, and whether this release does already; null: it didn't say. */
+async function madeRoom(session: SshSession, root: string, mawsd: string, release: string): Promise<{ free: number | null; lies: boolean }> {
+  const { stdout } = await session.run(remoteCommand({ sh: MAKE_ROOM, args: [root, mawsd, release] }), { timeoutMs: MAKE_ROOM_MS });
+  const free = /^free=(\d+)$/m.exec(stdout)?.[1];
+  return { free: free === undefined ? null : Number(free) * 1024, lies: /^lies=yes$/m.test(stdout) };
+}
+
 const UNPACKED = 'maws-upload-unpacked';
+const FULL = 'maws-upload-full'; // the unpacking failed, and what is left is too little for what follows it: tar's own words are in any language, and don't always say it
 const LEFT = /^maws-upload-left ?(.*)$/m;
 
 /** The commit a release name carries: `<version>-<commit>-<content>`. */
@@ -87,11 +137,11 @@ export function releaseCommit(release: string): string | null {
   return /-([0-9a-f]{7,40})-[0-9A-Za-z]+$/.exec(release)?.[1] ?? null;
 }
 
-type InstallAnswer =
-  | { ok: true; change: Installed['change']; release: { release: string }; wrapper: string }
-  | { ok: false; reason: string; detail: string; user?: string };
+export type InstallAnswer =
+  | { ok: true; change: Installed['change']; release: { release: string }; wrapper: string; unit?: string } // `unit`: what became of it, `unchanged` where nothing was restarted
+  | { ok: false; reason: string; detail: string; user?: string; what?: string; there?: string }; // `what`, `there`: of `changed` (RW11 H5)
 
-function readAnswer(stdout: string): InstallAnswer | null {
+export function readAnswer(stdout: string): InstallAnswer | null {
   let answer: unknown;
   try {
     answer = JSON.parse(stdout.trim().split('\n').pop() ?? '');
@@ -100,11 +150,12 @@ function readAnswer(stdout: string): InstallAnswer | null {
   }
   if (typeof answer !== 'object' || answer === null) return null;
   const a = answer as Record<string, unknown>;
-  if (a.ok === false && typeof a.reason === 'string') return { ok: false, reason: a.reason, detail: typeof a.detail === 'string' ? a.detail : '', ...(typeof a.user === 'string' && { user: a.user }) };
+  if (a.ok === false && typeof a.reason === 'string') return { ok: false, reason: a.reason, detail: typeof a.detail === 'string' ? a.detail : '', ...(typeof a.user === 'string' && { user: a.user }), ...(typeof a.what === 'string' && { what: a.what }), ...(typeof a.there === 'string' && { there: a.there }) };
   // a success names its release: one with none installed no pack as the canonical release (a scratch label's), so it is not one
   const release = a.release as { release?: unknown } | null | undefined;
   if (a.ok === true && (a.change === 'installed' || a.change === 'replaced' || a.change === 'same') && typeof a.wrapper === 'string' && typeof release?.release === 'string') {
-    return { ok: true, change: a.change, release: { release: release.release }, wrapper: a.wrapper };
+    const unit = (a.unit as { change?: unknown } | null | undefined)?.change;
+    return { ok: true, change: a.change, release: { release: release.release }, wrapper: a.wrapper, ...(typeof unit === 'string' && { unit }) };
   }
   return null;
 }
@@ -129,18 +180,41 @@ function refusalOf(refusal: Extract<InstallAnswer, { ok: false }>, redact: (text
   }
 }
 
-export async function installMawsd(session: SshSession, facts: MachineFacts, fetched: FetchedPack, onProgress: (progress: InstallProgress) => void, deps: InstallDeps = {}): Promise<Installed> {
+/** All but the last piece of the archive, then `lettingGo`, then that piece: without it the unpacking there fails, and nothing begins. */
+async function* withheld(archive: string, lettingGo: () => Promise<void>): AsyncGenerator<Uint8Array> {
+  let held = Buffer.alloc(0);
+  for await (const chunk of createReadStream(archive) as AsyncIterable<Buffer>) {
+    held = Buffer.concat([held, chunk]);
+    if (held.length <= LAST_PIECE) continue;
+    yield held.subarray(0, held.length - LAST_PIECE);
+    held = held.subarray(held.length - LAST_PIECE);
+  }
+  await lettingGo();
+  yield held;
+}
+const BLOCK = 64 * 1024;
+const LAST_PIECE = BLOCK;
+
+/** What `mawsd install` answered from the pack that was sent; null: nothing that reads as an answer, and what was printed. */
+export type Sent = { answer: InstallAnswer | null; code: number; printed: string; leftover: string | null; failing(failure: MachineFailure): MachineFailure };
+
+/** Steps 2 to 4: the room, the upload, and the install in the same channel. */
+export async function sendAndInstall(session: SshSession, facts: MachineFacts, fetched: FetchedPack, onProgress: (progress: InstallProgress) => void, deps: InstallDeps = {}): Promise<Sent> {
   const { pack, archive } = fetched;
-  const now = deps.now ?? Date.now;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const redact = deps.redact ?? ((text: string) => text);
   const clip = (text: string) => tail(redact(text)); // the answer is read from the bytes; only this copy is redacted
   if (targetOf(facts)?.platform !== 'linux') throw new Error(`mawsd is installed over SSH on Linux only, not on ${facts.os}`);
   if (facts.unusualPath !== null || unquotable(facts.home)) throw machineFailure('unusual-home', { home: facts.home });
-  const needs = pack.bytes + 2 * pack.unpackedBytes;
-  if (facts.freeBytes !== null && facts.freeBytes < needs) throw machineFailure('no-room', { n: String(Math.ceil(needs / MB)) }, `${facts.freeBytes} bytes free; ${needs} needed`);
+  const mawsd = `${facts.home}/.local/share/maws/mawsd`;
+  const root = `${mawsd}/upload`;
+  let needs = pack.bytes + 2 * pack.unpackedBytes + (deps.room ?? 0);
+  if (facts.freeBytes !== null && facts.freeBytes < needs) {
+    const made = await madeRoom(session, root, mawsd, pack.release);
+    if (made.lies) needs -= pack.unpackedBytes;
+    const free = made.free ?? facts.freeBytes;
+    if (free < needs) throw machineFailure('no-room', { n: String(Math.ceil(needs / MB)) }, `${free} bytes free; ${needs} needed`);
+  }
 
-  const root = `${facts.home}/.local/share/maws/mawsd/upload`;
   const dir = `${root}/${deps.random?.() ?? randomBytes(16).toString('hex')}`;
   onProgress({ phase: 'copy', done: 0, total: pack.bytes });
   const idleMs = deps.uploadIdleMs ?? UPLOAD_IDLE_MS;
@@ -158,8 +232,8 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   let ran: { code: number; stdout: string; stderr: string };
   try {
     idle();
-    ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release, facts.profile] }), {
-      stdin: createReadStream(archive),
+    ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release, facts.profile, String(Math.ceil((pack.unpackedBytes + (deps.room ?? 0)) / 1024)), deps.confirmed === undefined ? '-' : String(Math.max(0, Math.floor(pack.bytes / BLOCK - LAST_PIECE / BLOCK))), ...(deps.confirmed === undefined ? [] : ['--update', JSON.stringify(deps.confirmed)])] }), {
+      stdin: deps.lettingGo === undefined ? createReadStream(archive) : withheld(archive, deps.lettingGo),
       onProgress: (bytes) => {
         if (bytes < pack.bytes) {
           idle();
@@ -183,13 +257,23 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   const leftover = left === null ? null : dir;
   const failing = (failure: MachineFailure): MachineFailure =>
     left === null ? failure : { ...failure, technical: `${failure.technical}\nThe upload directory ${dir} was not removed: ${left[1] || 'it is still there'}`.trim() };
-  const stderr = ran.stderr.replace(LEFT, '').replace(`${UNPACKED}\n`, '');
+  const stderr = ran.stderr.replace(LEFT, '').replace(`${UNPACKED}\n`, '').replace(`${FULL}\n`, '');
+  if (ran.stderr.includes(FULL)) throw failing(machineFailure('no-room', { n: String(Math.ceil(needs / MB)) }, clip(stderr)));
   if (!ran.stderr.includes(UNPACKED)) throw failing(machineFailure('copy', {}, clip(stderr) || `the upload exited ${ran.code}`));
   const answer = readAnswer(ran.stdout);
   const printed = clip(`${ran.stdout}\n${stderr}`) || `mawsd install exited ${ran.code}`;
+  return { answer, code: ran.code, printed, leftover, failing };
+}
+
+export async function installMawsd(session: SshSession, facts: MachineFacts, fetched: FetchedPack, onProgress: (progress: InstallProgress) => void, deps: InstallDeps = {}): Promise<Installed> {
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const redact = deps.redact ?? ((text: string) => text);
+  const clip = (text: string) => tail(redact(text));
+  const { answer, code, printed, leftover, failing } = await sendAndInstall(session, facts, fetched, onProgress, deps);
   if (answer === null) throw failing(machineFailure('install', {}, printed));
-  if (!answer.ok) throw failing(ran.code === 1 || ran.code === 2 ? refusalOf(answer, redact) : machineFailure('install', {}, `${printed} (a refusal with exit ${ran.code})`));
-  if (ran.code !== 0) throw failing(machineFailure('install', {}, `${printed} (a success with exit ${ran.code})`));
+  if (!answer.ok) throw failing(code === 1 || code === 2 ? refusalOf(answer, redact) : machineFailure('install', {}, `${printed} (a refusal with exit ${code})`));
+  if (code !== 0) throw failing(machineFailure('install', {}, `${printed} (a success with exit ${code})`));
 
   const release = answer.release.release;
   const commit = releaseCommit(release);

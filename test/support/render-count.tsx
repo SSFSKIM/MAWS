@@ -367,7 +367,6 @@ export function sceneMain(root: string): SceneMain {
     'fleet.watch': () => undefined,
     'triage.folders': () => ({ gone: [] }),
     'ssh.add.status': () => null,
-    'ssh.links': () => ({ links: [] }),
     // the scene's sessions
     'session.list': () => ({ sessions: sceneRecords(), revision: 1 }),
     'session.projects.list': () => ({ projects: [project(PROJECT, 0, { name: 'render', directory: '/work/render' })], revision: 1 }),

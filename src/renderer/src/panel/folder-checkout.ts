@@ -5,7 +5,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_GIT_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { FolderReason } from '@shared/machine/folder-binding';
 import { addressOf } from '@shared/machine/address';
-import { useMachineMark, type MachineMark } from '../app/machine-mark';
+import { useMachineMark, useSilentWords, type MachineMark } from '../app/machine-mark';
 import { folderCheckout, useRepositoryRefusal } from '../ipc/git-at';
 import { usePlace, type NoFolder } from '../ipc/place';
 import { openChosenFolder } from '../sessions/chosen-folder';
@@ -32,10 +32,11 @@ export function useFolderWhy(appSessionId: AppSessionId, subject: string, drawn:
   const place = usePlace(appSessionId);
   const mark = usePlaceMark(appSessionId);
   const state = usePlaceState(appSessionId);
+  const silent = useSilentWords(place.machine, state?.name ?? '');
   if (state === null || state.is === 'here') return null;
   const { name } = state;
   if (state.is === 'left') return { kind: 'nothing', title: state.words };
-  if (state.is === 'no') return noticed(appSessionId, state.what, name);
+  if (state.is === 'no') return noticed(appSessionId, state.what, name, silent);
   if (place.at === 'folder' && drawn) return null;
   // nothing is claimed of the folder until its machine answers
   if (state.is === 'away') return awayFrom({ name, phase: 'offline', words: state.words, since: state.since }, SESSION_STANDING.returns(subject));
@@ -43,8 +44,8 @@ export function useFolderWhy(appSessionId: AppSessionId, subject: string, drawn:
   return place.at === 'folder' ? null : noticed(appSessionId, 'opening', name);
 }
 
-function noticed(appSessionId: AppSessionId, what: FolderReason | NoFolder, machine: string): StandingState {
-  const { title, detail, again, choose } = folderNotice(what, machine);
+function noticed(appSessionId: AppSessionId, what: FolderReason | NoFolder, machine: string, silent?: string): StandingState {
+  const { title, detail, again, choose } = folderNotice(what, machine, silent);
   const how = { ...(again?.open === true && { open: true as const }), ...(again?.take === true && { take: true as const }) };
   const run = () => void openChosenFolder(appSessionId, how);
   if (what === 'opening') return { kind: 'reading', what: title, retry: run };

@@ -4,92 +4,30 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FOLDER_TERMINALS_CAPABILITY } from '@shared/ipc/remote-unavailable';
-import type { MachineState } from '@shared/ipc/schema/machines';
-import { MACHINE_SAYS_CAPABILITY, NEEDS, type MachineFacts } from '@shared/machine/says';
-import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useDialogs } from '../../sessions/dialogs';
 import { resetSpawnTargets, useRemoteSpawn } from '../../sessions/spawn-target';
-import { useMachines } from '../../stores/machines';
 import type { RendererOptions } from '../../terminal/renderer';
 import { FakeRenderer } from '../../terminal/renderer.fake';
-import { terminals } from '../../terminal/registry';
-import { fail, installFakeMain, ok } from '../../test-support/code';
-import { resetShellStores } from '../../test-support/shell-stores';
 import { PRESSES } from '../presses';
 import { READY } from './copy';
-import { ReadySheet, tryEvery } from './ReadySheet';
-import { closeSetup, openSetup, useSetupRuns } from './run';
+import { ReadySheet } from './ReadySheet';
+import { useSetupRuns } from './run';
+import { tryEvery } from './sheet';
+import { AWAY, BARE, begins, checks, ends, enter, facts, iso, main, MAY, mini, past, PEERS, prints, pty, roster, written } from './there.fake';
 
 vi.mock('../../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
 vi.mock('../../terminal/theme', () => ({ readDocumentTheme: () => ({ ansi: [] }), readDocumentFont: () => ({ family: 'mono', size: 12 }) }));
 
-const iso = (at = Date.now()) => new Date(at).toISOString();
-const MAY = { chat: true, terminal: true, folder: true, manage: true };
-const PEERS = [MACHINE_SAYS_CAPABILITY, FOLDER_TERMINALS_CAPABILITY, 'rl2.executor.pty-host', 'rl2.streams', 'rl2.folders', 'rl2.read-open', 'rl2.spawn-home'];
-type Parts = Partial<MachineFacts['parts']>;
-const facts = (parts: Parts): MachineFacts => ({ platform: 'linux', needs: NEEDS, parts: { maws: { is: 'ok', version: '1.24.0' }, chats: { is: 'ok' }, terminals: { is: 'ok' }, claude: { is: 'ok', version: '2.9.4', looked: iso() }, sminos: { is: 'ok', version: '1.163.0', can: [] }, ...parts } });
-const mini = (parts: Parts = {}, more: Partial<MachineState> = {}): MachineState => ({
-  ref: OTHER_MACHINE, name: 'mini-linux', local: false, state: 'up', since: iso(), generation: 1, owner: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: PEERS, build: '1.24.0+b',
-  said: { heard: { at: iso(), live: true, may: MAY, facts: facts(parts) } }, ...more,
-});
-const AWAY: Partial<MachineState> = { state: 'connecting', capabilities: undefined, rights: undefined, build: undefined, said: undefined };
-const HERE: MachineState = { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: iso(), generation: 0, build: '1.24.0+b' };
-const roster = (...machines: MachineState[]) => act(() => useMachines.getState().applyRoster([HERE, ...machines]));
-const BARE: Parts = { claude: { is: 'missing', looked: iso() }, sminos: { is: 'missing', looked: iso() } };
-
-let main: ReturnType<typeof installFakeMain> | undefined;
-const pty = { alive: false, idle: true, id: '', label: '', chat: '', kill: 'ends' as 'ends' | 'refused' | 'silent' };
-const written: string[] = [];
-let made = 0;
-let offset = 0;
-const prints = (text: string) => act(() => {
-  const data = new TextEncoder().encode(text);
-  main!.emit('pty.data', { ptyId: pty.id, offset, data } as never, OTHER_MACHINE);
-  offset += data.length;
-});
-const answer = (name: string, input: Record<string, unknown>) => {
-  if (name === 'machines.check') return ok({ answered: true });
-  if (name === 'folder.open') return ok({ status: 'open', binding: 'f1.home', id: 'id', path: '/home/j', name: 'j', repository: null, tools: false });
-  if (name === 'pty.spawnIn') {
-    Object.assign(pty, { alive: true, idle: true, id: `pty-${++made}`, label: input.label, chat: input.chat });
-    offset = 0;
-    return ok({ status: 'started', ptyId: pty.id, pid: 1, cwd: '/home/j' });
-  }
-  if (name === 'pty.listBefore') return ok({ ptys: pty.alive && pty.chat === input.chat ? [{ ptyId: pty.id, label: pty.label, chat: pty.chat, appSessionId: null, pid: 1, cwd: '/home/j', shell: 'bash', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset, alive: true, process: pty.idle ? 'bash' : 'curl', idle: pty.idle }] : [] });
-  if (name === 'pty.kill' && pty.kill === 'refused') return fail('not yours', 'internal', { refusal: 'grade' });
-  if (name === 'pty.kill' && pty.kill === 'silent') return new Promise((resolve) => setTimeout(resolve, 10_000, fail('no answer', 'timeout')));
-  if (name === 'pty.kill') pty.alive = false;
-  if (name === 'pty.write') written.push(String(input.data));
-  if (name === 'pty.hostState') return ok({ state: 'ready', pid: 1, restarts: 0, revision: 1 });
-  return ok();
-};
-/** The person's Return in the terminal. */
-const enter = async () => {
-  act(() => (terminals.get(useSetupRuns.getState().runs.get(OTHER_MACHINE)!.terminal)!.renderer as FakeRenderer).type('\r'));
-  await past(1);
-};
-const checks = () => main!.callsOf('machines.check').length;
-const past = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 let before = 0;
-
 beforeEach(() => {
-  vi.useFakeTimers({ now: Date.parse('2026-12-30T10:00:00.000Z') });
-  resetShellStores();
+  begins();
   resetSpawnTargets();
-  localStorage.clear();
-  written.length = 0;
-  Object.assign(pty, { alive: false, idle: true, kill: 'ends' });
-  const fake = installFakeMain((name, input) => answer(name, input ?? {}) as never);
-  main ??= fake;
-  window.maws = main.bridge;
   before = checks();
 });
 afterEach(async () => {
   cleanup();
-  await openSetup(OTHER_MACHINE, vi.fn());
-  await closeSetup(OTHER_MACHINE);
-  vi.useRealTimers();
-  useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set(), left: new Map() });
+  await ends();
 });
 const closed = vi.fn();
 const sheet = (more: Partial<Parameters<typeof ReadySheet>[0]> = {}) => (closed.mockClear(), render(<ReadySheet machine={OTHER_MACHINE} name="mini-linux" added chat={null} onClose={closed} {...more} />));
