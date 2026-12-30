@@ -83,7 +83,7 @@ export const UPLOAD_AND_INSTALL = [
   // drops the claim, since what is there then is not this script's (its 32 random hex make that another's only by chance)
   'made=yes',
   'mkdir "$dir" || { made=; exit 90; }',
-  'tar -xzf - -C "$dir" || exit 91',
+  'tar -xzf - -C "$dir" || { [ "$(df -Pk "$dir" | awk "NR == 2 { print \\$4 }")" -lt 1024 ] 2>/dev/null && printf "maws-upload-full\\n" >&2; exit 91; }',
   'printf "maws-upload-unpacked\\n" >&2',
   'unset MAWS_USER_DATA MAWS_MAWSD_LABEL',
   'release=$3',
@@ -92,6 +92,7 @@ export const UPLOAD_AND_INSTALL = [
   `"$dir/$release/runtime/bin/node" "$dir/$release/out/main/mawsd.js" --profile "$profile" --label ${DEFAULT_LABEL} install --json --unprivileged --if-newer "$@" </dev/null`,
 ].join('; '); // one physical line (A16): a csh login shell refuses a newline inside the quotes
 const UNPACKED = 'maws-upload-unpacked';
+const FULL = 'maws-upload-full'; // the unpacking failed, and less than 1 MiB is left: tar's own words for it are in any language, or don't say it
 const LEFT = /^maws-upload-left ?(.*)$/m;
 
 /** The commit a release name carries: `<version>-<commit>-<content>`. */
@@ -212,7 +213,8 @@ export async function sendAndInstall(session: SshSession, facts: MachineFacts, f
   const leftover = left === null ? null : dir;
   const failing = (failure: MachineFailure): MachineFailure =>
     left === null ? failure : { ...failure, technical: `${failure.technical}\nThe upload directory ${dir} was not removed: ${left[1] || 'it is still there'}`.trim() };
-  const stderr = ran.stderr.replace(LEFT, '').replace(`${UNPACKED}\n`, '');
+  const stderr = ran.stderr.replace(LEFT, '').replace(`${UNPACKED}\n`, '').replace(`${FULL}\n`, '');
+  if (ran.stderr.includes(FULL)) throw failing(machineFailure('no-room', { n: String(Math.ceil(needs / MB)) }, clip(stderr)));
   if (!ran.stderr.includes(UNPACKED)) throw failing(machineFailure('copy', {}, clip(stderr) || `the upload exited ${ran.code}`));
   const answer = readAnswer(ran.stdout);
   const printed = clip(`${ran.stdout}\n${stderr}`) || `mawsd install exited ${ran.code}`;

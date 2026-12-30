@@ -211,7 +211,6 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     if (reason === 'cancelled') return refused('stopped', {}, technical);
     const origin = talk.refusedOrigin();
     const more = reason === 'host-key-refused' && origin !== null ? { origin } : hostKeyValues(reason, technical);
-    if (reason === 'copy' && /No space left on device/i.test(technical)) return refused('no-room', {}, technical);
     return isRefusal(reason) ? refused(reason, { ...values, ...more }, technical) : refused('connection-lost', values, technical);
   }
 
@@ -310,7 +309,7 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
         ({ answer, printed: technical } = sent);
       }
     } catch (error) {
-      if (!gone || (answered && failureOf(error).reason === 'copy')) throw error; // the machine said that it didn't unpack, so nothing began
+      if (!gone || (answered && ['copy', 'no-room'].includes(failureOf(error).reason))) throw error; // the machine said that it didn't unpack, so nothing began
       throw new Untold(); // it has all it needs: the connection ended, or its time here
     }
     if (answer === null) throw new Refused('broken-off', {}, technical);

@@ -245,7 +245,7 @@ describe('an update', () => {
     w = await world();
     w.over = through(async (command, run) => {
       await run();
-      return command.includes('--if-newer') ? { code: 91, stdout: '', stderr: 'tar: x: Cannot write: No space left on device\n' } : run();
+      return command.includes('--if-newer') ? { code: 91, stdout: '', stderr: 'tar: x: Cannot write\nmaws-upload-full\n' } : run();
     });
     w.app();
     await w.update();

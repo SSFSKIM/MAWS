@@ -355,6 +355,18 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     expect(readdirSync(upload)).toEqual(['2'.repeat(32)]);
   });
 
+  // a tar says it in its own words and its machine's language, and GNU's not at all where a write came out short
+  it.each([['a disk that is full by then', 12, 'no-room'], ['another failure of it', 9_000_000, 'copy']])('tells %s from the space that is left', async (_name, free, reason) => {
+    const { root, home, profile, wrapper, upload } = scratchHome();
+    const archive = standIn(root, wrapper);
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    for (const [name, body] of [['tar', 'cat >/dev/null; echo "tar: x: Wrote only 2048 of 10240 bytes" >&2; exit 2'], ['df', `printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\nx 1 1 ${free} 1%% /\\n'`]] as const) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const sent = sendAndInstall(localSession({ HOME: home, PATH: `${bin}:/usr/bin:/bin` }), { ...FACTS, home, profile }, { archive, pack: PACK }, () => undefined);
+    await expect(sent).rejects.toMatchObject({ reason, technical: expect.stringContaining('Wrote only'), values: reason === 'no-room' ? { n: '350' } : {} });
+    expect(readdirSync(upload)).toEqual([]);
+  });
+
   it('asks for room beside the pack’s own', async () => {
     const session = machine();
     const facts = { ...FACTS, freeBytes: PACK.bytes + 2 * PACK.unpackedBytes + 9 };
