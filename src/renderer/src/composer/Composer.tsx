@@ -60,6 +60,7 @@ import { isRemoteLaneB, useIsRemoteLaneB } from '../lane-b/remote-session'; // P
 import { useReaderClosed } from '../sessions/share/reader'; // board 525
 import { remoteUnavailableOf, useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
 import { CloseIcon } from '../ui/icons';
+import { useMachines } from '../stores/machines';
 import { useMachineMark } from '../app/machine-mark'; // P5 O7 M2
 import { offlineActs, outOfReach, remoteStandingOf, useRemoteStanding } from '../lane-b/remote-standing'; // the UX wave, U9 (the ticket on a pane kept through a link's loss)
 import { followStop, useStopping } from '../lane-b/stop-act'; // the UX wave, U9 (S-01)
@@ -343,7 +344,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const asksAfter = start?.stands === 'going'; // RW9 F6: also once the box is the person's again (its machine is away)
   // RW9 F2: nothing is sent into a folder there that isn't the one shown, or can't be told: the chat's middle says why
   const placed = usePlaceState(appSessionId);
-  const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : null;
+  const awaitingPeer = useMachines((s) => spawnAt !== null && s.machines.get(spawnAt.machine)?.capabilities === undefined);
+  const placeClosed = placed !== null && holdsSend(placed) ? placeWords(placed).words : awaitingPeer && spawnAt !== null ? BEFORE_CHAT.connecting(spawnAt.name) : null;
   const uploadsTo = setup ? (spawnAt?.name ?? null) : remoteB ? machineName : null;
   // P2-A: a record with no ready process sends by acquiring it (C12's send-to-resume, for every eligible record): its
   // availability decides the control, and a terminal or job holding it is named
@@ -470,6 +472,13 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
       // M9: read at submit, not from the render: the trust card's Send again runs as its choice lands, before a render.
       // 2026-11-06: there, Send waits for a place on that machine, whatever this Mac's intent holds
       const at = spawnTargetOf(appSessionId, projectKey);
+      const fresh = startAnew.current; // the person's "Start a new session"
+      startAnew.current = false;
+      // Enter submits independently of the button. A cut gives the person the box back, not another start.
+      const last = startOf(appSessionId)?.stands;
+      if (last === 'going' || last === 'started' || (last === 'unknown' && !fresh)) return false;
+      // A link down no longer names its peer's capabilities: that isn't evidence of a legacy peer.
+      if (at !== null && useMachines.getState().machines.get(at.machine)?.capabilities === undefined) return false;
       if (holdsSend(placeStateOf(appSessionId))) return false; // RW9 F2: said by the button, and in the chat's middle
       if ((at === null ? where === null : at.checkout === null) || isStarting(useComposerStore.getState(), appSessionId) || setup.intent.message !== null || s.mode !== 'send' || s.empty) return false;
       setStarting(appSessionId, true);
@@ -483,12 +492,8 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
             return false;
           }
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
-          const fresh = startAnew.current; // the person's "Start a new session"
-          startAnew.current = false;
           // RW9 F6: a machine that starts a chat in the folder that is open there; one from before that goes on below
           if (startsInFolders(at.machine) && !startIsOut(appSessionId, at)) {
-            const last = startOf(appSessionId)?.stands;
-            if (last === 'going' || last === 'started' || (last === 'unknown' && !fresh)) return false;
             await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', keep: (draft) => setup.patch({ draft }) }, client);
             return false; // the words stay where they are until the chat has them
           }

@@ -37,7 +37,8 @@ import { rememberRemoteDraft } from './editor/drafts'; // P5 O7 M4
 import { readerRowsOf, resetReaderRows } from '../lane-b/reader-rows'; // P5 O8 M6a
 import { READER } from '../sessions/share/copy'; // board 525
 import { resetReader } from '../sessions/share/reader'; // board 525
-import { folderStandingOf, forgetFolders, sayFolder } from '../ipc/place'; // RW9
+import { folderStandingOf, forgetFolders, placeOf, sayFolder } from '../ipc/place';
+import { openChosenFolder } from '../sessions/chosen-folder'; // RW9
 import { BEFORE_CHAT, folderNotice } from '../sessions/folder-words';
 import type { ChatStart } from '@shared/ipc/schema/intent'; // RW9 F6
 import { FOLDER_STARTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
@@ -1113,7 +1114,7 @@ describe('a New chat tab started on another machine', () => {
     resetRemoteSpawn();
     forgetFolders();
     useSessions.setState({ projects: new Map(useSessions.getState().projects).set(P, project(P, 0, { name: 'app', directory: '/repo', org: { key: KEY, name: 'app', source: 'remote', smnsId: null } })) });
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities: [] }]);
   });
 
   // RW9 F1: a folder opened there that is no project of that machine: the person is told what starting adds before it starts
@@ -1280,6 +1281,46 @@ describe('a New chat tab started on another machine', () => {
       await act(() => fake.reply('folder.entry', { status: 'refused', reason: 'gone' }));
     });
 
+    it.each(['going', 'unknown', 'none'] as const)('Enter with the link down never goes through a legacy spawn (%s)', async (stands) => {
+      act(() => useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: HOME_CHECKOUT, key: null }));
+      await type('look around');
+      if (stands !== 'none') says({ stands, asking: true, cut: true });
+      act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: new Date().toISOString(), generation: 1 }]));
+      await key(editorOf(), { key: 'Enter' });
+      if (fake.pending('session.spawn')) await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' }));
+      expect([invoked('session.spawn'), invoked('intent.startChat'), editorOf().editor.getText()]).toEqual([[], [], 'look around']);
+    });
+
+    it('a reconnect to an older peer does not lose an outstanding start either', async () => {
+      act(() => useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: HOME_CHECKOUT, key: null }));
+      await type('look around');
+      says({ asking: true, cut: true });
+      act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: new Date().toISOString(), carrier: 'relay', generation: 2, capabilities: [] }]));
+      await key(editorOf(), { key: 'Enter' });
+      if (fake.pending('session.spawn')) await act(() => fake.reply('session.spawn', { status: 'refused', reason: 'unknown-checkout' }));
+      expect(invoked('session.spawn')).toEqual([]);
+    });
+
+    it('a project start with a spawn grant needs no folder right, but losing that right on a binding never falls back to a project', async () => {
+      act(() => useMachines.setState((s) => ({ machines: new Map([...s.machines].map(([ref, machine]) => [ref, { ...machine, owner: false, rights: ['spawn'] }])) })));
+      const refused = async () => {
+        act(() => void openChosenFolder(A, {}, fake.client));
+        await answerFolder({ status: 'refused', reason: 'owners-only' });
+      };
+      await type('build it');
+      await refused();
+      await key(editorOf(), { key: 'Enter' });
+      expect([invoked('folder.entry'), invoked('intent.startChat'), invoked('session.spawn')]).toEqual([[], [], []]);
+      act(() => useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/app', key: KEY }));
+      await refused();
+      expect(placeOf(A).at).toBe('none');
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(fake.pending('intent.startChat')).toBe(1));
+      expect(invoked('intent.startChat')).toEqual([expect.objectContaining({ spawn: { checkout: '/srv/app', permission_mode: expect.any(String), until: 'ready' } })]);
+      expect(invoked('folder.entry')).toEqual([]);
+      await act(() => fake.reply('intent.startChat', { joined: false }));
+    });
+
     it('gives the box back while the machine is away for long, and its Send still starts no second', async () => {
       await type('build it');
       says({ asking: true, cut: true });
@@ -1311,7 +1352,7 @@ describe('a New chat tab started on another machine', () => {
     act(() => sayFolder(A, target, null));
     act(() => useMachines.getState().applyRoster([]));
     await held('mini is no longer one of your machines');
-    act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 2, carrier: 'relay' }]));
+    act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 2, carrier: 'relay', capabilities: [] }]));
     expect(send().getAttribute('aria-disabled')).not.toBe('true');
     await key(editorOf(), { key: 'Enter' });
     await answerProjects([]);
