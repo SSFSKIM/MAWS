@@ -37,6 +37,15 @@ describe('whether the present can take the window’s place', () => {
     expect(meet('text:m1:0', from(talk()), now)).toBe('joined');
     expect(meet('user:u2', from(talk((b) => b.text('m2', 0, 'second'))), now)).toBe('joined');
   });
+  it('cannot at a row the present only has as a witness of what it holds from a place on', () => {
+    const b = builder();
+    talk((more) => more.text('m2', 0, 'second'))(b);
+    const events = b.events.map((event) => ({ ...event, id: `app:l:${event.seq}:0` as EventId }));
+    const place = events.find((event) => event.kind === 'user.message' && event.messageUuid === uuid('u2'))!;
+    const now = applyEvents(createState(null, null, { seq: place.seq!, idx: 0 }), events);
+    expect(meet('text:m1:0', state(events), now)).toBe('apart');
+    expect(meet('user:u2', state(events), now)).toBe('joined');
+  });
   it('names a row by its message, its block or its first call, whichever way it is drawn', () => {
     const rows = rowsOf(from(talk((b) => { b.text('m2', 0, 'second'); })));
     for (const row of rows.filter(({ kind }) => ['user', 'assistant_text', 'group', 'cell'].includes(kind))) expect(nameOfRow(row.id), row.id).not.toBeNull();
