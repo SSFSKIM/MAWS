@@ -5,7 +5,7 @@
 import { partsTruncationOf } from '../../model/cells';
 import { DETAIL } from '../../model/copy';
 import type { Cell, CellDetail, Hunk } from '../../model/rows';
-import { useActions, useRowSession } from '../context';
+import { useGiven, useRowSession } from '../context';
 import { Omitted, Truncated } from './Truncated';
 
 type Edit = Extract<CellDetail, { kind: 'edit' }>;
@@ -93,13 +93,17 @@ export function EditDiff({ hunks, cell, whole }: { hunks: Hunk[]; cell: Cell | n
 }
 
 export function EditDetail({ cell, detail }: { cell: Cell; detail: Edit }) {
-  const actions = useActions();
+  const openFile = useGiven('openFile');
   const session = useRowSession();
   return (
     <div className="transcript-edit">
-      <button type="button" className="transcript-chip" title={detail.filePath} onClick={() => actions.openFile(detail.filePath, detail.hunks[0]?.newStart, session)}>
-        {detail.filePath}
-      </button>
+      {openFile === null ? (
+        <span className="transcript-chip select-text">{detail.filePath}</span>
+      ) : (
+        <button type="button" className="transcript-chip" title={detail.filePath} onClick={() => openFile(detail.filePath, detail.hunks[0]?.newStart, session)}>
+          {detail.filePath}
+        </button>
+      )}
       {detail.hunks.length === 0 ? <p className="transcript-detail-note">{DETAIL.noDiff}</p> : <EditDiff hunks={detail.hunks} cell={cell} />}
     </div>
   );

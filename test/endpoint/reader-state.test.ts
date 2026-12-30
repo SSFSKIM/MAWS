@@ -25,7 +25,7 @@ import { ev } from '../support/events';
 import { fakeBus } from '../support/fake-bus';
 import { summary } from '../support/index-fixture';
 import { endorsed, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
-import { act, done, evs, makeOrg, openRemote, ORG, snapshot, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import { act, done, evs, laneAMember, sminos, makeOrg, openRemote, ORG, snapshot, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 let b2: TestDevice;
@@ -221,6 +221,57 @@ describe('what a remote reader may send', () => {
 });
 
 describe('drafts per member', () => {
+  it('withholds a terminal draft if the reader loses access while the index answers, and its query after the loss', async () => {
+    const { f, index } = await machine();
+    const session = 'la-curtain';
+    index.sessions.upsertFromSummary(summary({ sessionId: session as never, transcriptPath: join(dirs[0], 'curtain.jsonl') }));
+    const s = await sminos(f, [laneAMember({ session, access: 'private', shares: [{ member: org.B, grade: 'converse' }], policyRev: 1 })]);
+    const b = await openRemote(f, org.b1, org.B);
+    const put = b.device.action({ machine: f.ref, action: 'session.terminalDraft.set', args: { session, draft: draft('hold this version'), replaces: null } });
+    const from = b.inbox.length;
+    expect(await act(b, put)).toBe('ok');
+    expect(await done(b, put, from)).toMatchObject({ state: 'done' });
+    const read = f.spine.handlers.get('session.terminalDraft.get')!;
+    f.spine.handle('session.terminalDraft.get', async (input, context) => {
+      const value = read(input, context);
+      s.send({ t: 'member', ...laneAMember({ session, access: 'private', shares: [], policyRev: 2 }) });
+      await until(() => f.endpoint.rl10.members.get(session)?.policyRev === 2, 'the share taken back');
+      return value;
+    });
+    const answer = await call(b, 'session.terminalDraft.get', { session });
+    expect(code(answer)).toBe('grade');
+    expect(JSON.stringify(answer)).not.toContain('hold this version');
+    await b.channel.send({ t: 'query', executor: 'machine', opId: put.opId, opCreated: put.opCreated });
+    const query = await waitFor(b, (m) => m.t === 'queried' && m.opId === put.opId, 'the query after the share went');
+    expect(query).toMatchObject({ state: 'refused', reason: 'grade' });
+  });
+
+  it('keeps a terminal draft in the same record across devices, never overwriting a different edit or a clear', async () => {
+    const { f, index } = await machine();
+    const session = 'la-draft';
+    const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: session as never, transcriptPath: join(dirs[0], 'terminal.jsonl') })).record;
+    expect(appId).not.toBe(session);
+    await sminos(f, [laneAMember({ session, access: 'private', shares: [{ member: org.B, grade: 'converse' }, { member: D, grade: 'view' }] })]);
+    const [a, first, second, viewer] = await Promise.all([openRemote(f, org.a1, org.A), openRemote(f, org.b1, org.B), openRemote(f, b2, org.B), openRemote(f, d1, D)]);
+    const read = async (r: Remote) => output(await call(r, 'session.terminalDraft.get', { session }));
+    const save = (r: Remote, text: string | null, replaces: string | null) => machineAct(f, r, 'session.terminalDraft.set', { session, draft: text === null ? null : { ...draft(text), updatedAt: text }, replaces });
+    expect((await save(first, 'mine', null)).outcome).toEqual({ state: 'done' });
+    expect(index.drafts.get(appId, org.B)).toEqual({ ...draft('mine'), updatedAt: 'mine' });
+    expect(await read(a)).toBeNull();
+    expect(await read(viewer)).toBeNull();
+    expect((await save(viewer, 'no', null)).ack).toBe('grade');
+    expect(await read(second)).toMatchObject({ updatedAt: 'mine' });
+    expect((await save(second, 'elsewhere', 'mine')).outcome).toEqual({ state: 'done' });
+    expect((await save(first, 'here', 'mine')).outcome).toMatchObject({ state: 'failed' });
+    expect((await save(first, null, 'mine')).outcome).toMatchObject({ state: 'failed' });
+    expect(await read(first)).toMatchObject({ updatedAt: 'elsewhere' });
+    const clear = (await save(second, null, 'elsewhere')).outcome;
+    expect(clear).toEqual({ state: 'done', result: { cleared: index.drafts.kept(appId, org.B)!.updatedAt } });
+    expect((await save(first, 'here', 'elsewhere')).outcome).toMatchObject({ state: 'failed' });
+    expect(await read(first)).toMatchObject({ doc: null, updatedAt: expect.any(String) });
+    expect(code(await call(viewer, 'session.terminalDraft.get', { session: 'not-mine' }))).toBe('grade');
+  });
+
   it('keeps a member’s draft apart from the owners’, each read back by its own writer', async () => {
     const { f, index, app } = await machine('converse');
     const [a, b] = [await openRemote(f, org.a1, org.A), await openRemote(f, org.b1, org.B)];
@@ -464,7 +515,8 @@ describe('every record a member is sent carries their own reading', () => {
   // whose schema newly carries reader fields (`unread`, `lastSeen`) must be cut to its caller's reading, as these are,
   // before it is added here. `ownerChannel.changed` is the owner channel's own, which no feed carries.
   it('the schemas: only the record’s answers and `session.changed` carry reader fields', () => {
-    const reading = (schema: z.ZodType) => /"(unread|lastSeen)"/.test(JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output', cycles: 'ref' })));
+    // A property or a reader-state enum (ownerChannel), not a discriminator literal like history.window's { is: 'unread' }.
+    const reading = (schema: z.ZodType) => /(?<!"const":)"(unread|lastSeen)"/.test(JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output', cycles: 'ref' })));
     const offered = (Object.keys(REGISTRY.commands) as Array<keyof typeof REGISTRY.commands>).filter((name) => Object.hasOwn(OFFERS.commands, name));
     expect(offered.filter((name) => reading(REGISTRY.commands[name].output)).sort()).toEqual(['session.get', 'session.list', 'session.reader.update', 'session.rename', 'session.terminalRecord', 'session.update']);
     const events = Object.keys(REGISTRY.events) as Array<keyof typeof REGISTRY.events>;
