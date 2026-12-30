@@ -167,12 +167,29 @@ export function applyLaneAState(appSessionId: AppSessionId, state: LaneAState | 
   useLaneA.setState((s) => {
     const states = new Map(s.states);
     const catalogs = state === null ? new Map(s.catalogs) : s.catalogs;
-    const told = state === null && s.told.has(appSessionId) ? new Map(s.told) : s.told;
+    let told = s.told;
+    const prior = s.told.get(appSessionId);
     if (state === null) {
       states.delete(appSessionId);
       (catalogs as Map<AppSessionId, LaneACatalog>).delete(appSessionId);
-      (told as Map<AppSessionId, ReadonlyMap<string, RequestSettlement>>).delete(appSessionId);
     } else states.set(appSessionId, state);
+    if (prior !== undefined) {
+      // A settlement heard by this window belongs to that appearance, not the next question under its id.
+      const before = s.states.get(appSessionId);
+      const remaining = new Map(prior);
+      if (state === null || before?.launch !== state.launch) remaining.clear();
+      else for (const q of state.pending) {
+        if (!remaining.has(q.request)) continue;
+        const old = before?.pending.find((p) => p.request === q.request);
+        if (!old || old.appearance !== q.appearance) remaining.delete(q.request);
+      }
+      if (remaining.size !== prior.size) {
+        const next = new Map(s.told);
+        if (remaining.size) next.set(appSessionId, remaining);
+        else next.delete(appSessionId);
+        told = next;
+      }
+    }
     return { states, catalogs, told };
   });
   if (state !== null) readCatalog(appSessionId, state);
