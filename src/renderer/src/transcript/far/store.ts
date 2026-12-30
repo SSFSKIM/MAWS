@@ -92,7 +92,7 @@ export function closeFarAgent(tab: string): void {
 }
 
 /** All of it, of a tab that is no more. */
-export function endFar(tab: AppSessionId): void {
+export function endFar(tab: string): void {
   leaveFar(tab);
   setFar(tab, { going: null, said: null });
 }

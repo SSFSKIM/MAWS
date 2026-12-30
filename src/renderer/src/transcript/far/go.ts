@@ -131,9 +131,9 @@ export function stopGoing(tab: string): void {
 /** What a tab's far window and its way to a place hold goes: of the tabs named, or of a window on a machine named. */
 export function endFarOf(tabs: (tab: AppSessionId) => boolean, machine: (machine: string) => boolean = () => false): void {
   const { tabs: far } = useFar.getState();
-  for (const tab of new Set([...Object.keys(far), ...going.keys()] as AppSessionId[])) {
+  for (const tab of new Set([...Object.keys(far), ...going.keys()])) {
     const on = far[tab]?.open?.window.machine;
-    if (!tabs(tab) && (on === undefined || !machine(on))) continue;
+    if (!tabs(tab as AppSessionId) && (on === undefined || !machine(on))) continue;
     stopGoing(tab);
     endFar(tab);
   }
@@ -141,7 +141,7 @@ export function endFarOf(tabs: (tab: AppSessionId) => boolean, machine: (machine
 
 // A tab ends when no space keeps it any more: a guest closed in the last one that had it, or its session removed. One that
 // isn't shown, or moves between places, keeps its window, as a session's own space keeps its chat
-const tabsOf = (state: Held) => new Set(heldTabs(state).flatMap(({ tab }) => (tab.kind === 'session' ? [tab.appSessionId] : [])));
+const tabsOf = (state: Held) => new Set<string>(heldTabs(state).flatMap(({ tab }) => (tab.kind === 'session' ? [tab.appSessionId] : [])));
 useLayout.subscribe((state, before) => {
   if (going.size === 0 && Object.keys(useFar.getState().tabs).length === 0) return;
   if (state.main === before.main && state.spaces === before.spaces && state.panelBySession === before.panelBySession && state.panelHome === before.panelHome && state.panelPinned === before.panelPinned) return;
@@ -274,7 +274,7 @@ export async function readPlace(tab: string, { machine, place }: { machine: stri
     return 'window';
   }
   // that a machine can't read a transcript is no more to be told apart, of a conversation nobody is in, than that there is none
-  setFar(tab, { said: { why: heard.is === 'gone' ? heard.why : heard.is === 'older' ? 'older' : 'unavailable', machine, open: null } });
+  setFar(tab, { said: { why: heard.is === 'gone' ? heard.why : heard.is === 'older' || heard.is === 'no-maws' ? heard.is : 'unavailable', machine, open: null } });
   return 'said';
 }
 

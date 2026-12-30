@@ -122,6 +122,7 @@ describe('where it can’t be read', () => {
     ['not the reader’s, or not there', () => void host.conversations.clear(), /^This conversation can’t be opened\./],
     ['in no folder its machine reads', () => void host.first.push({ is: 'unread' }), /^This conversation can’t be opened\./],
     ['on an older MAWS', () => void (host.served = false), /needs a newer MAWS for this\./],
+    ['with no MAWS on its machine', () => void host.first.push({ is: 'no-maws' }), /^MAWS isn’t running on /],
     ['without the message', () => void host.first.push({ is: 'gone', why: 'rewound' }), /^This message was taken back\./],
     ['no longer kept', () => void host.first.push({ is: 'gone', why: 'cleaned' }), /no longer kept on this Mac|no longer kept on /],
   ])('says so in the tab: %s', async (_, given, words) => {

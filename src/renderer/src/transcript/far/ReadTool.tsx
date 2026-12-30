@@ -13,7 +13,7 @@ import { FAR, noPlaceWords } from './copy';
 import { PlaceBar } from './FarLayer';
 import { nameOfMachine, readPlace, stopGoing } from './go';
 import { READ_TOOL, type ToRead } from './open';
-import { leaveFar, NO_FAR, setFar, useFar } from './store';
+import { endFar, NO_FAR, useFar } from './store';
 import type { FarWindow } from './window';
 
 export interface ReadTab { id: string; at: ToRead | null } // null: a stored tab that names no conversation
@@ -107,8 +107,7 @@ export const readTool: PanelTool<ReadTab, ToRead | undefined> = {
   beforeClose: async () => true,
   dispose({ id }) {
     stopGoing(id);
-    leaveFar(id);
-    setFar(id, { said: null, going: null });
+    endFar(id);
   },
   render: ReadBody,
 };
