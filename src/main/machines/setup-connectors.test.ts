@@ -54,7 +54,7 @@ test('one whose program isn’t there isn’t ticked, and one of an unknown form
 test('one that is otherwise there is put as this Mac’s, and what is set there for the same place stays', () => {
   const at = { do: 'connector-put', id: 'a' } as const;
   const [same] = lines({ a: http('https://a.example/mcp', { K: '1', S: 's' }) }, { a: http('https://a.example/v2', { K: '2', S: 's' }) }, at)!;
-  expect(same!.given.options).toMatchObject([{ name: 'header K', kept: true }]);
+  expect(same!.given).toMatchObject({ group: 'asked', ticked: true, options: [{ name: 'header K', kept: true }] }); // the press was for it alone
   expect(same!.make({})).toMatchObject({ do: 'connector-put', keep: ['K', 'S'], entry: { headers: [] } });
   expect(same!.make({ 'header K': '1' })).toMatchObject({ keep: ['S'], entry: { headers: [{ name: 'K', value: '1' }] } });
   const [other] = lines({ a: http('https://a.example/mcp', { K: '1' }) }, { a: http('https://b.example/mcp', { K: '2' }) })!;
@@ -66,6 +66,7 @@ test('where only values differ, those alone are set; and what changed here since
   const [mine, theirs] = [{ a: http('https://a.example/mcp', { K: '1', S: 's' }) }, { a: http('https://a.example/mcp', { K: '2', S: 's' }) }];
   const [line] = lines(mine, theirs)!;
   expect(line).toMatchObject({ thing: { do: 'connector-set' }, given: { ticked: false, options: [{ name: 'header K' }] } });
+  expect(lines(mine, theirs, line!.thing)![0]!.given.ticked, 'asked for alone').toBe(true);
   expect(line!.make({})).toBeNull();
   expect(line!.make({ 'header K': '1' })).toMatchObject({ do: 'connector-set', values: [{ name: 'K', value: '1' }] });
   expect(lines(mine, theirs, undefined, { own: [{ id: 'a', word: 'A'.repeat(22), entry: null }] })).toBeNull();

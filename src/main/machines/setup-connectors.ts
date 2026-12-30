@@ -70,7 +70,7 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     }
     if (act === 'connector-set') {
       if (options.length === 0) continue; // what differs is set there alone
-      lines.push({ thing, given: { group, ticked: false, options }, own: values, make: (chosen) => {
+      lines.push({ thing, given: { group, ticked: group === 'asked', options }, own: values, make: (chosen) => {
         const given = pairs.flatMap(({ name }) => (chosen[nameOf(field, name)] === undefined ? [] : [{ name, value: chosen[nameOf(field, name)]! }]));
         return given.length === 0 ? null : { do: 'connector-set', id, was, values: given };
       } });
@@ -86,7 +86,7 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     const lacks = entry.type === 'stdio' && mine.program !== null && mine.byPath !== true && there.has[mine.program] === false ? mine.program : null;
     lines.push({
       thing, own: values,
-      given: { group, ticked: act === 'connector-add' && plain && lacks === null, options, lacks, from: entry.type === 'stdio' ? null : plain ? entry.url.replace(/^https:\/\//, '') : mine.host, starts: line === null ? null : plain ? line.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word}'`)).join(' ') : (mine.program ?? 'a program') },
+      given: { group, ticked: group === 'asked' || (act === 'connector-add' && plain && lacks === null), options, lacks, from: entry.type === 'stdio' ? null : plain ? entry.url.replace(/^https:\/\//, '') : mine.host, starts: line === null ? null : plain ? line.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word}'`)).join(' ') : (mine.program ?? 'a program') },
       make: (chosen) => {
         if (!plain && chosen[entry.type === 'stdio' ? COMMAND : ADDRESS] === undefined) return null;
         const given = pairs.flatMap(({ name }) => (chosen[nameOf(field, name)] === undefined ? [] : [{ name, value: chosen[nameOf(field, name)]! }]));
