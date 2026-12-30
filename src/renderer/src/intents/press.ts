@@ -45,6 +45,7 @@ export interface PressedBox {
   back(): void; // takes the words again: a card holds the message, which no line can say
 }
 export interface PressInput {
+  finished?: (() => void) | undefined; // release what the send needs after its turn, not at the field’s handoff
   id?: string; // RW9 F6: the id its chat's start was written down with; else one of its own
   to: AppSessionId;
   words: IntentWords;
@@ -226,7 +227,7 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
         taken: () => taken || due,
         answer: (result, error) => settle({ line: null, result, ...(error !== undefined && { error }) }),
       });
-    })();
+    })().finally(input.finished);
   });
 }
 

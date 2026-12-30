@@ -26,7 +26,14 @@ import { connectReplyHandOver } from './reply-handover';
 
 const given = vi.hoisted(() => vi.fn());
 const watched = vi.hoisted(() => new Set<string>());
-vi.mock('../lane-a/watches', async (original) => ({ ...(await original<object>()), watchLaneA: (id: string) => (watched.add(id), () => void watched.delete(id)) }));
+vi.mock('../lane-a/watches', async (original) => {
+  const real = await original<typeof import('../lane-a/watches')>();
+  return { ...real, watchLaneA(id: AppSessionId) {
+    watched.add(id);
+    const off = real.watchLaneA(id, () => {});
+    return () => { watched.delete(id); off(); };
+  } };
+});
 vi.mock('../composer/editor/controller', async (original) => ({ ...(await original<object>()), giveBackWords: given }));
 
 const far = (id: string) => addressOf(OTHER_MACHINE, id as AppSessionId);
@@ -41,7 +48,7 @@ beforeEach(() => {
   resetRemoteLaneBStore();
   clearReplies();
   given.mockReset().mockResolvedValue(undefined);
-  fake = fakeClient({ 'remote.replying': undefined } as never);
+  fake = fakeClient({ 'remote.replying': undefined, 'laneA.watch': { watch: 'watched' }, 'laneA.unwatch': undefined } as never);
   window.maws = fake.client as unknown as PreloadBridge;
   useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-12-30T10:00:00Z', generation: 0 }, { ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-12-30T10:00:00Z', generation: 1 }]);
   useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]), listed: new Map([A, B, C].map((id) => [id, { ...remoteRow(OTHER_MACHINE, id), appId: id }])) });
@@ -126,6 +133,7 @@ describe('what is followed for a reply', () => {
       if (end === 'current') {
         expect(fake.invoked('intent.begin')).toMatchObject([{ pressedAt }]);
         expect(fake.invoked('laneA.send')).toMatchObject([{ shown: 'launch-1', text: 'Go on' }]);
+        expect(fake.invoked('laneA.unwatch')).toEqual([]);
         void fake.reply('laneA.send', { key: 'sent', state: 'entered', uuid: 'entry' });
       } else {
         expect(fake.invoked('laneA.send')).toEqual([]);
@@ -139,6 +147,7 @@ describe('what is followed for a reply', () => {
         if (end !== 'current') expect(fake.invoked('intent.end')).toMatchObject([{ id: line, is: 'not-sent' }]);
       }
       expect(watched.size).toBe(0);
+      expect(fake.invoked('laneA.unwatch')).toHaveLength(1);
     } finally {
       resetLaneAStore();
     }

@@ -115,12 +115,12 @@ export async function sendReplyTo(id: AppSessionId, words: string, theirs: () =>
         if (!state || !heard(state.bridge)) return false;
         return !plain || !launch || state.link?.reason !== catchingUpWords(remoteMachineName(id));
       };
-      // The line may take the words first. Keep watching until the terminal says, at most to the original deadline.
-      const release = followToReply(id);
-      const ready = reached(id, settled, until).finally(release);
+      // The field can close and its line can take the words before B answers. A press holds its
+      // own watch through laneA.send: the last unwatch would make main forget the live session.
+      const following = { ready: reached(id, settled, until), done: followToReply(id) };
       const current = () => Date.now() - pressedAt < REACH_MS && performance.now() < until && eligible()
         && terminalOf(id)?.launch === launch;
-      return await sendToSession(id, text, { origin: 'reply', ready, current });
+      return await sendToSession(id, text, { origin: 'reply', following, current });
     }
     const why = await reached(id, () => accessGone(id) !== null || (known(remoteLaneBStateOf(id)) && useSessions.getState().records.has(id)), until);
     if (why !== null || !theirs()) return { disposition: 'refused', started: false, reason: why ?? STATUS.notSent };
