@@ -1,0 +1,240 @@
+// Another machine's setup beside this Mac's (RW10 G11, P1; docs/doperpowers/specs/2026-12-30-rw10-g11-machine-setup-design.md,
+// "Acceptance" 1, 2, 8 and 9 for the look), over a real `mawsd` with its real endpoint and engine host. Two made-up setups,
+// each in a folder of Claude's of its own, with the plugin CLI stub beside each; the page is read as a person reads it, and
+// the secrets planted in both are searched for in all that is kept, said and written down on either side.
+//
+// MAWS_MACHINE_SETUP_PICTURES: a folder that gets the pictures as files.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { connect, createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { pipeTo, type LoopbackPipe } from '../test/support/loopback-pipe';
+import { writePluginCliStub, type StubState } from '../test/support/plugin-cli-stub';
+import { invoke, value } from './support/c7-replay';
+import { launchMaws, type MawsLaunch } from './support/launch';
+import { startRemoteScene, type RemoteScene } from './support/remote-scene';
+import { showView, sidebarOf } from './support/sidebar';
+
+test.skip(process.env.MAWS_MACHINE_SETUP_E2E !== '1', 'runs under pnpm e2e:machine-setup (MAWS_MACHINE_SETUP_E2E=1)');
+
+const NAME = 'studio';
+/** Everything here that looks like this is a secret of one of the two. */
+const PLANTED = 'PLANTED';
+
+type Files = Record<string, string | object>;
+function write(root: string, files: Files): void {
+  for (const [path, says] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), typeof says === 'string' ? says : JSON.stringify(says, null, 2));
+  }
+}
+const alike = ['frontend-design', 'hookify', 'pr-review'].map((name) => ({ name, version: '1.0.3', description: name }));
+const plugins = (names: readonly [string, string, string, boolean][], marketplaces: string[]): StubState => ({
+  fail: {},
+  marketplaces: marketplaces.map((name) => ({ name, source: 'github', repo: `${name}/plugins`, plugins: [...names.filter(([, market]) => market === name).map(([plugin, , version]) => ({ name: plugin, version, description: plugin })), ...(name === 'tide-tools' ? alike : [])] })),
+  installed: [...names, ...alike.map(({ name, version }) => [name, 'tide-tools', version, true] as const)].map(([plugin, market, version, enabled]) => ({ id: `${plugin}@${market}`, version, scope: 'user', enabled, projectPath: null })),
+});
+const settings = (own: object) => ({ model: 'opus', theme: 'dark', cleanupPeriodDays: 90, hooks: { Stop: [{ hooks: [{ type: 'command', command: '~/.claude/hooks/notify.sh' }] }] }, somethingNew: { token: `${PLANTED}-setting` }, ...own });
+const HERE: Files = {
+  'settings.json': settings({ permissions: { defaultMode: 'auto', allow: ['Bash(git push *)', 'Bash(pnpm *)', 'Bash(gh pr *)', 'WebSearch', `Bash(curl -H "X-Token: ${PLANTED}-rule-here")`] }, env: { TILES_KEY: `${PLANTED}-variable-here` } }),
+  '.claude.json': { mcpServers: {
+    linear: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: { 'X-Team': `${PLANTED}-header-here` } }, tiles: { type: 'stdio', command: 'tilecut', args: ['--key', `${PLANTED}-argument-here`], env: { TILES_KEY: `${PLANTED}-env-here` } },
+    notes: { type: 'http', url: `https://notes.example/mcp?key=${PLANTED}-address-here` },
+  } },
+  'skills/label-placement/SKILL.md': 'Place labels\n', 'skills/label-placement/place.py': 'print()\n', 'skills/label-placement/.env': `KEY=${PLANTED}-file-here\n`,
+  'skills/survey-import/SKILL.md': 'Import a survey\n', 'skills/survey-import/scripts/convert.py': `print("${PLANTED}-code")\n`, 'skills/survey-import/node_modules/x/index.js': 'here\n',
+  'skills/tide-tables/SKILL.md': 'Tide tables\n', 'skills/tide-tables/node_modules/x/index.js': 'here\n',
+  'CLAUDE.md': `Speak plainly. ${PLANTED}-words-here\n`, 'agents/reviewer.md': 'Review\n', 'rules/units.md': 'Metres\n', 'hooks/notify.sh': '#!/bin/sh\n',
+};
+const THERE: Files = {
+  'settings.json': settings({ permissions: { defaultMode: 'plan', allow: ['WebSearch', 'Bash(rsync *)', `Bash(curl -H "X-Token: ${PLANTED}-rule-there")`] }, env: { TILES_KEY: `${PLANTED}-variable-there` } }),
+  '.claude.json': { hasCompletedOnboarding: true, mcpServers: { notes: { type: 'http', url: `https://notes.example/mcp?key=${PLANTED}-address-there` } } },
+  'skills/survey-import/SKILL.md': 'Import any survey\n', 'skills/survey-import/scripts/convert.py': `print("${PLANTED}-code")\n`,
+  'skills/tide-tables/SKILL.md': 'Tide tables\n', 'skills/tide-tables/node_modules/x/index.js': 'there\n',
+  'CLAUDE.md': `Speak at length. ${PLANTED}-words-there\n`, 'rules/units.md': 'Metres\n', 'hooks/notify.sh': '#!/bin/sh\n',
+};
+
+interface Count { bytes: number }
+async function counted(target: string, count: Count): Promise<LoopbackPipe> {
+  const port = Number(new URL(target).port);
+  const server = createServer((from) => {
+    const to = connect(port, '127.0.0.1');
+    for (const [a, b] of [[from, to], [to, from]] as const) {
+      a.on('data', (chunk) => { count.bytes += chunk.length; b.write(chunk); });
+      a.on('error', () => b.destroy());
+      a.on('close', () => b.destroy());
+    }
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const pipe = await pipeTo(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  return { ...pipe, close: async () => { await pipe.close(); server.close(); } };
+}
+
+interface Stage { scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
+async function stage(direct: boolean, without?: string): Promise<Stage> {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-setup-')));
+  const home = realpathSync(mkdtempSync('/tmp/mstp-'));
+  const claude = join(home, '.claude');
+  const count: Count = { bytes: 0 };
+  const undo: (() => Promise<unknown> | void)[] = [() => rmSync(root, { recursive: true, force: true }), () => rmSync(home, { recursive: true, force: true })];
+  const stop = async () => { for (const step of undo.splice(0).reverse()) await step(); };
+  try {
+    write(claude, THERE);
+    const aUserData = join(root, 'a');
+    mkdirSync(aUserData);
+    const there = writePluginCliStub(join(root, 'there'), plugins([['code-review', 'tide-tools', '1.2.0', true], ['sketch-kit', 'tide-tools', '2.1.0', false], ['sheet-export', 'tide-tools', '1.0.0', true]], ['tide-tools']));
+    const here = writePluginCliStub(join(root, 'here'), plugins([['code-review', 'tide-tools', '1.4.0', true], ['sketch-kit', 'tide-tools', '2.1.0', true], ['map-review', 'cartographers', '0.4.0', true]], ['tide-tools', 'cartographers']));
+    const bin = join(home, '.local', 'bin', 'claude');
+    mkdirSync(dirname(bin), { recursive: true });
+    writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
+    const scene = await startRemoteScene({
+      scratch: join(root, 'scene'), aUserData,
+      route: { direct, pipe: (way, target) => (way === (direct ? 'direct' : 'relay') ? counted(target, count) : pipeTo(target)) },
+      b: { root: '/tmp', name: NAME, env: { HOME: home, CLAUDE_CONFIG_DIR: claude, MAWS_E2E_ENGINE_BIN: bin, DISABLE_AUTOUPDATER: '1', ...(without !== undefined && { MAWS_E2E_ENDPOINT_WITHOUT: without }) } },
+    });
+    undo.push(() => scene.stop());
+    await scene.b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' }, sessions: { archiveInactiveDays: 7 } } });
+    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, HERE) });
+    a.page.setDefaultTimeout(30_000);
+    undo.push(() => a.cleanup());
+    await expect.poll(async () => value(await invoke(a.page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.state ?? null, { timeout: 60_000, message: `the link to ${NAME}\n${scene.b.log().slice(-3000)}` }).toBe('up');
+    await showView(a.page, 'Projects');
+    return { scene, a, page: a.page, root, claude, count, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+const setup = (page: Page) => page.locator('[data-setup-page]').filter({ visible: true });
+const head = (page: Page) => setup(page).getByRole('heading', { level: 2 });
+const part = (page: Page, name: string) => setup(page).locator(`[data-machine-part="${name}"]`);
+const open = async (page: Page) => {
+  await sidebarOf(page).locator('[data-machine-row]').click();
+  await page.locator('[data-machine-part="customize"]').getByRole('button').click();
+};
+const picture = async (page: Page, name: string) => {
+  for (const theme of ['light', 'dark'] as const) {
+    value(await invoke(page, 'settings.set', { theme }));
+    await page.waitForTimeout(250);
+    const path = process.env.MAWS_MACHINE_SETUP_PICTURES === undefined ? undefined : join(process.env.MAWS_MACHINE_SETUP_PICTURES, `${name}-${theme}.png`);
+    await test.info().attach(`${name}-${theme}`, { body: await page.screenshot({ animations: 'disabled', path }), contentType: 'image/png' });
+  }
+};
+/** The files below a folder that hold a secret, but for those it was planted in. */
+function holding(folder: string, planted: readonly string[]): string[] {
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder, { recursive: true }).map(String).filter((path) => {
+    const at = join(folder, path);
+    if (planted.some((each) => at.startsWith(each))) return false;
+    try { return statSync(at).isFile() && readFileSync(at).includes(PLANTED); } catch { return false; } // a socket, or gone meanwhile
+  });
+}
+
+for (const direct of [false, true]) {
+  test(`what is different on ${NAME} is named, and nothing that is secret, ${direct ? 'straight' : 'over the relay'}`, async () => {
+    test.setTimeout(600_000);
+    const s = await stage(direct);
+    const { scene, page } = s;
+    const ways = direct ? [scene.aDirect!, scene.aHub] : [scene.aHub];
+    try {
+      await test.step('every difference, and no false one', async () => {
+        await sidebarOf(page).locator('[data-machine-row]').click();
+        await expect(page.locator('[data-machine-part="customize"]')).toBeVisible();
+        await picture(page, 'way-in');
+        const [from, at] = [s.count.bytes, Date.now()];
+        await page.locator('[data-machine-part="customize"]').getByRole('button').click();
+        await expect(head(page)).toContainText('differs from this Mac', { timeout: 60_000 });
+        test.info().annotations.push({ type: 'figure', description: `the look took ${Date.now() - at} ms and ${s.count.bytes - from} bytes both ways` });
+        const line = (kind: string, name: string) => part(page, kind).getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
+        for (const [kind, name, says] of [
+          ['plugins', 'code-review', '1.2.0, here 1.4.0'], ['plugins', 'map-review', `not on ${NAME}`], ['plugins', 'sketch-kit', 'off there'], ['plugins', 'sheet-export', `only on ${NAME}`],
+          ['skills', 'label-placement', `not on ${NAME}`], ['skills', 'survey-import', 'differs in 1 file'], ['instructions', 'reviewer', `not on ${NAME}`], ['instructions', 'CLAUDE.md', 'newer'],
+          ['connectors', 'linear', `not on ${NAME}`], ['connectors', 'tiles', `which ${NAME} lacks`], ['connectors', 'notes', 'another address there'],
+          ['settings', 'Mode of new sessions', 'Plan, here Auto'], ['settings', '4 rules that allow', `not on ${NAME}`], ['settings', '2 rules that allow', `only on ${NAME}`], ['settings', 'TILES_KEY', 'differs'],
+          ['maws', 'Archive after', '7 days, here'],
+        ] as const) await expect(line(kind, name), `${kind}: ${name}`).toContainText(says);
+        for (const [kind, count] of [['plugins', 4], ['skills', 1], ['instructions', 1]] as const) await expect(part(page, kind).getByRole('button', { name: `${count} the same` }), kind).toBeVisible();
+        await expect(head(page)).toHaveText(`${NAME} differs from this Mac in 14 things`);
+        await picture(page, 'differs');
+      });
+
+      await test.step('a skill opened, and what is the same', async () => {
+        await part(page, 'plugins').getByRole('button', { name: '4 the same' }).click();
+        await expect(part(page, 'plugins')).toContainText('hookify');
+        await part(page, 'skills').getByRole('button', { name: 'survey-import', exact: true }).click();
+        await expect(part(page, 'skills')).toContainText('1 more file is the same');
+        await picture(page, 'opened');
+      });
+
+      await test.step('no secret of either reached the window, a log or anything kept', async () => {
+        const answer = JSON.stringify(value(await invoke(page, 'customization.beside', { machine: scene.b.ref })));
+        expect(answer).not.toContain(PLANTED);
+        expect(await page.content()).not.toContain(PLANTED);
+        expect(scene.b.log()).not.toContain(PLANTED);
+        expect(holding(scene.b.userData, []), 'kept there').toEqual([]);
+        expect(holding(s.a.userData, [join(s.a.userData, 'claude-config')]), 'kept here').toEqual([]);
+      });
+
+      await test.step('a thing made the same there, and looked at again', async () => {
+        write(s.claude, { 'skills/survey-import/SKILL.md': HERE['skills/survey-import/SKILL.md']! });
+        await setup(page).getByRole('button', { name: 'Look again' }).click();
+        await expect(head(page)).toHaveText(`${NAME} differs from this Mac in 13 things`, { timeout: 60_000 });
+      });
+
+      await test.step('narrow', async () => {
+        await s.a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(760, 820));
+        await picture(page, 'narrow');
+        await s.a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1280, 820));
+      });
+
+      await test.step('a skill’s folder opened there', async () => {
+        const row = part(page, 'skills').getByRole('listitem').filter({ hasText: 'survey-import' }).first();
+        if (!(await row.isVisible())) await part(page, 'skills').getByRole('button', { name: /the same/ }).click();
+        await row.hover();
+        await page.getByRole('button', { name: `Open survey-import on ${NAME}` }).click();
+        await expect(page.getByText('SKILL.md').first()).toBeVisible({ timeout: 60_000 });
+        await open(page);
+        await expect(head(page)).toContainText('13 things', { timeout: 60_000 });
+      });
+
+      await test.step('silent: what was read stays, with its time, and it is looked at again once it is back', async () => {
+        ways.forEach((way) => way.cut());
+        await expect(head(page)).toHaveText(`${NAME} doesn’t answer`, { timeout: 90_000 });
+        await expect(setup(page)).toContainText('What is below is from');
+        await expect(part(page, 'plugins')).toContainText('map-review');
+        await picture(page, 'silent');
+        ways.forEach((way) => way.restore());
+        await expect(head(page)).toContainText('13 things', { timeout: 120_000 });
+      });
+
+      await test.step('Esc goes to the machine’s page', async () => {
+        await page.keyboard.press('Escape');
+        await expect(page.locator('[data-machine-page]').filter({ visible: true })).toBeVisible();
+      });
+      expect(s.a.consoleErrors()).toEqual([]);
+    } catch (error) {
+      console.log(`[machine-setup] ${error instanceof Error ? error.message : String(error)}\n[machine-setup] shown: ${await page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-setup] ${NAME}: ${scene.b.log().slice(-6_000)}`);
+      await page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+      throw error;
+    } finally {
+      for (const { description } of test.info().annotations) console.log(`[machine-setup] ${description}`);
+      await s.stop();
+    }
+  });
+}
+
+test('a machine that can’t say it says so, and its page works', async () => {
+  test.setTimeout(300_000);
+  const s = await stage(false, 'rl2.machine-customized');
+  try {
+    await open(s.page);
+    await expect(head(s.page)).toHaveText(`How ${NAME} is set up isn’t known here`, { timeout: 60_000 });
+    await expect(setup(s.page)).toContainText('needs a newer MAWS there');
+    await picture(s.page, 'older');
+    await s.page.keyboard.press('Escape');
+    await expect(s.page.locator('[data-machine-page]').filter({ visible: true }).getByRole('heading', { level: 2 })).toHaveText(`You can work on ${NAME}`, { timeout: 60_000 });
+  } finally {
+    await s.stop();
+  }
+});
