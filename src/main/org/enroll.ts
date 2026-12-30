@@ -290,7 +290,7 @@ export function createEnrollment(deps: EnrollmentDeps): Enrollment {
 
   async function attemptsOf(ref: string): ReturnType<Enrollment['attemptsOf']> {
     const at = deps.context();
-    if (at === null) return null;
+    if (at === null || at.client === null) return null;
     const read = await at.client.attempts();
     return read.ok ? read.value.filter((a) => (a.key?.ref ?? a.ref) === ref).map((a) => ({ ...a, email: emailOf(a.by), mine: a.by === at.self.member })) : null;
   }
