@@ -10,7 +10,7 @@ import { awaitedChatFolder } from '@shared/machine/chat-folder';
 import type { Location } from '@shared/sessions/intent';
 import { record } from '../../../../../test/support/builders';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
-import { ensureShownInstances, panelHost, registerPanelTool, togglePinned } from '../../panel/host';
+import { ensureShownInstances, panelHost, registerPanelTool, resetPanelHost, togglePinned } from '../../panel/host';
 import { SESSION_STANDING } from '../../panel/session-standing';
 import { forgetBecame } from '../../sessions/became';
 import { runningThere, workTabs } from '../../sessions/place-work';
@@ -20,7 +20,7 @@ import { useSetup } from '../../sessions/store';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { handOver, tellPlaceWork } from '../../terminal/before-chat';
+import { endAll, handOver, tellPlaceWork } from '../../terminal/before-chat';
 import type { RendererOptions } from '../../terminal/renderer';
 import { FakeRenderer } from '../../terminal/renderer.fake';
 import { terminals } from '../../terminal/registry';
@@ -37,6 +37,7 @@ const S = addressOf(OTHER_MACHINE, 'session-new' as AppSessionId);
 interface Pty { ptyId: string; label: string; appSessionId: string; cwd: string; machine: string }
 let ptys: Pty[];
 let runs: { process: string | null; busy: boolean; idle: boolean } | null; // null: it can't say
+let lists: boolean; // whether this Mac's host says what runs
 let main: ReturnType<typeof installFakeMain> | undefined;
 let off: () => void;
 
@@ -65,6 +66,7 @@ beforeEach(() => {
   localStorage.clear();
   useSessions.setState({ records: new Map(), unstarted: new Map([[A, { projectId: null }]]) } as never);
   ptys = [];
+  lists = true;
   runs = { process: 'zsh', busy: false, idle: true };
   const fake = installFakeMain((name, input, target) => {
     const machine = (typeof target === 'string' ? target : (target as { machine?: string } | undefined)?.machine) ?? TEST_MACHINE;
@@ -75,6 +77,7 @@ beforeEach(() => {
       return ok({ ptyId: `pty-${ptys.length}`, pid: 900, ...(name === 'pty.spawnIn' && { status: 'started', cwd: '/there' }) });
     }
     const whole = ({ machine: _machine, ...pty }: Pty) => (void _machine, { ...pty, pid: 1, alive: true, shell: '/bin/zsh', cols: 80, rows: 24, spawnedAt: '', paused: false, exit: null, offset: 0 });
+    if (name === 'pty.list' && !lists) return { ok: false as const, error: { code: 'timeout', message: 'it didn’t say' } };
     if (name === 'pty.list') return ok({ ptys: ptys.filter((pty) => pty.machine === TEST_MACHINE).map(whole) });
     if (name === 'pty.listBefore' || name === 'pty.listFor') return ok({ ptys: [] });
     if (name === 'pty.attach') return ok({ info: whole(ptys[0]!), checkpoint: null, replay: new Uint8Array(), replayFrom: 0, nextOffset: 0 });
@@ -173,17 +176,63 @@ describe('a terminal before a chat, on this Mac', () => {
     expect(useLayout.getState().panelParams[tab]).toEqual({ cwd: '/there' });
   });
 
+  /** The page is loaded again: `tab` as the layout kept it, shown or not. */
+  const again = async (tab: string, { pinned = false, shown = true, beside = A as AppSessionId }: { pinned?: boolean; shown?: boolean; beside?: AppSessionId } = {}) => {
+    const params = useLayout.getState().panelParams[tab];
+    for (const { id } of terminals.list()) terminals.release(id);
+    cleanup();
+    resetPanelHost();
+    registerPanelTool(terminalTool);
+    await act(async () => void (await adoptTerminals()));
+    const ref = { id: tab, toolId: 'terminal', pinned };
+    act(() => useLayout.setState({ panelPinned: pinned ? [ref] : [], panelSurfaces: { version: 2, stacks: {}, pinnedTools: [], contexts: {} }, panelBySession: new Map([[beside, { tabs: pinned ? [] : [ref], activeTabId: tab }]]), panelParams: { [tab]: params } } as never));
+    if (!shown) return;
+    render(<TestHost />);
+    act(() => ensureShownInstances([ref], beside));
+  };
+
   it.each([['its shell runs still', true], ['its shell went with the app', false]] as const)('found again after the chat was set to another machine: %s', async (_when, lives) => {
     set(directory('/r'));
+    const tab = await running();
     toStudio();
-    const ref = { id: 'terminal:again', toolId: 'terminal', pinned: false };
-    if (lives) ptys = [{ ptyId: 'pty-0', label: ref.id, appSessionId: bareOf(A) as string, cwd: '/r', machine: TEST_MACHINE }];
-    await act(async () => void (await adoptTerminals()));
-    act(() => useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref], activeTabId: ref.id }]]), panelParams: { [ref.id]: { cwd: '/r' } } } as never));
-    render(<TestHost />);
-    act(() => ensureShownInstances([ref], A));
-    await waitFor(() => expect(infoOf(ref.id)?.status).toBe('running'));
-    expect(infoOf(ref.id)).toMatchObject(lives ? { machine: TEST_MACHINE, cwd: '/r' } : { machine: OTHER_MACHINE, cwd: '/there' });
+    if (!lives) ptys = [];
+    await again(tab);
+    await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
+    expect(infoOf(tab)).toMatchObject(lives ? { machine: TEST_MACHINE, cwd: '/r' } : { machine: OTHER_MACHINE, cwd: '/there' });
+    expect(useLayout.getState().panelParams[tab]).toMatchObject({ there: { machine: lives ? TEST_MACHINE : OTHER_MACHINE } });
     expect(shown().includes(TERMINAL.lostAtQuit)).toBe(!lives);
+  });
+
+  it('starts none on the other machine while this Mac can’t say whether the last still runs, and looks again when asked to', async () => {
+    set(directory('/r'));
+    const tab = await running();
+    toStudio();
+    lists = false;
+    await again(tab);
+    await waitFor(() => expect(shown()).toContain(TERMINAL.unreachedWhy));
+    expect(ptys).toHaveLength(1);
+    lists = true;
+    act(() => screen.getByRole('button', { name: 'Try again' }).click());
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'running', machine: TEST_MACHINE, cwd: '/r' }));
+    expect(ptys).toHaveLength(1);
+  });
+
+  it('a pinned one is found on this Mac, whatever it is shown beside', async () => {
+    set(directory('/r'));
+    const tab = await running();
+    act(() => togglePinned(tab));
+    act(() => useSessions.setState({ records: new Map([[S, record(S, { directory: '/there' })]]) }));
+    await again(tab, { pinned: true, beside: S });
+    await waitFor(() => expect(infoOf(tab)).toMatchObject({ status: 'running', machine: TEST_MACHINE, cwd: '/r' }));
+    expect(ptys).toHaveLength(1);
+  });
+
+  it('ends with its chat though its tab wasn’t shown since the page was loaded', async () => {
+    set(directory('/r'));
+    const tab = await running();
+    await again(tab, { shown: false });
+    expect(infoOf(tab)?.status).toBe('running');
+    await endAll(A);
+    await waitFor(() => expect(ptys).toEqual([]));
   });
 });

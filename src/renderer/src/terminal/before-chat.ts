@@ -7,8 +7,9 @@
 // the chat was set elsewhere stays where it runs, and an app started anew asks that machine for it.
 //
 // On this Mac (F8) a chat has its session's id from the start, so its terminals here are the session's by themselves once
-// it starts here: they start where the chat is set to (`panel/unstarted-folder.ts`) and end with their tabs. What is left
-// for this module is that Discard asks about them, and that a session on another machine takes them over.
+// it starts here: they start where the chat is set to (`panel/unstarted-folder.ts`), and no word is needed for them. Their
+// tabs remember this Mac all the same, since the chat may be set to another machine later, and start there: its terminals
+// here run on, and are that session's.
 //
 // For the chat's own acts (its discard, its start), one place each: `runningIn`, `endAll`, `handOver`.
 import type { AppSessionId } from '@shared/graph/ids';
@@ -20,7 +21,6 @@ import { ipc } from '../ipc/client';
 import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { folderNotice } from '../sessions/folder-words';
 import { useLayout } from '../stores/layout';
-import { heldTabs } from '../stores/spaces';
 import { useMachines } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 import { becameOf, sayBecame } from '../sessions/became';
@@ -112,12 +112,12 @@ const tabsUnder = (word: string) => Object.entries(useLayout.getState().panelPar
 export const outlivesItsChat = (tab: string): boolean => pinned().has(tab);
 const pinned = (): Set<string> => new Set([...useLayout.getState().panelPinned, ...useLayout.getState().mainPins].map(({ id }) => id));
 
-/** The machines this chat has, or may have, terminals on: its tabs say, shown in this run or not. */
+/** The other machines this chat has, or may have, terminals on: its tabs say, shown in this run or not. */
 export function machinesOf(chat: AppSessionId): MachineRef[] {
   const word = wordOf(chat);
   const outlive = pinned();
   const shown = terminals.list().flatMap((info) => (info.chat === word ? [{ id: info.label, machine: info.machine }] : []));
-  return [...new Set([...shown, ...tabsUnder(word).map(({ id, there }) => ({ id, machine: there.machine }))].filter(({ id }) => !outlive.has(id)).map(({ machine }) => machine))];
+  return [...new Set([...shown, ...tabsUnder(word).map(({ id, there }) => ({ id, machine: there.machine }))].filter(({ id, machine }) => machine !== ipc.localMachine && !outlive.has(id)).map(({ machine }) => machine))];
 }
 
 /** Whether the chat has a terminal on another machine, running or not. */
@@ -166,7 +166,7 @@ export async function runningIn(chat: AppSessionId): Promise<StillRunning> {
 export const tellPlaceWork = (): (() => void) =>
   registerPlaceWork({
     holds: (chat) => hasTerminalsThere(chat) || itsOwnHere(chat).length > 0,
-    tabs: (chat) => [...tabsThere(chat), ...itsOwnHere(chat).map(({ label }) => label)],
+    tabs: (chat) => [...new Set([...tabsThere(chat), ...itsOwnHere(chat).map(({ label }) => label)])],
     async running(chat) {
       const [local, there] = await Promise.all([runningHere(chat), runningIn(chat)]);
       return { running: [...local, ...there.running], unreached: there.unreached };
@@ -180,6 +180,8 @@ export const tellPlaceWork = (): (() => void) =>
 export async function endAll(chat: AppSessionId, on: readonly MachineRef[] = machinesOf(chat)): Promise<{ unreached: string[] }> {
   const word = wordOf(chat);
   const outlive = pinned();
+  // a tab not shown since the page was loaded has nothing of its own that would end its shell here (F8)
+  for (const { id } of itsOwnHere(chat)) terminals.close(id).catch((error: unknown) => console.error(`[terminal] could not end ${id} with its chat`, error));
   const keep = tabsUnder(word).map(({ id }) => id).filter((id) => outlive.has(id));
   const told = await Promise.all(on.map(async (machine) => ({ machine, done: await endThere({ machine, chat: word, keep }) })));
   return { unreached: told.filter(({ done }) => !done).map(({ machine }) => nameOf(machine)) };
@@ -195,27 +197,13 @@ export async function endAll(chat: AppSessionId, on: readonly MachineRef[] = mac
 export async function handOver(chat: AppSessionId, session: AppSessionId): Promise<boolean> {
   sayBecame(chat, session);
   const word = wordOf(chat);
-  if (machineOf(session) !== ipc.localMachine) keepHere(chat, session);
+  for (const { id } of here(chat)) terminals.give(id, session);
   terminals.follow(word, session);
   const tabs = tabsUnder(word);
   const { panelParams, setPanelParams } = useLayout.getState();
   for (const { id, there } of tabs) setPanelParams(id, { ...(panelParams[id] as object), there: { ...there, session } });
   const machines = new Set([...terminals.list().filter((info) => info.chat === word).map(({ machine }) => machine), ...tabs.map(({ there }) => there.machine)]);
   return !machines.has(machineOf(session)) || settle({ machine: machineOf(session), chat: word }, session);
-}
-
-// The chat was set to another machine after a terminal was opened here, and has started there: what runs here runs on, as
-// the session's, and its tab keeps where that was. So does one not shown in this run: its folder is one of this Mac.
-function keepHere(chat: AppSessionId, session: AppSessionId): void {
-  const layout = useLayout.getState();
-  const stored = heldTabs(layout).flatMap(({ space, tab }) => (tab.kind === 'tool' && tab.toolId === 'terminal' && (space === chat || space === session) && !outlivesItsChat(tab.id) ? [tab.id] : []));
-  const tabs = new Set([...here(chat).map(({ label }) => label), ...stored]);
-  for (const tab of tabs) {
-    const params = layout.panelParams[tab] as { cwd?: string } | undefined;
-    if (params?.cwd === undefined || thereOf(params) !== null) continue;
-    layout.setPanelParams(tab, { ...params, there: { machine: ipc.localMachine, chat: wordOf(chat), session } });
-  }
-  for (const { id } of here(chat)) terminals.give(id, session);
 }
 
 /** Tells the machine that the session has the chat's terminals; from then on the tabs find them as any session's do. */
