@@ -185,8 +185,8 @@ export interface HiddenBranch {
 }
 
 export interface TranscriptState {
-  /** RW10 G13: earlier events are witnesses only. A page starts a new fold with its own from. */
-  from?: { seq: number; idx: number };
+  /** RW10 G13: this launch's earlier events are witnesses only. A page starts a new fold with its own from. */
+  from?: { seq: number; idx: number; launchId?: string };
   sessionId: SessionId | null;
   agentId: AgentId | null; // set for a child transcript
   turns: Map<TurnId, TurnState>;

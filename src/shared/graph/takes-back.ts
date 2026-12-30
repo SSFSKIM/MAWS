@@ -8,6 +8,7 @@ import type { SessionEvent } from './events';
 export interface Place {
   seq: number;
   idx: number;
+  launchId?: string;
 }
 
 /** The messages of a launch that are held with all that stands beside them: those past its `from`. */
