@@ -396,8 +396,9 @@ export class LogRelay {
     const held = this.#ctx.ledger.get(project, writer, seq);
     if (held !== null) {
       if (held.hash === hash) {
-        this.#offer(project, e, form, hash, held);
-        return this.#hubLacks(e) ? { hold: HUB_LACKS } : { event: rebuilt(form, held) };
+        const kept = keyLeftBefore(org.head, held.sig.kid, form.created as string) && held.sig.kid !== key.keyId ? await this.#signAgain(project, e, form, held, org.head, key) : held;
+        this.#offer(project, e, form, hash, kept);
+        return this.#hubLacks(e) ? { hold: HUB_LACKS } : { event: rebuilt(form, kept) };
       }
       this.#ctx.log(`endpoint: sminos uploaded another body at ${writer}:${seq} in project ${project}, where the endpoint signed one already: refused (conflict), not signed again`);
       return { reason: 'conflict', message: `${writer}:${seq} was signed with another body` };
@@ -425,6 +426,20 @@ export class LogRelay {
     this.#offer(project, e, form, hash, kept);
     this.#ctx.ledger.put(project, writer, seq, kept);
     return { event: rebuilt(form, kept) };
+  }
+
+  /**
+   * RW11 H3: what a key signed after its own `notAfter` (written while the machine didn't yet know that it was replaced),
+   * signed by the key in force: the same body, attestation and audience, under a signature every reader takes.
+   */
+  async #signAgain(project: string, e: { writer: string; seq: number }, form: Record<string, unknown>, held: Signature, head: OrgState, key: NonNullable<ReturnType<RelayContext['key']>>): Promise<Signature> {
+    const signed = await signEvent({ org: head.org, project }, unsigned(form, held), key.key.privateKey, key.key.pub);
+    const mac = await this.#ctx.legacy.mac(project, signed);
+    const { mac: _was, ...rest } = held; // it covered the signature before
+    const kept: Signature = { ...rest, sig: signed.sig, ...(mac === null ? {} : { mac }) };
+    this.#ctx.ledger.put(project, e.writer, e.seq, kept, true);
+    this.#ctx.log(`endpoint: ${e.writer}:${e.seq} in project ${project} was written after its key's time: signed again with the key in force`);
+    return kept;
   }
 
   /**
@@ -820,6 +835,9 @@ function redact(form: Record<string, unknown>, paths: readonly string[]): Record
   }
   return out;
 }
+
+/** Whether the key `kid` left the org at a time before `created`: what it signed then counts for nobody. */
+const keyLeftBefore = (head: OrgState, kid: string, created: string): boolean => head.retired.some((r) => r.keyId === kid && r.notAfter < created);
 
 /** What is signed: the upload form, redacted, with the endpoint's additions but the signature. */
 function unsigned(form: Record<string, unknown>, signature: Omit<Signature, 'sig'>): Record<string, unknown> {
