@@ -327,17 +327,17 @@ export class SessionStream {
   async earlier(before: LaunchPlace, maxBytes: number): Promise<EarlierPage | null> {
     if (!this.lightFromStart || !this.light) return null;
     const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES) - 512;
-    const page = this.light.earlier(before, Math.max(3500, Math.floor(budget / 2)));
+    const page = this.light.earlier(before, Math.max(3500, Math.floor(budget / 2)), Math.min(EARLIER_CONTENT_BYTES, Math.floor(budget / 2)));
     if (!page) return null;
     const { events, ...answer } = page;
     const room = Math.min(EARLIER_CONTENT_BYTES, budget - Buffer.byteLength(JSON.stringify(marksApart(events))));
     const wanted = this.light.pageContent(before, page.from, room);
     if (wanted) {
-      const { ids, after, through } = wanted;
-      const read = await this.read(after, null, room + LIVE_ENVELOPE_BYTES, { through, holds: (e) => ids.has(e.id) });
+      const { ids, large, after, through } = wanted;
+      const read = ids.size === 0 ? { events: [] } : await this.read(after, null, room + LIVE_ENVELOPE_BYTES, { through, holds: (e) => ids.has(e.id) });
       const whole = new Map(read.events.map((e) => [e.id, e]));
       for (const [i, event] of events.entries()) if (whole.has(event.id)) events[i] = whole.get(event.id)!;
-      answer.lightThrough = events.findLast((e) => !beforePlace(e, answer.from) && isLight(e) && !isUndrawn(e))?.seq ?? null;
+      answer.lightThrough = events.findLast((e) => !beforePlace(e, answer.from) && isLight(e) && !isUndrawn(e) && !large.has(e.id))?.seq ?? null;
     }
     return { ...answer, ...marksApart(events) };
   }

@@ -322,8 +322,9 @@ export class LightLaunch {
   }
 
   /** The contiguous part stops before this exact place, even inside a journal row.
-   * The stream upgrades light events in this part from its ring or journal. */
-  earlier(before: LaunchPlace, maxBytes: number): LaunchPage | null {
+   * The stream upgrades light events in this part from its ring or journal: it ends where `content` bytes of those are
+   * in it, so that a page is drawn without another read. One text over that by itself doesn't end it, and stays light. */
+  earlier(before: LaunchPlace, maxBytes: number, content = Infinity): LaunchPage | null {
     // A place is a boundary in the journal, not a promise that we still
     // carry that event: an unfinished block may since have compacted.
     if (compare(before, this.place) > 0) return null;
@@ -331,7 +332,7 @@ export class LightLaunch {
     const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES);
     const witnesses = Math.min(WITNESS_BYTES, Math.floor(budget / 3));
     const limit = Math.max(SMALLEST_EVENT_BYTES, witnesses);
-    const { part, complete, omitted } = this.range(low, budget - witnesses, new Map(), undefined, limit);
+    const { part, complete, omitted } = this.range(low, budget - witnesses, new Map(), undefined, limit, content);
     const carry = complete ? { events: [], short: {} } : this.things.witnesses(part, false, witnesses - 32, (p) => cost(p, limit));
     const { events, lightThrough } = this.tell(part, new Map(), carry.events, limit);
     const first = part[0];
@@ -352,31 +353,34 @@ export class LightLaunch {
     return low;
   }
 
-  pageContent(before: LaunchPlace, from: LaunchPlace, room: number): { after: number; through: number; ids: Set<EventId> } | null {
-    const ids = new Set<EventId>();
+  /** What a page is to have whole, within `room`; `large`: the texts over it by themselves, drawn as the heads they have. */
+  pageContent(before: LaunchPlace, from: LaunchPlace, room: number): { after: number; through: number; ids: Set<EventId>; large: Set<EventId> } | null {
+    const [ids, large, most] = [new Set<EventId>(), new Set<EventId>(), room];
     let after = 0;
     for (let i = this.position(before) - 1; i >= 0; ) {
       const p = this.held[i]!;
       i -= p.skip ?? 1;
       if (beforePlace(p, from)) break;
-      if (!p.json || (!p.cut && p.small === undefined)) continue;
-      const bytes = p.bytes || Buffer.byteLength(p.json) + 1;
-      if (bytes > room) {
-        if (ids.size) break;
+      const bytes = contentBytes(p);
+      if (bytes === 0) continue;
+      if (bytes > most) {
+        large.add(p.id);
         continue;
       }
+      if (bytes > room) break;
       ids.add(p.id);
       room -= bytes;
       after = Math.max(0, p.seq! - 1);
     }
-    return ids.size ? { after, through: before.seq, ids } : null;
+    return ids.size + large.size > 0 ? { after, through: before.seq, ids, large } : null;
   }
 
-  private range(end: number, budget: number, newest: Map<EventId, string>, after?: LaunchPlace, limit = WITNESS_BYTES): { part: Held[]; complete: boolean; omitted: number } {
+  private range(end: number, budget: number, newest: Map<EventId, string>, after?: LaunchPlace, limit = WITNESS_BYTES, content = Infinity): { part: Held[]; complete: boolean; omitted: number } {
     const part: Held[] = [];
     let room = budget - 32; // the two arrays, keys and brackets
     let start = 0;
     let omitted = 0;
+    let texts = 0;
     for (let i = end - 1; i >= 0; ) {
       const p = this.held[i]!;
       i -= p.skip ?? 1;
@@ -384,12 +388,14 @@ export class LightLaunch {
       if ((after && compare(placeOf(p), after) <= 0) || (this.from && beforePlace(p, this.from))) break;
       const json = newest.get(p.id);
       const bytes = json ? Buffer.byteLength(json) + 32 : cost(p, limit);
-      if (bytes > room) {
+      const text = contentBytes(p);
+      if (bytes > room || (text <= content && texts + text > content)) {
         if (!after && start > 0) part.length = start;
         return { part: part.reverse(), complete: false, omitted: part.filter((p) => !small(p, limit)).length };
       }
       if (!json && !small(p, limit)) ++omitted;
       part.push(p);
+      if (text <= content) texts += text;
       room -= bytes;
       if (p.start) start = part.length;
     }
@@ -440,6 +446,9 @@ export class LightLaunch {
     return part;
   }
 }
+
+/** What a read of its content carries of an event that isn't whole in a page; 0 of one that is. */
+const contentBytes = (p: Held): number => (!p.json || (!p.cut && p.small === undefined) ? 0 : p.bytes || Buffer.byteLength(p.json) + 1);
 
 const indexOf = (id: EventId): number => liveEventIdOf(id)?.n ?? 0;
 

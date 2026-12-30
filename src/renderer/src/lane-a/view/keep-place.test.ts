@@ -68,6 +68,23 @@ describe('the reader’s place through an older page', () => {
     expect(s.at()).toBe(-800);
   });
 
+  // RW10 G13: a run or a text across the top edge grows with what the page brings of it
+  it('the first row that begins in view stays though the row above it, partly in view, grows under the reader’s top edge', () => {
+    const s = scene();
+    const above = document.createElement('div');
+    above.setAttribute('data-row-id', 'group:above');
+    let grown = 0;
+    above.getBoundingClientRect = () => ({ top: s.at() - 300 - grown, bottom: s.at() }) as DOMRect;
+    s.scroller.prepend(above);
+    s.scroller.dispatchEvent(new Event('scroll'));
+    const rows = rowsOf('group:above', KEPT);
+    s.view.rerender({ rows: s.initial, loading: true });
+    grown = 448;
+    s.moveTo(548); // the list keeps the start of the row across its top edge
+    s.view.rerender({ rows: [...rowsOf('user:u1'), ...rows], loading: false });
+    expect(s.at()).toBe(100);
+  });
+
   it('a live row drawn while the page is on its way does not spend the restoration', () => {
     const s = scene();
     s.view.rerender({ rows: s.initial, loading: true });

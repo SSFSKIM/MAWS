@@ -168,7 +168,7 @@ describe('an opening of a made-up launch', () => {
       const push = (row: SessionEvent[]) => void pushed.push(...row);
       rows.slice(0, from).forEach(push);
       const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), async (range) => contentOf(rowsApart(pushed), range), 3000);
-      const opened = pages.opened(spelled(openingOf('l', rowsApart(pushed))))!;
+      const opened = pages.opened({ opening: spelled(openingOf('l', rowsApart(pushed))), rows: [], of: { launchId: 'l', build: null }, revision: 1 })!;
       let state = applyEvents(createState(null, null), opened);
       pages.onContent((content) => (state = replaceEvents(state, content)));
       const same = (at: string) => {

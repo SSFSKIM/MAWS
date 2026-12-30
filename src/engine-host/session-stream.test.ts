@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { deserialize, serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FIRST_ANSWER_BYTES } from '@shared/graph/light-event';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention'; // P5 O16 M3c fix wave 1
@@ -779,5 +780,25 @@ it('first pages put back the newest content and a subscriber gets one replacemen
   stream.events([ev('notice.posted')]);
   stream.flush();
   expect(emitted.filter(({ name }) => name === 'session.tally')).toHaveLength(1);
+  stream.dispose();
+});
+
+it('a page ends where its content does, so that nothing in it waits for another read; one text over that alone stays the head it is', async () => {
+  const { emit } = recorder();
+  const stream = new SessionStream({ appSessionId: 'app' as AppSessionId, launchId: 'L', sessionId: null, journalPath: join(dir, 'unused.jsonl'), emit });
+  const all = [ev('user.message', { content: 'run', messageUuid: 'u' }), ev('turn.started', { userMessageUuid: 'u' })];
+  for (let i = 0; i < 300; i += 1) all.push(ev('notice.posted', { text: `${i} `.repeat(i === 290 ? 200_000 : 1000) }));
+  stream.events(all);
+  let before = { seq: all.at(-1)!.seq!, idx: 0 };
+  for (let pages = 0; ; pages += 1) {
+    const page = (await stream.earlier(before, FIRST_ANSWER_BYTES))!;
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(FIRST_ANSWER_BYTES);
+    expect(page.lightThrough).toBeNull();
+    const own = page.events.map((event, at) => ({ event, isCut: page.light.some((of) => of.at === at) })).filter(({ event }) => event.seq! >= page.from.seq);
+    expect(own.filter(({ isCut }) => isCut).map(({ event }) => event.id)).toEqual(pages === 0 ? [all[292]!.id] : []);
+    if (page.beginning) break;
+    expect(own.length).toBeGreaterThan(20);
+    before = page.from;
+  }
   stream.dispose();
 });

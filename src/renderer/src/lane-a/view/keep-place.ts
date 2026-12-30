@@ -3,7 +3,7 @@
 // transcript, and the rows at the top of what was held — the oldest turn's time and divider rows, keyed by its turn —
 // change id once the page holds the turn's prompt (`turn:e<event>` becomes `turn:<uuid>`): the row under a reader at
 // the top is exactly the one whose key goes, the list finds no anchor, and the reader is thrown to the top of the page.
-// So the pane keeps its own anchor: the first row in view whose id outlives a rebuild, and how far below the viewport's
+// So the pane keeps its own anchor: the first row that begins in view and whose id outlives a rebuild, and how far below the viewport's
 // top it sat, read when the page is answered. The page's rows are the first rows drawn after the answer (rows that land
 // while it is out are live ones, beneath the reader, and settle nothing here); when they are, the scroller moves by
 // however far that row moved (nothing, when the list's anchor held), and is held there frame by frame while the list
@@ -26,18 +26,23 @@ const MAX_FRAMES = 120;
 /** `end`: where the row ended; it is kept by that where a page grew it at its start (RW10 P3, a prompt longer than an answer). */
 export type Place = { id: string; offset: number; end: number; byEnd?: boolean };
 
+// RW10 G13: the first row that begins in view. What is above it, the row across the view's top edge with it, can grow with
+// a page (a text or a run that was cut) or have rows put in under it; that one is kept only where no other is in view.
 function placeOf(scroller: HTMLElement): Place | null {
-  const top = scroller.getBoundingClientRect().top;
-  let best: Place | null = null;
+  const { top, bottom } = scroller.getBoundingClientRect();
+  const height = bottom > top ? bottom - top : Infinity;
+  let [best, across]: [Place | null, Place | null] = [null, null];
   for (const element of scroller.querySelectorAll<HTMLElement>('[data-row-id]')) {
     const id = element.getAttribute('data-row-id')!;
     if (VOLATILE.test(id)) continue;
     const rect = element.getBoundingClientRect();
     if (rect.bottom <= top) continue; // above the viewport
     const offset = rect.top - top;
-    if (best === null || offset < best.offset) best = { id, offset, end: rect.bottom - top };
+    const place = { id, offset, end: rect.bottom - top };
+    if (offset > -1 && offset < height) best = best === null || offset < best.offset ? place : best;
+    else if (offset <= -1) across = across === null || offset < across.offset ? place : across;
   }
-  return best;
+  return best ?? across;
 }
 
 /** How far the kept row sits from where it was, or null while the list has not drawn it. */
@@ -133,8 +138,12 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
       if (kept !== null && index >= 0) {
         // Drawn or not, the page's rows go on being measured over the next frames (the list draws them at its guesses,
         // then at their size), each measurement above the reader moving them: the place is held until it holds.
-        if (!settle(scroller, kept)) handle.scrollToIndex(index, 'start');
+        const { putBack } = handle;
+        if (!settle(scroller, kept) && putBack === undefined) handle.scrollToIndex(index, 'start');
         holdPlace(scroller, kept);
+        // RW10 G13: and before anything of it is seen: this commit placed the rows it brought by their guesses
+        const held = correcting.current;
+        if (putBack !== undefined) queueMicrotask(() => correcting.current === held && putBack(kept.id, kept.byEnd === true ? kept.end : kept.offset, kept.byEnd === true ? 'bottom' : 'top'));
         drawn.current = rows;
         return;
       }

@@ -10,7 +10,7 @@ import { LightLaunch } from '@shared/host/light-launch';
 import { addressOf } from '@shared/machine/address';
 import type { SessionEventsInterest } from '@shared/ipc/schema';
 import type { OpeningAnswer } from '@shared/ipc/schema/session';
-import { listenToLaunch, openLaunch, partOf, readEarlier, watchLaunch, type LaunchReader, type PartLaunch, type Told } from '../../src/renderer/src/lane-b/open-launch';
+import { listenToLaunch, openLaunch, partOf, readEarlier, readOn, watchLaunch, type LaunchReader, type PartLaunch, type Told } from '../../src/renderer/src/lane-b/open-launch';
 import { launchOf, numbers } from '../support/launches';
 
 const APP = addressOf('m_0123456789abcdef' as never, 'app' as AppSessionId);
@@ -174,6 +174,43 @@ describe('a launch held from a place on', () => {
       }
       expect(window.said).toEqual(['first', 'again']);
     }
+  });
+
+  it('gives a reader who has the launch from its start what a second reader’s answer brings, and takes nothing from it', async () => {
+    const host = new Host();
+    const all = launchOf(12, LONG);
+    const short = all.slice(0, 40);
+    host.write(short);
+    const window = reader(host);
+    await openLaunch(host.client, APP, () => {});
+    expect(window.said).toEqual(['whole']);
+    host.write(all.slice(40)); // past what one answer holds
+    let part: PartLaunch | undefined;
+    await openLaunch(host.client, APP, (launch) => (part = launch.part));
+    expect(part, 'the second’s own answer').toBeDefined();
+    expect(ids(part!.events).slice(-5)).toEqual(ids(window.events).slice(-5));
+    expect(window.said, 'nothing new to the first').toEqual(['whole', 'live']);
+  });
+
+  it('reads on in the launch opened next where the one it read is gone, and says so where none comes', async () => {
+    const host = new Host();
+    host.write(launchOf(13, LONG));
+    const window = reader(host);
+    await openLaunch(host.client, APP, () => {});
+    host.build = 'two';
+    const read = readOn(host.client, APP, ({ beginning }) => beginning);
+    await vi.waitFor(() => expect(window.said).toContain('again'));
+    await openLaunch(host.client, APP, () => {});
+    expect(await read).toBe('read');
+    expect(window.part).toMatchObject({ build: 'two', beginning: true });
+
+    host.build = 'three';
+    host.say(null);
+    vi.useFakeTimers();
+    const none = expect(readOn(host.client, APP)).rejects.toThrow('not opened again');
+    await vi.advanceTimersByTimeAsync(11_000);
+    await none;
+    vi.useRealTimers();
   });
 
   it('says that a page failed, keeps what came before it, and goes on from there', async () => {

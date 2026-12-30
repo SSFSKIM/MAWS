@@ -2299,9 +2299,32 @@ test('a launch longer than one answer opens at its end and is read back a page a
       const [scroller, line] = [pane.locator('[data-transcript-scroller]'), pane.getByTestId('earlier-work')];
 
       // ---- read back; each page asked before the reader is at the top, and landing under them
+      // what the reader sees of the first row that begins in view, after each paint but those of their own wheel's scroll
+      await scroller.evaluate((el) => {
+        const seen = { moved: [] as string[] };
+        (window as unknown as { __seen: typeof seen }).__seen = seen;
+        let own = 3;
+        el.addEventListener('wheel', () => void (own = 3), { passive: true });
+        const first = () => {
+          const { top, bottom } = el.getBoundingClientRect();
+          return Array.from(el.querySelectorAll<HTMLElement>('[data-row-id]')).filter(({ dataset }) => !/^(time|divider|activity):/.test(dataset.rowId!)).find((row) => row.getBoundingClientRect().top >= top - 1 && row.getBoundingClientRect().top < bottom);
+        };
+        let last: { id: string; top: number } | null = null;
+        const painted = () => {
+          own -= 1;
+          const row = last === null ? null : el.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(last.id)}"]`);
+          const by = last === null ? 0 : row == null ? NaN : row.getBoundingClientRect().top - last.top;
+          if (own < 0 && !(Math.abs(by) <= 1)) seen.moved.push(`${last!.id} by ${by}`);
+          const now = first();
+          last = now === undefined ? null : { id: now.dataset.rowId!, top: now.getBoundingClientRect().top };
+          requestAnimationFrame(() => setTimeout(painted));
+        };
+        requestAnimationFrame(() => setTimeout(painted));
+      });
       let landed = 0;
       for (let step = 0; step < 200 && (await prompt(1).count()) === 0; step += 1) {
-        await hold(true);
+        const comesLate = step % 2 === 0; // else while the list still takes the reader for one who scrolls
+        await hold(comesLate);
         const before = (await gate()).pages;
         await scroller.hover();
         await page.mouse.wheel(0, -500);
@@ -2309,11 +2332,11 @@ test('a launch longer than one answer opens at its end and is read back a page a
         const asked = (await gate()).pages > before || (await line.count()) > 0;
         const reading = await scroller.evaluate((el) => {
           const top = el.getBoundingClientRect().top;
-          const row = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id^="text:"], [data-row-id^="user:"]')).find((each) => each.getBoundingClientRect().bottom > top + 4);
+          const row = Array.from(el.querySelectorAll<HTMLElement>('[data-row-id^="text:"], [data-row-id^="user:"]')).find((each) => each.getBoundingClientRect().top >= top - 1);
           return row === undefined ? null : { id: row.dataset.rowId!, top: row.getBoundingClientRect().top, height: el.scrollHeight };
         });
         await hold(false);
-        if (!asked || reading === null) continue;
+        if (!asked || reading === null || !comesLate) continue;
         await expect(async () => {
           expect(await scroller.evaluate((el) => el.scrollHeight)).toBeGreaterThan(reading.height);
         }).toPass({ timeout: 10_000 }).catch(() => {}); // the page may hold no more rows, or this step asked for none
@@ -2321,6 +2344,7 @@ test('a launch longer than one answer opens at its end and is read back a page a
         landed += 1;
       }
       expect(landed, 'pages that came under the reader').toBeGreaterThan(1);
+      expect(await page.evaluate(() => (window as unknown as { __seen: { moved: string[] } }).__seen.moved), 'what moved under the reader').toEqual([]);
       await expect(prompt(1)).toHaveCount(1);
       await expect(line).toHaveCount(0);
 
