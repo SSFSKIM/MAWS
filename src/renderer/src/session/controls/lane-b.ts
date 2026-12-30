@@ -9,19 +9,21 @@
 // every control while one reason closes them all; a send is refused before it goes when its content would not fit the
 // channel (an image past the bound waits for M4's uploads). Main resumes a released session there for the act itself, under the act's one bound (A4), so
 // nothing here acquires first: a send is one invocation, and a chip changes with no acquisition.
-// UX wave U1a §F: a plan answer that names a mode is carried only for a session on this Mac whose engine host has this
-// build's wire (`hostAppliesPlanMode`, read from main's `host.status` when asked): another build's host would drop the key
-// and implement in the earlier mode, and a session on another machine is never sent one (its endpoint refuses it, and a
-// machine on an older build would refuse the whole answer). Closed in `answerCapability`, and refused again in `answer`; the services refuse it once more where
-// they forward it to the engine host (src/services/sessions/index.ts), for a caller that does not come through this port.
+// UX wave U1a §F: a plan answer that names a mode is carried only where it is applied: on this Mac by an engine host of
+// this build's wire (`hostAppliesPlanMode`, read from main's `host.status` when asked; another build's would drop the key
+// and implement in the earlier mode), and (RW10 G10) on a machine that lists `RUN_ACTS_CAPABILITY`. There it takes the
+// session's owners, as Clear context and implement does (`managesSession`), so it is closed for who may only approve.
+// Closed in `answerCapability`, and refused again in `answer`; the services refuse it once more where they forward it to
+// the engine host (src/services/sessions/index.ts), for a caller that does not come through this port.
 // UX wave U4a (decision 30; Interfaces D): the stack's Send now on a next-step row (`session.steer.sendNow`) goes only to an
 // engine host of this build's wire, by the same reading of `host.status`; under another build's host the port answers the
 // sentence and invokes nothing (that host does not know the command). A session on another machine is never gated here:
 // its host is that machine's, and main's adapter sends the act only to a machine whose handshake lists `rl2.send-now`
 // (UX wave U4b).
-// The direct tell (the charter's Decision Log, 2026-11-24; src/shared/maws/tell.ts): a session on this Mac whose engine took
-// the built-in mod `maws-tell` tells an agent itself (`session.tellAgent`); without the mod, in plan mode (which refuses the
-// host's own call) and on another machine there is no tell, and the drill-in relays through the parent.
+// The direct tell (the charter's Decision Log, 2026-11-24; src/shared/maws/tell.ts): a session whose engine took the
+// built-in mod `maws-tell` tells an agent itself (`session.tellAgent`), on another machine where that one offers it (RW10
+// G10); without the mod, in plan mode (which refuses the host's own call) and on an older machine there is no tell, and the
+// drill-in relays through the parent.
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AgentId, AppSessionId, EventId, MessageUuid, TaskId } from '@shared/graph/ids';
@@ -31,15 +33,17 @@ import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema'
 import { ipcError } from '@shared/ipc/errors';
 import type { Availability, PresentedStop } from '@shared/ipc/schema/session';
 import { REMOTE_INLINE_MAX_BYTES, REMOTE_TOO_LARGE_WORDS, type RemoteSession } from '@shared/ipc/schema/remote';
-import { failureWords } from '@shared/ipc/remote-unavailable'; // RW6
+import { failureWords, RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable'; // RW6, RW10 G10
 import { endedBindings, liveBindings, type FrameBindings, type LiveReads } from '../../composer/frame/bindings';
 import { sendHumanPrompt, sendWithoutAcquiring } from '../../composer/submit/send-human-prompt';
 import { ENDED, REATTACHING, reattaching, STARTING } from '../../composer/submit/submit-state';
 import { availabilityIn, availabilityRefusal } from '../../sessions/availability';
 import { untilKnown } from '../../lane-b/late-outcome'; // RW6
+import { remoteStandingOf } from '../../lane-b/remote-standing'; // RW10 G10
+import { remoteUnavailableOf } from '../../lane-b/remote-unavailable'; // RW10 G10
 import { READER } from '../../sessions/share/copy'; // board 525
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader'; // board 525
-import { hostAppliesPlanMode, namesPlanMode, PLAN_MODE_OTHER_HOST } from '@shared/sessions/plan-next-mode';
+import { hostAppliesPlanMode, managesSession, namesPlanMode, PLAN_MODE_OTHER_HOST } from '@shared/sessions/plan-next-mode';
 import { useHosts } from '../../stores/hosts';
 import { hostHasThisWire } from '@shared/sessions/host-wire';
 import { HOST_UPDATING } from '../../composer/queue/host-wire';
@@ -73,10 +77,7 @@ const ELSEWHERE: Partial<Record<ControlKey, string>> = {
 export const TELL_WORDS = {
   absent: 'A subagent is messaged through its parent in this session',
   plan: 'In plan mode a subagent is messaged through its parent',
-  elsewhere: 'A subagent of a session on another machine is messaged through its parent',
 } as const;
-// A session on another machine reaches its agents through the parent too (main's adapter carries no tell).
-const REMOTE_ELSEWHERE: Partial<Record<ControlKey, string>> = { ...ELSEWHERE, tell: TELL_WORDS.elsewhere };
 // RW1 delayed approval, RW6: an answer names the `*.requested` event the person answered, which the engine host that holds
 // the request holds it to (never to a replacement under the same request id). To another machine only an engine host's live
 // event id (`${app}:${launch}:${seq}:${n}`) names one; without it the answer is refused here, sending nothing.
@@ -90,9 +91,12 @@ const AVAILABLE: Capability = { available: true };
 // U1a §F: why a plan answer that names a mode is not carried
 export const PLAN_MODE_WORDS = {
   otherHost: PLAN_MODE_OTHER_HOST, // the services' forwarding boundary refuses in the same words
-  elsewhere: 'A mode for after the plan isn’t chosen for a session on another machine',
+  older: 'That machine’s MAWS can’t apply a chosen mode yet',
+  owners: 'Only the session’s owners can choose the mode that follows',
 } as const;
-// P5 O7 M2: `session.applyFlagSettings` and the rules read are not offered over a machine's link (O7's Interfaces §L)
+// RW10 G10: it clears the conversation, as `/clear` does, which who may only approve can't
+export const PLAN_CLEARS_OWNERS = 'Only the session’s owners can clear its context';
+// P5 O7 M2: a machine takes no list of directories from here
 const REMOTE_DIRECTORIES = 'Adding a directory isn’t offered for a session on another machine';
 const refusedWith = (error: string) => async () => ({ ok: false as const, error });
 const unavailable = (reason: string | null): Capability => (reason === null ? AVAILABLE : { available: false, reason });
@@ -136,8 +140,10 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     return process === 'ready' ? null : reattaching(status ?? null) ? REATTACHING /* P5 O16 M3b */ : process === 'starting' || process === 'initializing' ? STARTING : ENDED;
   };
   const refusedHere = (key: ControlKey): Promise<ControlResult> => Promise.resolve({ state: 'refused', code: 'unsupported', message: ELSEWHERE[key]! });
-  // the direct tell: a ready process whose engine took the mod, out of plan mode
+  // the direct tell: a machine that offers it, a ready process whose engine took the mod, out of plan mode
   const tellRefusal = (): string | null => {
+    const there = remote ? remoteUnavailableOf(appSessionId, 'session.tellAgent') : null;
+    if (there !== null) return there;
     const status = now().status;
     if (status?.process !== 'ready') return processRefusal();
     if (!tellPresent(status)) return TELL_WORDS.absent;
@@ -146,7 +152,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
   const ownCapability = (key: ControlKey): Capability => {
     const elsewhere = ELSEWHERE[key];
     if (elsewhere !== undefined) return { available: false, reason: elsewhere };
-    if (key === 'tell') return unavailable(remote ? TELL_WORDS.elsewhere : tellRefusal()); // a remote session before main's first word too
+    if (key === 'tell') return unavailable(tellRefusal());
     if (ALWAYS.has(key)) return AVAILABLE;
     return unavailable(NEEDS_PROCESS.has(key) ? processRefusal() : writeRefusal());
   };
@@ -155,8 +161,9 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
   // forgets a departed machine's) gates nothing; one it holds still says a process is starting or gone, for an act that
   // never starts a session. Lane B's own words for what it reaches another way, and before main's first word.
   const remoteCapability = (key: ControlKey, state: RemoteSession): Capability => {
-    const elsewhere = REMOTE_ELSEWHERE[key];
+    const elsewhere = ELSEWHERE[key];
     if (elsewhere !== undefined) return { available: false, reason: elsewhere };
+    if (key === 'tell') return unavailable(tellRefusal());
     const overlaid = state.controls[key];
     if (!overlaid.available) return overlaid;
     return NEEDS_PROCESS.has(key) && now().status !== null ? unavailable(processRefusal()) : AVAILABLE;
@@ -183,11 +190,14 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     const result = await client.invoke('session.interrupt', { appSessionId, ...args, presented });
     return remote ? untilKnown(client, result, checking) : result;
   };
-  // U1a §F: why this answer's named mode can't go, or null (none named, or this Mac's host of this build applies it)
-  const modeRefusal = (answer: RequestAnswer): string | null => {
-    if (!namesPlanMode(answer)) return null;
-    if (remote) return PLAN_MODE_WORDS.elsewhere;
-    return hostAppliesPlanMode(useHosts.getState().supervisor) ? null : PLAN_MODE_WORDS.otherHost;
+  // U1a §F, RW10 G10: why this plan's answer can't go, or null: what applies its named mode, and on another machine who
+  // may name one or clear the conversation there (`mine`: the signed-in member's own session, as its row says)
+  const planRefusal = (answer: RequestAnswer): string | null => {
+    const named = namesPlanMode(answer);
+    if (!remote) return !named || hostAppliesPlanMode(useHosts.getState().supervisor) ? null : PLAN_MODE_WORDS.otherHost;
+    if (!managesSession(answer)) return null;
+    if (useSessions.getState().listed.get(appSessionId)?.mine === false) return named ? PLAN_MODE_WORDS.owners : PLAN_CLEARS_OWNERS;
+    return !named || remoteStandingOf(appSessionId)?.capabilities?.includes(RUN_ACTS_CAPABILITY) ? null : PLAN_MODE_WORDS.older;
   };
   const sendRemote = async (content: Parameters<SessionControls['send']>[0], options: Parameters<SessionControls['send']>[1]) => {
     const sendable = capability('send');
@@ -218,9 +228,9 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
   return {
     capability,
     // lane B carries every RequestAnswer variant; another machine's overlay may close them, and a plan's named mode is
-    // carried only where it is applied (U1a §F)
+    // carried only where it is applied, and by who may name it (`planRefusal`)
     answerCapability: (_item, answer) => {
-      const refusal = modeRefusal(answer);
+      const refusal = planRefusal(answer);
       return refusal === null ? capability('answer') : { available: false, reason: refusal };
     },
     send: (content, options) => (remote ? sendRemote(content, options) : sendHumanPrompt(appSessionId, content, options, client)),
@@ -228,7 +238,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     answer: (item, answer, presentedEventId) => {
       const { requestId } = item.request;
       if (requestId === null) return Promise.resolve({ ok: false, error: ipcError('invalid_input', 'The request has no id to answer') });
-      const refusal = modeRefusal(answer);
+      const refusal = planRefusal(answer);
       if (refusal !== null) return Promise.resolve({ ok: false, error: ipcError('invalid_input', refusal) });
       // RW1, RW6: bound to the event the person answered, so one without such an event goes nowhere; a scenario's events on
       // this Mac have ids of their own form, which the engine host judges
@@ -262,7 +272,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
       const tellable = capability('tell');
       if (!tellable.available) return { state: 'refused', code: 'unsupported', message: tellable.reason };
       // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-      const result = await client.invoke('session.tellAgent', { appSessionId, agentId: agentId as AgentId, text: neutraliseGrant(text) });
+      const result = await untilKnown(client, await client.invoke('session.tellAgent', { appSessionId, agentId: agentId as AgentId, text: neutraliseGrant(text) }));
       if (!result.ok) return { state: 'refused', code: result.error.code, message: result.error.message };
       return result.value.delivered ? { state: 'done' } : { state: 'refused', code: 'refused', message: result.value.reason };
     },

@@ -61,6 +61,9 @@ const ACTS: Record<string, Record<string, unknown>> = {
   'session.setThinking': at({ maxThinkingTokens: null, display: null }),
   'session.setPermissionMode': at({ mode: 'default' }),
   'session.stopTask': at({ taskId: 't1' }),
+  'session.tellAgent': at({ agentId: 'a1', text: 'also the tests' }),
+  'session.applyFlagSettings': at({ settings: { fastMode: true } }),
+  'session.reloadSkills': at(),
   'session.sideQuestion': at({ question: 'why?' }),
   'session.mcpToggle': at({ serverName: 'files', enabled: false }),
   'session.mcpReconnect': at({ serverName: 'files' }),
@@ -135,24 +138,36 @@ describe('lane B’s offer rows (M2)', () => {
   });
 });
 
-// UX wave U1a §F (Reported 2, ruled): a plan's answer from another machine names no mode. At this endpoint an answer is
-// graded `approve` and a mode change `manage`, so a mode inside an answer would let a caller set a mode it may not; the
-// row refuses it (`malformed`) on the input the engine host would act on, whatever the caller holds. The plain answer
-// passes as before.
-describe('`session.answer` from another machine', () => {
-  const plan = (answer: Record<string, unknown>) => at({ requestId: 'r1', answer: { kind: 'plan', outcome: 'implement', feedback: null, ...answer } });
+// UX wave U1a §F, RW10 G10: a plan's answer from another machine may name the mode after it, one the engine host applies
+// there, and only of a request it names (`presentedEventId`): a host that compares that is new enough to apply the mode.
+// It takes `manage`, as the mode's own chip does (grades.test.ts).
+describe('what an answer or a flag may carry from another machine', () => {
+  const plan = (answer: Record<string, unknown>, presentedEventId?: string) => at({ requestId: 'r1', answer: { kind: 'plan', outcome: 'implement', feedback: null, ...answer }, ...(presentedEventId !== undefined && { presentedEventId }) });
 
-  it('refuses a plan answer naming a mode, malformed and unrun, for an owner and for a caller who holds nothing; the same answer without it runs', async () => {
+  it('a plan’s answer naming a mode is malformed and unrun without the event it answers, or for a mode no plan may name; with both it reaches the engine host as it was sent', async () => {
     const { f, s, a, b } = await setup();
     const context = { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! };
     const fields = (args: Record<string, unknown>) => ({ machine: f.ref, action: 'session.answer', args, session: APP, context });
-    for (const caller of [a, b]) expect(await act(caller, caller.device.action(fields(plan({ mode: 'acceptEdits' }))))).toBe('malformed');
+    const EVENT = `${APP}:${s.launchId}:1:0`;
+    for (const caller of [a, b]) {
+      for (const args of [plan({ mode: 'acceptEdits' }), ...['plan', 'bypassPermissions', 'auto', 'dontAsk'].map((mode) => plan({ mode }, EVENT))]) expect(await act(caller, caller.device.action(fields(args)))).toBe('malformed');
+    }
+    expect(await act(b, b.device.action(fields(plan({ mode: 'acceptEdits' }, EVENT))))).toBe('grade');
     expect(ran(f, 'session.answer')).toBe(false);
-    const admitted = a.device.action(fields(plan({})));
+    const admitted = a.device.action(fields(plan({ mode: 'acceptEdits' }, EVENT)));
     const from = a.inbox.length;
     expect(await act(a, admitted)).toBe('ok');
-    await waitFor(a, (m) => m.t === 'done' && m.opId === admitted.opId, 'the done of the plain answer', from);
-    expect(ran(f, 'session.answer')).toBe(true);
+    await waitFor(a, (m) => m.t === 'done' && m.opId === admitted.opId, 'the done of the answer', from);
+    expect(f.host.calls.find((c) => c.name === 'host.op')?.input).toMatchObject({ name: 'session.answer', input: plan({ mode: 'acceptEdits' }, EVENT) });
+  });
+
+  it('`session.applyFlagSettings` takes Fast alone', async () => {
+    const { f, s, a } = await setup();
+    const context = { lane: 'B' as const, launchId: s.launchId, engineSessionId: s.engineSessionId! };
+    for (const settings of [{ permissions: { additionalDirectories: ['/'] } }, { fastMode: true, permissions: { allow: ['Bash'] } }, {}]) {
+      expect(await act(a, a.device.action({ machine: f.ref, action: 'session.applyFlagSettings', args: at({ settings }), session: APP, context }))).toBe('malformed');
+    }
+    expect(ran(f, 'session.applyFlagSettings')).toBe(false);
   });
 });
 

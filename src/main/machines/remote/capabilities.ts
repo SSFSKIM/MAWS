@@ -76,7 +76,7 @@ export const STATED_CAPABILITY: Capability = 'rl2.stated';
  * only of an endpoint that listed it (subs.ts); against one that didn't, the Channel tab reads `channel.history` once on
  * open (src/main/org/channel/machines.ts).
  */
-export type EndpointCapability = 'rl2.summaries' /* RW10 G3 */ | 'rl2.terminal-media' | 'rl2.save-parts' | 'rl2.terminal-tools' /* RW10 G9 */ | 'rl2.whose-session' /* RW10 X8 */ | 'rl2.machine-says' /* RW11 H1 */ | 'rl2.terminal-requests' /* RW10 G1 */ | 'rl2.upload-blocks' | 'rl2.pressed-wakes' /* RW10 G2 */ | 'rl2.folders' /* RW9 F1 */ | 'rl2.folders.write' /* RW9 F3 */ | 'rl2.folders.git' /* RW9 F4 */ | 'rl2.folders.start' /* RW9 F6 */ | 'rl2.folders.trust' | 'rl2.folder-terminals' /* RW9 F5 */ | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel' | 'rl2.turn-bound-stop' /* RW1, experimental: a Stop bound to its turn (TURN_BOUND_STOP_CAPABILITY) */;
+export type EndpointCapability = 'rl2.summaries' /* RW10 G3 */ | 'rl2.terminal-media' | 'rl2.save-parts' | 'rl2.terminal-tools' /* RW10 G9 */ | 'rl2.whose-session' /* RW10 X8 */ | 'rl2.machine-says' /* RW11 H1 */ | 'rl2.terminal-requests' /* RW10 G1 */ | 'rl2.upload-blocks' | 'rl2.pressed-wakes' /* RW10 G2 */ | 'rl2.run-acts' /* RW10 G10 */ | 'rl2.folders' /* RW9 F1 */ | 'rl2.folders.write' /* RW9 F3 */ | 'rl2.folders.git' /* RW9 F4 */ | 'rl2.folders.start' /* RW9 F6 */ | 'rl2.folders.trust' | 'rl2.folder-terminals' /* RW9 F5 */ | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel' | 'rl2.turn-bound-stop' /* RW1, experimental: a Stop bound to its turn (TURN_BOUND_STOP_CAPABILITY) */;
 
 /**
  * The question sheet's C6.1 (§P8): whether an endpoint whose `h2` listed `peerCapabilities` serves the sheet, the one

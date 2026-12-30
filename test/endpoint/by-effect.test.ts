@@ -89,6 +89,25 @@ describe('the other rows', () => {
     expect(await grade('session.answer', { requestId: 'gone', answer: { kind: 'dialog', behavior: 'completed' } }, reads)).toBe('approve');
   });
 
+  // RW10 G10: what it also does takes its own grade, whatever is pending (a plan's own answer is `approve`)
+  it('takes manage for a plan’s answer that names the mode after it, or clears the conversation', async () => {
+    const reads = pending({ plan: 'plan.requested' });
+    const plan = (fields: Record<string, unknown>) => ({ requestId: 'plan', answer: { kind: 'plan', outcome: 'implement', feedback: null, ...fields } });
+    expect(await grade('session.answer', plan({}), reads)).toBe('approve');
+    expect(await grade('session.answer', plan({ outcome: 'keep_planning', feedback: 'smaller' }), reads)).toBe('approve');
+    for (const more of [{ mode: 'acceptEdits' }, { mode: 'default' }, { outcome: 'clear_and_implement' }]) {
+      expect(await grade('session.answer', plan(more), reads), JSON.stringify(more)).toBe('manage');
+      expect(await grade('session.answer', { ...plan(more), requestId: 'gone' }, reads), 'nothing pending').toBe('manage');
+    }
+  });
+
+  it('grades Fast alone as `/fast` is, and has no rule for any other flag', async () => {
+    for (const fastMode of [true, false, null]) expect(await grade('session.applyFlagSettings', { settings: { fastMode } })).toBe('converse');
+    for (const settings of [{}, { fastMode: 'yes' }, { fastMode: true, permissions: { additionalDirectories: ['/'] } }, { permissions: { allow: ['Bash'] } }, null]) {
+      expect(await grade('session.applyFlagSettings', { settings }), JSON.stringify(settings)).toBe(NO_RULE);
+    }
+  });
+
   it('grades an acquire by what its options change: the model or effort converse, anything else manage', async () => {
     expect(await grade('session.acquire', { reason: 'send' })).toBe('converse');
     expect(await grade('session.acquire', { reason: 'resume', options: { model: 'opus', effort: 'high' } })).toBe('converse');

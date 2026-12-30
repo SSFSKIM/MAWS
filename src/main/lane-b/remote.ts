@@ -117,7 +117,9 @@ import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventPayload, Shown } from '@shared/ipc/schema';
 import { PROJECT_ACTS_CAPABILITY, REQUEST_BOUND_ANSWER_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
-import { failureWords, refusalReason, REMOTE_NEEDS } from '@shared/ipc/remote-unavailable';
+import { failureWords, refusalReason, REMOTE_NEEDS, RUN_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import type { RequestAnswer } from '@shared/engine/answers';
+import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
@@ -354,6 +356,7 @@ export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'maws.ask.answer', 'side.question.clear', 'session.reloadPlugins', // P5 O7 M8 (§U)
   'session.steer.cancel', 'maws.pane.answer', // the UX wave (U9): behind `rl2.session-acts`; a pane's answer never resumes a session
   'session.steer.sendNow', // the UX wave (U4b): behind `rl2.send-now`
+  'session.tellAgent', 'session.applyFlagSettings', 'session.reloadSkills', // RW10 G10: behind `rl2.run-acts`
 ]);
 /** The `machine` acts §L offers for lane B: placed by their args (or, a spawn, on the machine), neither a session nor a context. */
 export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
@@ -1237,12 +1240,13 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // particular launch. Request ids and the same tool/input digest can recur after replacement.
     // No ready launch means there is no known live request: never start a process to answer one.
     const answering = name === 'session.answer';
+    const namesMode = answering && namesPlanMode(fields.answer as RequestAnswer); // RW10 G10
     if (answering) {
       if (context === null) return failure('internal', `Not answered: the session isn’t ready on ${link.name}`, { refusal: 'not-live' });
       if (typeof fields.presentedEventId !== 'string' || !fields.presentedEventId) return failure('invalid_input', 'Not answered: open the request to review it again', { refusal: 'not-presented' });
       if (liveEventIdOf(fields.presentedEventId)?.launchId !== context.launchId) return requestChanged(link);
       const peers = link.peerCapabilities();
-      if (peers !== null && !peers.includes(REQUEST_BOUND_ANSWER_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
+      if (peers !== null && !peers.includes(namesMode ? RUN_ACTS_CAPABILITY : REQUEST_BOUND_ANSWER_CAPABILITY)) return refusalResult(name, link.name, 'not-offered');
     }
     // RW10 G2: what belongs to a launch goes to the one it was pressed on: with none now it starts nothing, and it touches no
     // successor. A setting starts one only where it was pressed on this conversation shown at rest. A send is the
@@ -1328,7 +1332,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // U9: judged at each transmission, as the uploads' capability is; RW1: a bound Stop's, so a channel's
     // older endpoint after a reconnect or a rollback refuses it `not-offered` rather than run it unbound
     const bound = name === 'session.interrupt' && presented !== undefined;
-    const needs = bound ? TURN_BOUND_STOP_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : fields.point !== undefined ? PRESSED_WAKES_CAPABILITY : REMOTE_NEEDS[name];
+    const needs = bound ? TURN_BOUND_STOP_CAPABILITY : namesMode ? RUN_ACTS_CAPABILITY : answering ? REQUEST_BOUND_ANSWER_CAPABILITY : fields.point !== undefined ? PRESSED_WAKES_CAPABILITY : REMOTE_NEEDS[name];
     const make = async (args: Fields, requires: boolean) => {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
       if (held !== null && !held()) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
@@ -1369,6 +1373,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const sent = refused ?? (resume === 'never' ? null : await wakingSend(link, lane, name, fields, deadline, by));
       if (sent !== null) return sent;
     }
+    if (answering && refusal === 'grade' && managesSession(fields.answer as RequestAnswer)) return failure('internal', 'Not answered: only the session’s owners can do that', { refusal });
     if (launchBound && refusal === 'context') return launchGone(link, lane, name, context.launchId);
     // RW1: a bound Stop the engine host refused at its claim (`context`) or a step of its stop (`stale-stop`), after this
     // device's check: nothing written to the engine, the turn not known to have ended (`unconfirmedStop`)

@@ -8,7 +8,7 @@ import { SessionRecordSchema } from '@shared/graph/session';
 import { compileAddressing } from '@shared/machine/address';
 import { digest, remoteRow } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
+import { useMachines } from '../stores/machines';
 import type { UserEngineDefaults } from '@shared/ipc/schema/settings';
 import { loadScenario } from '../../../../test/support/scenario';
 import { createWidgetBackend, type WidgetBackend } from '../../../../test/support/widget-backend';
@@ -144,16 +144,17 @@ describe('the effort view: the effort in words over the model, a slider over its
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
-  // P5 O7 M8: `session.applyFlagSettings` is declared not offered on another machine (REMOTE_UNAVAILABLE): the row's
-  // switch is closed with the declared words, which its line says too, and `/fast on` opens no warning. The word cut
+  // P5 O7 M8, RW10 G10: on a machine whose build doesn't take Fast from here the row's switch is closed with those
+  // words, which its line says too, and `/fast on` opens no warning. The word cut
   // (P543): the greyed switch keeps the keyboard and owns its reason, as its tooltip and its description
-  it('closes the fast-mode row for a session on another machine, with the declared reason', async () => {
+  it('closes the fast-mode row for a session on a machine too old for it, with the reason', async () => {
     const remote = addressOf(OTHER_MACHINE, BARE);
     useSessions.setState({ engine: new Map([[remote, { ...backend.status(BARE), model: { ...backend.status(BARE).model, requested: 'opus', resolved: 'claude-opus-5-5[1m]' }, appSessionId: remote }]]), listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, BARE), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-12-30T10:00:00Z', generation: 1, capabilities: [], owner: true }]);
     try {
       mount('fast', 'on', remote);
       const fast = await screen.findByRole('switch', { name: 'Fast mode' });
-      const reason = REMOTE_UNAVAILABLE['session.applyFlagSettings']!;
+      const reason = 'Can’t change Fast on Studio yet. Update MAWS on Studio and try again.';
       expect(fast).toHaveProperty('disabled', false);
       expect(fast.getAttribute('aria-disabled')).toBe('true');
       expect(fast.hasAttribute('title')).toBe(false);

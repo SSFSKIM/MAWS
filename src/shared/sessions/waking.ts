@@ -56,7 +56,7 @@ export const undeliveredWhy = (status: unknown): WakingWhy => (typeof status ===
 const NOT: Readonly<Record<string, string>> = {
   'session.acquire': 'Not started', 'session.send': 'Not sent', 'session.steer': 'Not sent', 'session.stopTask': 'Not stopped',
   'maws.ask.answer': 'Not answered', 'maws.pane.answer': 'Not answered', 'session.sideQuestion': 'Not asked', 'side.question.clear': 'Not cleared',
-  'session.rewind': 'Not rewound', 'session.rewindFiles': 'Files not restored', 'session.reloadPlugins': 'Not reloaded', 'session.mcpReconnect': 'Not reconnected',
+  'session.rewind': 'Not rewound', 'session.rewindFiles': 'Files not restored', 'session.reloadPlugins': 'Not reloaded', 'session.reloadSkills': 'Not reloaded', 'session.tellAgent': 'Not sent', 'session.mcpReconnect': 'Not reconnected',
   'session.steer.cancel': 'Not taken back', 'session.steer.sendNow': 'Not sent now', 'session.generateTitle': 'No title made', 'session.forget': 'Not removed',
 };
 /** A press on what an earlier launch of the session showed. */
@@ -75,13 +75,13 @@ export const REWIND_ACTS: ReadonlySet<string> = new Set(['session.rewind', 'sess
  */
 export const WAKES_AT_REST: ReadonlySet<string> = new Set([
   'session.setModel', 'session.setEffort', 'session.setThinking', 'session.setPermissionMode', 'session.sideQuestion',
-  'session.mcpToggle', 'session.mcpReconnect', 'session.reloadPlugins', ...REWIND_ACTS,
+  'session.mcpToggle', 'session.mcpReconnect', 'session.reloadPlugins', 'session.reloadSkills', 'session.applyFlagSettings', ...REWIND_ACTS,
 ]);
 /** Those that belong to the launch they were pressed on: with it gone they start nothing, and touch no successor. */
 export const LAUNCH_ACTS: ReadonlySet<string> = new Set([
   'session.queue.edit', 'session.queue.promote', 'session.queue.setPaused', 'session.queue.hold', 'session.queue.remove',
   'session.steer.cancel', 'session.steer.sendNow', 'session.stopTask', 'maws.ask.answer', 'maws.pane.answer', 'side.question.clear',
-  'session.forget', 'session.setKeep', 'session.generateTitle',
+  'session.forget', 'session.setKeep', 'session.generateTitle', 'session.tellAgent',
 ]);
 /**
  * The acts a window says what it showed for. A Stop and an answer carry their own, and a person's message is its record's

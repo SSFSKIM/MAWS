@@ -83,8 +83,8 @@ interface Props {
 
 export function RelayComposer(props: Props) {
   const controls = useSessionControls(props.appSessionId); // P5 O9 M5: a session driven through its bridge tells the agent itself
-  // The direct tell: a session on this Mac whose engine took the built-in mod tells it too (lane B, which has no turn of
-  // its own); without the mod, in plan mode and on another machine its `tell` is closed and the parent relays
+  // The direct tell: a session whose engine took the built-in mod tells it too (lane B, which has no turn of its own);
+  // without the mod, in plan mode and on a machine that doesn't offer it its `tell` is closed and the parent relays
   const direct = controls !== null && controls.turn() === null && controls.capability('tell').available;
   return controls && (controls.turn() !== null || direct) ? <TellComposer {...props} controls={controls} resumesFinished={direct} /> : <EngineRelayComposer {...props} />;
 }

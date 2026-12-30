@@ -90,7 +90,7 @@ function useLiveBinding(appSessionId: AppSessionId, models: readonly ModelRow[])
   const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
   const requests = useModelRequests();
   const effort = useShownEffort(appSessionId);
-  const fastGreyed = useRemoteUnavailable(appSessionId, 'session.applyFlagSettings'); // P5 O7 M8: not on another machine yet
+  const fastGreyed = useRemoteUnavailable(appSessionId, 'session.applyFlagSettings'); // P5 O7 M8: on a machine too old for it
   return useMemo(() => {
     if (!status) return null;
     // P2-F S chip (review): the composer's model chip reads the same request and the same rule (`modelAsk`)
