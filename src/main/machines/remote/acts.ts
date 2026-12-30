@@ -49,8 +49,8 @@
 //   as `act` builds it, all are signed at once (the step-up sheet lists them all), and each is then entered and sent only
 //   when its caller says (`SignedAct.send`), so a caller sends them in its order and stops at a failure. A signed act's
 //   window runs from the confirmation; one sent past it is refused `stale`, never sent.
-// - RW1's delayed controls (an answer bound to its request, a Stop bound to its turn), RW9 F6's start in an open folder, and RW10 G2's press that starts a session: a capability in COPY_ONLY names a
-//   field of the act's own args that an older peer can't read, and nothing of its ledger. It is judged at every copy (the
+// - RW1's delayed controls (an answer bound to its request, a Stop bound to its turn), RW9 F6's start in an open folder, and RW10 G2's press that starts a session: a capability in COPY_ONLY names an
+//   act or a field of its args that an older peer can't read, and nothing of its ledger. It is judged at every copy (the
 //   first, a following one's), but a query, which carries only the opId to the same executor, goes without it: an act a
 //   copy of which went out before its peer rolled back is asked about there, and settled by that executor's ledger alone.
 import { base64urlEncode, isAction, MESSAGE_MAX_BYTES, NONCE_BYTES, OP_HORIZON_S, type Action, type ActionContext, type DeviceMessage, type EndpointMessage, type Executor, type LedgersMessage, type RefusalReason, type RequestDigest, type SendAs } from '../../../../apps/org-protocol/src/index.ts';
@@ -61,7 +61,7 @@ import { BYTES_CAPABILITY } from './bytes';
 import { LEDGER_NAMES_CAPABILITY, peerTakesExecutor } from './capabilities';
 import { REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY } from '@shared/ipc/schema/session';
 import { TERMINAL_MEDIA_CAPABILITY } from '@shared/ipc/schema/lane-a';
-import { FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY } from '@shared/ipc/remote-unavailable'; // RW9 F6
+import { FOLDER_STARTS_CAPABILITY, RUN_ACTS_CAPABILITY, SAVE_PARTS_CAPABILITY } from '@shared/ipc/remote-unavailable'; // RW9 F6, RW10 G10
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { PRESSED_WAKES_CAPABILITY } from '@shared/sessions/waking';
 import type { RemoteTiming } from './timing';
@@ -206,7 +206,7 @@ const random = (bytes: number) => base64urlEncode(crypto.getRandomValues(new Uin
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const encoder = new TextEncoder();
 /** `requires` that name a field of the act's args alone (the module's header): required of each copy, never of a query. */
-const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY, WAITED_SENDS_CAPABILITY, FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, PRESSED_WAKES_CAPABILITY]);
+const COPY_ONLY: ReadonlySet<string> = new Set([REQUEST_BOUND_ANSWER_CAPABILITY, TURN_BOUND_STOP_CAPABILITY, WAITED_SENDS_CAPABILITY, FOLDER_STARTS_CAPABILITY, SAVE_PARTS_CAPABILITY, TERMINAL_MEDIA_CAPABILITY, PRESSED_WAKES_CAPABILITY, RUN_ACTS_CAPABILITY]);
 /** RW6: every Stop and every answer, which go again only when a person makes them again; and a message that waited, whose record says when it goes again. */
 const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
   ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],
