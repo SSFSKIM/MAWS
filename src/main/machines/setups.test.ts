@@ -116,6 +116,7 @@ class App {
   loses: 'nothing' | 'going' | 'coming' = 'nothing';
   bound: Bound = { is: 'bound', binding: 'me.keys-1' };
   mine = true;
+  target = { bound: 'owner', setupChannel: 1 };
   held: HeldLook | null = heldAt(T0);
   markets: Marketplace[] | null = [MARKET];
   options: PluginOption[] = [];
@@ -130,7 +131,7 @@ class App {
   constructor(readonly machine: Machine) {
     this.linked();
     this.setups = createMachineSetups({
-      file: join(dir, MACHINE_SETUPS_FILE), remote: () => this.link,
+      file: join(dir, MACHINE_SETUPS_FILE), target: () => this.target, remote: () => this.link,
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
@@ -285,6 +286,47 @@ describe('one of Discover’s', () => {
     await app.change((again as { question: string }).question, [0]);
     expect(app.machine.asked[1]!.items).toMatchObject([{ from: 'tide-tools/plugins', accept: sha256 }]);
   });
+  const connector = { url: 'https://one.example/mcp', transport: 'http' as const };
+  const on = { bound: 'owner', channel: 1, connector };
+  const add = { do: 'connector-add', id: 'linear' } as const;
+  function forSheet() {
+    const app = new App(new Machine());
+    app.link!.peers.push(MACHINE_CONNECTORS_CAPABILITY);
+    app.listed = { ...LISTED, kind: 'connector', install: { kind: 'connector', name: 'linear', ...connector, urlPattern: null, urlOptions: [], authPosture: 'auth_required' } };
+    return app;
+  }
+  it('does not make a deferred list under a different owner or channel, even with a fresh look', async () => {
+    const app = forSheet();
+    const ask = () => app.setups.list(MINI, app.held!.at, add, undefined, LISTED.id, on);
+    app.target.bound = 'other';
+    app.rebind({ is: 'bound', binding: 'other.keys-1' });
+    app.held = { ...heldAt(T0 + 50), binding: 'other.keys-1' };
+    expect(await ask()).toMatchObject({ is: 'none', why: 'gone' });
+    app.target = { bound: 'owner', setupChannel: 2 };
+    expect(await ask()).toMatchObject({ is: 'none', why: 'offline' });
+    expect(app.machine.asked).toEqual([]);
+  });
+  it('a question made for a sheet cannot leave on the replacement channel', async () => {
+    const app = forSheet();
+    const list = await app.setups.list(MINI, app.held!.at, add, undefined, LISTED.id, on);
+    if (list.is !== 'list') throw Error(list.why);
+    app.target.setupChannel += 1;
+    expect(await app.change(list.question, [0])).toMatchObject({ is: 'refused' });
+    expect(app.machine.asked).toEqual([]);
+  });
+  it('holds a catalog connector to the endpoint and transport reviewed, even when it now has a fixed address', async () => {
+    const app = forSheet();
+    const ask = (reviewed: { url: string; transport: 'http' | 'sse' }) => app.setups.list(MINI, app.held!.at, add, undefined, LISTED.id, { ...on, connector: reviewed });
+    expect(await ask({ ...connector, url: 'https://chosen.example/mcp' })).toMatchObject({ is: 'none' });
+    expect(await ask({ ...connector, transport: 'sse' })).toMatchObject({ is: 'none' });
+    app.listed = { ...LISTED, kind: 'connector', install: { kind: 'connector', name: 'linear', transport: 'http', url: null, urlPattern: '^https://one[.]example/mcp$', urlOptions: [], authPosture: 'auth_required' } };
+    expect(await ask({ ...connector, url: 'https://someone-else.example/mcp' })).toMatchObject({ is: 'none' });
+    const list = await ask(connector);
+    if (list.is !== 'list') throw Error(list.why);
+    await app.change(list.question, [0]);
+    expect(app.machine.asked[0]!.items).toMatchObject([{ entry: { type: 'http', url: connector.url } }]);
+  });
+
   it('that is a connector asks Claude Code here for no marketplace', async () => {
     const app = new App(new Machine());
     app.link!.peers.push(MACHINE_CONNECTORS_CAPABILITY);

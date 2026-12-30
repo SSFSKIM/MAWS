@@ -74,7 +74,7 @@ function AddSheet({ request, env, onConfirm, onClose }: { request: PluginsReques
   const confirmed: PluginsRequest | null = valid ? ({ ...request, input: { name, url, transport: asked.transport, scope } } as PluginsRequest) : null;
   const engine = env.engine.state === 'ready' ? env.engine.env : null;
   const scopes = scopesFor(env.cwd);
-  const on = useOn({ what: connector === undefined ? null : { kind: 'connector', id: name }, catalog: connector?.id ?? '', name: connector?.name ?? '', project: scope !== 'user', address: options.length > 0 || typed ? url : null }); // RW10 G11 P6
+  const on = useOn({ what: connector === undefined ? null : { kind: 'connector', id: name }, catalog: connector?.id ?? '', name: connector?.name ?? '', project: scope !== 'user', connector: { url, transport: asked.transport } }); // RW10 G11 P6
   const hereToo = engine !== null && servers !== null && existing === null;
   return (
     <Sheet title={C.addTitle(connector?.name ?? asked.name)} width="w-[min(520px,90vw)]" onClose={onClose} data-plugins-sheet="mcp-add">

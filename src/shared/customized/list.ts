@@ -45,13 +45,18 @@ export const ListedSchema = ThingSchema.extend({
 });
 export type Listed = z.infer<typeof ListedSchema>;
 
+/** “On”: the machine as it answered at the press and, for a connector, the route the person reviewed. */
+const OnTargetSchema = z.strictObject({ bound: z.string(), channel: z.number().int().positive(), connector: z.strictObject({ url: z.string().min(1).max(8192), transport: z.enum(['http', 'sse']) }).optional() });
+export type OnTarget = z.infer<typeof OnTargetSchema>;
+
 /** `look`: when what the window shows was read; `of`: one thing alone; `agreed`: the digest of its command, which the person read. */
 export const ListInputSchema = z.strictObject({ machine: MachineRefSchema, look: z.string(), of: ThingSchema.optional(), agreed: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  on: OnTargetSchema.optional(),
   catalog: z.string().min(1).max(4096).optional() /* P6: `of` is this item of Discover's, which this Mac may not have: where it comes from is main's own catalog's to say */ });
 /** `question` names what the press sends, held by main. `look`: what is shown isn't what is there or here any more. */
 export const ListAnswerSchema = z.discriminatedUnion('is', [
   z.strictObject({ is: z.literal('list'), question: z.string(), things: z.array(ListedSchema) }),
-  z.strictObject({ is: z.literal('none'), why: z.enum(['look', 'nothing', 'offline', 'not-offered', 'gone', 'here']) }),
+  z.strictObject({ is: z.literal('none'), why: z.enum(['look', 'nothing', 'offline', 'not-offered', 'gone', 'here', 'route']) }),
 ]);
 export type ListAnswer = z.infer<typeof ListAnswerSchema>;
 

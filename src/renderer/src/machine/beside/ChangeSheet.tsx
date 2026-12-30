@@ -3,7 +3,7 @@
 // (src/main/machines/setups.ts), made from the look on the page, so what is ticked here is what goes.
 import { useId, useState, type ReactNode } from 'react';
 import { ITEMS_MAX } from '@shared/customized/act';
-import type { ListAnswer, Listed, Option, Thing } from '@shared/customized/list';
+import type { ListAnswer, Listed, OnTarget, Option, Thing } from '@shared/customized/list';
 import type { MachineRef } from '@shared/machine/ref';
 import { takesAddress } from '@shared/plugins/connector-url';
 import { CONNECTORS } from '../../customize/connectors/copy';
@@ -19,7 +19,7 @@ type List = Extract<ListAnswer, { is: 'list' }>;
 type Given = ReadonlyMap<string, { at: number; name: string; value?: string }>;
 interface Open { of: Thing | null; list: List; ticked: ReadonlySet<number>; given: Given; seen: ReadonlySet<number>; note: string | null; sending: boolean }
 /** `agreed`: the digest of the command that the thing's marketplace asks to run. `catalog`: the item of Discover's that the thing is. */
-export interface Asking { agreed?: string; catalog?: string }
+export interface Asking { agreed?: string; catalog?: string; on?: OnTarget }
 /** The list main makes of it, from the last look; that is made once more where another one was made since, or there is none (`look` null). `again`: looks, and says when. */
 export async function listOf(machine: MachineRef, look: string | null, of: Thing | null, again: () => Promise<string | null>, more: Asking = {}): Promise<ListAnswer | null> {
   const ask = async (at: string | null): Promise<ListAnswer | null> => {

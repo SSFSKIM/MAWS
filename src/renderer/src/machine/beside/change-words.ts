@@ -143,6 +143,7 @@ export function whyNot(why: string, machine: string): string {
   const ofFiles = filesWhyNot(why, machine);
   if (ofFiles !== null) return ofFiles;
   switch (why) {
+    case 'route': return 'This connector is no longer listed at that address. Open it again to check.';
     case 'nothing': return `There is nothing to change on ${machine} by this.`;
     case 'here': return 'What this Mac has couldn’t be read, so there is no list.';
     case 'look': case 'changed': return `What is on ${machine} was looked at again since. Try it once more.`;

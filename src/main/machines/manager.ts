@@ -91,6 +91,7 @@ type Described = MachineLink & {
   caps?(): { machine: { grades: readonly string[] } } | null;
   peerCapabilities?(): readonly string[] | null;
   peerBuild?(): string | null;
+  onChannel?(listener: (event: 'current' | 'lost') => void): () => void;
   onCaps?(listener: () => void): () => void;
 };
 
@@ -105,6 +106,7 @@ interface Entry {
   /** U9: whether the signed-in member owns the machine, as the roster says (an RL2 machine's alone); undefined when unsaid. */
   owner?: boolean | undefined;
   mine?: true | undefined;
+  setupChannel?: number | undefined;
 }
 
 export function createConnectionManager(deps: ConnectionManagerDeps): ConnectionManager {
@@ -123,6 +125,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
   const entries: Entry[] = [];
   // Each machine's welcomes this run, by its ref and never reset, so a machine that comes back through another directory is
   // still a new generation (M4 resets that machine's counters on one).
+  let channel = 0;
   const generations = new Map<MachineRef, number>();
 
   // Every ref once: the entry that is up, else the first (a socket entry before an RL2 one).
@@ -168,6 +171,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
         ...(entry.dir === null && entry.mine === true ? { mine: true as const, ...(bound === undefined ? {} : { bound }) } : {}),
         ...(said === undefined ? {} : { said }),
         ...(pressed === undefined ? {} : { pressed }),
+        ...(bound !== undefined && rl2Up && entry.setupChannel !== undefined && { setupChannel: entry.setupChannel }),
         ...(upkeep === undefined ? {} : { upkeep }),
       });
     }
@@ -258,6 +262,7 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
         }
         if (held.owner !== machine.owner || held.mine !== machine.mine) {
           held.owner = machine.owner;
+          if (held.mine !== machine.mine && held.setupChannel !== undefined) held.setupChannel = ++channel;
           held.mine = machine.mine;
           differs = true;
         }
@@ -284,6 +289,12 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
           if (state === 'up') generations.set(machine.ref, (generations.get(machine.ref) ?? 0) + 1);
         }
         changed();
+      });
+      // “Up” can span more than one channel. A press for several machines is for those that answered then alone.
+      link.onChannel?.((event) => {
+        if (remoteEntries.get(machine.ref) !== entry) return;
+        entry.setupChannel = event === 'current' ? ++channel : undefined;
+        if (entry.state === 'up' && entry.mine === true) changed();
       });
       // 2026-11-06: a `caps` refresh (the member's rights moved) is the machine's news too
       link.onCaps?.(() => {

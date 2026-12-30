@@ -176,7 +176,7 @@ export function startMachines(deps: MachinesDeps): Machines {
         });
         // P2: and what is changed there by it
         const changes = (setups = createMachineSetups({
-          ...shared, file: join(userData, MACHINE_SETUPS_FILE), held: looks.held, files: createSetupFiles(homedir()),
+          ...shared, target: (machine) => manager.list().find((entry) => entry.ref === machine), file: join(userData, MACHINE_SETUPS_FILE), held: looks.held, files: createSetupFiles(homedir()),
           mine: (machine) => ownsItself(deps.session, machine),
           mineNow: (machine) => remote.machines().some(({ ref, mine }) => ref === machine && mine === true),
           home: machineHome(),
@@ -201,7 +201,7 @@ export function startMachines(deps: MachinesDeps): Machines {
           ...(env.MAWS_E2E === '1' && env.MAWS_E2E_CALLBACK_SHIFT !== undefined && { port: (at: number) => at + Number(env.MAWS_E2E_CALLBACK_SHIFT) }),
         }));
         deps.register('customization.both', ({ machine, question, at }) => changes.both(machine as MachineRef, question, at));
-        deps.register('customization.list', ({ machine, look, of, agreed, catalog }) => changes.list(machine as MachineRef, look, of, agreed, catalog));
+        deps.register('customization.list', ({ machine, look, of, agreed, catalog, on }) => changes.list(machine as MachineRef, look, of, agreed, catalog, on));
         deps.register('customization.change', ({ machine, question, ticked, options }) => changes.change(machine as MachineRef, question, ticked, options));
         deps.register('customization.changing', ({ machine, ...how }) => changes.changing(machine as MachineRef, how));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });

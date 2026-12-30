@@ -291,7 +291,7 @@ describe('Customize › Discover, Show: Plugins', () => {
 
   // RW10 G11 P6
   it('with another machine of the person’s, its page says whether that has it, and the sheet adds it to both, each told by itself', async () => {
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: '', generation: 1, owner: true, mine: true, rights: ['machine-admin'], capabilities: ['rl2.machine-customized', 'rl2.machine-customize'], build: '1' }]);
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: '', generation: 1, bound: 'owner', setupChannel: 1, owner: true, mine: true, rights: ['machine-admin'], capabilities: ['rl2.machine-customized', 'rl2.machine-customize'], build: '1' }]);
     mountPlugins();
     await discover();
     fireEvent.click(within(card(hooked.id)).getByRole('button', { name: 'Add hooked' }));

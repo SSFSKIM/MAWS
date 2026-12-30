@@ -3,7 +3,7 @@
 // before the press. One that can't be ticked says why. Where the person has no other machine of their own there is no such
 // field, and the sheet is as it always was.
 import { useEffect, useState, type ReactNode } from 'react';
-import type { Listed } from '@shared/customized/list';
+import type { Listed, OnTarget } from '@shared/customized/list';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { CATALOG_KEY } from '../../customize/discover/add';
@@ -15,10 +15,10 @@ import { conditionNow } from '../condition';
 import { LOOK_AGAIN_MS } from '../look-again';
 import { listOf } from './ChangeSheet';
 import { CHANGE, lineOf, whyNot } from './change-words';
-import { freshLook, lookAt, seenOf, stillOwn, useLooks } from './looks';
+import { freshLook, lookAt, seenOf, useLooks } from './looks';
 import { addOf, ON, olderFor, whereOf, type What } from './on-words';
 import { useOwnMachines } from './OnMachines';
-import { send, type Going } from './sending';
+import { send, stillThere, type Going } from './sending';
 import { atWords, BESIDE, unreadHead } from './words';
 
 /** `line`: what it would be asked for; null: no more than the sheet says itself. */
@@ -35,8 +35,8 @@ export interface On {
   begin(): void;
 }
 
-/** `name`: what the thing is called. `project`: this Mac adds it for one project alone. `address`: the one the person chose for it. */
-export function useOn({ what, catalog, name, project, address = null }: { what: What | null; catalog: string; name: string; project: boolean; address?: string | null }): On {
+/** `name`: what the thing is called. `project`: this Mac adds it for one project alone. `connector`: the route shown in the sheet. */
+export function useOn({ what, catalog, name, project, connector }: { what: What | null; catalog: string; name: string; project: boolean; connector?: OnTarget['connector'] }): On {
   const own = useOwnMachines();
   const machines = useMachines((s) => s.machines);
   const looks = useLooks();
@@ -45,7 +45,7 @@ export function useOn({ what, catalog, name, project, address = null }: { what: 
   const [picks, setPicks] = useState<ReadonlyMap<MachineRef, { entry: MachineState; pick: Pick }>>(new Map());
   // Even if a machine leaves and returns between two draws, it needs a new tick.
   useEffect(() => useMachines.subscribe(({ machines }) => setPicks((all) => {
-    const left = [...all].filter(([, { entry }]) => stillOwn(entry, machines));
+    const left = [...all].filter(([, { entry }]) => stillThere(entry, machines));
     return left.length === all.size ? all : new Map(left);
   })), []);
 
@@ -56,7 +56,7 @@ export function useOn({ what, catalog, name, project, address = null }: { what: 
     const read = await freshLook(entry);
     if (typeof read === 'string') return { is: 'not', words: read === 'not-offered' ? BESIDE.older : unreadHead(name, read, null).words };
     if (what.kind === 'connector') return { is: 'ready', question: null, line: null }; // its name is typed here, so its list is made once it is final
-    const list = await listOf(machine, read.at, addOf(what), async () => { const said = await lookAt(machine, entry); return said.is === 'read' ? said.at : null; }, { catalog });
+    const list = await listOf(machine, read.at, addOf(what), async () => { const said = await lookAt(machine, entry); return said.is === 'read' ? said.at : null; }, { catalog, on: { bound: entry.bound!, channel: entry.setupChannel! } });
     if (list?.is !== 'list') return { is: 'not', words: whyNot(list?.why ?? 'failed', name) };
     const line = list.things[0]!;
     return line.no !== null ? { is: 'not', words: lineOf(line, name).words } : { is: 'ready', question: list.question, line };
@@ -77,8 +77,8 @@ export function useOn({ what, catalog, name, project, address = null }: { what: 
     const fresh = seen !== null && now - seen.at < LOOK_AGAIN_MS;
     const already = has !== true ? null : what.kind === 'connector' ? ON.named : ON.already;
     const held = picks.get(entry.ref);
-    const pick = held !== undefined && stillOwn(held.entry, machines) ? held.pick : undefined;
-    const cant = conditionNow(entry.ref)?.phase !== 'up' ? ON.awayLater : (olderFor(entry, what) ?? (fresh ? already : null)); // an older look is made anew as it is ticked
+    const pick = held !== undefined && stillThere(held.entry, machines) ? held.pick : undefined;
+    const cant = !stillThere(entry, machines) || conditionNow(entry.ref)?.phase !== 'up' ? ON.awayLater : (olderFor(entry, what) ?? (fresh ? already : null)); // an older look is made anew as it is ticked
     const words = cant ?? (pick?.is === 'not' ? pick.words : pick === undefined && already !== null ? ON.as(already, atWords(seen!.at, now)) : null);
     return { entry, cant, words, pick: cant !== null || pick?.is === 'not' ? undefined : pick };
   });
@@ -96,7 +96,7 @@ export function useOn({ what, catalog, name, project, address = null }: { what: 
     label: ticked.length === 0 ? null : ON.addTo(here ? [ON.here, ...names] : names),
     begin: () => {
       if (ticked.length === 0) return;
-      send({ name, here: here ? `${CATALOG_KEY}${catalog}` : null, rows: ticked.map(({ entry, pick }): Going => ({ entry, thing: addOf(what), catalog, question: pick?.is === 'ready' ? pick.question : null, address, state: 'waits' })) });
+      send({ name, here: here ? `${CATALOG_KEY}${catalog}` : null, rows: ticked.map(({ entry, pick }): Going => ({ entry, thing: addOf(what), catalog, question: pick?.is === 'ready' ? pick.question : null, on: { bound: entry.bound!, channel: entry.setupChannel!, connector }, state: 'waits' })) });
     },
     field: (
       <fieldset data-on-field="" className="m-0 flex flex-col border-0 border-y border-solid border-border p-0 py-2">

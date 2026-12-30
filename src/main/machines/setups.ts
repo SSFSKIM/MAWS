@@ -18,7 +18,7 @@ import { CUSTOMIZE_REFUSALS, CustomizedEndsSchema, CustomizingSchema, ItemSchema
 import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import { isFileItem, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CUSTOMIZED_TEXT_CALL, TextAnswerSchema, type FileItem } from '@shared/customized/act-files';
 import type { BothAnswer } from '@shared/customized/list-files';
-import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Option, type Thing } from '@shared/customized/list';
+import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type OnTarget, type Option, type Thing } from '@shared/customized/list';
 import type { CatalogItem } from '@shared/ipc/schema/catalog';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
@@ -44,6 +44,7 @@ const NOTHING_DONE: readonly string[] = [...CUSTOMIZE_REFUSALS, 'grade'];
 
 export interface MachineSetupsDeps {
   file: string;
+  target(machine: MachineRef): { bound?: string | undefined; setupChannel?: number | undefined } | undefined;
   remote(machine: MachineRef): RemoteLink | null;
   onRemote(listener: (machines: readonly MachineRef[]) => void): () => void;
   bound(machine: MachineRef): Bound;
@@ -73,7 +74,7 @@ export interface MachineSetupsDeps {
 }
 export interface MachineSetups {
   /** `catalog`: `of` is that item of Discover's, by which main knows where it comes from. */
-  list(machine: MachineRef, look: string, of?: Thing, agreed?: string, catalog?: string): Promise<ListAnswer>;
+  list(machine: MachineRef, look: string, of?: Thing, agreed?: string, catalog?: string, on?: OnTarget): Promise<ListAnswer>;
   change(machine: MachineRef, question: string, ticked: readonly number[], options?: readonly Given[]): Promise<ChangeAnswer>;
   /** `stop`: ends the list that was sent then, and no later one. `open`: opens the page of the sign-in at work in that list once more. `question`: that list isn't to go after all, if it hasn't left. */
   changing(machine: MachineRef, how?: { stop?: string | undefined; open?: string | undefined; question?: string | undefined }): Promise<Changing | null>;
@@ -85,7 +86,7 @@ export interface MachineSetups {
 
 /** An option that was ticked by itself, or typed. */
 export type Given = NonNullable<z.infer<typeof ChangeInputSchema>['options']>[number];
-type Question = { id: string; under: string; key: string; folder: string; lines: Planned[]; plugins: string[]; held: HeldLook; /** The item of Discover's it is about. */ catalog: string | null; /** The lines whose two texts were asked for. */ seen: Set<number> };
+type Question = { id: string; on: OnTarget | undefined; under: string; key: string; folder: string; lines: Planned[]; plugins: string[]; held: HeldLook; /** The item of Discover's it is about. */ catalog: string | null; /** The lines whose two texts were asked for. */ seen: Set<number> };
 type Rec = {
   machine: MachineRef; under: string; at: number; op: Omit<LeavingOp, 'executor'>; things: Named[];
   /** What came of each; null: that isn't known, or not yet. */
@@ -341,12 +342,21 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
     return under === null || !(await deps.mine(machine)) ? 'gone' : { link, under, files: peers.includes(MACHINE_CUSTOMIZE_FILES_CAPABILITY) };
   }
 
+  const moved = (machine: MachineRef, on: OnTarget | undefined) => {
+    if (on === undefined) return null;
+    const now = deps.target(machine);
+    return now?.bound !== on.bound ? 'gone' : now.setupChannel !== on.channel ? 'offline' : null;
+  };
+
   return {
-    async list(machine, look, thing, agreed, picked) {
-      questions.delete(machine);
+    async list(machine, look, thing, agreed, picked, on) {
       const none = (why: Extract<ListAnswer, { is: 'none' }>['why']): ListAnswer => ({ is: 'none', why });
+      const before = moved(machine, on);
+      if (before !== null) return none(before);
+      questions.delete(machine);
       const at = await reach(machine);
       if (typeof at === 'string') return none(at);
+      if (!boundNow(machine, at.under) || moved(machine, on) !== null) return none('gone');
       const held = deps.held(machine);
       if (held === null || held.at !== look || held.binding !== at.under) return none('look');
       const id = picked ?? (agreed === undefined ? null : (of(machine)?.catalog ?? null)); // its command is read, and it is the same one
@@ -359,7 +369,8 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       if (agreed !== undefined && command === undefined) return none('look');
       let connectors: readonly ConnectorLine[] = [];
       if (at.link.peerCapabilities()?.includes(MACHINE_CONNECTORS_CAPABILITY) === true) {
-        const listed = catalog === null ? null : listedConnector(catalog, thing!, held.there.look);
+        const listed = catalog === null ? null : listedConnector(catalog, thing!, held.there.look, on?.connector);
+        if (on !== undefined && thing?.do === 'connector-add' && (on.connector === undefined || listed === null)) return none('route');
         const ids = catalog === null ? connectorsToRead(held.beside, thing) : [];
         const own = ids.length === 0 ? { home: '/', connectors: [] } : await deps.connectors(held.key, ids).catch(() => null);
         if (own === null) return none('here');
@@ -376,9 +387,12 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
       const withOptions = held.here.look.plugins.rows.filter(({ id, options }) => options === true && (thing?.do === 'plugin-set' ? thing.id === id : planned.some((each) => each.item !== null && each.item.id === id) || (thing === undefined && (held.beside.plugins.rows.find((row) => row.id === id)?.values.length ?? 0) > 0))).map(({ id }) => id);
       if (withOptions.length > 0) planned = planOf({ ...shown, options: await deps.options(withOptions).catch(() => ({})) }, thing, command);
       if (deps.held(machine) !== held) return none('look');
+      if (!boundNow(machine, at.under) || !deps.mineNow(machine)) return none('gone');
+      const after = moved(machine, on);
+      if (after !== null) return none(after);
       if (planned.length === 0) return none('nothing');
       const question = String((asked += 1));
-      questions.set(machine, { id: question, under: at.under, key: held.key, folder: held.there.look.folder, lines: planned, plugins: held.there.look.plugins.rows.map((row) => row.id), held, catalog: catalog === null ? null : id, seen: new Set() });
+      questions.set(machine, { id: question, on, under: at.under, key: held.key, folder: held.there.look.folder, lines: planned, plugins: held.there.look.plugins.rows.map((row) => row.id), held, catalog: catalog === null ? null : id, seen: new Set() });
       return { is: 'list', question, things: planned.map(({ listed }) => listed) };
     },
 
@@ -395,7 +409,9 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         if (typeof at === 'string') return { is: 'refused', why: at };
         const { under } = held;
         if (at.under !== under) return { is: 'refused', why: 'rebound' };
-        const stillGoes = () => boundNow(machine, under) && deps.mineNow(machine) && !withdrawn.has(question);
+        const away = moved(machine, held.on);
+        if (away !== null) return { is: 'refused', why: away };
+        const stillGoes = () => moved(machine, held.on) === null && boundNow(machine, under) && deps.mineNow(machine) && !withdrawn.has(question);
         const sends = chosen.flatMap(({ item, files }) => (files === undefined ? [] : [{ item: item as FileItem, files }]));
         if (sends.length > 0 && !at.files) return { is: 'refused', why: 'not-offered' };
         const packed = sends.length === 0 ? { items: [], bundles: [] } : await deps.files.pack(held.held.here.look.folder, held.key, sends);

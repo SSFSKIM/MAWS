@@ -39,7 +39,7 @@ const AT = new Date(NOW).toISOString();
 const MINI = 'MiniMachineRef00000000' as MachineRef;
 const ALL = [MACHINE_SAYS_CAPABILITY, MACHINE_CUSTOMIZED_CAPABILITY, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CONNECTORS_CAPABILITY];
 const machine = (name: string, ref: MachineRef, more: Partial<MachineState> = {}): MachineState => ({
-  ref, name, local: false, state: 'up', since: AT, generation: 1, owner: true, mine: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: ALL, build: '1.4.2+b',
+  ref, name, bound: 'owner', setupChannel: 1, local: false, state: 'up', since: AT, generation: 1, owner: true, mine: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: ALL, build: '1.4.2+b',
   said: { heard: { at: AT, live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { platform: 'darwin', needs: NEEDS, parts: { maws: { is: 'ok', version: '1.4.2' }, chats: { is: 'ok' }, claude: { is: 'ok', looked: AT } } } } }, ...more,
 });
 const studio = (more: Partial<MachineState> = {}) => machine('studio', OTHER_MACHINE, more);
@@ -275,7 +275,7 @@ describe('“On” in the sheet that adds a thing', () => {
     await tick('studio');
     await tick('mini');
     expect(askedOf('customization.beside')).toEqual(['studio', 'mini']);
-    expect(fake.invoked('customization.list')).toEqual([OTHER_MACHINE, MINI].map((machine) => ({ machine, look: AT, of: { do: 'plugin-add', id: what.id }, catalog: 'item' })));
+    expect(fake.invoked('customization.list')).toEqual([OTHER_MACHINE, MINI].map((machine) => ({ machine, look: AT, of: { do: 'plugin-add', id: what.id }, catalog: 'item', on: { bound: 'owner', channel: 1 } })));
     const lines = document.querySelectorAll('[data-on-line]');
     expect([...lines].map((each) => each.textContent)).toEqual([expect.stringMatching(/^studio, mini: .*github\.com\/cartographers\/maps.*hooks and a server/)]);
     expect(document.body.textContent).toContain(ON.forAll(['studio', 'mini']));
@@ -343,13 +343,54 @@ describe('“On” in the sheet that adds a thing', () => {
   it('can’t be ticked where the last look saw it there', async () => {
     roster(studio());
     render(<Adds />);
-    await act(async () => void useLooks.setState({ seen: new Map([[OTHER_MACHINE, { read: { is: 'read', at: AT, beside: { ...drawn(), plugins: { ...drawn().plugins, rows: drawn().plugins.rows.map((row) => (row.id === what.id ? { ...row, is: 'same' as const, there: row.here } : row)) } } }, at: NOW, under: undefined }]]) }));
+    await act(async () => void useLooks.setState({ seen: new Map([[OTHER_MACHINE, { read: { is: 'read', at: AT, beside: { ...drawn(), plugins: { ...drawn().plugins, rows: drawn().plugins.rows.map((row) => (row.id === what.id ? { ...row, is: 'same' as const, there: row.here } : row)) } } }, at: NOW, under: 'owner' }]]) }));
     expect(box('studio').disabled).toBe(true);
     expect(document.body.textContent).toContain(ON.already);
   });
 });
 
 describe('a connector’s sheet', () => {
+  async function fixed() {
+    roster(studio(), mini());
+    const gauge = item({ id: 'gauge-item', kind: 'connector', name: 'Gauge', install: { kind: 'connector', name: 'gauge', url: 'https://north.example/mcp', urlPattern: null, urlOptions: [], transport: 'sse', authPosture: 'auth_required' } as never });
+    list = () => ({ is: 'list', question: 'q', things: [line({ do: 'connector-add', id: 'gauge' })] });
+    render(<><ConnectorSheet request={connectorAddOf(gauge)!} env={{ cwd: '/p', runCwd: '/p', engine: { state: 'ready', env: { binary: '/engine/claude', configHome: '/cfg', globalConfig: '/cfg/.claude.json' } }, configured: { state: 'read', servers: [] }, retryServers: () => {} } as never} onConfirm={vi.fn()} onClose={vi.fn()} /><SentSheet /></>);
+    for (const name of [/^This Mac/, /^studio/, /^mini/]) {
+      fireEvent.click(screen.getByRole('checkbox', { name }));
+      await settle();
+    }
+    await press('Add to 2 machines');
+  }
+
+  it.each(['new owner', 'lost channel', 'left and returned'])('never follows the second machine to a replacement while waiting: %s', async (why) => {
+    let answer!: (value: ChangeAnswer) => void;
+    change = () => new Promise((done) => void (answer = done));
+    await fixed();
+    expect(askedOf('customization.change')).toEqual(['studio']);
+    if (why === 'left and returned') roster(studio());
+    roster(studio(), mini(why === 'new owner' ? { bound: 'second' } : why === 'lost channel' ? { setupChannel: 2 } : {}));
+    answer({ is: 'refused', why: 'offline' });
+    await settle();
+    expect(askedOf('customization.change')).toEqual(['studio']);
+    expect(askedOf('customization.list')).toEqual(['studio']);
+    if (why !== 'lost channel') expect(document.querySelector('[data-sent-to="mini"]')).toBeNull();
+  });
+
+  it('pins the fixed address and transport on the first look and its refresh and drops retry on rebind', async () => {
+    let again = true;
+    change = () => ({ is: 'refused', why: 'step-up-cancelled' });
+    await fixed();
+    const shown = { bound: 'owner', channel: 1, connector: { transport: 'sse', url: 'https://north.example/mcp' } };
+    expect(fake.invoked('customization.list')[0]).toMatchObject({ on: shown });
+    list = () => again ? ((again = false), { is: 'none', why: 'look' }) : { is: 'list', question: 'q', things: [line({ do: 'connector-add', id: 'gauge' })] };
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-sent-to="studio"]')!).getByRole('button', { name: 'Try again' }));
+    await settle();
+    expect(fake.invoked('customization.list').slice(2)).toMatchObject([{ on: shown }, { on: shown }]);
+    roster(studio({ bound: 'other' }), mini());
+    expect(document.querySelector('[data-sent-to="studio"]')).toBeNull();
+    expect(document.querySelector('[data-sent-to="mini"]')).not.toBeNull();
+  });
+
   it('sends the name and the address that were typed in it, by the list made at the press', async () => {
     roster(studio());
     const pattern = '^https://[a-z]+\\.example\\.com/mcp$';
@@ -367,8 +408,8 @@ describe('a connector’s sheet', () => {
     expect(screen.getByRole('button', { name: 'Add to studio' })).toHaveProperty('disabled', true);
     fireEvent.change(address, { target: { value: 'https://north.example.com/mcp' } });
     await press('Add to studio');
-    expect(fake.invoked('customization.list')).toEqual([{ machine: OTHER_MACHINE, look: AT, of: { do: 'connector-add', id: 'gauge-two' }, catalog: 'gauge-item' }]);
-    expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q', ticked: [0], options: [{ at: 0, name: 'address', value: 'https://north.example.com/mcp' }] }]);
+    expect(fake.invoked('customization.list')).toEqual([{ machine: OTHER_MACHINE, look: AT, of: { do: 'connector-add', id: 'gauge-two' }, catalog: 'gauge-item', on: { bound: 'owner', channel: 1, connector: { url: 'https://north.example.com/mcp', transport: 'http' } } }]);
+    expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q', ticked: [0] }]);
     expect(onConfirm).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
