@@ -41,11 +41,17 @@ export async function startFolder(s: Pick<Setup, 'hostLists'>, folder: StandingF
   return { enter: [file, ...args], stands };
 }
 
-/** The folder a chat without a conversation was started in from another machine; undefined where it wasn't, or in a worktree made for it. */
-export async function startedIn(s: Pick<Setup, 'folders'>, record: Pick<SessionRecord, 'launchedBy' | 'directory'>): Promise<StandingFolder | undefined> {
-  const act = record.launchedBy?.action as { action?: unknown; args?: { folder?: unknown; worktree?: unknown } } | null | undefined;
-  if (act?.action !== 'session.spawn' || typeof act.args?.folder !== 'string' || act.args.worktree !== undefined) return undefined;
-  const found = await s.folders?.()?.again(act.args.folder, record.directory);
+/** A remote start's folder. Null: no word was kept; undefined: not a remote start, or its conversation already began. */
+export async function startedIn(s: Pick<Setup, 'folders' | 'sessions'>, record: Pick<SessionRecord, 'appId' | 'launchedBy' | 'directory'>): Promise<StandingFolder | null | undefined> {
+  if (!record.launchedBy) return undefined;
+  const kept = s.sessions.startFolderOf(record.appId);
+  if (kept === undefined) return undefined;
+  const act = record.launchedBy.action as { action?: unknown; args?: { folder?: unknown; checkout?: unknown; worktree?: unknown } } | null;
+  const args = act?.action === 'session.spawn' && act.args?.worktree === undefined ? act.args : undefined;
+  const word = typeof args?.folder === 'string' ? args.folder : kept;
+  if (word === null) return null;
+  const signedPath = typeof args?.folder === 'string' && typeof args.checkout === 'string' ? args.checkout : record.directory;
+  const found = await s.folders?.()?.again(word, record.directory, signedPath);
   if (found === undefined || 'refused' in found) throw new SetupFailure('launching', found?.refused === 'replaced' || found?.refused === 'gone' ? FOLDER_MOVED : FOLDER_UNSURE);
   return found.folder;
 }

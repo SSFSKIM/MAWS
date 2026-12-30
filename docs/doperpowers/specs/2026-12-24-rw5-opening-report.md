@@ -14,7 +14,7 @@ Delivery 3 of [the current view of an app session](2026-12-24-rw5-current-view-d
 
 ## Measured
 
-Hosted Macs, 2026-12-27, 20 opens a cell, none dropped. Milliseconds from the press to the frame in the page that shows the latest work, median / 90th percentile. "Quick" is 100 Mbit/s and 40 ms there and back; "slow" is 10 Mbit/s and 200 ms. Before is master at `581e939a7d`; after is `79adf2e2d3`, with RW7's paced channel in ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52095551685)). What came later on this branch is a merge of master that touches nothing on the opening's path, and documents.
+Hosted Macs, 2026-12-27, 20 opens a cell, none dropped. Milliseconds from the press to the frame in the page that shows the latest work, median / 90th percentile. "Quick" is 40 ms there and back with no limit on the rate; "slow" is 10 Mbit/s and 200 ms. Before is master at `581e939a7d`; after is `79adf2e2d3`, with RW7's paced channel in ([run](https://github.com/SSFSKIM/MAWS/actions/runs/52095551685)). What came later on this branch is a merge of master that touches nothing on the opening's path, and documents.
 
 | Route | | 0.3 MB | 3 MB | 3 MB, ends in a 2 MB result | 3 MB and 20,000 plugin requests | 30 MB |
 |---|---|---|---|---|---|---|
@@ -28,6 +28,8 @@ Hosted Macs, 2026-12-27, 20 opens a cell, none dropped. Milliseconds from the pr
 | | **after** | 195 / 326 | 349 / 566 | 302 / 454 | 286 / 440 | 1471 / 1784 |
 | Relay, slow | before | 956 / 1158 | 7118 / 7496 | 33834 / 34601 | 24541 / 36667 | 51954 / 72700 |
 | | **after** | 344 / 513 | 463 / 661 | 464 / 620 | 465 / 562 | 2128 / 2387 |
+
+**Corrected 2026-12-30 (RW10 G4):** "quick" had 40 ms there and back and no limit on the rate, before and after alike; the same setting carries about 2.5 Gbit/s. "Slow" was limited as written. At a real 100 Mbit/s and 40 ms, with master of 30 December (`1778c5c78b`), 20 opens a cell, median / 90th percentile: 3 MB dense 423 / 738 directly and 414 / 611 over the relay, 3 MB of ordinary density 330 / 637 and 368 / 663; 30 MB dense 1351 / 1840 and 1475 / 2162, ordinary 837 / 1046 and 1082 / 1830 ([direct](https://github.com/SSFSKIM/MAWS/actions/runs/52670679953), [relay](https://github.com/SSFSKIM/MAWS/actions/runs/52670714489)). The rate explains little of it: without the limit, on the same build and rig, 3 MB dense takes 333 and 402, 30 MB dense 1277 and 1399. So one round trip and 300 ms is met at the median for 3 MB of ordinary density directly, and not at 30 MB.
 
 **Against the targets**
 

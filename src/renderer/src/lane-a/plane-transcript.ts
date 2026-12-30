@@ -85,7 +85,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { createBackfillContext, recordToEvents, type BackfillContext, type SubagentLookup } from '../../../engine-host/fs/backfill';
 import type { createTranscriptStore } from '../stores/transcript';
 import { emptyGraph, type TaskGraph } from '../tools/agents/model/task-graph';
-import type { TranscriptSource } from '../transcript/source/types';
+import type { SeekResult, TranscriptSource } from '../transcript/source/types';
 import { ReadError, type SessionPlane, type SessionTarget, type Subscription, type SubscriptionMessage, type UnansweredAsk } from './session-plane';
 import { taskGraphOf, withEvents, withMetas, withStatuses } from './agents/task-feed';
 import { OutputRequests } from './jobs/output-requests';
@@ -321,6 +321,10 @@ class RowsSource implements TranscriptSource {
     return this.owner.olderMessage();
   }
 
+  get reach(): PlaneTranscript {
+    return this.owner;
+  }
+
   /** X-168: the exit supplied once the snapshot is in; before it, the snapshot holds it. */
   exited(exit: SessionEvent): void {
     if (this.ctx !== null) this.listener?.([exit]);
@@ -514,6 +518,44 @@ export class PlaneTranscript {
     this.subscription.rows(oldest.uuid, this.page);
   }
 
+  private seekRun = 0;
+  private seeking: (() => void) | null = null;
+
+  /**
+   * RW10 P9: older pages, one after another, until the message is among the held rows, each drawn as it comes: `held`
+   * then, and where nothing older was left to begin with; `absent` once all of it is read without the message. A link
+   * that is down is waited out, as the pane's own pages are.
+   */
+  seek(target: string, progress?: (share: number | null) => void): Promise<SeekResult> {
+    const run = ++this.seekRun;
+    let walked = false;
+    return new Promise((resolve) => {
+      const finish = (outcome: 'held' | 'absent' | 'stopped') => {
+        off();
+        this.seeking = null;
+        resolve({ outcome });
+      };
+      const next = () => {
+        if (run !== this.seekRun) return finish('stopped');
+        if (this.uuids.has(target)) return finish('held');
+        const { phase, more, loadingOlder, olderFailed } = this.state.getState();
+        if (phase === 'ended') return finish('stopped');
+        if (phase !== 'live' || loadingOlder || olderFailed !== null) return;
+        if (!more) return finish(walked ? 'absent' : 'held');
+        walked = true;
+        progress?.(null);
+        this.loadOlder();
+      };
+      const off = this.state.subscribe(next);
+      this.seeking = next;
+      next();
+    });
+  }
+
+  stopSeek(): void {
+    this.seekRun += 1;
+    this.seeking?.();
+  }
   /**
    * Asks the session for its working tree's diff (a main-thread subscription's only): the answer arrives as a `diff`
    * message. While the subscription is down the request waits for the fresh snapshot.

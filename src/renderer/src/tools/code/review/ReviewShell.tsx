@@ -31,6 +31,7 @@ import { machineFor } from '../../../ipc/machine';
 import { CommentCardHost, type CardFrame } from '../../../side/card/CardHost';
 import { focusAtEnd } from '../../../side/card/CommentCard';
 import { leaveCard, useCommentCard } from '../../../side/card/store';
+import { useRemoteTranscript } from '../../../lane-a/remote-source';
 import { useRemoteLaneA } from '../../../lane-a/remote-session';
 import { ipcSource, useTranscriptStore } from '../../../transcript';
 import type { OlderPagesState } from '../../../transcript/source/types';
@@ -441,18 +442,22 @@ export function scopeWordsOf(scope: ReviewScope | null, data: ReviewData, listed
   return scope === 'staged' ? words.staged(branch) : words.uncommitted(branch);
 }
 
-// Whether the chat this window holds is all of it, so "no turn has changed files" is true of the session and not only of
-// what is loaded. A long chat is read one window at a time (`source.older`), so an earlier turn may have changed files
-// that no loaded row says; `load` brings one page of it, on a press alone. A chat this window has not read, and another
-// machine's terminal chat (its pages are not this source's), are not known whole either.
-const NO_OLDER = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
+// Review follows the attached chat's own pager. Never start a second transcript to look for an earlier turn.
+type Page = Pick<OlderPagesState, 'more' | 'loadingOlder' | 'olderFailed'> & { phase?: string };
+const NO_OLDER = createStore<Page>(() => ({ more: false, loadingOlder: false, olderFailed: null }));
 function useLoadedChat(appSessionId: AppSessionId): { whole: boolean; load: (() => void) | null; loading: boolean; failed: string | null } {
-  const older = ipcSource(appSessionId).older;
-  const { more, loadingOlder, olderFailed } = useStore(older?.state ?? NO_OLDER);
   const live = useTranscriptStore((s) => s.entries[appSessionId]?.phase === 'live');
-  const attached = useTranscriptStore((s) => s.attached(appSessionId)); // a page joins only a chat a transcript follows
+  const attached = useTranscriptStore((s) => s.attached(appSessionId));
   const elsewhere = useRemoteLaneA(appSessionId);
-  return { whole: live && !more && !elsewhere, load: more && attached && older !== undefined ? () => older.loadOlder() : null, loading: loadingOlder, failed: olderFailed };
+  const terminal = useRemoteTranscript(elsewhere && attached ? appSessionId : null);
+  const older = elsewhere ? terminal : ipcSource(appSessionId).older;
+  const pages: Pick<StoreApi<Page>, 'getState' | 'getInitialState' | 'subscribe'> = older?.state ?? NO_OLDER;
+  const more = useStore(pages, (s) => s.more);
+  const loading = useStore(pages, (s) => s.loadingOlder);
+  const failed = useStore(pages, (s) => s.olderFailed);
+  const current = useStore(pages, (s) => s.phase === 'live');
+  const ready = !elsewhere || current;
+  return { whole: live && !more && ready, load: more && attached && ready && older ? () => older.loadOlder() : null, loading, failed };
 }
 
 // Last turn is always listed (l5-code-12 c): chosen with no turn set, it shows the latest turn of the session's own

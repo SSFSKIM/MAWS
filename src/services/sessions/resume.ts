@@ -64,7 +64,7 @@ export async function runResume(
     const attestation = input.decision === 'accepted' ? { accepted: true as const, directory: trust.trustKey } : null;
     const route = resumeRouteOf(record, input.options, s.settings()); // P5 O7 M9: `route` before `routed`
     const blank = await isBlank(s, record); // RW9 F6
-    const within = await startFolder(s, blank ? await startedIn(s, record) : undefined, false);
+    const within = await startFolder(s, blank ? (await startedIn(s, record)) ?? undefined : undefined, false);
     if (input.decision === 'accepted' && !trust.isHome && !trust.trusted) {
       // under a bootstrap id of its own, never the record's (whose statuses C4 would apply to the conversation)
       await runBootstrap(s, appSessionId, {

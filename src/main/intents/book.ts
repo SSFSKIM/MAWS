@@ -207,6 +207,10 @@ export class IntentBook {
   readonly #tended = new Map<string, { asked: boolean; off(): void }>();
   readonly #turning = new Map<string, boolean>();
   #clock: ReturnType<typeof setTimeout> | null = null;
+  #keychain: 'checking' | 'usable' | 'unavailable' | null = null;
+  #retryKeychain: ReturnType<typeof setTimeout> | null = null;
+  #unlocks = 0;
+  readonly #offers = new WeakMap<Rec, string>();
 
   constructor(private readonly deps: BookDeps) {
     const { waits } = deps;
@@ -264,6 +268,7 @@ export class IntentBook {
   /** This process ends: nothing it is told from here (each link's close) is a message's fate. */
   stop(): void {
     this.#stopped = true;
+    if (this.#retryKeychain !== null) clearTimeout(this.#retryKeychain);
     if (this.#clock !== null) clearTimeout(this.#clock);
     if (this.#again !== null) clearTimeout(this.#again);
     for (const { off } of this.#tended.values()) off();
@@ -617,22 +622,62 @@ export class IntentBook {
 
   // ---- A message that waits for its machine ------------------------------------------------------------------------------
 
-  /** Whether the person may have it wait now, as far as main can tell: its window says whether its words are text alone. */
-  #mayWait(rec: Rec): boolean {
+  /** Revisit a failed probe or read on unlock. An unlock during either is not lost to the old answer. */
+  unlocked(): void {
+    this.#unlocks++;
+    if (this.#retryKeychain !== null) clearTimeout(this.#retryKeychain);
+    this.#retryKeychain = null;
+    if (this.#keychain === 'unavailable') this.#keychain = null;
+    for (const rec of this.#recs.values()) rec.readAt = 0;
+    this.#look();
+    for (const to of this.#tended.keys()) this.#turn(to);
+  }
+
+  /** No unlock notice (for instance a transient failure at startup): one slow retry shared by all the lines still interested. */
+  #retryLocked(): void {
+    if (this.#stopped || this.#retryKeychain !== null) return;
+    this.#retryKeychain = setTimeout(() => this.unlocked(), 60_000);
+    this.#retryKeychain.unref?.();
+  }
+
+  async #probe(waits: Waits): Promise<void> {
+    this.#keychain = 'checking';
+    const before = this.#unlocks;
+    const usable = await waits.usable().catch(() => false);
+    if (this.#stopped) return;
+    this.#keychain = usable ? 'usable' : before === this.#unlocks ? 'unavailable' : null;
+    if (this.#keychain === 'unavailable') this.#retryLocked();
+    for (const to of this.#tended.keys()) this.#turn(to);
+  }
+
+  /** Either the exact standing under which the person may choose to wait, or a closed reason safe for the log. */
+  #mayWait(rec: Rec) {
     const { waits } = this.deps;
-    if (waits === undefined || rec.stands !== 'not-sent' || rec.text === null || rec.hidden || rec.less || rec.doubt || rec.boxing !== null) return false;
-    if (rec.code !== 'offline' && rec.code !== WAITED) return false;
-    if (this.deps.way(rec.to).reach?.up() !== false || waits.under(rec.to) === null) return false;
-    if (!waits.usable) waits.prepare(); // the first such line asks the Keychain; its answer comes as a change
-    return waits.usable;
+    if (waits === undefined) return 'no-store';
+    if (rec.stands !== 'not-sent') return 'not-unsent';
+    if (rec.text === null) return 'no-words';
+    if (rec.hidden) return 'hidden';
+    if (rec.less) return 'partial';
+    if (rec.doubt) return 'uncertain';
+    if (rec.boxing !== null) return 'editing';
+    if (rec.code !== 'offline' && rec.code !== WAITED) return 'other-refusal';
+    const reach = this.deps.way(rec.to).reach;
+    if (reach === null) return 'no-link';
+    if (reach.up()) return 'reachable';
+    const under = waits.under(rec.to);
+    if (typeof under === 'string') return under;
+    if (this.#keychain === null) void this.#probe(waits);
+    if (this.#keychain === 'unavailable') return 'keychain-unavailable';
+    return this.#keychain === 'usable' ? under : 'keychain-pending';
   }
 
   /** "Send when X is back": true once its words and the record are on the disk. */
   async wait(id: string, press: number, goes: string): Promise<boolean> {
     const rec = this.#recs.get(id);
     const { waits } = this.deps;
-    if (waits === undefined || rec === undefined || rec.press !== press || rec.choosing || !this.#mayWait(rec) || !plainWaitedText(goes)) return false;
-    const under = waits.under(rec.to)!;
+    if (waits === undefined || rec === undefined || rec.press !== press || rec.choosing || !plainWaitedText(goes)) return false;
+    const under = this.#mayWait(rec);
+    if (typeof under === 'string') return false;
     const until = this.deps.now() + WAITS_MS;
     const held = rec.wait;
     rec.choosing += 1;
@@ -805,12 +850,7 @@ export class IntentBook {
     const reach = this.deps.way(to).reach;
     const now = this.deps.now();
     const all = [...this.#recs.values()].filter((rec) => rec.to === to && rec.kind === 'message' && rec.boxing === null).sort((a, b) => a.pressedAt - b.pressedAt);
-    for (const rec of all) {
-      const may = this.#mayWait(rec);
-      if (may === rec.waitable) continue;
-      rec.waitable = may;
-      this.#say(rec);
-    }
+    for (const rec of all) this.#say(rec, true);
     for (const rec of all) {
       if (rec.wait === null || now < rec.wait.until) continue;
       if (rec.stands === 'waits' && !rec.choosing && (rec.run === null || rec.run.take())) this.#tooLate(rec);
@@ -837,14 +877,16 @@ export class IntentBook {
       for (const rec of waiting) this.#asks(rec, BACK_WORDS(rec.machine ?? ''));
       return;
     }
-    if (now >= next.nextAt && waits.stands(to, next.wait!) === 'yes') void this.#go(next);
+    if (now < next.nextAt || waits.stands(to, next.wait!) !== 'yes') return;
+    // A read already in progress will wake this turn. It is not a failed dispatch and spends no retry.
+    if (next.goes === null) void this.#read(next);
+    else void this.#go(next);
   }
 
   async #go(rec: Rec): Promise<void> {
     const way = this.deps.way(rec.to);
     const { wait } = rec;
     const run = (rec.run = new Run());
-    if (rec.goes === null) await this.#read(rec); // they couldn't be before
     const { goes } = rec;
     const point = wait!.point;
     // nothing awaited between the look and the act: from there `take` decides
@@ -889,15 +931,21 @@ export class IntentBook {
     const { wait } = rec;
     if (wait === null || rec.goes !== null || rec.reading || this.deps.now() < rec.readAt || this.deps.waits!.mine(wait.binding) !== true) return;
     rec.reading = true;
+    const before = this.#unlocks;
     const read = await this.deps.waits!.read(rec.to, rec.id, wait.lane).catch(() => ({ is: 'locked' }) as const);
     rec.reading = false;
     // whatever was decided of it meanwhile, these are its words while they are kept under the same
     if (this.#recs.get(rec.id) !== rec || rec.wait === null || rec.wait.binding !== wait.binding || rec.wait.mark !== wait.mark || rec.goes !== null) return;
-    if (read.is === 'locked') return void (rec.readAt = this.deps.now() + TRY_AGAIN_MS.at(-1)!);
+    if (read.is === 'locked') {
+      if (before !== this.#unlocks) return this.#read(rec);
+      rec.readAt = this.deps.now() + TRY_AGAIN_MS.at(-1)!;
+      return this.#retryLocked();
+    }
     if (read.is === 'gone') return this.#lostWords(rec.id);
     const { text, doc, goes } = read.words;
     Object.assign(rec, { goes, text: rec.text ?? text, doc: rec.doc ?? doc });
     this.#say(rec);
+    if (rec.stands === 'waits') this.#turn(rec.to);
   }
 
   /** Its words are off the disk: what this Mac may keep of the session is over, or nobody can open them. It says nothing of where the message is. */
@@ -1167,8 +1215,19 @@ export class IntentBook {
     for (const rec of landed.slice(0, Math.max(0, landed.length - LANDED_KEPT))) this.#drop(rec);
   }
 
-  #say(rec: Rec): void {
-    if (this.#recs.get(rec.id) === rec && rec.boxing === null) this.deps.changed(shown(rec));
+  // A record's own changes (notably the arrival of its words) and outside changes use the same decision.
+  #say(rec: Rec, onlyOfferChange = false): void {
+    if (this.#recs.get(rec.id) !== rec || rec.boxing !== null) return;
+    const result = this.#mayWait(rec);
+    const waitable = typeof result !== 'string';
+    if (rec.machine !== null && rec.kind === 'message' && rec.stands === 'not-sent') {
+      const reason = typeof result === 'string' ? result : 'offered';
+      if (this.#offers.get(rec) !== reason) this.deps.log(`wait: ${reason}`);
+      this.#offers.set(rec, reason);
+    } else this.#offers.delete(rec);
+    if (onlyOfferChange && rec.waitable === waitable) return;
+    rec.waitable = waitable;
+    this.deps.changed(shown(rec));
   }
 }
 

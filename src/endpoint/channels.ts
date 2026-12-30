@@ -347,6 +347,13 @@ export class Channels {
     return this.#entries.size;
   }
 
+  /** The channel and device as admitted, judged again in the step private history is sent. */
+  stillAdmitted(channel: RemoteChannel): boolean {
+    const entry = this.#entries.get(channel.key);
+    const org = this.#ctx.org();
+    return entry?.remote === channel && !channel.closed && org !== null && this.#ctx.identity()?.key.pub === entry.machinePub && holds(org.head().state, entry.peer, entry.kid);
+  }
+
   /** Sets the routes M5–M8 fill; a route left out keeps refusing. */
   setRoutes(routes: Partial<ChannelRoutes>): void {
     this.#routes = { ...this.#routes, ...routes };

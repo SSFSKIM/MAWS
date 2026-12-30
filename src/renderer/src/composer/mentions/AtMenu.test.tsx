@@ -44,6 +44,17 @@ afterEach(() => {
 });
 
 describe('the @ menu across a change of the agent’s folder', () => {
+  it('withdraws a removed additional folder’s matches while a path search refreshes', async () => {
+    const p = props('/note', '/repo');
+    const view = render(<AtMenu {...p} ctx={{ ...p.ctx, additionalDirectories: ['/extra'] }} />);
+    await waitFor(() => expect(fake.pending('git.lsFiles')).toBe(2));
+    await act(() => fake.reply('git.lsFiles', files([])));
+    await act(() => fake.reply('git.lsFiles', files(['note.md'])));
+    expect(options()).toEqual([['/extra/note.md', null]]);
+    view.rerender(<AtMenu {...p} />);
+    expect(options()).toEqual([['Searching files…', 'true']]);
+  });
+
   it('offers a folder’s files only while that folder is the one asked about, for the same query', async () => {
     const view = render(<AtMenu {...props('sr', '/repo')} />);
     await waitFor(() => expect(fake.pending('git.lsFiles')).toBe(1));

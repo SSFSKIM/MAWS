@@ -14,6 +14,7 @@ import { at } from '../../../../../test/support/machine';
 import { EMPTY_CATALOG } from '../../stores/catalog';
 import { applyLaneAState, connectLaneA, laneAModelsOf, readMachineModels, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
+import { raceOf } from '../../lane-a/race';
 import { resetUploadFollows } from '../../lane-a/uploads';
 import { resetLaneAWatches } from '../../lane-a/watches';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
@@ -275,6 +276,21 @@ describe('the other controls', () => {
     expect(fake.invoked('laneA.answer')).toHaveLength(1);
   });
 
+  it.each([true, false])('a re-raised question remains actionable when told the old settlement (late: %s)', async (late) => {
+    const q: LaneARaised = { request: 'req', session: 'eng-1', tool: 'AskUserQuestion', input: {}, async: true, appearance: 'first' };
+    const { fake, controls } = port({ pending: [q] });
+    const card = item(APP, 'permission', T0, { request: { requestId: 'req' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const sent = controls.answer(card, { kind: 'permission', decision: 'deny' }, laneARequestId(q));
+    await vi.waitFor(() => expect(fake.pending('laneA.answer')).toBe(1));
+    const replace = () => applyLaneAState(APP, laneAState(APP, { pending: [{ ...q, appearance: 'second' }] }));
+    if (late) replace();
+    await fake.reply('laneA.answer', { outcome: 'not_pending', settled: { request: 'req', session: 'eng-1', winner: 'web', outcome: 'withdrawn', by: 'other' } });
+    await sent;
+    if (!late) replace();
+    const { states, told } = useLaneA.getState();
+    expect(raceOf(states.get(APP)!, told.get(APP)?.get('req') ?? null, 'req', 0)).toEqual({ asked: true, settled: null, terminalOnly: false });
+  });
+
   it('maps a refusal and an unknown outcome into the port’s error shape, never a new code', async () => {
     const stop = port({ turn: { running: true, unknown: false } }, { 'laneA.interrupt': { state: 'unknown', why: 'timeout' } });
     expect(await stop.controls.interrupt({ cancelEngineQueued: false })).toMatchObject({ ok: false, error: { message: LANE_A_WORDS.unknownStop('The terminal'), issues: { unknown: 'timeout' } } });
@@ -449,7 +465,7 @@ describe('answers', () => {
     expect(can(raised(), { kind: 'elicitation', action: 'accept' })).toEqual({ available: false, reason: LANE_A_WORDS.elicitation });
   });
 
-  // U1a §G: the dismissal of an asynchronous question, by what the bridge declares, and never on another machine
+  // U1a §G: the dismissal of an asynchronous question, by what the bridge and its uplink declare
   it('opens an asynchronous question’s dismissal by the bridge’s decide.dismiss, and closes it otherwise with why', () => {
     const asked = raised({ tool: 'mcp__plugin_sminos_ask__ask', async: true });
     const dismiss: RequestAnswer = { kind: 'permission', decision: 'deny' };
@@ -460,6 +476,11 @@ describe('answers', () => {
     expect(laneAAnswerCapability(asked, { kind: 'question', answers: {} }, { ...controls, 'decide.dismiss': { available: true } })).toEqual({ available: false, reason: 'An async question needs an answer' });
     expect(laneAAnswerCapability(raised({ tool: 'AskUserQuestion' }), dismiss, controls)).toEqual({ available: true }); // a blocking question's deny
     const there = item(APP, 'async_input', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const both = { ...controls, 'decide.dismiss': { available: true }, 'rpc.dismiss': { available: true } };
+    const current = { pending: [{ ...asked, appearance: 'this-one' }], controls: both };
+    expect(remotePort(current, {}, ['rl2.terminal-tools']).controls.answerCapability(there, dismiss)).toEqual({ available: true });
+    expect(remotePort(current).controls.answerCapability(there, dismiss).available).toBe(false);
+    expect(remotePort({ ...current, pending: [asked] }, {}, ['rl2.terminal-tools']).controls.answerCapability(there, dismiss).available).toBe(false);
     for (const given of [controls, { ...controls, 'decide.dismiss': { available: true } }]) {
       const { controls: c } = remotePort({ pending: [asked], controls: given });
       expect(c.answerCapability(there, dismiss)).toEqual({ available: false, reason: 'Dismiss it in the terminal on mini' });

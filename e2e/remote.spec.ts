@@ -61,10 +61,12 @@ import type { SessionEvent } from '../src/shared/graph/events';
 import { addressOf } from '../src/shared/machine/address';
 import { machineProjectId } from '../src/shared/machine/project-ids'; // the UX wave, U9: a plain folder's project, as sminos derives it
 import type { MachineRef } from '../src/shared/machine/ref';
+import { REMOTE_INPUT_MAX } from '../src/shared/machine/keys-away';
 import { REMOTE_ACT_PENDING_MS, REMOTE_ATTACH_PENDING_MS } from '../src/shared/machine/remote-pending';
 import { worktreeDirName } from '../src/shared/sessions/worktree';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
+import { shellQuoted } from './support/connector-direct-checks';
 import { startRemoteScene, B_NAME, type RemoteScene } from './support/remote-scene';
 import { NativeRoute } from '../test/support/rw/route'; // RW9 F4: a slow way to B
 import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
@@ -198,7 +200,7 @@ const mainLines = new WeakMap<Page, string[]>();
 function keepMainLines(launch: MawsLaunch): void {
   const lines: string[] = [];
   mainLines.set(launch.page, lines);
-  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|^quit-guard: /.test(line)));
+  const keep = (chunk: Buffer) => lines.push(...chunk.toString('utf8').split('\n').filter((line) => /\[(machines|dev-org|org|org-feed|lane-b)\]|\[intents\] wait: |^quit-guard: /.test(line)));
   launch.app.process().stdout?.on('data', keep);
   launch.app.process().stderr?.on('data', keep);
 }
@@ -2430,6 +2432,52 @@ for (const carrier of ['relay', 'direct'] as const) {
         [took.folderKeyMedian, took.folderKeyP95] = (await echoes(terminal)) as [number, number];
       });
 
+      await test.step('a refused paste sends no bytes, not even its brackets, and the terminal says why', async () => {
+        // Record the actual bytes at B, before line editing could hide a partial paste. Only a, b and q should arrive.
+        const reader = join(root, 'input.mjs');
+        const log = join(root, 'input.log');
+        writeFileSync(reader, `import { appendFileSync } from 'node:fs';
+process.stdin.setRawMode(true);
+process.stdin.on('data', bytes => {
+  appendFileSync(process.argv[2], bytes);
+  if (bytes.includes(113)) {
+    process.stdin.setRawMode(false);
+    process.stdin.pause();
+    process.stdout.write('\\x1b[?2004lDone\\r\\n');
+  }
+});
+process.stdout.write('\\x1b[?2004hReady for input\\r\\n');
+`);
+        await typeInTerminal(page, terminal, [process.execPath, reader, log].map(shellQuoted).join(' '));
+        await answers(terminal, 'Ready for input', 'B reads raw bytes with bracketed paste on');
+        const received = () => existsSync(log) ? readFileSync(log, 'utf8') : '';
+        const strip = tool().getByRole('status', { name: 'keys not sent' });
+        const paste = (bytes: number) => tool().locator(`[data-terminal-id="${terminal}"] textarea`).evaluate((target, size) => {
+          const data = new DataTransfer();
+          data.setData('text/plain', 'é'.repeat(size / 2));
+          target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }, bytes);
+        const start = performance.now();
+        await paste(REMOTE_INPUT_MAX + 2);
+        await expect(strip).toContainText(`Paste not sent. Paste less than ${REMOTE_INPUT_MAX / 2 ** 20} MiB at a time.`);
+        took.pasteRefused = Math.round(performance.now() - start);
+        await picture('11-paste-too-large');
+        await page.keyboard.press('a');
+        await expect(strip).toHaveCount(0);
+        await expect.poll(received).toBe('a');
+        for (const way of ways) way.cut();
+        await page.keyboard.press('b'); // waiting for B, so even a paste exactly at the limit no longer fits
+        await paste(REMOTE_INPUT_MAX - 12); // xterm adds the two six-byte markers
+        await expect(strip).toContainText(`Input not sent. Wait for ${B_NAME} to catch up.`);
+        for (const way of ways) way.restore();
+        await expect.poll(received, { timeout: 30_000 }).toBe('ab');
+        await picture('12-input-full');
+        await page.keyboard.press('q');
+        await expect(strip).toHaveCount(0);
+        await answers(terminal, 'Done', 'B has finished reading');
+        expect(received()).toBe('abq');
+      });
+
       type Tab = { tabId: string; url: string; title: string; machine?: string; suspended: boolean; loadError: unknown; failed: unknown };
       let owner: { chat: string; machine?: MachineRef } = { chat: (await invoke<{ intents: { appSessionId: string }[] }>(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId };
       const tabNow = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: owner.chat }, owner.machine)).tabs[0];
@@ -3358,6 +3406,17 @@ for (const carrier of ['relay', 'direct'] as const) {
         await s.page.waitForTimeout(3_000);
         expect(await s.written(app), 'not sent by itself').toHaveLength(0);
         await s.shot(`7-unsent-${names[i]}`);
+        if (i === 1) {
+          // The old upload request names only the session. After the cut, B must still know where it started.
+          const folder = join(s.bHome, names[i]!);
+          renameSync(folder, `${folder}.original`);
+          mkdirSync(folder);
+          const answer = await invoke(s.page, 'files.upload', { appSessionId: app, files: [{ name: 'loose.txt', bytes: 'YQ==' }] }, b.ref);
+          expect(answer).toMatchObject({ status: 'refused', reason: expect.stringContaining('folder') });
+          expect(existsSync(join(folder, '.claude'))).toBe(false);
+          renameSync(folder, `${folder}.replacement`);
+          renameSync(`${folder}.original`, folder);
+        }
         await composerOf(s.page).click();
         await s.page.keyboard.press('Enter');
         await inTheChat(i, app);
@@ -3503,16 +3562,23 @@ async function terminalPanel(opts: { root: string; aUserData: string }, held: He
   git(checkout, 'add', '.');
   git(checkout, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-q', '-m', 'first');
   writeFileSync(join(checkout, 'kept.txt'), 'as committed\nand one more line\n');
+  const home = join(opts.root, 'b-home');
+  mkdirSync(home);
+  writeFileSync(join(home, 'outside.txt'), 'Outside the checkout on B.\n');
   const rows = [terminalRow(1, 'user', 'What changed here?', checkout), terminalRow(2, 'assistant', PANEL_REPLY, checkout)];
   const scene = (held.scene = await startRemoteScene({
     scratch: join(opts.root, 'scene'),
     aUserData: opts.aUserData,
-    b: { prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, rows) }, // B's index keeps its record from here
+    b: { env: { HOME: home }, prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, rows) }, // B's index keeps its record from here
   }));
   scene.sminos.laneA(PROJECT, { engine: PANEL_TERMINAL.engine, title: PANEL_TERMINAL.title, cwd: checkout, owners: [scene.member], launch: PANEL_TERMINAL.launch, main: rows, agents: {}, subagents: [] });
-  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
-  keepMainLines(a);
-  const { page } = a;
+  const openLog = join(opts.root, 'opened-on-a');
+  const launch = async (direct: boolean) => {
+    const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept', MAWS_E2E_OPEN_LOG: openLog } }));
+    keepMainLines(a);
+    return a.page;
+  };
+  const page = await launch(false);
   const { b } = scene;
   const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-3000)}`;
   await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
@@ -3524,7 +3590,7 @@ async function terminalPanel(opts: { root: string; aUserData: string }, held: He
   await expect(row).toBeVisible({ timeout: 30_000 });
   await row.click();
   await quoting(expect(chatText(page, PANEL_REPLY).first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
-  return { page, checkout, said };
+  return { page, checkout, said, scene, launch, openLog, home };
 }
 
 test('the right sidebar of B’s terminal session: its folder, branch, files and changes from B, live, and a file read and saved there', async () => {
@@ -3532,7 +3598,19 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-la-panel-'));
   const held: Held = { scene: null, a: null };
   try {
-    const { page, checkout, said } = await terminalPanel({ root, aUserData }, held);
+    const { page, checkout, said, scene, launch, openLog, home } = await terminalPanel({ root, aUserData }, held);
+    const { b } = scene;
+    const engine = PANEL_TERMINAL.engine;
+    const first = 'Check the changes in the notes';
+    const addition = ' and the checklist';
+    const draft = first + addition;
+    const shots = join(REPO_ROOT, 'test-results', 'rw10-g9');
+    const kept = async (at: Page) => JSON.stringify(await invoke(at, 'session.drafts.get', { appSessionId: engine }, b.ref).catch(() => null));
+    const picture = async (at: Page, name: string, theme: 'dark' | 'light') => {
+      await invoke(at, 'settings.set', { theme });
+      await expect(at.locator('html')).toHaveAttribute('data-theme', theme);
+      await at.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+    };
     const files = surface(page, 'files');
     const treeRow = (path: string) => files.locator(`[role="treeitem"][data-kind][data-path="${path}"]`);
 
@@ -3540,6 +3618,32 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
       const card = await unfoldSessionCard(page, 'Environment');
       await quoting(expect(card.getByTestId('card-folder'), 'the card of the record B gave').toHaveText(checkout, { timeout: 60_000 }), said);
       await quoting(expect(cardHeading(card), 'the branch, read on B, in the heading too').toHaveText(`${B_NAME} · trunk`, { timeout: 60_000 }), said);
+    });
+
+    await test.step('RW10 G9: the terminal’s branch and @ files over the relay; keep the draft across a cut', async () => {
+      const location = main(page).getByRole('button', { name: `Location ${checkout}` });
+      await quoting(expect(location).toContainText('trunk', { timeout: 30_000 }), said);
+      await composerOf(page).click();
+      const started = Date.now();
+      await page.keyboard.type('@kept');
+      const file = page.getByRole('option', { name: 'kept.txt', exact: true });
+      await quoting(expect(file).toBeVisible({ timeout: 30_000 }), said);
+      console.log(`[rw10-g9] relay: @kept to choice, ms ${Date.now() - started}`);
+      for (const theme of ['dark', 'light'] as const) await picture(page, 'mention', theme);
+      await file.click();
+      await expect(composerOf(page)).toContainText('kept.txt');
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type(first);
+      await expect.poll(() => kept(page), { timeout: 30_000 }).toContain(first);
+      scene.aHub.cut();
+      await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 60_000 }).not.toBe('up');
+      await expect(composerOf(page)).toContainText(first);
+      await composerOf(page).focus();
+      await page.keyboard.press('ControlOrMeta+End');
+      await page.keyboard.type(addition);
+      await expect(composerOf(page)).toContainText(draft);
+      scene.aHub.restore();
+      await expect.poll(() => kept(page), { timeout: 60_000 }).toContain(draft);
     });
 
     await test.step('Files: B’s checkout, a file made there meanwhile, and one read and saved on B', async () => {
@@ -3565,6 +3669,36 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
     await test.step('Source control: B’s uncommitted files', async () => {
       await openSurface(page, 'Source control');
       await quoting(expect(surface(page, 'source-control').locator('[data-scm-part="uncommitted"] [data-scm-count]'), 'kept.txt and later.txt').toHaveText('2', { timeout: 60_000 }), said);
+    });
+
+    await test.step('RW10 G9: restart on the direct route, open a file outside the folder, and open a copy here', async () => {
+      await held.a!.cleanup();
+      const again = await launch(true);
+      await expect.poll(async () => (await machineOf(again, b.ref))?.carrier, { timeout: 60_000 }).toBe('direct');
+      await mainTabById(again, `session:${addressOf(b.ref, engine)}`).click();
+      await expect(composerOf(again)).toContainText(draft, { timeout: 60_000 });
+      const local = Date.now();
+      await b.request('session.terminalDraft.get', { session: engine });
+      const direct = Date.now();
+      expect(await kept(again)).toContain(draft);
+      console.log(`[rw10-g9] one warm terminal draft read, ms: host socket ${direct - local}, direct from window ${Date.now() - direct}`);
+      await expect.poll(() => menuEnabled(held.a!.app, 'file.open')).toBe(true);
+      await menu(held.a!.app, 'file.open');
+      const chooser = again.getByRole('dialog', { name: `Open a file on ${B_NAME}` });
+      const choice = chooser.getByRole('button', { name: 'outside.txt', exact: true });
+      await expect(choice).toBeVisible({ timeout: 60_000 });
+      for (const theme of ['dark', 'light'] as const) await picture(again, 'chooser', theme);
+      await choice.click();
+      await chooser.getByRole('button', { name: 'Open', exact: true }).click();
+      const path = join(home, 'outside.txt');
+      await expect(sideColumn(again).locator(`[data-file-viewer][data-path="${path}"] .cm-content`)).toContainText('Outside the checkout on B.', { timeout: 60_000 });
+      const started = Date.now();
+      await invoke(again, 'remote.openCopy', { machine: b.ref, source: { appSessionId: engine, path } }, b.ref);
+      const copy = readFileSync(openLog, 'utf8').split('\n').find((line) => line.endsWith('/outside.txt'));
+      expect(copy).toContain(`/maws-remote-copies/${b.ref}/`);
+      expect(readFileSync(copy!, 'utf8')).toBe(readFileSync(path, 'utf8'));
+      console.log(`[rw10-g9] direct: outside file to local copy, ms ${Date.now() - started}`);
+      rmSync(dirname(copy!), { recursive: true, force: true });
     });
   } finally {
     await held.a?.cleanup();
@@ -3908,7 +4042,19 @@ test('RW5, MAWS started again with B away: the conversation of B’s session is 
       await page.keyboard.type('And what next?');
       await page.keyboard.press('Enter');
       const wait = line.getByRole('button', { name: `Send when ${B_NAME} is back` });
-      await quoting(expect(wait, 'the line and its button').toBeVisible({ timeout: 15_000 }), () => mainSaid(page));
+      await quoting(expect(wait, 'the line and its button').toBeVisible({ timeout: 15_000 }), async () => {
+        const lines = await line.evaluateAll((rows) => rows.map((row) => ({
+          stands: row.getAttribute('data-stands'),
+          status: row.querySelector('[role="status"]')?.textContent,
+          buttons: Array.from(row.querySelectorAll('button'), (button) => button.textContent),
+          wait: row.getAttribute('data-wait'),
+        })));
+        const decisions = mainLines.get(page)?.filter((entry) => entry.includes('[intents] wait:'));
+        const book = await invoke<{ intents: { stands: string; waitable: boolean; hidden: boolean }[] }>(page, 'intent.list', undefined)
+          .then(({ intents }) => intents.map(({ stands, waitable, hidden }) => ({ stands, waitable, hidden })))
+          .catch(() => 'unavailable');
+        return `lines: ${JSON.stringify(lines)}; main: ${JSON.stringify(book)}; wait decisions: ${decisions?.join(' → ') || 'none'}\n${mainSaid(page)}`;
+      });
       await wait.click();
       await expect(line.getByRole('status')).toHaveText(new RegExp(`^Waits for ${B_NAME} until `), { timeout: 10_000 });
     });
