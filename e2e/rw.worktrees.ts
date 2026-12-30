@@ -1,5 +1,5 @@
 // RW10 G10 P6: A asks from a listed row; only B has a session, with its own Git repository and profile.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -31,7 +31,7 @@ for (const carrier of ['direct', 'relay'] as const) {
       const data = join(root, 'data');
       const files = join(data, 'Trash', 'files');
       mkdirSync(files, { recursive: true });
-      const trash = process.platform === 'linux' ? { XDG_DATA_HOME: data } : { MAWS_E2E_TRASH_DIR: files };
+      const trash: Record<string, string> = process.platform === 'linux' ? { XDG_DATA_HOME: data } : { MAWS_E2E_TRASH_DIR: files };
       await repo.git('branch', 'only-on-b');
       const target = repo.path('.claude/worktrees/notes');
       const source = new SideJournal(SOURCE, cwd);
@@ -119,15 +119,35 @@ for (const carrier of ['direct', 'relay'] as const) {
         await expect(tab).toBeVisible({ timeout: 30_000 });
         const path = join(b.claudeConfigDir, 'projects', slugOf(cwd), `${SOURCE}.jsonl`);
         const original = readFileSync(path);
-        await (await menu(del)).click();
         const dialog = page.getByRole('dialog');
+        if (carrier === 'direct' && process.platform === 'linux') {
+          const held = join(data, 'saved-files');
+          renameSync(files, held);
+          writeFileSync(files, 'not a directory');
+          await (await menu(del)).click();
+          await quoting(expect(dialog.getByText(/can’t use its Trash/)).toBeVisible({ timeout: 30_000 }), said);
+          await expect(dialog.getByRole('checkbox')).toBeDisabled();
+          await dialog.getByRole('button', { name: 'Cancel' }).click();
+          expect(await status(app)).toMatchObject({ process: 'ready' });
+          unlinkSync(files);
+          renameSync(held, files);
+        }
+        await (await menu(del)).click();
         const stop = dialog.getByRole('button', { name: 'Stop and delete' });
         await quoting(expect(stop).toBeVisible({ timeout: 30_000 }), said);
         await expect(stop).toBeDisabled();
         await expect(dialog.getByText(/B’s Trash/)).toBeVisible();
         await dialog.getByRole('checkbox').check();
         await picture('delete-conversation');
+        if (carrier === 'relay') route.dropReplies();
         await stop.click();
+        if (carrier === 'relay') {
+          await expect.poll(() => b.request('session.get', { appSessionId: app }), { timeout: 30_000 }).toBeNull();
+          await expect.poll(() => route.droppedBytes).toBeGreaterThan(0);
+          await expect(dialog).toBeVisible();
+          route.cut();
+          route.restore();
+        }
         await quoting(expect(dialog).toBeHidden({ timeout: 30_000 }), said);
         await expect(tab).toBeHidden();
         await expect(row).toBeHidden();

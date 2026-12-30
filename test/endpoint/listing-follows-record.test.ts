@@ -116,8 +116,7 @@ it('a deleted record takes both listings, even while the member report stands', 
   await until(() => said(hubListing(f, app)) !== null, 'the listing');
   expect(await channelListing(b, app)).not.toBeNull();
   h.index.sessions.remove(app);
-  await until(() => said(hubListing(f, app)) === 'withdrawn', 'the deletion', FOLLOWS_WITHIN_MS);
-  expect(await channelListing(b, app)).toBeNull();
+  await expect.poll(() => surfaces(f, b, app), { timeout: FOLLOWS_WITHIN_MS, interval: 100 }).toEqual({ channel: 'withdrawn', hub: 'withdrawn' });
 });
 
 /** What a listing says, for comparing: withdrawn, or listed with its title; null for no listing at all. */

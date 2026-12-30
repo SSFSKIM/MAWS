@@ -59,10 +59,12 @@ export function DeleteDialog({ appSessionId }: { appSessionId: AppSessionId }) {
     };
   }, [appSessionId]);
 
-  if (record === null) return <Sheet title="Delete conversation">{unavailable ?? readError ?? 'Reading the session…'}</Sheet>;
   const shown = preview && 'answer' in preview ? preview.answer.shown : undefined;
+  const changed = shown !== undefined && shown.conversation !== record?.engineSessionId;
+  if (changed && acknowledged) setAcknowledged(false);
+  if (record === null) return <Sheet title="Delete conversation">{unavailable ?? readError ?? 'Reading the session…'}</Sheet>;
   const live = machine === null ? localLive : shown?.launch != null;
-  const ready = unavailable === null && (machine === null || shown !== undefined);
+  const ready = !changed && unavailable === null && (machine === null || shown !== undefined);
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -86,6 +88,8 @@ export function DeleteDialog({ appSessionId }: { appSessionId: AppSessionId }) {
         {/* the word cut (N180): the read is a quiet spinner, standing only while the preview is out */}
         {preview === null ? (
           <QuietSpinner label={DELETE_WORDS.reading} />
+        ) : changed ? (
+          <p className="m-0 text-ui-sm text-danger">The conversation changed. Close this dialog and check it again.</p>
         ) : 'answer' in preview ? (
           <p className="m-0 text-fg-muted">{deletionWords(preview.answer, machine)}</p>
         ) : (

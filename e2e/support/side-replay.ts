@@ -314,6 +314,12 @@ export class SideJournal {
     this.push('in', { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
   }
 
+  // RW10 G10: the engine's models, as its handshake lists them, for the next `count` that ask
+  models(count: number): void {
+    const initialized = rowsOf('test/fixtures/engine/replay-handshake.jsonl').map((r) => r.frame as { response?: { response?: { models?: unknown } } }).find((frame) => frame.response?.response?.models !== undefined)!;
+    for (let k = 0; k < count; k += 1) this.read({ subtype: 'list_models' }, { models: initialized.response!.response!.models });
+  }
+
   // RW10 G10: the same, answered with an error (a checked `mcp_call`'s only answer)
   refused(request: Frame, error: string): void {
     const requestId = this.uuid();

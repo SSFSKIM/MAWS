@@ -5,7 +5,7 @@ import { registerIndexHandlers } from '../../src/services/index/register';
 import { registerSessionServiceHandlers } from '../../src/services/sessions/service-register';
 import { sessionIdFor, summary } from '../support/index-fixture';
 import { SessionHarness } from '../support/session-harness';
-import { act, done, makeOrg, openRemote, startEndpoint, stopAll, waitFor, type Fixture, type Org, type Remote } from './sub-harness';
+import { act, done, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -56,16 +56,34 @@ describe('Delete conversation from another machine', () => {
     expect(await preview(a)).toMatchObject({ ok: true, output: { transcript, shown: args.shown } });
     expect(await act(a, remove(a, { appSessionId, stopIfLive: false }))).toBe('malformed');
     const request = remove(a);
-    expect(await act(a, request)).toBe('ok');
-    expect(await done(a, request)).toMatchObject({ state: 'done', result: { status: 'deleted' } });
-    expect(h.index.sessions.get(appSessionId)).toBeNull();
-    expect(existsSync(transcript)).toBe(false);
     const query = async (r: Remote) => {
+      const from = r.inbox.length;
       await r.channel.send({ t: 'query', opId: request.opId, opCreated: request.opCreated, executor: 'machine' });
-      return waitFor(r, (m) => m.t === 'queried' && m.opId === request.opId, 'the delete receipt');
+      return waitFor(r, (m) => m.t === 'queried' && m.opId === request.opId, 'the delete receipt', from);
     };
-    expect(await query(a)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { status: 'deleted', trashed: [] } } });
     const b = await openRemote(f, org.b1, org.B);
+    // Between the commit and the ledger receiving its result, the target row no longer exists.
+    const run = f.spine.handlers.get('session.delete')!;
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    f.spine.handlers.set('session.delete', async (...args) => {
+      const answer = await run(...args);
+      await gate;
+      return answer;
+    });
+    try {
+      expect(await act(a, request)).toBe('ok');
+      await until(() => h.index.sessions.get(appSessionId) === null, 'the delete committed');
+      expect(existsSync(transcript)).toBe(false);
+      expect(await query(b)).toMatchObject({ state: 'refused' });
+      const pending = await query(a);
+      expect(pending).toMatchObject({ state: 'in-progress' });
+      expect(pending).not.toHaveProperty('outcome');
+    } finally {
+      finish();
+    }
+    expect(await done(a, request)).toMatchObject({ state: 'done', result: { status: 'deleted' } });
+    expect(await query(a)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { status: 'deleted', trashed: [] } } });
     expect(await query(b)).toMatchObject({ state: 'refused' });
     expect(h.trashed).toEqual([transcript]);
   });

@@ -15,10 +15,10 @@ import { isTranscriptMissing } from '@shared/ipc/schema/fs';
 import { EffortSchema } from '@shared/engine/launch-spec';
 import { resolveStorePaths, slugOf } from '../../engine-host/fs/paths';
 import type { ProjectStore } from '../index/projects';
-import { emptyProgress, HostError, hostCall, realOrSelf, reservationOf } from './context';
+import { emptyProgress, HostError, hostCall, isUnknownSession, realOrSelf, reservationOf } from './context';
 import { describeConversation, enumerateConversation, type DeletionManifests } from './delete-manifest';
 import { canonicalPath, holderAuthority } from './holders';
-import type { Setup } from './setup-steps';
+import { messageOf, type Setup } from './setup-steps';
 
 export function recordOf(s: Setup, appSessionId: AppSessionId): SessionRecord {
   const record = s.sessions.get(appSessionId);
@@ -85,14 +85,20 @@ export async function deleteRecord(
   const seen = recordOf(s, appSessionId);
   if (shown && seen.engineSessionId !== shown.conversation) throw new Error(DELETE_CHANGED);
   let verdict = await authorityOf(s, seen);
-  const live = shown && await reservationOf(s.dispatch, appSessionId);
-  if (shown && ((live?.launchId ?? null) !== shown.launch || (live && live.engineSessionId !== shown.conversation))) throw new Error(DELETE_CHANGED);
+  if (shown) {
+    if ((shown.launch !== null) !== (verdict.live === 'self')) throw new Error(DELETE_CHANGED);
+    const live = await reservationOf(s.dispatch, appSessionId);
+    if ((live?.launchId ?? null) !== shown.launch || (live && live.engineSessionId !== shown.conversation)) throw new Error(DELETE_CHANGED);
+  }
   if (verdict.live === 'foreign') return { status: 'held', holder: verdict.holder };
   if (verdict.live === 'self') {
     if (!stopIfLive) return { status: 'live' };
-    if ((await reservationOf(s.dispatch, appSessionId)) !== null) {
-      if (shown && !shown.launch) throw new Error(DELETE_CHANGED);
-      const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive', ...(shown && { shown }) });
+    // A launch shown running must be stopped by this press. If it has gone, the bound stop refuses.
+    if (shown || (await reservationOf(s.dispatch, appSessionId)) !== null) {
+      const stopped = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive', ...(shown && { shown }) }).catch((error: unknown) => {
+        if (shown && isUnknownSession(error)) throw new Error(DELETE_CHANGED);
+        throw error;
+      });
       if (stopped.skipped) throw new Error(DELETE_CHANGED);
       if (!stopped.exited) return { status: 'stop_unconfirmed', detail: 'the session has not exited yet; try again in a moment' };
     }
@@ -108,7 +114,8 @@ export async function deleteRecord(
 
   const existing = await io.manifests.get(appSessionId);
   const paths = record.engineSessionId === null ? [] : await enumerateConversation(projectDirOf(s, record), record.engineSessionId);
-  const manifest = { appSessionId, engineSessionId: record.engineSessionId, paths, trashed: existing?.trashed ?? [], createdAt: existing?.createdAt ?? s.now() };
+  const previous = existing?.engineSessionId === record.engineSessionId ? existing.trashed : [];
+  const manifest = { appSessionId, engineSessionId: record.engineSessionId, paths: [...new Set([...previous, ...paths])], trashed: previous, createdAt: existing?.createdAt ?? s.now() };
   await io.manifests.put(manifest);
   // board 940: the record is the one checked, read right before the first move to the Trash (no await between)
   const now = s.sessions.get(appSessionId);
@@ -117,18 +124,29 @@ export async function deleteRecord(
     return { status: 'stop_unconfirmed', detail: UNSETTLED };
   }
   const trashed: string[] = [];
+  const interrupted = async (path: string, error: unknown): Promise<DeleteOutcome> => {
+    const moved = [...new Set([...previous, ...trashed])];
+    try {
+      await io.manifests.put({ ...manifest, trashed: moved });
+    } catch (failure) {
+      s.log(`could not update the deletion of ${appSessionId}: ${messageOf(failure)}`);
+    }
+    return { status: 'partial', trashed: moved, failed: { path, error: messageOf(error) } };
+  };
   for (const path of paths) {
     try {
       await io.trash(path);
     } catch (error) {
-      await io.manifests.put({ ...manifest, trashed: [...manifest.trashed, ...trashed] });
-      return { status: 'partial', trashed, failed: { path, error: error instanceof Error ? error.message : String(error) } };
+      return interrupted(path, error);
     }
     trashed.push(path);
   }
-  await hostCall(s.dispatch, 'session.forget', { appSessionId }); // a failure keeps the manifest: a retry finishes
-  s.sessions.remove(appSessionId);
-  await io.manifests.remove(appSessionId);
+  try {
+    await hostCall(s.dispatch, 'session.forget', { appSessionId });
+    s.sessions.remove(appSessionId);
+  } catch (error) {
+    return interrupted('', error); // no path failed: only retiring the session remains
+  }
   return { status: 'deleted', trashed };
 }
 

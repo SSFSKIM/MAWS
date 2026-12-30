@@ -393,9 +393,6 @@ describe('dialogs', () => {
     expect([...fake.machines('session.list')].sort()).toEqual([OTHER_MACHINE, TEST_MACHINE].sort());
   });
 
-  // P5 O7 M8 ("The offer audit and its contract"): deleting is declared not offered on another machine its sessions reach
-  // over RL2 (REMOTE_UNAVAILABLE), so Delete… stays greyed with those words. The UX wave, U9 (S-02, A9): Unarchive is
-  // offered there now, for a machine whose build lists `rl2.session-acts`, and returns the session to this sidebar at once
   describe('of a machine reached over RL2', () => {
     const tmp = project(addressOf(OTHER_MACHINE, 'tmp'), 0, { discovered: true, org: { key: `folder:${OTHER_MACHINE}:tmp` as OrgKey, name: 'tmp', source: 'folder', smnsId: null } });
     const THERE = addressOf(OTHER_MACHINE, BARE_IDLE1);
@@ -406,17 +403,55 @@ describe('dialogs', () => {
       useSessions.setState({ listedMachines: new Set(), listed: new Map() });
       useMachines.setState({ roster: 'unread', machines: new Map() });
     });
-    it('uses the remote preview even if no tab here holds a process, and sends the launch it actually shows', async () => {
+    const current = record(BARE_IDLE1);
+    const shown = { conversation: current.engineSessionId!, launch: 'launch-on-studio' };
+    const openDelete = (outcome: unknown) => {
       studio({ capabilities: [DELETE_CONVERSATION_CAPABILITY], owner: true });
-      const shown = { conversation: 'conversation', launch: 'launch-on-studio' };
       withMain({
-        'session.get': () => record(BARE_IDLE1),
+        'session.get': () => current,
         'session.deletions.preview': () => ({ shown, transcript: '/studio/session.jsonl', subagents: 0, recordings: 0, paths: 1, store: '~/.claude' }),
-        'session.delete': () => ({ status: 'deleted', trashed: ['/studio/session.jsonl'] }),
+        'session.delete': () => outcome,
       });
       render(<SessionDialogs />);
       act(() => openDialog({ kind: 'delete', appSessionId: THERE }));
-      const button = await screen.findByRole('button', { name: 'Stop and delete' });
+      return screen.findByRole('button', { name: 'Stop and delete' });
+    };
+
+    it('refuses a preview of another conversation and requires a fresh check when the record catches up', async () => {
+      const show = (session: typeof current) => act(() => useSessions.setState({ records: new Map([[THERE, { ...session, appId: THERE }]]) }));
+      const stale = record(BARE_IDLE2, { title: { text: 'Old conversation', source: 'user' } });
+      show(stale);
+      const button = await openDelete({ status: 'deleted', trashed: [] });
+      const check = screen.getByRole('checkbox');
+      expect(check).toHaveProperty('disabled', true);
+      expect(screen.getByText(/conversation changed/i)).toBeTruthy();
+      show(current);
+      await userEvent.click(check);
+      expect(button).toHaveProperty('disabled', false);
+      show(stale);
+      await userEvent.click(button);
+      expect(fake.invoked('session.delete')).toEqual([]);
+      show(current);
+      expect(check).toHaveProperty('checked', false);
+      expect(button).toHaveProperty('disabled', true);
+    });
+
+    it.each([
+      { trashed: [], path: '/recording.cast', progress: /nothing (was )?moved/i },
+      { trashed: ['/recording.cast'], path: '/session.jsonl', progress: /moved 1/i },
+      { trashed: ['/session.jsonl'], path: '', progress: /conversation (was |is )?(moved to|in) .*Trash/i },
+    ])('says what moved and why deletion stopped at "$path"', async ({ trashed, path, progress }) => {
+      const button = await openDelete({ status: 'partial', trashed, failed: { path, error: 'EPERM' } });
+      await userEvent.click(screen.getByRole('checkbox'));
+      await userEvent.click(button);
+      const words = (await screen.findByText(/Finish deleting .*Studio/)).textContent;
+      expect(words).toMatch(progress);
+      expect(words).toContain('EPERM');
+      if (path) expect(words).toContain(path);
+    });
+
+    it('uses the remote preview even if no tab here holds a process, and sends the launch it actually shows', async () => {
+      const button = await openDelete({ status: 'deleted', trashed: ['/studio/session.jsonl'] });
       expect(button).toHaveProperty('disabled', true);
       expect(screen.getByText(/Studio’s Trash/)).toBeTruthy();
       await userEvent.click(screen.getByRole('checkbox'));
