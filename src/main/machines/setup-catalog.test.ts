@@ -53,6 +53,17 @@ it('goes with this Mac’s own marketplace where it has it, its branch too, and 
   expect(from({ present: true }, undefined, look([own]), [market('tide-tools', 'moved/plugins')])).toEqual(['source']);
 });
 
+it('never trades this Mac’s pinned marketplace for the default branch under the same locator', () => {
+  const own = market('tide-tools', 'tide-tools/plugins', 'github', 'next');
+  const ordinary = market('tide-tools', 'tide-tools/plugins');
+  const pinned = look([own]);
+  expect(from({ present: true }, look([ordinary]), pinned, [own])).toEqual(['other-marketplace']);
+  expect(from({ present: true }, pinned, pinned, [own])).toEqual([marketplaceWord(mark, pinned.marketplaces.rows[0])]);
+  expect(from({ present: true }, pinned, pinned, [ordinary]), 'it moved since the look').toEqual(['source']);
+  expect(from({ present: true }, look([ordinary])), 'it was listed here, but went away').toEqual(['source']);
+  expect(from({}, look([ordinary]), pinned, [own]), 'the catalog is behind').toEqual(['other-marketplace']);
+});
+
 it('is refused as anything of this Mac’s is: a folder, an address with a sign-in, one that is no address', () => {
   expect([from({ marketplaceSource: '/Users/me/market' }), from({ marketplaceSource: 'https://me:secret@git.example/plugins' }), from({ marketplaceSource: 'https://git.example/plugins?token=secret' }), from({ marketplaceSource: 'anthropic-plugin-directory' })]).toEqual([['folder'], ['sign-in'], ['sign-in'], ['source']]);
 });
