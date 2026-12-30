@@ -38,6 +38,7 @@ import { useSessions } from '../stores/sessions';
 import { startSavedCopies } from '../lane-b/saved-copy'; // RW5
 import { startLiveWords } from '../lane-b/live-word'; // the UX wave, U9 (S-05)
 import { applyRemoteTerminal } from '../lane-a/terminal-records';
+import { resumeRemoteDraft } from '../lane-b/remote-drafts';
 import { forgetMachineContent, forgetMoved, forgetSessionContent } from '../lane-b/access-forget'; // RW4
 import { applyRemoteSession, applyRemoteView, holdsRemoteStatus, keepsRemoteStatus, remoteViewOf } from '../lane-b/remote-session'; // P5 O7 M2; RW4: a session's view
 import { machineOfRow, selectOrgIndex, setKeyOfProject, successorOf, type RowKey } from '../stores/org-projects'; // P5 O6 M5; the project registry: successorOf
@@ -273,6 +274,7 @@ export function connectShell(
       // RW5: what it was doing as it was last seen says nothing of now; its stream brings the status, before the mark
       if (word.view?.kept === true && remoteViewOf(word.appSessionId)?.kept !== true) sessions().forgetStatuses(machineOf(word.appSessionId), (appSessionId) => appSessionId !== word.appSessionId);
       applyRemoteView(word);
+      if (word.view?.state === 'current' && word.view.verifies && !word.view.kept && word.watch !== undefined) resumeRemoteDraft(client, word.appSessionId);
       if (word.watch !== undefined || word.view?.reason !== 'removed') return;
       flushNow(); // what came before it is not applied after
       forgetSessionContent(word.appSessionId, stores);

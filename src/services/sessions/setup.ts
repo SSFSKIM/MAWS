@@ -180,8 +180,8 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     // worktree
     const location = run.intent.location!; // the start guards refused an intent with no location (New chat, 2026-10-01)
     let worktree: SessionRecord['worktree'] = null;
-    const within = await startFolder(s, attempt.within, location.kind !== 'directory'); // RW9 F6
-    await within.stands('worktree');
+    const selected = await startFolder(s, attempt.within, location.kind !== 'directory'); // RW9 F6
+    await selected.stands('worktree');
     if (location.kind === 'newWorktree') {
       if (run.intent.progress.worktree === null) {
         run.event('worktree', `Creating worktree ${location.name}`);
@@ -199,7 +199,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
           throw new SetupFailure('worktree', messageOf(error));
         }
         await run.progress({ worktree: { path: info.path, branch: info.branch, head: info.head, createdHere: true } });
-        await within.stands('worktree');
+        await selected.stands('worktree');
       }
       const w = run.intent.progress.worktree!;
       cwd = w.path;
@@ -212,6 +212,11 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     } else {
       cwd = await realOrSelf(location.path);
     }
+
+    // A path-only spawn has no folder word, and a new worktree's word names its parent. Bind the actual launch
+    // directory before trust or launch, for the first message's files even when an older app sends them (RW10 G6).
+    const ownStart = run.intent.launchedBy && (!attempt.within || worktree) ? await s.folders?.()?.forLaunch(cwd) : null;
+    const within = ownStart ? await startFolder(s, ownStart.folder, false) : selected;
 
     // trusting
     run.phase = 'trusting';
@@ -251,6 +256,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
       firstPrompt: intent.lineage?.kind === 'side-thread' ? sideThreadTitle(intent.lineage, intent.message?.display ?? null) : (intent.message?.display ?? null),
       lineage: intent.lineage ?? null, // E3 (X11): the record carries it before the engine runs
       ...(intent.launchedBy && { launchedBy: intent.launchedBy }), // P5 O7 M4: a remote spawn's requester, for O12's observer
+      ...(ownStart && { startFolder: ownStart.word }),
       ...mawsToolsOf(mawsTools), // board ticket 421 (D3): written once, only when it is not the full set
     });
     if (!created.ok) s.log(`a record already exists under ${appSessionId}; the launch reuses it`);
@@ -266,7 +272,8 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     const spec = decided.spec;
     // P2-C end
     await writeSpawnerProof(s, appSessionId, run.intent.launchedBy); // P5 O12 M11: before the launch that names it
-    await within.stands('launching'); // RW9 F6
+    await selected.stands('launching'); // RW9 F6
+    if (ownStart) await within.stands('launching');
     watch = new LaunchWatch(s, appSessionId);
     const answer = await launchOnHost(s, 'launching', { spec, ...launchScopeOf(s.sessions, intent.lineage ?? null) /* P2-E1: a side thread's ancestors' artifacts */ }, attempt.adopt === true);
     if (answer.status === 'relay_unreachable') throw new RelayFailure(answer.health);
@@ -281,7 +288,7 @@ export async function runIntentSetup(s: Setup, appSessionId: AppSessionId, attem
     const end = await watch.untilReady();
     if (end.kind === 'timeout') throw new WatchdogFailure();
     if (end.kind === 'exited') throw exitFailure(end.errors);
-    if (within.enter === undefined && location.kind === 'directory') await within.stands('launching'); // RW9 F6
+    if (within.enter === undefined && (location.kind === 'directory' || ownStart)) await within.stands('launching'); // RW9 F6
     if (unasked && end.status.trust.recorded !== true) s.log(`the engine did not record trust for ${trust.trustKey}; its next resume asks`);
 
     // binding

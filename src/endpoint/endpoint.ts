@@ -111,7 +111,7 @@ import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import { ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
 import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
@@ -925,7 +925,16 @@ export class Endpoint implements EndpointModule {
       if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
       return this.#services.dispatch(...request);
     };
-    this.ledgerNames = new LedgerNames({ dispatch, engineHostLedger: (closed) => this.#engineLedger(closed), log });
+    this.ledgerNames = new LedgerNames({
+      dispatch,
+      dir: () => {
+        if (this.#services === null) throw new Error('the endpoint has not started');
+        return this.#services.machine.stateDir;
+      },
+      engineLinked: () => this.#engineLinked,
+      engineHostLedger: (closed) => this.#engineLedger(closed),
+      log,
+    });
     // P5 O8 M6b: where a lane B listing's record is, one way for `record.policy` and the record acts (desk 632 P2)
     const placeListingRecord = (appSessionId: string) => placeRecord(appSessionId, { dispatch, log, members: this.rl10.members });
     this.leases = new Leases({
@@ -1172,6 +1181,7 @@ export class Endpoint implements EndpointModule {
       log,
     });
     this.calls = new Calls({
+      stillAdmitted: (channel) => this.channels.stillAdmitted(channel),
       standings, waits,
       dispatch,
       subscription: (channel, sub) => this.subscriptions.get(channel, sub),
@@ -1192,6 +1202,7 @@ export class Endpoint implements EndpointModule {
       now: this.deps.now, // P5 O7 M5c review 1: an acquisition's bound, on the gate's clock
       ...(options.acquireWithinMs === undefined ? {} : { acquireWithinMs: options.acquireWithinMs }),
       engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, // P5 O7 M8
+      engineHostOffers: (capability) => this.#services?.engineHostOffers(capability) ?? false, // RW10 X9
       setup,
       cursors: channelCursors,
       readerMoved: (member, appSessionId) => this.planeFeeds.readerMoved(member, appSessionId), // P5 O8 M6a: their other devices
@@ -1753,6 +1764,7 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.places') return this.#services?.engineHostOffers(ENGINE_PLACES_CAPABILITY) === true; // for the channel's whole life: a parked host is no older one
     if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
     if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
     if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;

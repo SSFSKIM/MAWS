@@ -7,6 +7,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { JSONContent } from '@tiptap/core';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Draft } from '@shared/ipc/schema/session';
+import { isRemoteLaneA, remoteMachineName } from '../../lane-a/remote-session';
+import { toast } from '../../stores/notices';
 import { readerRowsOf } from '../../lane-b/reader-rows';
 import { dropRemoteDraftSaves, lineHolds, loadRemoteDraft, resetRemoteDraftSaves, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft, unsavedRemoteDraft, withoutLine } from '../../lane-b/remote-drafts';
 import { draftGone } from '../../stores/intents'; // RW6
@@ -90,6 +92,7 @@ export function createDraftWriter(save: (draft: Draft | null) => void, options: 
 // there (../../lane-b/remote-drafts.ts) and the memory holds only what the machine doesn't: everything, for a machine that
 // refuses them (an endpoint older than M6a, ../../lane-b/reader-rows.ts), and a spawn's handed document until the first save.
 const remoteDrafts = new Map<AppSessionId, Draft>();
+const warned = new Set<AppSessionId>();
 /** RW11 H3: what this app's memory has of the session. */
 export const rememberedDraft = (appSessionId: AppSessionId): Draft | null => remoteDrafts.get(appSessionId) ?? null;
 /** RW6: the draft of that version leaves this app's memory; false: it is not there. */
@@ -100,6 +103,7 @@ export function forgetRemembered(appSessionId: AppSessionId, version: string): b
 export const resetRemoteDrafts = (): void => {
   remoteDrafts.clear();
   writtenIn.clear();
+  warned.clear();
   resetRemoteDraftSaves();
 }; // for suites
 // P5 O7 M4: a session spawned on another machine from a New chat tab takes that tab's document as its draft, whole (its
@@ -109,6 +113,10 @@ export function rememberRemoteDraft(appSessionId: AppSessionId, doc: ComposerDoc
 }
 export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null | Unread>; save(draft: Draft | null, replaces?: string | null): Promise<boolean>; took?(loaded: Draft | null): void }>(port: P, appSessionId: AppSessionId, remote: () => boolean, client: MawsBridge): P {
   const remember = (draft: Draft | null) => {
+    if (draft !== null && isRemoteLaneA(appSessionId) && !warned.has(appSessionId)) {
+      warned.add(appSessionId);
+      toast({ level: 'warning', text: `This draft stays in this window only. Update MAWS on ${remoteMachineName(appSessionId)} to keep it if this window closes.`, actions: [], dismissible: true });
+    }
     const before = remoteDrafts.get(appSessionId)?.updatedAt;
     if (before !== undefined && before !== draft?.updatedAt) draftGone(client, appSessionId, before); // RW6
     if (draft === null) remoteDrafts.delete(appSessionId);

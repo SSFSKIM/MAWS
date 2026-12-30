@@ -145,7 +145,7 @@ describe('OwnerChannelStore', () => {
 
   describe('marks', () => {
     const mark = (over: Partial<OwnerMarkRow> = {}): OwnerMarkRow => ({
-      id: `${a}:m1:0:q0`, appSessionId: a, kind: 'need-input', messageUuid: 'm1', blockIndex: 0, span: 0, grammar: 2, head: 'Which backend?', at: '2026-10-09T10:00:00.000Z',
+      id: `${a}:m1:0:q0`, appSessionId: a, conversation: null, kind: 'need-input', messageUuid: 'm1', blockIndex: 0, span: 0, grammar: 2, head: 'Which backend?', at: '2026-10-09T10:00:00.000Z',
       item: true, live: true, state: 'unanswered', answerText: null, answerOrigin: null, answerMembers: [], answeredAt: null, answerAttempts: [], readAt: null, stateChangedAt: '2026-10-09T10:00:00.000Z', ...over,
     });
 

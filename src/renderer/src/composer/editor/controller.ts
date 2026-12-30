@@ -15,14 +15,16 @@ import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
 import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, keepsFilesHere, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
-import { isRemoteLaneB } from '../../lane-b/remote-session';
+import { TERMINAL_UPLOAD_GAP } from '@shared/ipc/remote-unavailable';
+import { isRemoteLaneA } from '../../lane-a/remote-session';
+import { isOverRl2 } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
 import type { PressedBox } from '../../intents/press'; // RW6
 import { draftGone, holdsInPart, recordOfDraft } from '../../stores/intents'; // RW6
 import { useTranscriptStore } from '../../transcript';
 import { overlayHolding } from '../frame/close-focus';
-import { popupTakesKeys } from '../mentions/popup';
+import { popupTakesKeys, refreshPopupFolders } from '../mentions/popup';
 import { slashWidget } from '../mentions/widgets';
 import { openWidgetDialog } from '../WidgetDialog'; // W3 (C6)
 import { downscaleImage, fileBase64, imageRefusal, markPersisted } from './attachments';
@@ -214,7 +216,7 @@ export function ipcDrafts(client: MawsBridge, appSessionId: AppSessionId): Draft
 
 /** The session's stored draft, on whichever machine keeps it, for a caller with no box. */
 export const sessionDrafts = (client: MawsBridge, appSessionId: AppSessionId): DraftPort =>
-  rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isRemoteLaneB(appSessionId), client);
+  rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isOverRl2(appSessionId), client);
 
 // Nothing holds the keyboard: the page's body has it (or no element does).
 const focusIsOnThePage = () => document.activeElement === null || document.activeElement === document.body;
@@ -549,6 +551,7 @@ export class EditorController {
     const hadTranscript = this.inputs.hasTranscript;
     const commandsChanged = this.inputs.catalog !== inputs.catalog || this.inputs.widgets !== inputs.widgets;
     this.inputs = inputs;
+    if (this.editor && !this.editor.isDestroyed) refreshPopupFolders(this.editor, inputs);
     // the word cut (C2): the empty box's words follow the transcript appearing (an existing session's history arriving
     // after the editor mounted) or going, which nothing else redraws
     if (hadTranscript !== inputs.hasTranscript && this.editor && !this.editor.isDestroyed) this.editor.view.dispatch(this.editor.state.tr.setMeta('placeholder', true));
@@ -1345,6 +1348,13 @@ export class EditorController {
     return { id: atomId('attachment'), kind: 'file', name, mediaType: mediaType === '' ? 'application/octet-stream' : mediaType, bytes: blob.size, data: await fileBase64(blob), persisted: true };
   }
 
+  // A path from this Mac is never a mention of a file in a remote checkout, even if their names coincide.
+  private refusesLocalFiles(): boolean {
+    if (this.inputs.uploadsTo != null || !isRemoteLaneA(this.inputs.appSessionId)) return false;
+    warn(TERMINAL_UPLOAD_GAP);
+    return true;
+  }
+
   // `at`: the document position a drop landed on (FileHandler answers 0 when it could not tell, never a place a chip
   // can go, so the caret stays where it is then); mentions and read-in text go there, attachments to the strip. Whether
   // every file was taken: false when the editor was busy or unmounted, or became so before the last one landed, or when
@@ -1352,7 +1362,7 @@ export class EditorController {
   async addFiles(files: File[], at?: number, signal?: AbortSignal): Promise<boolean> {
     const epoch = this.attachmentEpoch;
     const taking = () => this.taking(epoch, signal);
-    if (!taking()) return false;
+    if (!taking() || (files.length > 0 && this.refusesLocalFiles())) return false;
     if (at !== undefined && at > 0 && this.editor) this.editor.commands.setTextSelection(at);
     const machine = this.inputs.uploadsTo ?? null; // P5 O7 M4
     for (const file of files) {
@@ -1510,7 +1520,7 @@ export class EditorController {
       },
       removeAttachment: (id) => this.setAttachments(attachmentsOf(editor().getJSON()).filter((a) => a.id !== id)),
       attachPicked: async (files) => {
-        if (this.busy || !this.live) return;
+        if (this.busy || !this.live || this.refusesLocalFiles()) return;
         const epoch = this.attachmentEpoch;
         for (const file of files) {
           if (!this.live || this.busy || this.attachmentEpoch !== epoch) return;

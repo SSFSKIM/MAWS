@@ -28,19 +28,17 @@ describe('the delivery row’s actions', () => {
     expect(await answer).toBe('Refused: not opened outside MAWS: /repo/hello.txt');
   });
 
-  // Ticket 627: a terminal (lane A) session over RL2 reads its files through no lane B adapter, so neither opens a copy
-  // nor reveals here: each says the declared sentence and sends nothing; a lane B session's Reveal likewise
-  it('Open externally and Reveal in Finder on a terminal session over RL2: the sentence, and nothing sent', async () => {
+  it('opens a copy of a terminal session’s file without acting on the other machine’s desktop', async () => {
     const TERMINAL = addressOf(OTHER_MACHINE, 'app-a' as AppSessionId);
     overRl2(TERMINAL, {}, 'A');
     const f = fakeClient({ 'files.openExternal': { opened: true, message: null }, 'files.reveal': { revealed: true, message: null }, 'remote.openCopy': { opened: true, message: null } });
     const actions = mawsTranscriptActionsOver(f.client);
-    expect(await actions.openDelivered(TERMINAL, PATH)).toBe(`Refused: ${REMOTE_UNAVAILABLE['files.openExternal']}`);
+    expect(await actions.openDelivered(TERMINAL, PATH)).toBeNull();
     expect(await actions.revealDelivered(TERMINAL, PATH)).toBe(`Refused: ${REMOTE_UNAVAILABLE['files.reveal']}`);
     const LANE_B = addressOf(OTHER_MACHINE, 'app-b' as AppSessionId);
     overRl2(LANE_B, {}, 'B');
     expect(await actions.revealDelivered(LANE_B, PATH)).toBe(`Refused: ${REMOTE_UNAVAILABLE['files.reveal']}`);
-    expect([f.invoked('files.openExternal'), f.invoked('files.reveal'), f.invoked('remote.openCopy')]).toEqual([[], [], []]);
+    expect([f.invoked('files.openExternal'), f.invoked('files.reveal'), f.invoked('remote.openCopy')]).toEqual([[], [], [{ machine: OTHER_MACHINE, source: { appSessionId: TERMINAL, path: PATH } }]]);
     leaveRl2();
   });
 });
