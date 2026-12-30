@@ -106,7 +106,7 @@ import { WAITED_LOOK_MS, WAITS_MS, WAITS_SKEW_MS, plainWaitedText, type WaitedWh
 import { standingOf, type StandingContext } from './standing';
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act reads no status
-import { ENGINE_WAITED_SENDS_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
+import { ENGINE_COMPOSER_ACTS_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY, ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { ArtifactTarget, PastFloor } from './authorize';
 import { doneMessage } from './bytes';
@@ -136,9 +136,9 @@ const ENDED: ReadonlySet<unknown> = new Set(['exiting', 'exited']);
  * M6a) a composer's draft, written at each pause in the typing, which no handler reads a proof from, or (UX wave U6f,
  * point 3; RW9 F3) a file's save, whose args hold the file's text.
  */
-export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['sheet.uploadPart', 'files.upload', 'session.drafts.set', 'session.terminalDraft.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart']);
+export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['sheet.uploadPart', 'files.upload', 'session.history.append', 'session.drafts.set', 'session.terminalDraft.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart']);
 /** The setup acts that read in their checked directory, and so take the asking member's opens with it. */
-const OPENED_ACTS: ReadonlySet<string> = new Set(['session.projects.addFolder', 'session.projects.relocate']);
+const OPENED_ACTS: ReadonlySet<string> = new Set(['session.addDirectory', 'session.projects.addFolder', 'session.projects.relocate']);
 
 /**
  * P5 O7 M5a: the engine host's ledger command for an act with no session (an artifact's write), and the answer of a host
@@ -627,6 +627,12 @@ export class Actions {
       return;
     }
 
+    // The services' ledger covers both the engine change and its record. As for an engine act,
+    // the sealed context must be that of the session whose rank was checked.
+    if (action.action === 'session.addDirectory') {
+      if (action.context?.lane !== 'B' || decision.target?.lane !== 'B' || !decision.setup) return refuse('malformed');
+      if (action.context.engineSessionId !== decision.target.session) return refuse('context');
+    }
     if (row.executor === 'machine' || row.executor === 'pty-host') {
       // P5 O7 M5c: an artifact act's claim names the artifact authorization placed.
       const onArtifact = row.executor === 'machine' && row.target === 'artifact';
@@ -826,6 +832,11 @@ export class Actions {
     // taken again, once, when it moved meanwhile (authorize's own rule), `unavailable` when it moved again.
     if (decision.stands?.() === false) return this.#again(m, refuse);
     accept();
+    // The host can change under an open channel. An older one would accept a user's file by path.
+    if ((action.action === 'session.bash' || action.action === 'session.memoryAppend') && !this.ctx.engineHostLists?.(ENGINE_COMPOSER_ACTS_CAPABILITY)) {
+      if (!channel.closed) channel.send(doneMessage(channel, action.opId, { state: 'refused', reason: 'unavailable' }));
+      return;
+    }
     // RW1: a Stop bound to its turn goes only to an engine host that checks the binding, asked now, after
     // every await; an older one would refuse the field, and nothing is sent to it unbound in its place (an artifact
     // write's `predates` rule: accepted, then refused `unavailable`, unrun, so the device can say why)

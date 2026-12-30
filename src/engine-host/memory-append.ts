@@ -12,7 +12,7 @@
 // `O_NOFOLLOW`, so a symlink there, existing or dangling, is refused rather than followed. Nothing here calls a
 // path-based write on a caller-controlled path.
 import { constants, writeSync } from 'node:fs';
-import { lstat, mkdir, open, realpath, unlink, type FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, realpath, stat, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { getMemoryDialog, REQUEST_TIMEOUT_MS } from './controls';
 import type { EngineSession } from './session';
@@ -37,7 +37,7 @@ export class MemoryAppendBudgetSpent extends Error {
 export async function memoryAppend(
   session: EngineSession,
   args: { text: string; target: MemoryTarget },
-  opts: { budgetMs?: number; now?: () => number } = {},
+  opts: { budgetMs?: number; now?: () => number; overLink?: boolean } = {},
 ): Promise<{ path: string; created: boolean }> {
   const now = opts.now ?? Date.now;
   const budgetMs = opts.budgetMs ?? REQUEST_TIMEOUT_MS.read;
@@ -49,9 +49,27 @@ export async function memoryAppend(
   if (!client || session.status().process !== 'ready') throw new Error(`session ${session.status().appSessionId} is not ready`);
   const dialog = await getMemoryDialog(client, {}, { timeoutMs: deadline - now() });
   const { path, open: where } = await confine(dialog, args.target, withinBudget);
+  // Only the user target was authorized for machine-wide memory. Check both the place (also when
+  // absent) and the opened file below: another listed name can be a symbolic link or a hard link.
+  const users = opts.overLink && args.target.kind !== 'user' ? dialog.files.filter((f) => f.kind === 'user') : [];
+  const denied = () => new Error('Choose User memory to add a note to this file');
+  for (const file of users) {
+    const user = await resolveMissing(resolve(file.path));
+    if (user === null || user.real === where) throw denied();
+  }
   withinBudget(); // before anything is created
   const { handle, created } = await openConfined(where, path);
   try {
+    if (users.length) {
+      const opened = await handle.stat({ bigint: true });
+      for (const file of users) {
+        const user = await stat(file.path, { bigint: true }).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          return null;
+        });
+        if (user && user.dev === opened.dev && user.ino === opened.ino) throw denied();
+      }
+    }
     // The last check and the commit are one synchronous step (M5 re-review): no async write can still be in flight
     // when the bridge has answered `timeout`.
     withinBudget();
@@ -59,7 +77,7 @@ export async function memoryAppend(
     for (let written = 0; written < bytes.length; ) written += writeSync(handle.fd, bytes, written);
   } catch (error) {
     await handle.close();
-    if (created && error instanceof MemoryAppendBudgetSpent) await unlink(where).catch(() => {});
+    if (created) await unlink(where).catch(() => {});
     throw error;
   }
   await handle.close();

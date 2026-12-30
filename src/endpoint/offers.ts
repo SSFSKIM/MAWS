@@ -238,7 +238,7 @@ const isRecordArgs =
     return keys.length === Object.keys(change).length && keys.every((key) => Object.hasOwn(change, key) && change[key](fields[key]));
   };
 /** `record.policy`'s input: none, or exactly the one session it names. */
-export const isPolicyInput = (input: unknown): boolean => input === null || input === undefined || (isFields(input, ['session']) && (input.session === undefined || isRecordId(input.session)));
+export const isPolicyInput = (input: unknown): boolean => input === null || input === undefined || (isFields(input, ['session', 'coOwners']) && (input.session === undefined ? input.coOwners === undefined : isRecordId(input.session) && (input.coOwners === undefined || input.coOwners === true)));
 const recordAct = (change: Readonly<Record<string, (value: unknown) => boolean>>): OfferRow => ({ kind: 'act', executor: 'sminos', target: 'record', grade: 'manage', accepts: isRecordArgs(change), sminos: 'record' });
 /**
  * The UX wave (U9, UC-7.4; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces §1): `session.update`
@@ -309,7 +309,9 @@ export const OFFERS: Offers = {
     'session.drafts.get': laneBMachine('call'),
     'session.drafts.set': laneBMachine('act'),
     'session.appEvents': laneBMachine('call'),
+    'ownerChannel.folds': { ...laneBMachine('call'), accepts: (input) => isFields(input, ['appSessionId', 'known']) },
     'session.history.list': laneBMachine('call'),
+    'session.history.append': { ...laneBMachine('act'), accepts: (input) => isFields(input, ['appSessionId', 'conversation', 'display', 'pastedContents']) && typeof input.conversation === 'string' },
     'session.queue.hold': laneB('act'),
     'session.queue.remove': laneB('act'),
     'session.setModel': laneB('act'),
@@ -548,6 +550,7 @@ export const OFFERS: Offers = {
     'connectors.signInCancel': machineAdmin,
     // P5 O7 M8: Sign in from a session's MCP widget, the server named as the engine reports it (no entry file)
     'connectors.signInServer': machineAdmin,
+    'connectors.signInDynamicServer': { ...machineAdmin, accepts: (input) => isFields(input, ['appSessionId', 'name', 'entry', 'callback', 'pressed']) && input.callback !== undefined && input.pressed !== undefined },
     'artifacts.grantConnectorTool': machineAdmin,
     'artifacts.revokeConnectorTool': machineAdmin,
     // A consent's redirect relayed from this device's loopback listener (`list`), run by the flow its own channel armed
@@ -584,6 +587,9 @@ export const OFFERS: Offers = {
     'session.tellAgent': laneB('act'),
     'session.applyFlagSettings': { ...laneB('act'), grade: { floor: 'converse', byEffect: true }, accepts: isFastAlone },
     'session.reloadSkills': laneB('act'),
+    'session.bash': { ...laneB('act'), accepts: (input) => typeof (input as { cwd?: unknown })?.cwd === 'string' },
+    'session.memoryAppend': laneB('act'),
+    'session.addDirectory': { ...laneBMachine('act'), owners: true, accepts: (input) => isFields(input, ['appSessionId', 'directory']) },
     'fs.subagents': laneB('call'),
     'fs.workflows': laneB('call'),
     'session.operations': laneB('call'),

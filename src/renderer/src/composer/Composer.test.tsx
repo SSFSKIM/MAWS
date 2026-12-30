@@ -88,7 +88,6 @@ import { attachedIn } from '../test-support/attach'; // UX wave U6b-5a
 import { ON_THIS_MAC, STALE_UPLOADS } from './editor/remote-uploads'; // P5 O7 M4 (fix wave 1); M8: STALE_UPLOADS
 import { UPLOAD_KEPT_MS } from '@shared/ipc/schema/files'; // P5 O7 M8
 import { REMOTE_UPLOAD_REFUSED_WORDS } from '@shared/ipc/schema/remote'; // P5 O7 M8
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable'; // P5 O7 M8 review
 import { resetEffectiveEfforts } from './effective-effort'; // W3
 import { registerSlashWidget } from './mentions/widgets'; // W3
 import { closeWidgetDialog, useWidgetDialog } from './WidgetDialog'; // W3
@@ -171,7 +170,7 @@ beforeEach(() => {
       source: 'cached',
       at: '2026-09-29T09:00:00.000Z',
     }),
-    'session.applyFlagSettings': undefined,
+    'session.addDirectory': { saved: true },
     'session.answer': { outcome: 'delivered' },
     'layout.pickFiles': { files: [{ path: '/work/picked', name: 'picked', bytes: 0, mediaType: 'inode/directory', data: null }] },
     'session.setPermissionMode': { effective: 'default', refusal: 'auto_mode_model', error: 'model does not support auto' },
@@ -639,6 +638,25 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(within(composerOf(0)).queryByRole('note', { name: 'Permission mode notice' })).toBeNull();
   });
 
+  it.each([true, null])('checks current reach before adding locally, warning for co-owners or unknown reach (%s)', async (coOwners) => {
+    live(A);
+    const { usePolicies } = await import('../stores/policies');
+    usePolicies.setState({ reads: new Map([[TEST_MACHINE, { machine: TEST_MACHINE, ok: true, supported: true, policies: [{ session: A_ID, access: 'private', shares: [], policyRev: 1 }] }]]) });
+    try {
+      mount([{ index: 0, id: A }]);
+      const user = userEvent.setup();
+      await user.click(plusOf());
+      await user.click(await screen.findByRole('menuitem', { name: 'Add directory…' }));
+      await waitFor(() => expect(fake.pending('org.policy.get')).toBe(1));
+      await act(() => fake.reply('org.policy.get', coOwners === null ? { ok: false, machine: TEST_MACHINE, reason: 'unavailable' } : { ok: true, supported: true, machine: TEST_MACHINE, policies: [{ session: A_ID, access: 'private', shares: [], policyRev: 2, coOwners }] }));
+      expect((await screen.findByRole('dialog')).textContent).toContain(coOwners === null ? 'Anyone who can read this chat' : 'People who can read this chat');
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(invoked('session.addDirectory')).toEqual([]);
+    } finally {
+      usePolicies.setState({ reads: new Map() });
+    }
+  });
+
   it('shows the engine’s effective mode with the refusal in words, and the "+" menu’s Add directory… adds to the engine’s directories', async () => {
     live(A, { status: { permissionMode: { requested: 'auto', effective: 'default', refusal: 'auto_mode_model' } } });
     mount([{ index: 0, id: A }]);
@@ -655,8 +673,8 @@ describe("composer DOM under C5's dispatcher", () => {
     await user.click(plusOf());
     await user.click(await screen.findByRole('menuitem', { name: 'Add directory…' }));
     await waitFor(() => expect(invoked('layout.pickFiles')).toEqual([{ kind: 'directory', directory: '/work/app-a', multiple: false }]));
-    await waitFor(() => expect(invoked('session.applyFlagSettings')).toEqual([{ appSessionId: A_ID, settings: { permissions: { additionalDirectories: ['/work/app-a/extra', '/work/picked'] } } }]));
-    await waitFor(() => expect(invoked('session.listPermissionRules')).toHaveLength(3)); // read at the change, and again afterwards
+    await waitFor(() => expect(invoked('session.addDirectory')).toEqual([{ appSessionId: A_ID, directory: '/work/picked' }]));
+    await waitFor(() => expect(invoked('session.listPermissionRules')).toHaveLength(2)); // the window refreshes after the host applied it
     await user.click(chip);
     await waitFor(() => expect(invoked('session.listModels')).toHaveLength(1)); // the mode menu reads the models as it opens
   });
@@ -2104,6 +2122,26 @@ describe('a lane B session on another machine', () => {
     offIntents = connectIntents(ipc);
   };
 
+  it('recalls a queued prompt when the remote append lands after release, even if older reads finish last', async () => {
+    lineStep.after = 0;
+    remote = fakeClient({ 'session.queue.list': { entries: [], paused: true, pauseReason: 'interrupt' }, 'session.drafts.get': null, 'session.drafts.set': undefined });
+    serve(remote);
+    mount([{ index: 0, id: R }]);
+    await type('over there');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'queued', queueId: 'q-1' }));
+    const older = remote.pending('session.history.list');
+    expect(older).toBeGreaterThan(0);
+    await act(() => remote.reply('session.history.append', undefined));
+    expect(remote.pending('session.history.list')).toBe(older + 1);
+    const entry = { sessionId: 'eng-app-r', display: 'over there', pastedContents: {}, source: 'maws', at: '2026-12-30T10:00:00.000Z' };
+    await act(() => remote.reply('session.history.list', { entries: [entry] }, older));
+    for (let i = 0; i < older; i++) await act(() => remote.reply('session.history.list', { entries: [] }));
+    await key(editorOf(), { key: 'ArrowUp' });
+    expect(editorOf().editor.getText()).toBe('over there');
+  });
+
   it('asks the local picker for upload bytes, never passing the other machine’s directory', async () => {
     mount([{ index: 0, id: R }]);
     const user = userEvent.setup();
@@ -2127,7 +2165,7 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(leaving()).toBeNull());
     expect(editorOf().editor.getText()).toBe('');
     expect(lineOf()).toBeNull();
-    expect(remote.invoked('session.history.append')).toEqual([]); // the prompt history is the machine's; its link offers no write
+    expect(remote.invoked('session.history.append')).toEqual([{ appSessionId: 'app-r', conversation: 'eng-app-r', display: 'over there', pastedContents: {} }]);
   });
 
   // Board 525: another member's session refuses the words at the member's grade (View): the refusal says so with whom to
@@ -2604,14 +2642,68 @@ describe('a lane B session on another machine', () => {
     }
   });
 
-  // P5 O7 M8 ("The offer audit and its contract"): `!` and `#` are declared not offered on another machine: typed into a
-  // ready session's box, Run and Save to memory are greyed with the declared words, and Enter dispatches nothing
-  it('greys `#`’s Save to memory with the declared reason, and Enter runs nothing', async () => {
+  function composerRights(capabilities: string[], rights: ('spawn' | 'shell' | 'machine-admin')[] = []) {
+    act(() => useMachines.setState((s) => ({ machines: new Map([...s.machines].map(([ref, m]) => [ref, { ...m, capabilities, rights }])) })));
+  }
+
+  it('names the machine and folder before Run and never offers a lost result as a second command', async () => {
+    composerRights(['rl2.composer-acts'], ['shell']);
+    const engine = new Map(useSessions.getState().engine);
+    engine.set(R, { ...engine.get(R)!, cwd: '/actual' });
+    useSessions.setState({ engine });
+    mount([{ index: 0, id: R }]);
+    await type('!pwd');
+    await waitFor(() => expect(document.body.textContent).toContain('Bash · mini'));
+    expect(document.body.textContent).toContain('/actual');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(remote.pending('session.bash')).toBe(1));
+    expect(remote.invoked('session.bash')).toMatchObject([{ cwd: '/actual' }]);
+    await act(() => remote.fail('session.bash', 'checking', 'timeout', { pending: 'command1' }));
+    await waitFor(() => expect(remote.pending('remote.outcome')).toBe(1));
+    await waitFor(() => expect(noticesOf()).toEqual([[expect.stringContaining('checking'), []]]));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: 'mini can’t say whether the command ran', issues: { unknown: 'lost' } } }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    await waitFor(() => expect(noticesOf()).toEqual([[expect.stringContaining('mini can’t say whether the command ran: !pwd'), []]]));
+    await key(editorOf(), { key: 'ArrowUp' });
+    await waitFor(() => expect(editorOf().editor.getText()).toBe('!pwd'));
+    expect(remote.invoked('session.bash')).toHaveLength(1);
+  });
+
+  it('keeps an uncertain note and the checking notice out of the next reader’s session', async () => {
+    const { forgetUnsent } = await import('../lane-b/access-forget');
+    composerRights(['rl2.composer-acts']);
+    mount([{ index: 0, id: R }]);
+    await type('#a private note');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(remote.pending('session.memoryAppend')).toBe(1));
+    await act(() => remote.fail('session.memoryAppend', 'checking', 'timeout', { pending: 'note1' }));
+    await waitFor(() => expect(remote.pending('remote.outcome')).toBe(1));
+    try {
+      act(() => { setChatReader('other'); forgetUnsent(); });
+      await act(() => remote.reply('remote.outcome', { ok: false, error: { code: 'timeout', message: 'lost', issues: { unknown: 'lost' } } }));
+      expect(noticesOf()).toEqual([]);
+      expect(useComposerStore.getState().uncertain.has(R)).toBe(false);
+    } finally {
+      act(() => setChatReader(undefined));
+    }
+  });
+
+  it('says why a member without shell cannot run a command', async () => {
+    composerRights(['rl2.composer-acts']);
+    mount([{ index: 0, id: R }]);
+    await type('!pwd');
+    await waitFor(() => expect(accessibleDescription(primary())).toMatch(/shell.*mini/));
+    expect(greyed(primary())).toBe(true);
+  });
+
+  it('greys Save to memory on an older machine, and Enter runs nothing', async () => {
+    composerRights([]);
     mount([{ index: 0, id: R }]);
     await type('#remember this');
     await waitFor(() => expect(primary().textContent).toBe('Save to memory'));
     expect(greyed(primary())).toBe(true);
-    expect(accessibleDescription(primary())).toBe(REMOTE_UNAVAILABLE['session.memoryAppend']);
+    expect(accessibleDescription(primary())).toMatch(/Update MAWS on mini/);
     await key(editorOf(), { key: 'Enter' });
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(remote.invoked('session.memoryAppend')).toEqual([]);
@@ -2622,6 +2714,7 @@ describe('a lane B session on another machine', () => {
   // to the page, and a refusal never took it back: the person's next keys (select-all, Backspace) reached nothing and
   // the box stayed in its greyed mode. The keyboard comes back to the box, and clearing it is a plain Send again.
   it('gives the keyboard back to the box after the greyed Enter, so clearing the text leaves `!`', async () => {
+    composerRights([]);
     mount([{ index: 0, id: R }]);
     const box = editorOf();
     // Chromium's blur of a contenteditable that stops being editable (jsdom keeps the focus there)

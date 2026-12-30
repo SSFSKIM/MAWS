@@ -427,6 +427,9 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await scene.sminos.list({ ...listing, state: 'idle' }); // the turn over, restated idle
     await expect(row.getByRole('img', { name: 'Open, nothing running', exact: true }), `B's row says nothing runs once its listing does\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
 
+    // Prompt recall is B's own, independent of the transcript that A also uses for ArrowUp.
+    await expect.poll(async () => (await b.request<{ entries: { display: string }[] }>('session.history.list', { appSessionId: app, limit: 10 })).entries.map((entry) => entry.display)).toContain(SECOND);
+
     // A permission B's engine asks for, answered in A's pane: the replay goes on only on the `allow` it holds at.
     await composerOf(page).click();
     await page.keyboard.type(THIRD);

@@ -52,6 +52,27 @@ describe('session service', () => {
 
   const create = async (path = h.work) => (await h.service.create({ projectId: null, location: { kind: 'directory', path } })).appSessionId;
 
+  it('keeps each folder for a resume only after the engine accepted it; reports a failed record write', async () => {
+    const appSessionId = await create();
+    await h.service.startSession(appSessionId, { message: OK_MESSAGE, options: { trust: 'declined' } });
+    await h.settled(appSessionId);
+    const add = (directory: string) => h.service.addDirectory({ appSessionId, directory });
+    const folders = ['one', 'two', 'three'].map((part) => { const path = join(h.work, part); mkdirSync(path); return path; });
+    const alias = join(h.work, 'alias');
+    symlinkSync(h.work, alias);
+    expect(await add(alias)).toEqual({ saved: true });
+    expect(h.host.calledWith('session.applyDirectory')).toEqual([]);
+    h.host.unknown.add('session.applyDirectory');
+    await expect(add(folders[0])).rejects.toThrow(/update/);
+    expect(h.index.sessions.get(appSessionId)?.additionalDirectories).toEqual([]);
+    h.host.unknown.delete('session.applyDirectory');
+    expect(await Promise.all(folders.slice(0, 2).map(add))).toEqual([{ saved: true }, { saved: true }]);
+    const fail = vi.spyOn(h.index.sessions, 'addDirectory').mockImplementationOnce(() => { throw new Error('disk full'); });
+    expect(await add(folders[2])).toEqual({ saved: false });
+    fail.mockRestore();
+    expect(h.index.sessions.get(appSessionId)?.additionalDirectories).toEqual(folders.slice(0, 2));
+  });
+
   describe('intents', () => {
     // W3 (charter D-18 and §5.1 as amended 2026-10-01): the user's permissions.defaultMode seeds a new intent's mode
     it("create seeds the mode from the user's defaultMode", async () => {

@@ -56,7 +56,7 @@ import { FirstMessageSchema, ForkTargetSchema, LocationSchema, SetupIntentPatchS
 import { AcquireOutcomeSchema, SetupEventSchema, SetupResourcesSchema, StartOutcomeSchema } from '../../sessions/setup'; // P2-A: AcquireOutcomeSchema
 import { TrustStateSchema } from '../../sessions/trust';
 // C10 end
-import { SetupOpenedSchema, type CommandSpec } from './common';
+import { LaunchContextSchema, SetupOpenedSchema, type CommandSpec } from './common';
 import { FolderAskerSchema } from './folder'; // RW9 F6
 import { SendUploadsSchema } from './files'; // P5 O7 M8: a send's uploads
 import { PtyIdSchema } from './pty'; // P5 O6 M1: takeOverPane's ptyId, branded for the address codec (loose, so its JSON Schema is the plain string's)
@@ -277,13 +277,17 @@ const c3Commands = {
   // only while the request pending under the id is that event's; one sent over a link also only while the event is the
   // request's latest at its `host.op` claim (ops.ts). An answer without it is the unbound answer it was before
   'session.answer': host(input({ requestId: RequestIdSchema, answer: RequestAnswerSchema, presentedEventId: EventIdSchema.optional() }), z.strictObject({ outcome: z.enum(['delivered', 'not_pending', 'write_failed']) })),
-  'session.bash': host(input({ command: z.string().min(1) }), z.strictObject({ commandUuid: MessageUuidSchema })),
+  'session.bash': host(input({ command: z.string().min(1), cwd: z.string().min(1).optional() }), z.strictObject({ commandUuid: MessageUuidSchema })),
   'session.memoryAppend': host(input({ text: z.string().min(1).max(65_536) /* 64 KiB: the synchronous commit stays bounded (M5 re-review) */, target: MemoryTargetSchema }), z.strictObject({ path: z.string(), created: z.boolean() })),
   // mutations
   'session.setPermissionMode': host(input({ mode: PermissionModeSchema }), z.strictObject({ effective: PermissionModeSchema, refusal: AutoModeRefusalCodeSchema.nullable(), error: z.string().nullable() })),
   'session.setModel': host(input({ model: z.string().nullable() }), z.strictObject({ ok: z.boolean(), error: z.string().nullable(), code: z.string().nullable() })),
   'session.setEffort': host(input({ effort: EffortSchema.nullable() }), z.void()),
   'session.setThinking': host(input({ maxThinkingTokens: z.number().int().nonnegative().nullable(), display: z.enum(['summarized', 'omitted', 'highlights']).nullable() }), z.void()),
+  'session.applyDirectory': host(input({
+    directory: z.string().min(1),
+    context: z.strictObject({ launchId: z.string().min(1), engineSessionId: z.string().min(1).nullable() }).nullable(),
+  }), z.void()),
   'session.applyFlagSettings': host(input({ settings: z.record(z.string(), z.unknown()) }), z.void()),
   'session.stopTask': host(input({ taskId: TaskIdSchema }), z.void()),
   'session.rewind': host(input({ targetMessageUuid: MessageUuidSchema, lastSeenMessageUuid: MessageUuidSchema, files: z.boolean() }), RewindOutcomeSchema),
@@ -294,7 +298,7 @@ const c3Commands = {
   // operations: a receipt at the flushed write, completion through session.operation
   'session.generateTitle': host(input({ description: z.string(), persist: z.boolean() }), OperationReceiptSchema),
   'session.reloadPlugins': host(input({}), OperationReceiptSchema),
-  'session.mcpReconnect': host(input({ serverName: z.string() }), OperationReceiptSchema),
+  'session.mcpReconnect': host(input({ serverName: z.string(), pressed: LaunchContextSchema.optional() }), OperationReceiptSchema),
   'session.mcpToggle': host(input({ serverName: z.string(), enabled: z.boolean() }), OperationReceiptSchema),
   'session.sideQuestion': host(input({ question: z.string(), retryOf: z.string().optional() }), OperationReceiptSchema), // E11: retryOf, the failed log entry a Retry asks again
   // structured reads
@@ -314,8 +318,8 @@ const c3Commands = {
   // sign-in, main's alone (never bridged: the authorization URL stays in main, which opens it). Bounded: the engine
   // answers `mcp_authenticate` once its client is registered (134 to 234 ms against the fixture, spikes/p4-aggregator/
   // findings-m4.txt 8), `mcp_oauth_callback_url` once the code is exchanged. An engine refusal is the error's message.
-  'session.mcpAuthenticate': host(input({ serverName: z.string(), redirectUri: z.string().nullable() }), z.union([z.strictObject({ ok: z.literal(true), answer: McpAuthenticateResponseSchema }), EngineRefused])),
-  'session.mcpOAuthCallback': host(input({ serverName: z.string(), callbackUrl: z.string() }), z.union([z.strictObject({ ok: z.literal(true) }), EngineRefused])),
+  'session.mcpAuthenticate': host(input({ serverName: z.string(), redirectUri: z.string().nullable(), pressed: LaunchContextSchema.optional() }), z.union([z.strictObject({ ok: z.literal(true), answer: McpAuthenticateResponseSchema }), EngineRefused])),
+  'session.mcpOAuthCallback': host(input({ serverName: z.string(), callbackUrl: z.string(), pressed: LaunchContextSchema.optional() }), z.union([z.strictObject({ ok: z.literal(true) }), EngineRefused])),
   'session.listModels': read(ListModelsResponseSchema),
   'session.getSessionCost': read(GetSessionCostResponseSchema),
   'session.getBinaryVersion': read(GetBinaryVersionResponseSchema),
@@ -667,7 +671,7 @@ const c7Commands = {
   'session.history.append': {
     // project: the directory an unstarted session will run in (its setup intent's location); main files the row under it
     // only when the session has no record yet, so the first prompt of a new session is recalled there once it starts
-    input: z.strictObject({ appSessionId: AppSessionIdSchema, display: z.string().min(1).max(65_536) /* a prompt as typed; the bodies ride in pastedContents */, pastedContents: z.record(z.string(), PastedContentSchema), project: z.string().nullable().optional() }),
+    input: z.strictObject({ appSessionId: AppSessionIdSchema, display: z.string().min(1).max(65_536) /* a prompt as typed; the bodies ride in pastedContents */, pastedContents: z.record(z.string(), PastedContentSchema), conversation: z.string().min(1).optional(), project: z.string().nullable().optional() }),
     output: z.void(),
     owner: 'machine',
   },
@@ -812,6 +816,12 @@ const c10Commands = {
   'session.takeOverPane': { input: z.strictObject({ pid: z.number().int().positive() }), output: z.strictObject({ ptyId: PtyIdSchema, label: z.string() }).nullable(), owner: 'machine' },
   'session.takeOver': { input: z.strictObject({ appSessionId: AppSessionIdSchema, holder: ForeignHolderSchema, paneId: PtyIdSchema.nullable().optional() }), output: TakeOverOutcomeSchema, owner: 'machine' }, // P5 O6 M2: the pane `session.takeOverPane` answered, a PtyId (lowered like any)
   'session.delete': { input: z.strictObject({ appSessionId: AppSessionIdSchema, stopIfLive: z.boolean() }), output: DeleteOutcomeSchema, owner: 'machine' },
+  // Only the endpoint supplies opened, after it checked the folder.
+  'session.addDirectory': {
+    input: input({ directory: z.string().min(1).max(4096), opened: SetupOpenedSchema.optional() }),
+    output: z.strictObject({ saved: z.boolean() }),
+    owner: 'machine',
+  },
   // validators never transform: the service trims; a title that is only whitespace is refused here
   'session.rename': {
     input: z.strictObject({ appSessionId: AppSessionIdSchema, title: z.string().max(200).refine((title) => title.trim().length > 0, 'a title is not empty') }),
