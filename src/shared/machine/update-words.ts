@@ -51,7 +51,7 @@ export function updateQuestion(machine: string, { from, to, way, ends, asOf }: U
   const names = buildNames(from, to);
   const [stops, goesOn] = [ends?.stops.length ?? 0, ends?.goesOn.length ?? 0];
   return {
-    title: `Update MAWS on ${machine}?`,
+    title: `Update MAWS on ${machine}${way.by === 'ssh' ? '?' : ''}`,
     lead: [
       names.from === null ? `To ${names.to ?? 'this Mac’s version'}, the same as on this Mac. Which version runs there now isn’t known.` : `From ${names.from} to ${names.to ?? 'this Mac’s version'}, the same as on this Mac.`,
       ...(way.by === 'ssh' ? [`It goes over SSH, to ${way.host}.`] : []),
@@ -315,7 +315,7 @@ export function foundWords({ found, at, build, press, barred }: Finding, machine
     words: [
       found.is === 'stopped' ? `MAWS isn’t running on ${machine}.${found.failing ? ' It ended again each time it was started.' : ''}`
       : found.is === 'no-answer' ? `MAWS runs on ${machine}, but doesn’t answer.`
-      : `MAWS runs on ${machine}. What is in the way is between the two${update === null ? '' : ', and an update doesn’t change that'}.`,
+      : `MAWS runs on ${machine}. What is in the way is between this Mac and ${machine}${update === null ? '' : ', and an update doesn’t change that'}.`,
       ...(update === null ? [] : [`The version there${version === null ? ' is' : `, ${version}, is`} older than this Mac’s.`]),
       ...(barred === null ? [] : [barred === 'no-right' ? `You may not manage ${machine}, so it can’t be ${found.is === 'stopped' ? 'started' : found.is === 'no-answer' ? 'restarted' : 'updated'} from here.` : barredWords(barred, machine)]),
     ].join(' '),
@@ -334,7 +334,7 @@ export function standsWords({ name: machine, state, upkeep }: MachineState, now:
   const names = buildNames(build, to);
   switch (stands) {
     case 'in':
-      return `${It} is ${act === 'update' ? 'in' : 'done'}, and ${machine} hasn’t ${state !== 'up' ? 'answered since' : act === 'update' ? 'said yet that it runs it' : 'said yet that MAWS runs anew'}.`;
+      return `${act === 'update' ? `${It} is installed` : `MAWS on ${machine} was ${act === 'start' ? 'started' : 'restarted'}, as you asked at ${at}`}, and ${machine} hasn’t ${state !== 'up' ? 'answered since' : act === 'update' ? 'said yet that it runs it' : 'said yet that it runs anew'}.`;
     case 'unknown':
       return `Whether ${it} happened isn’t known yet: ${machine} hasn’t said. ${until !== null && Date.parse(until) > now ? `It may still be going on there until ${atTime(Date.parse(until), now)}.` : `This page says it once ${machine} answers.`}`;
     case 'closed':

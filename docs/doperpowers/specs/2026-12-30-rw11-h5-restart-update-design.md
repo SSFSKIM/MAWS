@@ -88,7 +88,7 @@ Terminals that run on in an older service are learned of from this call alone, a
 - *It ends or it never will.* The installer flips nothing once ten minutes have passed since it began, so an old build after that time is an answer.
 - *What stops* is `machine.stops {of: 'update'}`. A machine that can't answer it: "What this stops isn't known". Terminals and chats go on; the drawings' stopped terminal is not what happens.
 - *Written down* before SSH opens: the binding, both builds, the time, and the last step reached. After a quit the page says when it was asked and that MAWS closed before it ended. Before the last piece of the copy went, that is an end too: nothing began there and nothing will, so it is told as closed and not as unknown. The new build at the next channel settles it. The old one settles nothing before those ten minutes are over: it isn't known, and it may still be going on. It is never begun again by itself.
-- *The result* is the machine, up, naming that build. The command's end alone is "It is in, and M hasn't answered since". Another build than the one asked for is told by its number.
+- *The result* is the machine, up, naming that build. The command's end alone is "The update … is installed, and M hasn't answered since". Another build than the one asked for is told by its number.
 - *Two people:* the installer decides under the lock. The build asked for runs already: nothing is restarted, and the second is told that it is up to date. It lies there and doesn't run yet: this one completes it. Another build than the one that was confirmed runs: refused `changed`, and the question is asked anew.
 - *What was read a moment ago* is what the question shows, "as of" then. An agent's page opened since is not asked about again: it is an agent's, and opens again.
 - *Afterwards* chats take the new build at a quiet moment by themselves, and terminals stay on the older one until they end. The sheet says both beforehand, always, whether or not any run.
@@ -106,7 +106,7 @@ Terminals that run on in an older service are learned of from this call alone, a
 | Another machine or another key there | what is at that address isn't M | – |
 | Its service is there and isn't running, by the system's own word | MAWS isn't running on M | Start it |
 | Its service runs and doesn't answer in time, asked without waking anything | MAWS on M doesn't answer | Restart it; says that the machine's connections drop and agents' browser pages end |
-| It runs and answers | MAWS runs on M. What is in the way is between the two | – |
+| It runs and answers | MAWS runs on M. What is in the way is between this Mac and M | – |
 | It is older (Linux), in any of the three states before | the same, and that the version there is older; of one that runs and answers, that an update doesn't change what is in the way | Update, in place of Start or Restart |
 | There is no such service, or it couldn't be told | what couldn't be told, and what to do there | – |
 

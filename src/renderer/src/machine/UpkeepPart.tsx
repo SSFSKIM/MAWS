@@ -26,6 +26,9 @@ export const useFinding = ({ ref }: MachineState, { phase }: Condition): Finding
     return end?.is === 'found' && phase !== 'up' ? end.finding : null;
   });
 
+/** Whether its press can end the silence: an update of a MAWS that runs and answers there doesn't. */
+export const helps = (finding: Finding | null): boolean => finding?.press != null && finding.found.is !== 'runs';
+
 /** Whether the update that was refused can be asked for again, which then stands with why it was. */
 export const useAgain = ({ ref }: MachineState, { first }: Condition): boolean =>
   useUpkeep((s) => {
@@ -135,7 +138,7 @@ function FindingActs({ entry: { ref: machine, name }, finding, again, children }
   };
   return (
     <div className={`mt-3 flex flex-wrap items-center gap-2 ${press === null && !again ? '-ml-2.5' : ''}`}>
-      {press !== null && <button type="button" className={PRIMARY} aria-disabled={going || undefined} onClick={() => void go()}>{going ? MACHINE.asking : PRESS_LABELS[press.act]}</button>}
+      {press !== null && <button type="button" className={helps(finding) ? PRIMARY : SECONDARY} aria-disabled={going || undefined} onClick={() => void go()}>{going ? MACHINE.asking : PRESS_LABELS[press.act]}</button>}
       {press === null && again && <button type="button" className={SECONDARY} aria-disabled={going || undefined} onClick={() => void go()}>{going ? MACHINE.asking : PRESS_LABELS.update}</button>}
       {children}
       <span role="status" className="text-ui-sm text-fg-muted">{told}</span>

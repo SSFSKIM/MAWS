@@ -35,7 +35,7 @@ import { ASKING, RESTART_LABELS, useRestart } from './Restart';
 import { RunningNow } from './RunningNow';
 import { ToDoThere } from './ToDoThere';
 import { isPressed, ownLine } from './update';
-import { UpkeepPart, useAgain, useFinding } from './UpkeepPart';
+import { helps, UpkeepPart, useAgain, useFinding } from './UpkeepPart';
 
 /** How long a look stands for a page that is opened again, and how long one is away before coming back is a look again. */
 export const LOOK_AGAIN_MS = 60_000;
@@ -255,7 +255,7 @@ function LookPress({ machine, name }: { machine: MachineRef; name: string }) {
 function Acts({ entry, condition, first, look }: { entry: MachineState; condition: Condition; first: Fault | null; look(): Promise<boolean> }) {
   const { ref, name } = entry;
   const offer = useUpkeep((s) => offerOf(s, ref));
-  const helps = useFinding(entry, condition)?.press != null; // the one filled button is what was found to help
+  const other = helps(useFinding(entry, condition)); // the one filled button is what was found to help
   const restart = useRestart(entry, look);
   const [going, setGoing] = useState<string | null>(null);
   const [told, setTold] = useState<{ words: string; of: Press } | null>(null);
@@ -291,7 +291,7 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
       {(label !== undefined || chat || folder || looks) && (
         <div className="mt-4 flex flex-wrap items-center gap-2" data-machine-acts="">
           {label !== undefined && (
-            <button type="button" className={shown === 'check' || helps ? SECONDARY : PRIMARY} aria-disabled={going !== null || restart.going !== null || undefined} onClick={() => void run()}>
+            <button type="button" className={shown === 'check' || other ? SECONDARY : PRIMARY} aria-disabled={going !== null || restart.going !== null || undefined} onClick={() => void run()}>
               {restart.going !== null ? ASKING : (going ?? label)}
             </button>
           )}

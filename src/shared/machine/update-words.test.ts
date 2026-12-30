@@ -48,7 +48,7 @@ describe('the question before an update', () => {
   });
 
   it('done there, where no press here does it', () => {
-    expect(ask({ way: { by: 'line', line: 'curl x | sh', terminal: false } })).toMatchObject({ lead: 'From 1.21.3 to 1.24.0, the same as on this Mac.', act: null });
+    expect(ask({ way: { by: 'line', line: 'curl x | sh', terminal: false } })).toMatchObject({ title: 'Update MAWS on studio', lead: 'From 1.21.3 to 1.24.0, the same as on this Mac.', act: null });
   });
 
   it('tells two builds of one number apart', () => {
@@ -158,7 +158,7 @@ describe('what a look found', () => {
     ['its port is shut', { is: 'ssh-silent', why: 'refused-port' }, 'studio is on, but takes no SSH connections. Nothing can be done from here.'],
     ['another machine', { is: 'another', what: 'ref' }, 'The machine at dev@build-box isn’t studio. Nothing can be done from here.'],
     ['another key', { is: 'another', what: 'key' }, 'The machine at dev@build-box says it is studio, but its key isn’t the one your org has. Nothing can be done from here.'],
-    ['it runs and answers', { is: 'runs' }, 'MAWS runs on studio. What is in the way is between the two.'],
+    ['it runs and answers', { is: 'runs' }, 'MAWS runs on studio. What is in the way is between this Mac and studio.'],
   ])('%s', (_, one, words) => expect(found(one)).toEqual({ words, there: null, asOf: 'Looked at 10:43 AM.' }));
 
   it('that it isn’t running, and what is offered for it stands beside', () => {
@@ -171,7 +171,7 @@ describe('what a look found', () => {
     const older = { press: UPDATE, build: OLD };
     expect(found({ is: 'stopped', failing: false }, older).words).toBe('MAWS isn’t running on studio. The version there, 1.21.3, is older than this Mac’s.');
     expect(found({ is: 'no-answer' }, older).words).toBe('MAWS runs on studio, but doesn’t answer. The version there, 1.21.3, is older than this Mac’s.');
-    expect(found({ is: 'runs' }, older).words).toBe('MAWS runs on studio. What is in the way is between the two, and an update doesn’t change that. The version there, 1.21.3, is older than this Mac’s.');
+    expect(found({ is: 'runs' }, older).words).toBe('MAWS runs on studio. What is in the way is between this Mac and studio, and an update doesn’t change that. The version there, 1.21.3, is older than this Mac’s.');
     expect(found({ is: 'stopped', failing: false }, { press: UPDATE }).words, 'its number wasn’t read').toBe('MAWS isn’t running on studio. The version there is older than this Mac’s.');
   });
 
@@ -204,8 +204,8 @@ const stands = (more: Partial<Upkeep>, up = false) => standsWords(entry(more, up
 describe('what became of it, by the machine’s own word', () => {
   it.each<[string, Partial<Upkeep>, boolean, string | null]>([
     ['a run is at it', { stands: 'going' }, false, null],
-    ['done there, and silent since', { stands: 'in' }, false, 'The update you asked for at 10:43 AM is in, and studio hasn’t answered since.'],
-    ['done there, and what answers is still the older one', { stands: 'in' }, true, 'The update you asked for at 10:43 AM is in, and studio hasn’t said yet that it runs it.'],
+    ['done there, and silent since', { stands: 'in' }, false, 'The update you asked for at 10:43 AM is installed, and studio hasn’t answered since.'],
+    ['done there, and what answers is still the older one', { stands: 'in' }, true, 'The update you asked for at 10:43 AM is installed, and studio hasn’t said yet that it runs it.'],
     ['nobody said, and it may go on', { stands: 'unknown', until: at(-10) }, false, 'Whether the update you asked for at 10:43 AM happened isn’t known yet: studio hasn’t said. It may still be going on there until 10:55 AM.'],
     ['nobody said, and it is over', { stands: 'unknown', until: at(1) }, false, 'Whether the update you asked for at 10:43 AM happened isn’t known yet: studio hasn’t said. This page says it once studio answers.'],
     ['closed before it began', { stands: 'closed' }, true, 'MAWS closed on this Mac before the update you asked for at 10:43 AM began, so nothing was changed on studio.'],
@@ -218,7 +218,7 @@ describe('what became of it, by the machine’s own word', () => {
     ['a restart, done', { act: 'restart', to: null, stands: 'done' }, true, 'MAWS on studio was restarted, as you asked at 10:43 AM.'],
     ['a restart that didn’t happen', { act: 'restart', to: null, stands: 'undone' }, true, 'The restart you asked for at 10:43 AM didn’t happen: MAWS on studio runs on as before.'],
     ['a restart nobody can tell of', { act: 'restart', to: null, stands: 'lost' }, true, 'studio answers, and can’t say whether the restart you asked for at 10:43 AM happened.'],
-    ['a start that is in', { act: 'start', to: null, stands: 'in' }, false, 'The start you asked for at 10:43 AM is done, and studio hasn’t answered since.'],
+    ['a start that is in', { act: 'start', to: null, stands: 'in' }, false, 'MAWS on studio was started, as you asked at 10:43 AM, and studio hasn’t answered since.'],
   ])('%s', (_, more, up, words) => expect(stands(more, up)).toBe(words));
 
   it('has words for every state of every act', () => {

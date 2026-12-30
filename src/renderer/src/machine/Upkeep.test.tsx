@@ -199,7 +199,7 @@ describe('a run', () => {
     page(studio({ ...DOWN, ...upkeep({ stands: 'in', quiet: iso(1), until: iso(-1) }) }));
     status([], [run({ end: { is: 'in' } })]);
     expect(head()).toBe('studio is being updated');
-    expect(box()).toBe('The update you asked for at 10:43 AM is in, and studio hasn’t answered since.');
+    expect(box()).toBe('The update you asked for at 10:43 AM is installed, and studio hasn’t answered since.');
     expect(screen.queryByRole('button', { name: 'Dismiss' }), 'it isn’t over').toBeNull();
     expect(screen.queryByRole('button', { name: 'Try now' }), 'it is no fault').toBeNull();
     roster(studio(upkeep({ stands: 'done', build: NEW })));
@@ -271,7 +271,7 @@ describe('a silent machine that is linked over SSH', () => {
     status([LOOKS], [found({ found: { is: 'ssh-silent', why: 'unreachable' } })]);
     expect(said()).toContain('Nobody can tell from here whether');
     status([LOOKS], [found({})]);
-    expect(box()).toBe('MAWS runs on studio. What is in the way is between the two.Looked at 10:44 AM.Dismiss');
+    expect(box()).toBe('MAWS runs on studio. What is in the way is between this Mac and studio.Looked at 10:44 AM.Dismiss');
     expect(said(), 'it is known better now').not.toContain('Nobody can tell');
     status([LOOKS], [found({ found: { is: 'untold', why: 'no-key', values: {} } })]);
     expect(within(document.querySelector<HTMLElement>('[data-machine-upkeep]')!).getAllByRole('button').map((b) => b.textContent)).toEqual(['Dismiss']);
