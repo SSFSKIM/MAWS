@@ -37,8 +37,9 @@ export type SuiteContext = {
   next(edit: (s: OrgState) => void | Promise<void>, after?: SignedOrgState): Promise<SignedOrgState>;
   /** Publishes the next state to the hub (whose notice brings it to the endpoint). */
   publish(state: SignedOrgState): Promise<void>;
-  /** The names this build's endpoint lists; from the next channel on it lists these instead (null: its own again), by the handshake of today's build or of RL2 1.47's. */
+  /** The capabilities this build names. */
   own(): readonly string[];
+  /** From the next channel on, the endpoint lists these instead (null: its own again), by the handshake of today's build or of RL2 1.47's. */
   lists(names: readonly string[] | null, build?: 'today' | 'older'): void;
 };
 
@@ -129,8 +130,8 @@ export function channelSuite(name: string, context: () => SuiteContext): void {
       };
       try {
         // The names it has, and those still to come: an older app reads the first 64 of them.
-        const names = [...ctx.own(), ...eighty('m')];
-        ctx.lists(names);
+        const names = [...(await reads(today, [])), ...eighty('m')]; // what of its own this one offers
+        ctx.lists([...ctx.own(), ...eighty('m')]);
         expect(await reads(today, eighty('d'))).toEqual(names);
         expect(await reads(older, ['d.0'])).toEqual(names.slice(0, 64));
         ctx.lists(['m.0'], 'older');
