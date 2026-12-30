@@ -32,7 +32,6 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { remoteRow } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
 import type { AppSessionId } from '@shared/graph/ids';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import { mainShowing } from '../test-support/panel';
 import { showing } from '../test-support/spaces';
 
@@ -353,7 +352,7 @@ describe('plugin panes of a session on another machine', () => {
     act(() => fake.event('session.eventBatch', { appSessionId: R, events: [{ id: `${R}:L:1:0`, sessionId: 's', at: '2026-10-02T00:00:00.000Z', seq: 1, agentId: null, parentToolUseId: null, kind: 'plugin.panes', ...one } as SessionEvent] }));
     const tabsOfR = () => (panelOf(R)?.tabs ?? []).filter((t) => t.toolId === 'plugin-pane');
     await waitFor(() => expect(tabsOfR()).toHaveLength(2));
-    expect(await screen.findByText(REMOTE_UNAVAILABLE['session.ui.render']!)).toBeTruthy();
+    expect(await screen.findByText(/Mods draw in .+own windows/)).toBeTruthy();
     await userEvent.click(screen.getByRole('tab', { name: /One/ }));
     const body = document.querySelector<HTMLElement>('[data-plugin-pane]');
     if (body) act(() => body.focus());

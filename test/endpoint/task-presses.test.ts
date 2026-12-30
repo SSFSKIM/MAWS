@@ -90,13 +90,14 @@ describe('admit (T7)', () => {
     expect(await w.kind.admit(pressOf(lineOf('undefer')))).toEqual({ ok: false, refusal: 'malformed' });
   });
 
-  it('refuses a line that names files old-door (files) at every version of the door', async () => {
+  it('takes a line with files only when the door can look up a key before staging', async () => {
     const w = kindWorld();
     const picture = named('screen.png', 'a picture').named.id;
-    for (const door of [1, 7, 8, 99, null]) {
+    for (const door of [1, 7, 8, 11, 12, 99]) {
       w.source.door = door;
       const press = pressOf(lineOf('done', 't1', { files: [{ id: picture, name: 'screen.png' }] }), { bytes: [picture as never] });
-      expect(await w.kind.admit(press)).toEqual({ ok: false, refusal: 'old-door', detail: 'files' });
+      if (door >= 12) await admitted(w, press);
+      else expect(await w.kind.admit(press)).toEqual({ ok: false, refusal: 'old-door', detail: 'files' });
     }
   });
 
@@ -234,6 +235,33 @@ describe('a closed task past its lapse (T7)', () => {
     return { ...w, clock };
   }
 
+  it('does not leave the person waiting if the machine cannot keep a file', async () => {
+    const w = kindWorld();
+    w.source.door = w.source.set = 12;
+    const id = 'c'.repeat(64);
+    const line = lineOf('comment', 't1', { files: [{ id, name: 'picture.png' }] });
+    const press = pressOf(line, { bytes: [id as never] });
+    await admitted(w, press);
+    w.source.stage = async () => ({ ok: false, why: 'full' });
+    expect(await w.kind.stage!(press, new Map([[id as never, 'photo']]), () => true)).toEqual({ ok: false, refusal: 'file-missing', detail: 'full' });
+  });
+
+  it('an unkept press with a file is refused after lapse before fetching or staging; a kept verdict still stands', async () => {
+    const w = lapseWorld();
+    w.source.door = w.source.set = 12;
+    const id = 'c'.repeat(64);
+    const line = lineOf('comment', 't4', { files: [{ id, name: 'picture.png' }] });
+    const press = pressOf(line, { bytes: [id as never] });
+    await admitted(w, press);
+    expect(await w.kind.known!(press, {})).toBeNull();
+    w.clock.now = LAPSE;
+    expect(await w.kind.stage!(press, new Map(), () => true)).toEqual({ ok: false, refusal: 'switched-off', detail: 'no-record' });
+    expect(await w.kind.known!(press, {})).toEqual({ is: 'refusal', refusal: 'switched-off', detail: 'no-record' });
+    w.source.keptAnswer = answering()(JSON.stringify(line));
+    expect(await w.kind.known!(press, {})).toMatchObject({ is: 'receipt', receipt: { verdict: 'applied' } });
+    expect(w.source.staged).toEqual([]);
+  });
+
   it('hands a reopen of it to the door before its lapse, and refuses one at or after it switched-off (no-record), the store’s file unchanged', async () => {
     const w = lapseWorld();
     expect(await through(w, pressOf(lineOf('reopen', 't4')))).toMatchObject({ is: 'receipt' });
@@ -342,6 +370,52 @@ async function taskWorld() {
 }
 
 describe('through the engine: clause 4, and 13 on the kind’s side', () => {
+  it('asks what the door kept before fetching, then hands it only the bytes its line named; a duplicate needs no file', async () => {
+    const w = await taskWorld();
+    w.source.door = w.source.set = 12;
+    const id = w.hub.upload('the picture');
+    const line = lineOf('done', 't1', { files: [{ id, name: 'proof.png' }] });
+    const send = () => w.press({ bytes: [id], lines: [line] });
+    const first = await send();
+    const daemon = w.start();
+    daemon.connect();
+    await until(() => answered(w.fate(first.key)), 'the picture arrives');
+    expect(receipt(w.fate(first.key))).toEqual(verdictFor(line));
+    expect(w.source.staged.map(bytes => bytes.toString())).toEqual(['the picture']);
+    expect(w.source.handed.map(text => JSON.parse(text))).toMatchObject([{ ...line, press: { at: expect.any(String) } }]);
+    w.source.keptAnswer = answering()(JSON.stringify(line));
+    await daemon.idle();
+    daemon.drop();
+    const next = await send();
+    daemon.connect();
+    await until(() => answered(w.fate(next.key)), 'the door already knew the line');
+    expect(receipt(w.fate(next.key))).toEqual(verdictFor(line));
+    expect(w.hub.calls('bytes-get')).toHaveLength(1);
+    expect(w.source.handed).toHaveLength(1);
+    expect(w.source.staged).toHaveLength(1);
+  });
+
+  it('does not stage a picture for another member or when the door cannot say if it already ran', async () => {
+    const w = await taskWorld();
+    w.source.door = w.source.set = 12;
+    const id = w.hub.upload('the picture');
+    const line = lineOf('done', 't1', { files: [{ id, name: 'proof.png' }] });
+    const refused = await w.byOther({ bytes: [id], lines: [line] });
+    const daemon = w.start();
+    daemon.connect();
+    await until(() => answered(w.fate(refused.key)), 'the stranger was refused');
+    expect(w.fate(refused.key)).toMatchObject({ refusal: 'not-theirs' });
+    w.source.keptAnswer = { ran: false, why: 'unavailable' };
+    await daemon.idle();
+    daemon.drop();
+    const asked = await w.press({ bytes: [id], lines: [line] });
+    daemon.connect();
+    await until(() => w.source.lookups.length > 0, 'the door was asked');
+    expect(answered(w.fate(asked.key))).toBe(false);
+    expect(w.hub.calls('bytes-get')).toHaveLength(0);
+    expect(w.source.handed).toHaveLength(0);
+  });
+
   it('hands a done with a note to the door once and answers the press with its verdict word for word, told among it (clause 4)', async () => {
     const w = await taskWorld();
     const line = lineOf('done', 't1', { text: 'logged in with account B', wake: null });

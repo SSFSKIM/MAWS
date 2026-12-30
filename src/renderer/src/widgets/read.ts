@@ -125,6 +125,7 @@ export function useDormant(appSessionId: AppSessionId): DormantState | null {
 // P2-A end
 
 export interface EngineReadOptions {
+  scope?: string; // a cached answer from another launch could offer an action on a different server
   refreshOn?: (status: EngineSessionStatus) => string; // the status facts whose change refetches; MOVES_READS by default
   enabled?: boolean; // false holds the read (Session info while its tab is hidden); true by default
   refetchIntervalMs?: number; // a read repeated while enabled (Session info's 30 s while visible)
@@ -150,7 +151,8 @@ export function useEngineRead<N extends SessionRead>(command: N, input: CommandI
     const status = s.engine.get(appSessionId);
     return status ? refreshOn(status) : null;
   });
-  const key = engineReadKey(command, input);
+  const base = engineReadKey(command, input);
+  const key = options.scope === undefined ? base : [...base, options.scope];
   const keyHash = JSON.stringify(key);
   const query = useQuery<CommandOutput<N>, IpcCommandError>({
     queryKey: key,

@@ -1,7 +1,9 @@
 // What each press that @shared/machine/condition names does, the one table of them (docs/doperpowers/specs/
 // 2026-12-30-rw11-h1-machine-page-design.md, "Presses"): a name that isn't here, or isn't offered for the machine now, draws
-// no button, and the page says in words what to do there. RW11's H5 (restart, update) adds its own.
+// no button, and the page says in words what to do there. A restart isn't here: it asks what stops before it does anything
+// (./Restart.tsx).
 import type { Press } from '@shared/machine/condition';
+import { isRestart } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { startRun } from '../machines-add/start';
@@ -9,6 +11,8 @@ import { useLayout } from '../stores/layout';
 import { openDialog } from '../sessions/dialogs';
 import { useMachines } from '../stores/machines';
 import { linkOf, useSshAdd } from '../stores/ssh-add';
+import { useTerminals } from '../stores/terminals';
+import { chatsHeldOn } from './there';
 import { canTypeOn } from './setup/may';
 
 export interface PressAct {
@@ -24,9 +28,10 @@ const openOrg = (): null => {
   useLayout.getState().openSettings('org');
   return null;
 };
-/** Looks at the machine, or asks its link to try now where none stands; whether it answered. */
+/** Looks at the machine, also at the terminals of older services there, or asks its link to try now where none stands; whether it answered. */
 export async function checkMachine(machine: MachineRef): Promise<boolean> {
-  const result = await ipc.invoke('machines.check', { machine });
+  const chats = chatsHeldOn(machine, useTerminals.getState().terminals);
+  const result = await ipc.invoke('machines.check', { machine, ...(chats.length > 0 && { chats }) });
   if (!result.ok) console.warn('[machine] machines.check failed', result.error.code);
   return result.ok && result.value.answered;
 }
@@ -69,4 +74,4 @@ export const PRESSES: Partial<Record<Press, PressAct>> = {
 
 /** The first of a fault's presses that has something behind it for this machine now. */
 export const pressFor = (presses: readonly Press[], machine: MachineRef): Press | null =>
-  presses.find((name) => PRESSES[name] !== undefined && PRESSES[name].offered?.(machine) !== false) ?? null;
+  presses.find((name) => isRestart(name) || (PRESSES[name] !== undefined && PRESSES[name].offered?.(machine) !== false)) ?? null;

@@ -5,14 +5,14 @@
 //
 // What still fails is the tool rows' rule (docs/doperpowers/specs/2026-12-23-tool-rows-design.md, binding 10), taken from the
 // turn's last line in the conversation, in its words and its order: this file has no rule of its own, so the two agree.
-import type { SessionEvent } from '@shared/graph/events';
+import { takenBackBy, type SessionEvent } from '@shared/graph/events';
 import { relayedMessageOf } from '@shared/owner/relayed';
 import { finishedTextOf, messageOfCall } from '@shared/owner/to-human-items';
 import { markFreeText, previewLine } from '@shared/owner/preview';
-import { plainLine } from '@shared/owner/plain-line';
-import { stripAnsi } from '@shared/wire/ansi';
+import { plainLine, plainWords, SAID_MAX } from '@shared/owner/plain-line';
+export { plainWords } from '@shared/owner/plain-line';
 import { isUnread } from '../../transcript/model/cut'; // RW5
-import { expandedTurnRows, turnRows } from '../../transcript/model/derive';
+import { expandedTurnRows, factsOf, turnRows } from '../../transcript/model/derive';
 import { rowId } from '../../transcript/model/keys';
 import type { TranscriptState, TurnState } from '../../transcript/model/reduce';
 import type { Cell, Row, RowId, TurnId, TurnOutcome } from '../../transcript/model/rows';
@@ -46,7 +46,6 @@ export interface SaidAndDone {
 }
 
 const NOTHING: SaidAndDone = { turn: null, said: null, asked: null };
-const SAID_MAX = 600;
 
 const memo = new WeakMap<TranscriptState['memo'], { order: TranscriptState['order']; last: number; cut: TranscriptState['cut'] /* RW5: an earlier turn's words can come whole */; value: SaidAndDone }>();
 
@@ -57,7 +56,7 @@ export function saidAndDone(state: TranscriptState | undefined): SaidAndDone {
   const turn = state.turns.get(id)!;
   const kept = memo.get(state.memo);
   if (kept !== undefined && kept.order === state.order && kept.last === turn.version && kept.cut === state.cut && kept.value.turn?.turnId === id) return kept.value;
-  const next: SaidAndDone = { turn: lastTurnOf(state, turn), said: lastSaid(state), asked: lastAsked(state) };
+  const next: SaidAndDone = { turn: lastTurnOf(state.from ? factsOf(state) : state, turn), said: lastSaid(state), asked: lastAsked(state) };
   const value = kept !== undefined && JSON.stringify(kept.value) === JSON.stringify(next) ? kept.value : next; // a change that says nothing new draws nothing
   memo.set(state.memo, { order: state.order, last: turn.version, cut: state.cut, value });
   return value;
@@ -132,9 +131,10 @@ function lastSaid(state: TranscriptState): Said | null {
   const between = betweenTurns(state);
   for (let at = state.order.length - 1; at >= 0; at -= 1) {
     const turn = state.turns.get(state.order[at]!)!;
-    const message = between.get(turn.id) ?? messageIn(turn);
+    const dropped = new Set<string>(turn.events.flatMap(takenBackBy));
+    const message = between.get(turn.id) ?? messageIn(turn, dropped);
     if (message !== null) return message;
-    const text = textIn(turn);
+    const text = textIn(turn, dropped);
     if (text === null) continue;
     if (turn.state === 'closed') return { ...text, toPerson: true };
     commentary ??= text;
@@ -162,13 +162,13 @@ function relayedIn(event: SessionEvent, turnId: TurnId): Said | null {
   return text === null ? null : { text: asHeld(event, text), at: event.at, toPerson: true, row: rowId.relayed(event.id), turnId };
 }
 
-function messageIn(turn: TurnState): Said | null {
+function messageIn(turn: TurnState, dropped: ReadonlySet<string>): Said | null {
   const results = new Map<string, { isError: boolean }>(); // read before its call, the events being walked back
   let answered = false; // the turn wrote on after here, and ended
   let relayed: Said | null = null; // a subagent's before that
   for (let i = turn.events.length - 1; i >= 0; i -= 1) {
     const event = turn.events[i]!;
-    if (event.parentToolUseId !== null) continue;
+    if (event.parentToolUseId !== null || ('messageUuid' in event && event.messageUuid && dropped.has(event.messageUuid))) continue;
     const from = relayedIn(event, turn.id);
     if (from !== null && !answered) return from;
     relayed ??= from;
@@ -186,31 +186,15 @@ function messageIn(turn: TurnState): Said | null {
   return null;
 }
 
-function textIn(turn: TurnState): Said | null {
+function textIn(turn: TurnState, dropped: ReadonlySet<string>): Said | null {
   for (let i = turn.events.length - 1; i >= 0; i -= 1) {
     const event = turn.events[i]!;
-    if (event.kind !== 'assistant.block.complete') continue;
+    if (event.kind !== 'assistant.block.complete' || dropped.has(event.messageUuid)) continue;
     const finished = finishedTextOf(event);
     const text = finished === null ? null : plainWords(markFreeText(finished.text));
     if (text !== null) return { text: asHeld(event, text), at: event.at, toPerson: false, row: rowId.text(event.apiMessageId, event.blockIndex), turnId: turn.id };
   }
   return null;
-}
-
-// Several lines as one run of words, the marks Markdown draws with taken out; a fence and a table's rule say nothing here.
-export function plainWords(text: string): string | null {
-  const words: string[] = [];
-  let length = 0;
-  for (const raw of stripAnsi(text).split('\n')) {
-    const line = raw.trim();
-    if (line === '' || /^(```|~~~|[-|:\s]+$)/.test(line)) continue;
-    const plain = plainLine(line);
-    if (plain === '') continue;
-    words.push(plain);
-    length += plain.length + 1;
-    if (length >= SAID_MAX) break;
-  }
-  return words.length === 0 ? null : words.join(' ').slice(0, SAID_MAX);
 }
 
 /** What a digest holds of the last words, for a session whose transcript is not read yet. */

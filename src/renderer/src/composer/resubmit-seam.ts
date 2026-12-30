@@ -25,6 +25,7 @@
 // here, per session, not in a component, so the flow outlives a tab switch and the bubble leaving the list (a rewind
 // hides the turn it edits); the session's event batches are subscribed only while the rewind is uncertain or unresolved.
 // An edit does not survive a reload (as Codex's does not): nothing in flight resumes on its own.
+import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
@@ -32,6 +33,7 @@ import { press } from '../intents/press'; // RW6
 import { contentWords } from '../intents/words';
 import { conversationOf, runsWhere } from '../sessions/runs-where';
 import { listenToLaunch } from '../lane-b/open-launch'; // RW5
+import { isRemoteLaneB } from '../lane-b/remote-session';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { inlineEditOf, resubmitRecordOf, setInlineEdit, setResubmit, useComposerStore, type InlineEdit, type Resubmit, type ResubmitState } from '../stores/composer';
 import { useLayout } from '../stores/layout';
@@ -46,7 +48,7 @@ import { handBackEdit } from './hand-back'; // ticket 733a, the branch's review
 import { prefillToDoc } from './editor/recall';
 import { serializeDraft, type Serialized } from './editor/serialize';
 import { anchoredTextOf } from '../transcript/model/user-text';
-import { precheck, submitSerialized, type Dispatch } from './editor/submit';
+import { appendHistory, precheck, submitSerialized, type Dispatch } from './editor/submit';
 import { sendErrorWords } from './submit/send-human-prompt';
 import type { ContentBlock } from '@shared/graph/events';
 
@@ -234,6 +236,8 @@ function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boo
     const words = contentWords(s.content, { origin: 'composer', display: s.display, when: 'after' });
     const answer = await press(client, { to: appSessionId, words, conversation: conversationOf(appSessionId), draft: null, after: true }, async (message) => {
       const result = await message.send('session.send', { appSessionId, content: s.content });
+      // The line can take the edit before the machine answers. Only that answer confirms a remote send.
+      if (result.ok && isRemoteLaneB(appSessionId)) appendHistory(client, appSessionId, s, null, message.conversation);
       return result.ok ? { disposition: 'sent', started: false } : { disposition: 'refused', started: false, reason: sendErrorWords(result.error) };
     });
     return answer.line !== null || answer.result.disposition !== 'refused' ? null : (answer.result.reason ?? 'The message was not sent');
@@ -414,14 +418,19 @@ function reconcileRewind(client: MawsBridge, appSessionId: AppSessionId, flight:
     return 'rewound';
   }
   const { generation } = flight;
+  const hear = (events: readonly SessionEvent[]) => {
+    if (flights.get(appSessionId)?.generation !== generation) return;
+    for (const event of events) {
+      if (event.kind === 'process.exited') return exited(appSessionId);
+      if (event.kind === 'boundary.rewind' && event.targetMessageUuid === target) return rewoundTo(appSessionId, false);
+    }
+  };
   flight.offs.push(
-    listenToLaunch(client, { appSessionId, kinds: ['process.exited', 'boundary.rewind'] }, { events({ events }) {
-      if (flights.get(appSessionId)?.generation !== generation) return;
-      for (const event of events) {
-        if (event.kind === 'process.exited') return exited(appSessionId);
-        if (event.kind === 'boundary.rewind' && event.targetMessageUuid === target) return rewoundTo(appSessionId, false);
-      }
-    }, readAgain() {} /* the transcript shown asks for the whole launch, whose rewinds are heard here */ }),
+    listenToLaunch(client, { appSessionId, kinds: ['process.exited', 'boundary.rewind'] }, {
+      events: ({ events }) => hear(events),
+      part: ({ launch }) => hear(launch.events), // a rewind just made is among the newest of it
+      readAgain() {}, // the transcript shown asks for the launch, whose rewinds are heard here
+    }),
   );
   return 'uncertain';
 }

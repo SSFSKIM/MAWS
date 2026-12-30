@@ -54,7 +54,7 @@ import { IMAGE_BYTE_TYPES } from '../../composer/editor/paste';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
 import { mayHaveArrivedHere, postMessage, sendErrorWords, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
-import { UNKNOWN_MEDIA, wordsAfterFiles } from '@shared/intent/words';
+import { STOPPED_COMMAND, UNKNOWN_MEDIA, wordsAfterFiles } from '@shared/intent/words';
 import type { Press } from '../../intents/press'; // RW6
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
 import { WIDGET_COMMANDS } from '../../composer/mentions/widgets';
@@ -379,6 +379,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     // board 940: during the move only the send is open, ahead of Take over, which would stop the worker it moved to
     if (moving) return key === 'send' ? AVAILABLE : closed(live ?? sentence(LANE_A_WORDS.noBridge));
     if (key === 'take-over') return record && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOver(record.holder) ? AVAILABLE : closed(LANE_A_WORDS.takeOver);
+    if (key === 'send' && remote && state.wake && linkReason === null) return AVAILABLE;
     if (live !== null) return closed(live);
     if (key === 'media' && remote !== undefined) {
       if (remote.capabilities == null) return closed(LANE_A_WORDS.checkingMedia(here));
@@ -413,6 +414,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
 
   // A `/` text by its slash route: run when the bridge's catalog says it runs, its outcome announced from its op.
   async function slashSend(text: string, press?: Press): Promise<HumanPromptResult> {
+    if (state.wake) return { disposition: 'refused', started: false, reason: STOPPED_COMMAND };
     if (moving && live !== null) return { disposition: 'refused', started: false, reason: live }; // board 940: a command waits for the successor's bridge
     const typed = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
     if (!typed) return { disposition: 'refused', started: false, reason: LANE_A_WORDS.widget };

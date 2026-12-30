@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { AgentId, AppSessionId, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import { lightOf } from '@shared/graph/light-event';
@@ -6,8 +6,9 @@ import { parseTranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, recordToEvents } from '../../../../engine-host/fs/backfill';
 import { setAgentWorkClient } from './client';
 import { RELAY_ADDRESS_REFUSED, relayText, restoreDraft, type PeerTarget } from './model/relay';
-import { createRelayStore, relayKey } from './relay-store';
+import { createRelayStore, GAP_RETRY_MS, relayKey } from './relay-store';
 import { peerRelayKey } from './relay-store'; // E7
+import type { PartLaunch } from '../../lane-b/open-launch';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore } from '../../stores/transcript';
 import { event, recordedReceiptRecord, REPLAY_LAUNCH, replayed } from '../../../../../test/support/agents-events';
@@ -293,6 +294,51 @@ describe('relay store, peer targets (E7)', () => {
     fake.whole(A, 'the next', [event('turn.started', {}, { launch: 'the next' })]);
     expect(peerOf(B)).toBeUndefined();
     expect(fake.listeners()).toBe(0);
+  });
+
+  // RW10 G13: a launch told from a place on, past what this watch heard
+  describe('while what came since isn’t all known', () => {
+    const part = (events: SessionEvent[], beginning = false) => ({ launchId: REPLAY_LAUNCH, from: { launchId: REPLAY_LAUNCH, seq: events[0]!.seq!, idx: 0 }, beginning, events }) as unknown as PartLaunch;
+    const sentAt = peerA.find((e) => e.seq === 195 && e.kind === 'tool.result')!.at;
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      await sendPeer(B, 'E7 probe: reply from A', REPLY_UUID);
+      batch(peerBetween(140, 165)); // the steer started
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('takes no step by what comes after the gap, and all of them in order once it is read', async () => {
+      fake.part(A, part(peerBetween(196, 200)));
+      batch(peerBetween(200, 220)); // the steer's turn completes: the send before it isn't known here
+      expect(peerOf(B)?.state.kind).toBe('asked');
+      expect(fake.calls.filter((c) => c.startsWith('backTo'))).toEqual(['backTo A 165']);
+      fake.part(A, part(peerBetween(180, 220)), 'more'); // half way
+      expect(peerOf(B)?.state.kind).toBe('asked');
+      fake.part(A, part(peerBetween(160, 220)), 'more');
+      expect(peerOf(B)?.state).toEqual({ kind: 'sent', sentAt });
+      await fake.answer('backTo', true);
+      expect(fake.listeners()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('doesn’t take a read that failed for nothing having happened, and asks again', async () => {
+      fake.part(A, part(peerBetween(196, 200)));
+      await fake.answer('backTo', false);
+      batch(peerBetween(200, 220));
+      expect(peerOf(B)?.state.kind).toBe('asked');
+      await vi.advanceTimersByTimeAsync(GAP_RETRY_MS);
+      await fake.answer('backTo', { events: peerBetween(164, 200) });
+      expect(peerOf(B)?.state).toEqual({ kind: 'sent', sentAt });
+    });
+
+    it('reads what it missed where the window lost its place, and stops asking once nothing waits', async () => {
+      fake.lost(A);
+      batch(peerBetween(200, 220));
+      expect(peerOf(B)?.state.kind).toBe('asked');
+      await fake.answer('backTo', false);
+      relays.getState().dismiss(peerRelayKey(A, B.address));
+      expect([fake.listeners(), vi.getTimerCount()]).toEqual([0, 0]);
+    });
   });
 
   it('reads failed when the steer’s own turn ends with no SendMessage to the address', async () => {

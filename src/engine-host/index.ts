@@ -211,6 +211,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   });
   // C3 start
   ipc = registerEngineIpc(on, emit, {
+    buildId: buildId ?? undefined,
     afterShutdown: () => {
       connectors?.close(); // P3-H H3b: no connector operation or outcome outlives the sessions
       artifacts.close(); // P3-A

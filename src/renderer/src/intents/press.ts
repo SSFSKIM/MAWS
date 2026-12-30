@@ -18,7 +18,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { Intent, IntentSend } from '@shared/ipc/schema/intent';
-import { LINE_AFTER_MS, notSentWords, STOPPED_THERE } from '@shared/intent/words';
+import { LINE_AFTER_MS, needsResume, notSentWords } from '@shared/intent/words';
 import type { HumanPromptResult } from '../composer/submit/send-human-prompt';
 import { beganHere, handing, intentOf, pressHere, standLine, tellWords } from '../stores/intents';
 import { rowsGiven } from './rows';
@@ -126,7 +126,8 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
       }
       unknown = unsure(result);
       theirs = reasonIn(result);
-      stopped = !result.ok && (result.error.issues as { refusal?: unknown } | null | undefined)?.refusal === STOPPED_THERE;
+      // A terminal's refusal is a delivery result, not an IPC error. Peers too needs the line for Resume & send.
+      stopped = result.ok ? name === 'laneA.send' && needsResume((result.value as { code?: unknown }).code) : needsResume((result.error.issues as { refusal?: unknown } | null | undefined)?.refusal);
       return result;
     },
   };

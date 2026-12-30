@@ -116,9 +116,9 @@ import type { EndpointActions } from './endpoint-actions';
 import type { Freshness } from './freshness';
 import type { Granted } from './gate';
 import type { Leases } from './leases';
-import { DECISION_MOVED, LaneA } from './lane-a';
+import { DECISION_MOVED, LaneA, type LaneAContext } from './lane-a';
 import { OFFERS, type Offers } from './offers';
-import type { Rl10, RpcResult } from './rl10/link';
+import type { RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
@@ -136,7 +136,7 @@ const ENDED: ReadonlySet<unknown> = new Set(['exiting', 'exited']);
  * M6a) a composer's draft, written at each pause in the typing, which no handler reads a proof from, or (UX wave U6f,
  * point 3; RW9 F3) a file's save, whose args hold the file's text.
  */
-export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['files.upload', 'session.drafts.set', 'session.terminalDraft.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart']);
+export const KEPT_WITHOUT_ACTION: ReadonlySet<string> = new Set(['sheet.uploadPart', 'files.upload', 'session.history.append', 'session.drafts.set', 'session.terminalDraft.set', 'files.writeOutside', 'files.write', 'folder.write', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart']);
 /** The setup acts that read in their checked directory, and so take the asking member's opens with it. */
 const OPENED_ACTS: ReadonlySet<string> = new Set(['session.addDirectory', 'session.projects.addFolder', 'session.projects.relocate']);
 
@@ -152,11 +152,11 @@ export type ActionsContext = {
   wakePressed?: WakePressed; // RW10 G2
   freshness: Freshness;
   own: EndpointActions;
-  rl10: Pick<Rl10, 'draw' | 'rpc' | 'query'>;
+  rl10: LaneAContext['rl10'];
   dispatch: EndpointServices['dispatch'];
   hold(reason: string): () => void;
-  /** What the engine host's last ledger answer said of its ledger: why it is closed, or null (the status shows it). */
-  engineHostLedger?(closed: string | null): void;
+  /** Each answer of the engine host's to an act, for what it says of its ledger (`closedLedgerOf`, `ledgerAnswered`). */
+  engineHostLedger?(answer: unknown): void;
   offers?: Offers;
   now(): number;
   log(line: string): void;
@@ -204,6 +204,11 @@ const predatesAct = (answer: HostResponse): boolean =>
 /** Why the engine host's ledger is closed, as its answer says it (`ledger`, on every answer while it is), or null: open. */
 export function closedLedgerOf(value: unknown): string | null {
   return isObject(value) && typeof value.ledger === 'string' ? value.ledger : null;
+}
+
+/** Whether the engine host's ledger was asked for this answer: not for an act the host refuses by its name or its input (src/engine-host/ops.ts, `admit`). */
+export function ledgerAnswered(value: unknown): boolean {
+  return isObject(value) && typeof value.state === 'string' && !(value.state === 'refused' && (value.reason === 'unavailable' || value.reason === 'malformed'));
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -286,6 +291,7 @@ export class Actions {
   constructor(private readonly ctx: ActionsContext) {
     this.#laneA = new LaneA({
       rl10: ctx.rl10,
+      ranks: ctx.ranks,
       media: ctx.own.media,
       hold: (reason) => ctx.hold(reason),
       now: () => ctx.now(),
@@ -492,7 +498,7 @@ export class Actions {
       context: { launchId, engineSessionId }, input: { ...input, by: this.ctx.now() + WAITED_LOOK_MS },
     });
     if (!answer.ok) return { state: 'unknown', reason: answer.error.code };
-    this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+    this.ctx.engineHostLedger?.(answer.value);
     return answered(answer.value);
   }
 
@@ -503,6 +509,10 @@ export class Actions {
     const found = answer.ok ? FolderPlaceOutputSchema.safeParse(answer.value) : null;
     if (found?.success !== true) return null;
     return found.data.status === 'placed' ? { path: found.data.path, anchor: found.data.anchor } : { refused: found.data.reason };
+  }
+
+  wake(frame: Record<string, unknown>): Promise<() => boolean> {
+    return this.#laneA.wake(frame);
   }
 
   /** sminos's result of a lane A action (lane-a.ts). */
@@ -582,7 +592,7 @@ export class Actions {
       effective = { ...action, args: { ...args, part: { ...part, id } } };
     }
     let scoped: Record<string, unknown> | undefined;
-    if (action.action === 'files.writePart' || action.action === 'files.writeOutsidePart') {
+    if (action.action === 'sheet.uploadPart' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart') {
       const ctx = this.ctx.standings?.();
       const held = ctx?.org();
       if (!ctx || !held) return refuse('unavailable');
@@ -591,7 +601,7 @@ export class Actions {
       const part = (action.args as CommandInput<'files.writePart'>).part;
       const id = createHash('sha256').update(JSON.stringify([word, action.action, decision.target, part.id])).digest('base64url');
       if (!decision.target) return refuse('unavailable');
-      scoped = { ...action.args, engine: decision.target.session, part: { ...part, id } };
+      scoped = { ...action.args, ...(action.action !== 'sheet.uploadPart' && { engine: decision.target.session }), part: { ...part, id } };
     }
     if (decision.stands?.() === false) return this.#again(m, refuse);
 
@@ -676,7 +686,7 @@ export class Actions {
         const verdict = standing(sheet, classFloor(channel.clientClass, 'converse'));
         if (decision.stands?.() === false || verdict.is === 'moved') return this.#again(m, refuse);
         if (verdict.is !== 'holds') return refuse(refusedAs(channel.clientClass, verdict));
-        if (action.action === 'sheet.put') judged = { keeper: verdict.keeper, keeperGen: verdict.keeperGen };
+        if (action.action === 'sheet.put' || action.action === 'sheet.uploadPart') judged = { keeper: verdict.keeper, keeperGen: verdict.keeperGen };
       }
       this.#pending.delete(m);
       accept();
@@ -780,7 +790,7 @@ export class Actions {
           name: action.action,
           input: action.args,
         });
-        if (answer.ok) this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+        if (answer.ok) this.ctx.engineHostLedger?.(answer.value);
         else if (answer.error.code === ARTIFACT_OP.predates) this.ctx.log(`endpoint: the engine host predates \`${ARTIFACT_OP.name}\`: \`${action.action}\` refused unavailable until it is replaced`);
         const outcome = answer.ok ? answered(answer.value) : answer.error.code === ARTIFACT_OP.predates ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         const told = (await this.#sessionSafe(who.member, action.action, outcome, dispatch))(); // taken, sent or not
@@ -863,7 +873,7 @@ export class Actions {
         context: { launchId: context.launchId, engineSessionId: context.engineSessionId },
         ...(action.requestDigest === undefined ? {} : { requestDigest: action.requestDigest }),
       });
-      if (answer.ok) this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+      if (answer.ok) this.ctx.engineHostLedger?.(answer.value);
       channel.send(doneMessage(channel, action.opId, answer.ok ? answered(answer.value) : { state: 'unknown', reason: answer.error.code }));
     } finally {
       release();

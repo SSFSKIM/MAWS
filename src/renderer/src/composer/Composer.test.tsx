@@ -1940,6 +1940,24 @@ describe('attachments to a remote terminal', () => {
   });
   const drop = (file: File) => fireEvent.drop(editorOf().closest('[data-key-sink="composer"]')!, { dataTransfer: { files: [file] } });
 
+  it('lets a stopped remote terminal take a message, but not a command or file', async () => {
+    report(['rl2.terminal-wakes', 'rl2.terminal-media']);
+    applyLaneAState(R, laneAState(R, { engineSessionId: 'eng-r', bridge: 'none', launch: null, wake: true, ops: [], controls: {}, reason: 'the session is not running' }));
+    mount([{ index: 0, id: R }]);
+    await type('carry on');
+    expect(greyed(primary())).toBe(false);
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(invoked('laneA.send')).toEqual([{ appSessionId: 'eng-r', text: 'carry on' }]));
+    expect(fake.machines('laneA.send')).toEqual([OTHER_MACHINE]);
+    await act(() => fake.reply('laneA.send', { state: 'entered', key: null }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    drop(new File(['%PDF-'], 'one.pdf', { type: 'application/pdf' }));
+    await type('/rename next');
+    await key(editorOf(), { key: 'Enter' });
+    expect(invoked('laneA.send')).toHaveLength(1);
+    expect([...invoked('laneA.command'), ...invoked('laneA.media'), ...invoked('session.acquire')]).toEqual([]);
+  });
+
   it('never sends a local path or stages a generic upload for a dropped or picked file', async () => {
     mount([{ index: 0, id: R }]);
     await type('look');
@@ -2104,6 +2122,38 @@ describe('a lane B session on another machine', () => {
     offIntents = connectIntents(ipc);
   };
 
+  it('recalls a queued prompt when the remote append lands after release, even if older reads finish last', async () => {
+    lineStep.after = 0;
+    remote = fakeClient({ 'session.queue.list': { entries: [], paused: true, pauseReason: 'interrupt' }, 'session.drafts.get': null, 'session.drafts.set': undefined });
+    serve(remote);
+    mount([{ index: 0, id: R }]);
+    await type('over there');
+    await key(editorOf(), { key: 'Enter' });
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'queued', queueId: 'q-1' }));
+    const older = remote.pending('session.history.list');
+    expect(older).toBeGreaterThan(0);
+    await act(() => remote.reply('session.history.append', undefined));
+    expect(remote.pending('session.history.list')).toBe(older + 1);
+    const entry = { sessionId: 'eng-app-r', display: 'over there', pastedContents: {}, source: 'maws', at: '2026-12-30T10:00:00.000Z' };
+    await act(() => remote.reply('session.history.list', { entries: [entry] }, older));
+    for (let i = 0; i < older; i++) await act(() => remote.reply('session.history.list', { entries: [] }));
+    await key(editorOf(), { key: 'ArrowUp' });
+    expect(editorOf().editor.getText()).toBe('over there');
+  });
+
+  it('asks the local picker for upload bytes, never passing the other machine’s directory', async () => {
+    mount([{ index: 0, id: R }]);
+    const user = userEvent.setup();
+    await user.click(plusOf());
+    await user.click(await screen.findByRole('menuitem', { name: 'Files…' }));
+    await waitFor(() => expect(remote.invoked('layout.pickFiles')).toHaveLength(1));
+    expect(remote.invoked('layout.pickFiles')).toEqual([{ kind: 'files', multiple: true, directory: null, upload: true }]);
+    await act(() => remote.reply('layout.pickFiles', { files: [{ path: '/Users/me/log', name: 'log', data: 'YWJj', bytes: 3, mediaType: null }] }));
+    await waitFor(() => expect(within(composerOf(0)).getByRole('list', { name: 'attachments' }).textContent).toContain('log'));
+    expect(editorOf().editor.getText()).not.toContain('/Users/me');
+  });
+
   it('keeps the words while the machine has not answered, and clears them once it took the message', async () => {
     mount([{ index: 0, id: R }]);
     await type('over there');
@@ -2115,7 +2165,7 @@ describe('a lane B session on another machine', () => {
     await waitFor(() => expect(leaving()).toBeNull());
     expect(editorOf().editor.getText()).toBe('');
     expect(lineOf()).toBeNull();
-    expect(remote.invoked('session.history.append')).toEqual([]); // the prompt history is the machine's; its link offers no write
+    expect(remote.invoked('session.history.append')).toEqual([{ appSessionId: 'app-r', conversation: 'eng-app-r', display: 'over there', pastedContents: {} }]);
   });
 
   // Board 525: another member's session refuses the words at the member's grade (View): the refusal says so with whom to

@@ -21,6 +21,7 @@ import { hasAgentsUnder } from '../../tools/agents/subagents/panel-rows';
 import { useHiddenAgents, useModAgentRow } from '../../tools/agents/subagents/mod-row';
 import { agentWaitsOf, outcomeWord, SLOW_TICK_MS, useTicker, type AgentWait } from '../../tools/agents/subagents/shared';
 import { AGENT_TOOL_IDS } from '../../tools/agents/tool-ids';
+import { agentsNotHere, EarlierNote, useLaunchTally } from '../../lane-b/EarlierNote'; // RW10 G13
 import { Mark } from '../../ui/Mark';
 import { Standing } from '../../ui/standing';
 import { Tip } from '../../ui/tip';
@@ -88,6 +89,7 @@ function Tree({ appSessionId, graph, waits, counts, asked }: { appSessionId: App
   const done = counts.done - hiddenOf('ended');
   const props = { appSessionId, graph, waits, open, now, level: 0 };
   const older = first.filter((id) => behind.has(id));
+  const missing = agentsNotHere(appSessionId, useLaunchTally(appSessionId));
   const branches = first.some((id) => hasAgentsUnder(graph, id));
   const anyOpen = first.some((id) => open.has(id));
   const all = () => {
@@ -112,6 +114,7 @@ function Tree({ appSessionId, graph, waits, counts, asked }: { appSessionId: App
           </MoreButton>
         )}
         {earlier && older.map((id) => <Branch key={id} id={id} {...props} />)}
+        <EarlierNote appSessionId={appSessionId} count={cardAgents(graph).length} missing={missing} className="pr-2 pl-[29px]" />
       </div>
     </CardFrame>
   );

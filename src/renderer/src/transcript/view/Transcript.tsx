@@ -131,6 +131,11 @@ export interface TranscriptListHandle {
   // board ticket 789: keep a row where it is on screen for the given time while rows above it open or close; mounted or
   // not, it is placed by the list's own offset for it (keep-in-place.ts)
   keepInPlace(rowId: string, ms: number): void;
+  // RW10 G13: the row's `edge` put back `y` px under the scroller's top, what is drawn around it measured, before the
+  // screen is; false where the list has no such row. Not to be called in a commit
+  putBack?(rowId: string, y: number, edge: 'top' | 'bottom'): boolean;
+  /** RW10 G13: what stands over the list in its pane, in px, as the rows were last kept on screen through it (`keepOnScreen`). */
+  above?(): number;
   // UX wave U3b, landing 2 (M7; Interfaces §G): the index in the drawn list of the first row whose box reaches below the
   // pane's top inset, -1 for an empty list; the visible band in viewport coordinates (under the top inset, above the
   // list's bottom edge); and the pixels at the pane's top that an overlay covers, under which a jump to `start` lands
@@ -584,6 +589,36 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     });
     hold.current = { stop, row: id };
   };
+  /** Moves the list until the row's top, or its bottom, is at `y` of the screen, all that is drawn there measured, in one step nobody sees. Its element, or null where the list has no such row. Not inside a commit. */
+  const broughtTo = (element: HTMLElement, id: string, y: number, edge: 'top' | 'bottom' = 'top'): HTMLElement | null => {
+    const drawn = () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
+    const tell = () => {
+      virtualizer.scrollOffset = element.scrollTop; // before the browser's scroll event tells it
+      flushSync(lookForGoal);
+      // The virtualiser leaves a row that comes while it scrolls to its observer, which reports once this is over
+      for (const row of element.querySelectorAll<HTMLElement>('[data-index]')) virtualizer.resizeItem(Number(row.dataset.index), measureElement(row, undefined, virtualizer));
+      flushSync(lookForGoal);
+    };
+    if (drawn() !== null) tell(); // one that stands there may do so by the guesses of rows not measured yet
+    // its rows are measured as they are drawn, and each measurement can move it
+    for (let step = 0; step < STAND_STEPS; step += 1) {
+      const row = drawn();
+      if (row === null) {
+        const start = virtualizer.measurementsCache[rowsRef.current.findIndex((each) => each.id === id)]?.start;
+        if (start === undefined) return null;
+        element.scrollTop = start - (y - element.getBoundingClientRect().top);
+        tell();
+        continue;
+      }
+      const off = row.getBoundingClientRect()[edge] - y;
+      if (Math.abs(off) < 0.5) break;
+      const before = element.scrollTop;
+      element.scrollTop = before + off;
+      tell();
+      if (element.scrollTop === before) break; // at an end: no nearer
+    }
+    return drawn();
+  };
   /** Where the reader is: by a row that keeps its id when the session is read anew, where one is in view; it may begin below the top. */
   const placeNow = useRef<(element: HTMLElement) => TranscriptScroll | null>(() => null);
   useLayoutEffect(() => {
@@ -635,32 +670,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
         dropAnchor();
         commanded();
         changeFollow(false);
-        const drawn = () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
-        const tell = () => {
-          virtualizer.scrollOffset = element.scrollTop; // before the browser's scroll event tells it
-          flushSync(lookForGoal);
-          // The virtualiser leaves a row that comes while it scrolls to its observer, which reports once this is over
-          for (const row of element.querySelectorAll<HTMLElement>('[data-index]')) virtualizer.resizeItem(Number(row.dataset.index), measureElement(row, undefined, virtualizer));
-          flushSync(lookForGoal);
-        };
-        // its rows are measured as they are drawn, and each measurement can move it
-        for (let step = 0; step < STAND_STEPS; step += 1) {
-          const row = drawn();
-          if (row === null) {
-            const start = virtualizer.measurementsCache[rowsRef.current.findIndex((each) => each.id === id)]?.start;
-            if (start === undefined) return null;
-            element.scrollTop = start - (y - element.getBoundingClientRect().top);
-            tell();
-            continue;
-          }
-          const off = row.getBoundingClientRect().top - y;
-          if (Math.abs(off) < 0.5) break;
-          const before = element.scrollTop;
-          element.scrollTop = before + off;
-          tell();
-          if (element.scrollTop === before) break; // at an end: no nearer
-        }
-        const row = drawn();
+        const row = broughtTo(element, id, y);
         remember();
         if (row === null) return null;
         holdRow(id as RowId, y - element.getBoundingClientRect().top - topInset.current);
@@ -856,6 +866,11 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     },
     get scrollElement() {
       return scrollRef.current;
+    },
+    above: () => above.current,
+    putBack: (rowId, y, edge) => {
+      const element = scrollRef.current;
+      return element !== null && broughtTo(element, rowId, element.getBoundingClientRect().top + y, edge) !== null;
     },
     keepInPlace: (rowId, ms) => {
       const element = scrollRef.current;

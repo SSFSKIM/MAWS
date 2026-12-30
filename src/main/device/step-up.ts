@@ -379,6 +379,8 @@ function sentenceOf(action: string): string | null {
     case 'record.shares':
     case 'record.owners':
       return 'Change who can reach a session on';
+    case 'machine.restart':
+      return 'Restart a part of MAWS on';
     case 'forward.open':
       return 'Forward a port from';
     case 'artifacts.grantConnectorTool':

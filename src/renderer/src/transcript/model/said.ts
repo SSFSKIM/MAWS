@@ -2,6 +2,7 @@
 // message the engine made is in no index by that: one that carries arrivals is in `index.arrivals`, loose where no turn was
 // open; one from another session is drawn by a companion event, in whichever turn it came to; and a subagent's words come
 // in a companion that is no message itself, beside the prompt that carried them in the transcript's row.
+import { beforePlace } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid } from '@shared/graph/ids';
 import { drawnEvents, drawnTurns, expandedTurnRows } from './derive';
@@ -39,9 +40,11 @@ export function eventsOf(state: TranscriptState, message: MessageUuid, block?: n
   const at = state.index.messages.get(message);
   const there = at !== undefined && drawn.includes(at) ? of(drawnEvents(state, at), at) : [];
   if (there.some(({ event }) => event.kind === 'assistant.block.complete')) return there; // a reply is in one turn
+  const { from } = state;
   const between = of(state.loose, null).filter(({ event }) => {
+    if (from !== undefined && beforePlace(event, from)) return false; // RW10 G13: a witness
     const after = state.placement.get(event.id);
-    return after !== undefined && (after === null ? drawnTurns(state) === state.order : drawn.includes(after)); // not of what is unread yet, nor taken back
+    return after !== undefined && (after === null ? drawnTurns(state).length === state.order.length : drawn.includes(after)); // not of what is unread yet, nor taken back
   });
   return [...drawn.flatMap((turn) => of(drawnEvents(state, turn), turn)), ...between];
 }

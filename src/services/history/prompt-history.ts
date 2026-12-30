@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, open as openFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { HistoryEntry, PastedContent } from '@shared/composer/history-entry';
+import type { Reader } from '@shared/ipc/client';
 import type { AppSessionId } from '@shared/graph/ids';
 import { awaitsChatFolder, isAwaitedChatFolder } from '@shared/machine/chat-folder';
 import type { SetupIntent } from '@shared/sessions/intent';
@@ -54,10 +55,13 @@ export class PromptHistory {
     this.open = opts.open ?? openFile;
   }
 
-  async list(appSessionId: AppSessionId, limit: number): Promise<HistoryEntry[]> {
-    const project = this.opts.session(appSessionId)?.directory ?? null;
+  async list(appSessionId: AppSessionId, limit: number, reader: Reader = 'owner'): Promise<HistoryEntry[]> {
+    const record = this.opts.session(appSessionId);
+    const project = record?.directory ?? null;
+    const session = reader === 'owner' ? null : record?.engineSessionId;
+    if (reader !== 'owner' && !session) return [];
     const [own, terminal] = await Promise.all([this.rows(this.opts.file, 'maws', OWN_HISTORY_TAIL_BYTES), this.rows(join(this.opts.configDir, 'history.jsonl'), 'terminal', HISTORY_TAIL_BYTES)]);
-    const merged = [...terminal, ...own].filter((row) => project === null || row.project === project).sort((a, b) => a.timestamp - b.timestamp);
+    const merged = [...terminal, ...own].filter((row) => (project === null || row.project === project) && (session === null || row.sessionId === session)).sort((a, b) => a.timestamp - b.timestamp);
     const seen = new Set<string>();
     const kept: Row[] = [];
     for (const row of merged.reverse()) {
@@ -73,8 +77,9 @@ export class PromptHistory {
 
   // One line in the terminal's record shape; the terminal's own file and cache are never opened for writing. `project`
   // is the caller's for a session with no record yet (an unstarted session's intended directory); a record decides.
-  async append(appSessionId: AppSessionId, display: string, pastedContents: Record<string, PastedContent>, project: string | null = null): Promise<void> {
+  async append(appSessionId: AppSessionId, display: string, pastedContents: Record<string, PastedContent>, project: string | null = null, conversation?: string): Promise<void> {
     const record = this.opts.session(appSessionId);
+    if (conversation !== undefined && record?.engineSessionId !== conversation) throw new Error('The conversation has changed');
     const line = `${JSON.stringify({ display, pastedContents, timestamp: (this.opts.now ?? Date.now)(), project: record?.directory ?? project, sessionId: record?.engineSessionId ?? null })}\n`;
     await mkdir(dirname(this.opts.file), { recursive: true });
     const handle = await this.open(this.opts.file, 'a+');

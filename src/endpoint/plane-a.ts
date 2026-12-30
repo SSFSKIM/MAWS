@@ -59,6 +59,7 @@ export type PlaneAContext = {
   /** A frame down RL10 to sminos. */
   send(frame: object): void;
   connected(): boolean;
+  wakes?(): boolean;
   /** The session's member, as sminos reports it. */
   member(session: string): { project: string; lane: 'A' | 'B'; launch?: string } | null;
   log(line: string): void;
@@ -201,6 +202,16 @@ export class PlaneA implements Plane<SessionSubscription> {
 
   /** A session-lane message from sminos (RL10's `onSession`). */
   message(m: PlaneMessage): void {
+    // The daemon serving a session may change without this device's
+    // channel changing. Say what it offers on each stopped presence,
+    // separately from what the endpoint's handshake says it understands.
+    if ((m.kind === 'presence' || m.kind === 'snapshot') && m.body && typeof m.body === 'object') {
+      const presence = m.kind === 'presence' ? m.body : (m.body as { presence?: unknown }).presence;
+      if (presence && typeof presence === 'object' && 'record' in presence && presence.record === null && this.#ctx.wakes?.()) {
+        const stopped = { ...presence, wake: true };
+        m = { ...m, body: m.kind === 'presence' ? stopped : { ...m.body, presence: stopped } };
+      }
+    }
     if (m.sub !== null) return this.#own(m);
     if (m.session === null) return;
     if (m.kind === 'raised' || m.kind === 'settled') {

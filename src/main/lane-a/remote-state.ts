@@ -197,6 +197,10 @@ export class RemoteFold {
   }
 
   /** RW6: as stated, unread (src/main/sessions/stated.ts); nothing from an sminos that states none. */
+  wakes(): boolean {
+    return this.#presence?.record === null && this.#presence.wake === true;
+  }
+
   conversation(): unknown {
     return this.#conversation;
   }
