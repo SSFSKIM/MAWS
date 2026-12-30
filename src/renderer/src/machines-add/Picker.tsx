@@ -196,7 +196,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
   };
   const submitTyped = () => {
     if (text.trim() === '') return;
-    void start({ target: { typed: text.trim() }, purpose: 'add' }, 'typed');
+    void start({ target: { typed: text.trim() } }, 'typed');
   };
 
   const failedFrom = (alias: string | null) => (failed !== null && (failed.from === 'typed' ? alias === null : failed.from.alias === alias) ? failed.line : null);
@@ -253,7 +253,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
                     chat={chat}
                     choices={choices}
                     failed={failedFrom(host.alias)}
-                    onPick={() => void start({ target: { alias: host.alias }, purpose: 'add' }, { alias: host.alias })}
+                    onPick={() => void start({ target: { alias: host.alias } }, { alias: host.alias })}
                     onChoose={choose}
                     onUpdate={(machine) => void update(machine, host.alias)}
                   />

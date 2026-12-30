@@ -89,10 +89,8 @@ function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: S
   return { status: shown ?? last, own: mine, retry, replacing, dismiss };
 }
 
-/** The start Try again sends: the run's own, by the host as main says it was started. No window starts any but an add. */
-function againOf(status: Status): Extract<SshAddStartInput, { purpose: 'add' }> {
-  return { target: status.target as Exclude<Status['target'], { machine: unknown }>, purpose: 'add' };
-}
+/** The start Try again sends: the run's own, by the host as main says it was started. */
+const againOf = ({ target }: Status): SshAddStartInput => ({ target });
 
 export function RunSheet({ chat, run }: { chat: AddMachineChat | null; run: number | null }) {
   const { status, own, retry, replacing, dismiss } = useOwnRun(run, chat);

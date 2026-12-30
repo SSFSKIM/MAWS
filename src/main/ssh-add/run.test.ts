@@ -21,7 +21,7 @@ async function world(options: Parameters<typeof harness>[0] = {}): Promise<Harne
   return h;
 }
 
-const ADD = (alias = 'build-box') => ({ target: { alias }, purpose: 'add' as const });
+const ADD = (alias = 'build-box') => ({ target: { alias } });
 /** A head that lists `ref` under `name` (with its name bound), by `pub` or a key of its own. */
 async function listed(h: Harness, name: string, ref: string, pub?: string): Promise<void> {
   const key = pub ?? (await generateSigningKey()).pub;
@@ -58,7 +58,7 @@ describe('§11: the run, step by step', () => {
   it('connecting → checking → ready; Install → installing → enrolling → approving → done, with one confirmation and one Touch ID', async () => {
     const h = await world({ machine: { claude: false } });
     const run = await ready(h);
-    expect(h.status()).toMatchObject({ step: 'ready', host: 'build-box', purpose: 'add', target: { alias: 'build-box' }, ready: { platform: 'linux', installs: true, name: 'build-box', nameLocked: false, claude: false } });
+    expect(h.status()).toMatchObject({ step: 'ready', host: 'build-box', target: { alias: 'build-box' }, ready: { platform: 'linux', installs: true, name: 'build-box', nameLocked: false, claude: false } });
     expect(h.status().steps.map((s) => s.id)).toEqual(['connecting', 'checking', 'installing', 'enrolling', 'approving', 'done']);
     expect(h.installs).toBe(0); // nothing is copied before the press (A9)
     expect(h.dialogs).toBe(0);
@@ -338,14 +338,14 @@ describe('before SSH (§11): may this Mac enroll, asked before anything connects
 
   it('a typed IP address connects and reaches the name step with an empty name; a typed option is refused', async () => {
     const h = await world();
-    const started = await h.run.start({ target: { typed: 'dev@192.0.2.7:2222' }, purpose: 'add' }, WINDOW);
+    const started = await h.run.start({ target: { typed: 'dev@192.0.2.7:2222' } }, WINDOW);
     expect(started.ok).toBe(true);
     await h.until(() => step(h) === 'ready', 'the name step');
     expect(h.status()).toMatchObject({ host: 'dev@192.0.2.7:2222', target: { typed: 'dev@192.0.2.7:2222' }, ready: { name: '' } });
     expect(h.opens[0]!.target).toEqual({ kind: 'typed', user: 'dev', host: '192.0.2.7', port: 2222 });
     const g = await world();
-    await expect(g.run.start({ target: { typed: '-oProxyCommand=x' }, purpose: 'add' }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
-    await expect(g.run.start({ target: { alias: '-oProxyCommand=x' }, purpose: 'add' }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
+    await expect(g.run.start({ target: { typed: '-oProxyCommand=x' } }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
+    await expect(g.run.start({ target: { alias: '-oProxyCommand=x' } }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
     expect(g.opens).toEqual([]);
   });
 
@@ -856,15 +856,6 @@ describe('A36: the two paths do not touch each other’s enrollment', () => {
     const shown = h.enrollment.status()!;
     expect(await h.enrollment.approve({ generation: shown.generation, digest: shown.candidate!.digest }, 'sheet')).toMatchObject({ ok: true });
   });
-});
-
-it('an update is not this run’s any more, whatever sends it: refused before anything connects (RW11 H5)', async () => {
-  const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: { sha: 'c'.repeat(40), order: 100 } } } });
-  await listed(h, 'build-box', h.machine.ref);
-  h.links.record({ ref: h.machine.ref, host: { alias: 'build-box' }, platform: 'linux', arch: 'x64', mawsd: null });
-  expect(await h.run.start({ machine: h.machine.ref, purpose: 'update' }, WINDOW)).toMatchObject({ ok: false, reason: 'no-link' });
-  expect(h.opens).toEqual([]);
-  expect(h.run.status()).toBeNull();
 });
 
 describe('an address already listed', () => {

@@ -872,7 +872,7 @@ As built (M4), additions to the above: `MachineFacts` also carries `unitRunningP
 
 `orderBuilds` answers how the machine's build stands to the app's: `absent` when there is none there, `unknown` when what is there has no readable identity, `same` for the same full commit before anything else, and `incomparable` whenever either has no order or two different commits share a count.
 
-**6. `ssh.*`**, in `src/shared/ipc/schema/ssh.ts`, owner `main`:
+**6. `ssh.*`**, in `src/shared/ipc/schema/ssh.ts`, owner `main` (an update of a machine is `ssh.upkeep.*` since RW11 H5: `ssh.links`, its event, `machine.update`, `purpose` and the outcomes `updated` and `current` below are gone):
 
     ssh.hosts          void -> { hosts: Array<ConfigHost & { machine: { ref: string; name: string; update: boolean } | null }>; problem: string | null }
     ssh.links          void -> { links: Array<{ ref: string; host: string; update: boolean }> }

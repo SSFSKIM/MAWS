@@ -31,6 +31,7 @@ import type { ClientId } from '@shared/ipc/client';
 import type { SignResult } from '@shared/ipc/schema/org';
 import type { SshAddStartInput, SshAddStartResult, SshAddStatus, SshNameResult, StepId } from '@shared/ipc/schema/ssh';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
+import type { MachineRef } from '@shared/machine/ref';
 import type { EnrollPort } from '../org/enroll-port';
 import { SshTimeout, type SshAsk, type SshSession, type SshTarget } from '../ssh';
 import { remoteCommand } from './commands';
@@ -172,7 +173,6 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (run === null) return null;
     return {
       run: run.id,
-      purpose: 'add',
       host: run.host,
       target: run.target.kind === 'alias' ? { alias: run.target.alias } : { typed: run.host },
       step: run.step,
@@ -785,7 +785,6 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const no = (reason: Extract<SshAddStartResult, { ok: false }>['reason'], detail: string): SshAddStartResult => ({ ok: false, reason, detail });
     if (closed) return no('busy', 'the app is closing');
     if (current !== null && !ended(current)) return no('busy', 'another machine is being added');
-    if (input.purpose === 'update') return no('no-link', 'an update is asked for on the machine’s own page');
     // §11: whether this Mac may enroll, asked before anything connects, apart from the name
     const refused = port.mayEnroll();
     if (refused !== null) return no(refused.reason, refused.detail ?? '');

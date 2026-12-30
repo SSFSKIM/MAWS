@@ -549,7 +549,7 @@ describe('a look', () => {
     w.host.set('invocation', '');
     w.app();
     await w.update();
-    expect(await w.ended()).toMatchObject({ is: 'refused', why: 'unread', step: 'checking' });
+    expect(await w.ended()).toMatchObject({ is: 'refused', why: 'unreadable', step: 'checking' });
     expect(w.installs()).toEqual([]);
   });
   it('of a Mac restarts it by launchd, and never offers an update', async () => {

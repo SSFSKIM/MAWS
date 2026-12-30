@@ -78,7 +78,7 @@ export const UNTOLD = [
   'not-loaded', // a Mac: the person isn't signed in at it, or MAWS wasn't opened since
   'no-key', // the ref lies there, and the machine's own key can't be read
   'unsupported', 'unusual-home', 'no-user-manager', 'other-profile', 'no-answer', // `no-answer`: the check itself didn't finish
-  'unread', // it is MAWS there, and neither the system nor MAWS's own command said whether it runs and answers
+  'unreadable', // it is MAWS there, and neither the system nor MAWS's own command said whether it runs and answers
 ] as const;
 export const FoundSchema = z.discriminatedUnion('is', [
   z.strictObject({ is: z.literal('ssh-silent'), why: z.enum(['no-such-host', 'unreachable', 'refused-port', 'connection-lost']) }),
@@ -119,7 +119,7 @@ export const UPKEEP_REFUSALS = [
   'no-such-host', 'unreachable', 'refused-port', 'auth', 'host-key-refused', 'host-key-changed', 'host-key-strict', 'connection-lost',
   'stopped', // the person stopped it, or cancelled one of ssh's questions
   'unwritten', // this Mac couldn't write down how far it is, so it didn't go on
-  'unread', // the check there didn't come to its end
+  'unreadable', // the check there didn't come to its end
   'another-ref', 'another-key', // the address leads to another machine
   'changed', // what runs there isn't what was confirmed; `version` and `commit` say what does, where that is known
   'newer', 'incomparable', 'unknown-release',

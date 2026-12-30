@@ -215,7 +215,6 @@
   "ssh.add.start",
   "ssh.add.status",
   "ssh.hosts",
-  "ssh.links",
   "ssh.upkeep.answer",
   "ssh.upkeep.ask",
   "ssh.upkeep.begin",

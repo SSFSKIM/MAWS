@@ -72,29 +72,30 @@ function world(options: { listed?: string[] } = {}) {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-describe('ssh.hosts and ssh.links (§10)', () => {
-  it('names the machine a host was added as, while the org lists it, and never offers the old update: that press asked for no right and no confirmation (RW11 H5)', async () => {
+describe('ssh.hosts', () => {
+  const machines = async (w: ReturnType<typeof world>) => ((await w.invoke('ssh.hosts')) as { hosts: Array<{ machine: unknown }> }).hosts.map(({ machine }) => machine);
+
+  it('names the machine a host was added as, while the org lists it', async () => {
     const w = world();
     w.links.record(LINK);
     expect(await w.invoke('ssh.hosts')).toEqual({
       hosts: [
-        { alias: 'build-box', literal: { user: null, hostname: 'build-box.example.com', port: null }, machine: { ref: REF, name: 'build-box', update: false } },
+        { alias: 'build-box', literal: { user: null, hostname: 'build-box.example.com', port: null }, machine: { ref: REF, name: 'build-box' } },
         { alias: 'gpu-1', literal: { user: 'dev', hostname: null, port: 2222 }, machine: null },
       ],
       problem: null,
     });
-    expect(await w.invoke('ssh.links')).toEqual({ links: [{ ref: REF, host: 'build-box', update: false }] });
   });
 
   it('drops a link once the org no longer lists its ref; signed out, it keeps it and names no machine', async () => {
     const w = world();
     w.links.record(LINK);
     w.signOut();
-    expect(await w.invoke('ssh.links')).toEqual({ links: [{ ref: REF, host: 'build-box', update: false }] });
-    expect((await w.invoke('ssh.hosts')) as { hosts: Array<{ machine: unknown }> }).toMatchObject({ hosts: [{ machine: null }, { machine: null }] });
+    expect(await machines(w)).toEqual([null, null]);
+    expect(w.links.read(null)).toEqual([LINK]);
     const v = world({ listed: [OTHER] });
     v.links.record(LINK);
-    expect(await v.invoke('ssh.links')).toEqual({ links: [] });
+    expect(await machines(v)).toEqual([null, null]);
     expect(v.links.read(null)).toEqual([]);
   });
 
@@ -102,26 +103,23 @@ describe('ssh.hosts and ssh.links (§10)', () => {
     const w = world({ listed: [OTHER] });
     w.links.record(LINK);
     w.setHeld(false); // the head read does not list REF; the head held now does, and REF's link was recorded under it
-    expect(await w.invoke('ssh.links')).toEqual({ links: [] });
+    expect(await machines(w)).toEqual([null, null]);
     expect(w.links.read(null)).toEqual([LINK]);
     w.setHeld(true);
     w.setListed([REF]);
-    expect(await w.invoke('ssh.links')).toEqual({ links: [{ ref: REF, host: 'build-box', update: false }] });
+    expect(await machines(w)).toEqual([{ ref: REF, name: 'build-box' }, null]);
   });
 
-  it('emits ssh.links.changed when a link or the head moves what it says, and only then', async () => {
+  it('a head that moves drops the link of a machine it doesn’t list, with no window asking', async () => {
     const w = world();
-    const linksEvents = () => w.emit.mock.calls.filter(([name]) => name === 'ssh.links.changed').map(([, payload]) => payload);
     w.links.record(LINK);
+    w.headMoved();
     await settle();
-    expect(linksEvents()).toEqual([{ links: [{ ref: REF, host: 'build-box', update: false }] }]);
-    w.headMoved(); // nothing it says moved
-    await settle();
-    expect(linksEvents()).toHaveLength(1);
+    expect(w.links.read(null)).toEqual([LINK]);
     w.setListed([]);
     w.headMoved();
     await settle();
-    expect(linksEvents().at(-1)).toEqual({ links: [] });
+    expect(w.links.read(null)).toEqual([]);
   });
 });
 
@@ -129,7 +127,7 @@ describe('ssh.add.*', () => {
   it('answers a target that is not one invalid_input', async () => {
     const w = world();
     (w.run.start as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new TargetRefused('"-oProxyCommand=x" is not a host'));
-    const refused = await Promise.resolve(w.invoke('ssh.add.start', { target: { alias: '-oProxyCommand=x' }, purpose: 'add' })).catch((error: unknown) => error);
+    const refused = await Promise.resolve(w.invoke('ssh.add.start', { target: { alias: '-oProxyCommand=x' } })).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(CommandFailure);
     expect((refused as CommandFailure).error).toMatchObject({ code: 'invalid_input' });
   });

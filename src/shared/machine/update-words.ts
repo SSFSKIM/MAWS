@@ -180,7 +180,7 @@ function refusal(why: UpkeepRefusal, act: Act, machine: string, host: string, va
       return { words: 'You stopped it.' };
     case 'unwritten':
       return { words: 'This Mac couldn’t write down how far it was, so it didn’t go on. This Mac’s disk may be full.' };
-    case 'unread':
+    case 'unreadable':
       return { words: `What runs there couldn’t be read. ${act === 'look' ? 'Look' : 'Try'} again.` };
     case 'another-ref':
       return { words: `The machine at ${host} isn’t ${machine}.` };

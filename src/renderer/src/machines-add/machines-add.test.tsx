@@ -56,7 +56,7 @@ const sent = (name: CommandName) => calls.filter((c) => c.name === name).map((c)
 const HOSTS: SshHosts = {
   hosts: [
     { alias: 'build-box', literal: { user: 'dev', hostname: 'build-box.example.com', port: 2222 }, machine: null },
-    { alias: 'gpu-1', literal: { user: null, hostname: null, port: null }, machine: { ref: GPU, name: 'gpu-1', update: true } },
+    { alias: 'gpu-1', literal: { user: null, hostname: null, port: null }, machine: { ref: GPU, name: 'gpu-1' } },
     { alias: 'jump-1', literal: { user: 'ops', hostname: 'jump-1.example.com', port: 22 }, machine: null },
   ],
   problem: null,
@@ -64,7 +64,6 @@ const HOSTS: SshHosts = {
 
 const status = (patch: Partial<NonNullable<SshAddStatus>> = {}): NonNullable<SshAddStatus> => ({
   run: 3,
-  purpose: 'add',
   host: 'build-box',
   target: { alias: 'build-box' },
   step: 'connecting',
@@ -233,7 +232,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(within(picker).queryByText(ADD.typedRefused), 'cleared as it is edited').toBeNull();
     fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
     expect(await within(picker).findByText(ORG.enrollRefusals.busy)).toBeTruthy();
-    expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }]);
+    expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' } }]);
   });
 
   it('a machine that went down is not chosen while the choices are read again', async () => {
@@ -346,7 +345,7 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     let answer: (value: unknown) => void = () => {};
     const sheet = openSheet(failedRun({ target: { typed: 'dev@build-box.example.com:2222' } }), { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)) });
     fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
-    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }]));
+    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' } }]));
     act(() => useSshAdd.setState({ status: status({ run: 4 }) })); // main replaced the run: its event first
     expect(useDialogs.getState().open?.kind, 'the sheet stays').toBe('sshAdd');
     expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step'), 'the last status drawn').toBe('failed');
@@ -401,7 +400,7 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: true, value: { ok: true, run: 6 } });
     fireEvent.click(await screen.findByRole('button', { name: ADD.tryAgain }));
     const starts = () => (window.maws!.invoke as ReturnType<typeof vi.fn>).mock.calls.filter((call) => call[0] === 'ssh.add.start').map((call) => call[1]);
-    await waitFor(() => expect(starts().at(-1)).toEqual({ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }));
+    await waitFor(() => expect(starts().at(-1)).toEqual({ target: { typed: 'dev@build-box.example.com:2222' } }));
   });
 
   it('a failed call’s line goes at the next press and at the next step: a failed Install, then one that goes through', async () => {

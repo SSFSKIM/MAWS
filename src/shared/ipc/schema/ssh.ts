@@ -1,7 +1,7 @@
 // X2 `ssh.*` (board ticket 934, Add machine over SSH: docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5,
 // Interfaces 6; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7): the
-// hosts of the person's SSH config, the links this Mac keeps of machines it added over SSH, and the one run that adds a
-// machine or updates its mawsd (src/main/ssh-add/run.ts), owned by main. No command or event carries the enrollment code,
+// hosts of the person's SSH config, the one run that adds a machine (src/main/ssh-add/run.ts), and what keeps a machine's MAWS
+// going over SSH (`ssh.upkeep.*`, src/main/upkeep/), owned by main. No command or event carries the enrollment code,
 // and nothing the step that carries it printed: its failure's `technical` is composed in main from validated fields.
 // `ssh.add.answer` carries the answer to one of ssh's questions, and is never logged.
 import * as z from 'zod';
@@ -29,11 +29,9 @@ export { SshPromptSchema, type SshPromptShown };
 export const SshAddStatusSchema = z
   .strictObject({
     run: id,
-    purpose: z.enum(['add', 'update']),
     host: z.string(),
-    // how the run was started, which its Try again starts again (Interfaces 6, amended by M6's review): an add's alias
-    // or typed target, an update's machine
-    target: z.union([z.strictObject({ alias: z.string() }), z.strictObject({ typed: z.string() }), z.strictObject({ machine: MachineRefSchema })]),
+    // how the run was started, which its Try again starts again (Interfaces 6, amended by M6's review)
+    target: z.union([z.strictObject({ alias: z.string() }), z.strictObject({ typed: z.string() })]),
     step: z.enum([...STEP_IDS, 'ready', 'failed']),
     steps: z.array(z.strictObject({ id: StepIdSchema, state: z.enum(['waiting', 'running', 'done', 'failed']) })),
     prompt: SshPromptSchema.nullable(),
@@ -49,8 +47,6 @@ export const SshAddStatusSchema = z
         // (`retrying`), the hub's use disabled (`blocked`), or a refusal of the hub's the Org page shows (`refused`)
         z.strictObject({ kind: z.literal('pending'), name: z.string(), waits: z.enum(['retrying', 'blocked', 'refused']) }),
         z.strictObject({ kind: z.literal('already'), ref: MachineRefSchema, name: z.string() }),
-        z.strictObject({ kind: z.literal('updated') }),
-        z.strictObject({ kind: z.literal('current') }),
       ])
       .nullable(),
     failure: z
@@ -71,27 +67,24 @@ export const SshAddStatusSchema = z
   .nullable();
 export type SshAddStatus = z.infer<typeof SshAddStatusSchema>;
 
-/** A link this Mac keeps (Interfaces 7), as the window reads it: the machine and its host as written. `update` is never true any more: an update is `ssh.upkeep`'s (RW11 H5), and the field goes with the windows that read it. */
-export const SshLinksSchema = z.strictObject({ links: z.array(z.strictObject({ ref: MachineRefSchema, host: z.string(), update: z.boolean() })) });
-export type SshLinks = z.infer<typeof SshLinksSchema>;
-
+/** The hosts, each with the machine this Mac added it as while the org lists that machine. */
 export const SshHostsSchema = z.strictObject({
   hosts: z.array(
     z.strictObject({
       alias: z.string(),
       literal: z.strictObject({ user: z.string().nullable(), hostname: z.string().nullable(), port: z.number().int().nullable() }),
-      machine: z.strictObject({ ref: MachineRefSchema, name: z.string(), update: z.boolean() }).nullable(),
+      machine: z.strictObject({ ref: MachineRefSchema, name: z.string() }).nullable(),
     }),
   ),
   problem: z.string().nullable(),
 });
 export type SshHosts = z.infer<typeof SshHostsSchema>;
 
-export const SSH_START_REFUSALS = [...ENROLL_REFUSALS, 'sign-pending', 'no-link'] as const;
-export const SshAddStartInputSchema = z.union([
-  z.strictObject({ target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]), purpose: z.literal('add'), end: z.array(z.string()).optional() }), // `end` (RW11 H3): the enrollments in the way the person said to end (`failure.canEnd`)
-  z.strictObject({ machine: MachineRefSchema, purpose: z.literal('update') }), // refused `no-link` whatever it names (RW11 H5): an update is `ssh.upkeep`'s; it goes with the windows that send it
-]);
+export const SSH_START_REFUSALS = [...ENROLL_REFUSALS, 'sign-pending'] as const;
+export const SshAddStartInputSchema = z.strictObject({
+  target: z.union([z.strictObject({ alias: z.string().min(1).max(255) }), z.strictObject({ typed: z.string().min(1).max(300) })]),
+  end: z.array(z.string()).optional(), // RW11 H3: the enrollments in the way the person said to end (`failure.canEnd`)
+});
 export type SshAddStartInput = z.input<typeof SshAddStartInputSchema>;
 export const SshAddStartResultSchema = z.union([z.strictObject({ ok: z.literal(true), run: id }), z.strictObject({ ok: z.literal(false), reason: z.enum(SSH_START_REFUSALS), detail: z.string() })]);
 export type SshAddStartResult = z.infer<typeof SshAddStartResultSchema>;
@@ -101,7 +94,6 @@ const NameInputSchema = z.strictObject({ run: id, name: z.string().max(256) });
 
 export const commands = {
   'ssh.hosts': { input: z.void(), output: SshHostsSchema, owner: 'main' }, // reads ~/.ssh/config and its includes, runs nothing (A6)
-  'ssh.links': { input: z.void(), output: SshLinksSchema, owner: 'main' },
   'ssh.add.start': { input: SshAddStartInputSchema, output: SshAddStartResultSchema, owner: 'main' }, // one run at a time (§11)
   'ssh.add.status': { input: z.void(), output: SshAddStatusSchema, owner: 'main' },
   'ssh.add.checkName': { input: NameInputSchema, output: SshNameResultSchema, owner: 'main' }, // the name step's refusals as typed (A22)
@@ -124,6 +116,5 @@ export const commands = {
 
 export const events = {
   'ssh.add.changed': SshAddStatusSchema, // at every change of the run, the whole status
-  'ssh.links.changed': SshLinksSchema, // the links, at every change of one
   'ssh.upkeep.changed': UpkeepStatusSchema, // at every change of it, the whole
 } as const satisfies Record<`ssh.${string}`, z.ZodType>;

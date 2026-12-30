@@ -30,8 +30,8 @@ describe('the look', () => {
     ['one that runs and answers', (h) => h.runs(), { is: 'runs' }, null],
     ['no service', (h) => h.set('load', 'not-found'), { is: 'untold', why: 'no-service', values: {} }, null],
     ['another profile’s service', (h) => h.set('environment', 'MAWS_USER_DATA=/srv/other'), { is: 'untold', why: 'other-profile', values: { profile: '/srv/other' } }, null],
-    ['one whose own command didn’t run', (h) => h.runs(41, OLD, 127, 'node: not found'), { is: 'untold', why: 'unread', values: {} }, null],
-    ['one whose process has no name', (h) => (h.runs(), h.set('invocation', '')), { is: 'untold', why: 'unread', values: {} }, null],
+    ['one whose own command didn’t run', (h) => h.runs(41, OLD, 127, 'node: not found'), { is: 'untold', why: 'unreadable', values: {} }, null],
+    ['one whose process has no name', (h) => (h.runs(), h.set('invocation', '')), { is: 'untold', why: 'unreadable', values: {} }, null],
     ['no service manager to ask', (h) => h.set('no-manager', ''), { is: 'untold', why: 'no-user-manager', values: {} }, null],
     ['a system MAWS doesn’t run on', (h) => h.stub('uname', 'case "$1" in -s) echo FreeBSD ;; -m) echo amd64 ;; esac'), { is: 'untold', why: 'unsupported', values: { os: 'FreeBSD', arch: 'amd64' } }, null],
   ])('of %s', async (_name, make, found, press) => {
@@ -66,7 +66,7 @@ describe('the look', () => {
   it('offers no update of an older one that couldn’t be told', async () => {
     host = fakeService();
     host.runs(41, OLD, 127, 'node: not found');
-    expect(await look(APP)).toMatchObject({ found: { is: 'untold', why: 'unread' }, press: null });
+    expect(await look(APP)).toMatchObject({ found: { is: 'untold', why: 'unreadable' }, press: null });
   });
   it('restarts what runs from no release of ours, and never updates it', async () => {
     host = fakeService();

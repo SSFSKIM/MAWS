@@ -261,9 +261,9 @@ export function createUpkeepRuns(deps: UpkeepDeps): UpkeepRuns {
     set(run, { step: 'checking' });
     const { machine } = run.told;
     const there = await readThere(session);
-    if (there.failed !== null) throw new Refused('unread', {}, there.failed);
+    if (there.failed !== null) throw new Refused('unreadable', {}, there.failed);
     const { facts, key, identity, service } = there;
-    if (service.is === 'untold') throw new Refused('unread', {}, 'the service manager there names no process, and doesn’t say that there is none');
+    if (service.is === 'untold') throw new Refused('unreadable', {}, 'the service manager there names no process, and doesn’t say that there is none');
     if (targetOf(facts)?.platform !== 'linux') throw new Refused('unsupported', { os: facts.os, arch: facts.arch }, facts.userland32 ?? '');
     if (facts.ref !== machine) throw new Refused('another-ref');
     if (key === null || !keys.includes(key)) throw new Refused('another-key');

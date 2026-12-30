@@ -63,6 +63,5 @@ export async function startRun(input: SshAddStartInput, chat: AddMachineChat | n
     const words = failureWords({ reason: 'sign-pending', values: {} }, '');
     return [words.title, words.fix ?? ''];
   }
-  if (answer.reason === 'no-link') return [ADD.couldNot]; // an update's alone, which no window starts
   return [ORG.enrollRefusals[answer.reason]];
 }
