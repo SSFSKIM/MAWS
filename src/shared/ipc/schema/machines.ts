@@ -5,6 +5,7 @@
 // machine's welcomes (+1 each), so the renderer can tell a restarted machine, whose counters start afresh (M4).
 import * as z from 'zod';
 import { MachineRefSchema } from '../../machine/ref';
+import { FactsSchema, MaySchema } from '../../machine/says';
 import type { CommandSpec } from './common';
 import { MACHINE_RIGHTS } from './remote';
 
@@ -40,17 +41,32 @@ export const MachineStateSchema = z.strictObject({
   // the build text this RL2 machine's endpoint named in its handshake (`<version>+<commit>`), while its link is up, which
   // §10's Update mawsd compares with this app's. Main-to-renderer only.
   build: z.string().optional(),
+  // RW11 H1 (docs/doperpowers/specs/2026-12-30-rw11-h1-machine-page-design.md): what another machine said of itself, for
+  // ../../machine/condition, which makes every sentence of it. `heard`: its last statement and when, in this Mac's time;
+  // `live`: the feed it came on stands on the channel there is now. `may` is of this run alone, `facts` are kept over a
+  // restart. `check`: what became of the last look. `signIn`: what a chat this person sees met there since that look.
+  // Main-to-renderer only.
+  said: z.strictObject({
+    heard: z.strictObject({ at: z.string(), live: z.boolean(), may: MaySchema.optional(), facts: FactsSchema.optional() }).optional(),
+    check: z.enum(['asking', 'failed']).optional(),
+    signIn: z.strictObject({ is: z.enum(['refused', 'answered']), at: z.string() }).optional(),
+  }).optional(),
   // This machine's home (main's, which its daemon shares), which `~` in a link the window opens names; absent for every
   // other machine, whose home no link or handshake says yet, so a `~` link of its session is left as written.
   // Main-to-renderer only.
   home: z.string().optional(),
 });
 export type MachineState = z.infer<typeof MachineStateSchema>;
+/** What the window has of a machine's own word (`said`). */
+export type MachineSaid = NonNullable<MachineState['said']>;
 // the whole list, the local machine first; RW10 G1: `reading`, at a start: the org's machines are not among it yet
 export const MachinesSchema = z.strictObject({ machines: z.array(MachineStateSchema), reading: z.literal(true).optional() });
 
 export const commands = {
   'machines.list': { input: z.void(), output: MachinesSchema, owner: 'main' },
+  // RW11 H1: a person looks at the machine or presses Check again: one look there where its link stands, else the link is
+  // asked to try now and the look follows if it comes up soon. What it found comes as `machines.changed`.
+  'machines.check': { input: z.strictObject({ machine: MachineRefSchema }), output: z.strictObject({ answered: z.boolean() }), owner: 'main' },
 } as const satisfies Record<`machines.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
