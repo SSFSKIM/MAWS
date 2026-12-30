@@ -47,7 +47,7 @@ import { launchSminosHome, QUESTION_SHEET_ENV, RELAY_URL, sheetBelowFloor, spawn
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421; the question sheet's C7: MawsToolSet
 import { HostMap } from './holder/checkpoint'; // P5 O16 M2
 import { numbersReadBack, type JournalPosition } from './journal'; // P5 O15 M2b (§L; Decision Log 30)
-import { launchRows, OutstandingSet, type Outstanding } from './holder/restore'; // P5 O16 M3
+import { positionedRows, OutstandingSet, type Outstanding } from './holder/restore'; // P5 O16 M3
 import { UnsettledFold } from './prompt-history'; // P5 O16 M3
 import { resolveStorePaths, slugOf } from './fs/paths'; // P5 O16 M3: the reseed's transcript
 import { relayedOfRow } from '@shared/owner/relayed';
@@ -1494,11 +1494,10 @@ export class EngineSession {
   }
 
   // P5 O15 M2b (§L): the stream's checkpoint at a boundary row, in the turn that normalised it: the live normaliser's
-  // state copied whole, and the writer's position, just past that row. The session's own fold of an adopted journal takes
-  // none: the adopted stream's first scan does. Decision Log 30: none either once an engine line held a number the journal
-  // writes otherwise (`liveCheckpoints`), since the live state may then hold what no scan of the journal does.
-  private checkpoint(through: number): void {
-    const at = !this.liveCheckpoints || this.listeners.checkpoint.size === 0 ? null : this.journal.position;
+  // state copied whole, and the writer's (or adoption reader's) position just past that row. After a journal gap or
+  // a number the journal writes otherwise, a scan from the start need not reproduce this state (Decision Log 30).
+  private checkpoint(through: number, position?: JournalPosition): void {
+    const at = !this.liveCheckpoints || this.listeners.checkpoint.size === 0 ? null : position ?? this.journal.position;
     if (at) this.emit('checkpoint', { through, ...at, state: serialize(this.normalizer.state) });
   }
 
@@ -1998,13 +1997,16 @@ export class EngineSession {
     this.folding = true;
     this.tracker.restoring = true;
     try {
-      for (const row of launchRows(dirname(this.journal.path), this.plan.launchId)) {
+      let expected = 1;
+      for (const { row, position } of positionedRows(dirname(this.journal.path), this.plan.launchId)) {
+        if (row.seq !== expected++) this.liveCheckpoints = false;
         outstanding.observe(row);
         unsettled.push(row);
         rings.push(row);
         this.observed?.row(row);
         this.noteMessage(row);
         const events = this.normalizer.push(row);
+        if (row.seq % (this.opts.checkpointRows ?? CHECKPOINT_ROWS) === 0) this.checkpoint(row.seq, position);
         for (const end of this.normalizer.takeQuietEnds()) for (const uuid of end.userMessageUuids) ended.add(uuid); // the question sheet's C5, M5: a ring's end that published no turn
         this.compat.restore(events); // the engine notices the old manager posted are this process's
         this.modFloor.restore(events);
