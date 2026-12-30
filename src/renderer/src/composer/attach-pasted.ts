@@ -33,7 +33,7 @@ import { ipc } from '../ipc/client';
 import { available } from '../keymap/shell-navigation';
 import { isNotOffered, readerRowsOf } from '../lane-b/reader-rows';
 import { draftStandsApart, readRemoteDraft, remoteDraftsSent, saveRemoteDraft, saveRemoteDraftOnce, unsavedRemoteDraft, withoutLine } from '../lane-b/remote-drafts';
-import { isRemoteLaneB } from '../lane-b/remote-session';
+import { isOverRl2 } from '../lane-b/remote-session';
 import { firstSendPending } from '../sessions/remote-spawn';
 import { useSetup } from '../sessions/store';
 import { useComposerStore, type FocusTarget } from '../stores/composer';
@@ -149,7 +149,7 @@ class HandOver {
     private readonly block: AttachedBlock,
     private readonly client: MawsBridge,
   ) {
-    this.overLink = isRemoteLaneB(session);
+    this.overLink = isOverRl2(session);
   }
 
   async run(): Promise<AttachOutcome> {

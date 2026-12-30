@@ -132,6 +132,7 @@ export interface FollowOptions {
   pinned?: () => boolean; // W7: a foreign process holds the session now (MAWS's branch stays in view)
   runs?: ChainFollowerOptions['runs']; // board 940 (§4): the conversation is run now, in this session or its successor
   emit: HostEmit;
+  placesOnly?: { message?: MessageUuid }; // no live window to prime
   quiet?: boolean; // emits neither batches nor states: a live session's history, read for its older pages
   window?: WindowBudget; // tests' smaller pages; absent, HISTORY_WINDOW_BUDGET
   startAt?: number; // a tail-first read's first line (tail-first.ts): the follow reads from there, not the file's start
@@ -245,6 +246,7 @@ export class Follow {
     const index = resume?.index ?? (options.index ? new TranscriptIndex({ ...(options.index === true ? {} : options.index), keys }) : null);
     const prefixEnd = resume?.end;
     const host: IndexedFollow = {
+      place: options.placesOnly?.message,
       follower: () => this.follower,
       reader: options.reader,
       budget: this.budget,
@@ -386,6 +388,7 @@ export class Follow {
   // the pin cannot give (refused a pin, IX-30, or its first read ended without `following`) is read from its rows, and
   // every send waits behind it until it is out (`readWindow`). Then the newest window enters the cache (`prime`).
   private firstFollowing(indexed: FollowIndex): void {
+    if (this.options.placesOnly) return;
     if (!this.indexSends) {
       indexed.prime((run) => {
         const answer = this.answering(indexed, run);
@@ -747,6 +750,12 @@ export class Follow {
       this.heldBytes = 0;
     }
     if (this.logged === null) queueMicrotask(() => this.options.onIndexLost?.());
+  }
+
+  // X9: a reconciled delivery list may be missing rows even after the reload has ended.
+  get forPlaces() {
+    if (this.stopped || this.loading || !this.backfilled || !this.indexed || this.follower.epoch > 0 || this.follower.reloading) return null;
+    return { follower: this.follower, index: this.indexed.index, pages: this.indexed.pagesOf() };
   }
 
   // The transcript index (its spec, M1a), or null when this follow builds none or was stopped

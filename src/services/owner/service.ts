@@ -32,7 +32,7 @@
 //   are stored as a block read back from disk is: once by their id, never live.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, AttentionId, MessageUuid } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { QueueEntry } from '@shared/engine/session-state-store';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import type { SessionRecord } from '@shared/graph/session';
@@ -432,20 +432,20 @@ export class OwnerChannelService {
   private derive(appSessionId: AppSessionId, event: Extract<SessionEvent, { kind: 'assistant.block.complete' }>): boolean {
     const marks = blockMarksOf(event);
     if (marks.length === 0) return false;
-    return this.putMarks(appSessionId, marks.map((mark) => ({ mark, at: event.at })), (row) => event.seq !== null && laneInEffect(this.deps.appEnabled(), row) && !isForeign(this.deps.sessions.get(appSessionId)));
+    return this.putMarks(appSessionId, event.sessionId, marks.map((mark) => ({ mark, at: event.at })), (row) => event.seq !== null && laneInEffect(this.deps.appEnabled(), row) && !isForeign(this.deps.sessions.get(appSessionId)));
   }
 
   // MAWS #1047: the marks the session's transcript summary carries, each anchored as a follow's block is, stored as a
   // block read back from disk is (never live: no notification announces one); their items project as any mark's.
-  transcriptMarks(appSessionId: AppSessionId, marks: TranscriptAttention['marks']): void {
+  transcriptMarks(appSessionId: AppSessionId, marks: TranscriptAttention['marks'], conversation: SessionId | null): void {
     if (marks.length === 0) return;
     const found = marks.map(({ kind, messageUuid, blockIndex, span, head, at }) => ({ mark: { kind, anchor: { messageUuid, blockIndex, span }, head }, at }));
-    if (this.putMarks(appSessionId, found, () => false)) this.changed(appSessionId);
+    if (this.putMarks(appSessionId, conversation, found, () => false)) this.changed(appSessionId);
   }
 
   // Marks stored once each by their id, an item from the session's watermark on; `live` says whether a notification may
   // announce them. Answers whether any was new.
-  private putMarks(appSessionId: AppSessionId, marks: readonly { mark: BlockMark; at: string }[], live: (row: ReturnType<OwnerChannelStore['session']>) => boolean): boolean {
+  private putMarks(appSessionId: AppSessionId, conversation: SessionId | null, marks: readonly { mark: BlockMark; at: string }[], live: (row: ReturnType<OwnerChannelStore['session']>) => boolean): boolean {
     let added = false;
     try {
       const row = this.deps.store.session(appSessionId);
@@ -456,7 +456,7 @@ export class OwnerChannelService {
         const item = enabledAt !== null && Date.parse(at) >= Date.parse(enabledAt) && !styleCarriesNoLane(row);
         added =
           this.deps.store.putMark({
-            id: markIdOf(appSessionId, mark.kind, mark.anchor), appSessionId, kind: mark.kind, messageUuid: mark.anchor.messageUuid, blockIndex: mark.anchor.blockIndex,
+            id: markIdOf(appSessionId, mark.kind, mark.anchor), appSessionId, conversation, kind: mark.kind, messageUuid: mark.anchor.messageUuid, blockIndex: mark.anchor.blockIndex,
             span: mark.anchor.span, grammar: TO_HUMAN_GRAMMAR_VERSION, head: mark.head, at, item, live: isLive, state: mark.kind === 'need-input' ? 'unanswered' : 'unread',
             answerText: null, answerOrigin: null, answerMembers: [], answeredAt: null, answerAttempts: [], readAt: null, stateChangedAt: at,
           }) || added;

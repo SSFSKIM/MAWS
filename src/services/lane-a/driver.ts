@@ -62,7 +62,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
-import type { ControlResult, DeliveryKey, LaneAAnswerOutput, LaneACatalog, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { AcceptedAt, ControlResult, DeliveryKey, LaneAAnswerOutput, LaneACatalog, LaneADelivery, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
 import { holderOrigin } from '@shared/lane-a/agents';
 import { reportsMode } from '@shared/lane-a/mode';
 import { presentedAnswerOf, REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
@@ -153,7 +153,7 @@ export interface LaneAView {
 }
 export type LaneAListener = (appId: AppSessionId, view: LaneAView | null) => void;
 /** The bridge took an answer to `request` of the session (UC-1): its 200, heard here or by this machine's endpoint. */
-export type LaneAAcceptedListener = (appId: AppSessionId, request: string) => void;
+export type LaneAAcceptedListener = (appId: AppSessionId, request: string, at?: AcceptedAt) => void;
 
 type ReadKind = 'usage' | 'config' | 'settings' | 'mcp' | 'status' | 'rows' | 'diff' | 'output';
 type ReadOutput = { ok: true; result: unknown } | { ok: false; code: 'no-bridge' | 'unsupported' | 'timeout' | 'busy' | 'failed'; message: string };
@@ -274,7 +274,7 @@ export interface LaneADriver {
   onChange(listener: LaneAListener): () => void; // M6: each session's view as it changes, from now on
   /** UC-1: this machine's endpoint heard sminos take an answer to `request` of the engine session `engineSessionId`. A
    * session the driver does not drive (or whose bridge is not live) changes nothing. */
-  accepted(engineSessionId: string, request: string): void;
+  accepted(engineSessionId: string, request: string, at?: AcceptedAt): void;
   /** RW6: what became of a send of this driver's, whichever session it is in by now (`DeliveryFates`). */
   fate(key: DeliveryKey): LaneADelivery | null;
   onAccepted(listener: LaneAAcceptedListener): () => void; // UC-1: each answer the bridge took, from now on
@@ -297,8 +297,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   const warned = new Set<string>();
   const listeners = new Set<LaneAListener>();
   const acceptedListeners = new Set<LaneAAcceptedListener>();
-  const tellAccepted = (appId: AppSessionId, request: string) => {
-    for (const listener of acceptedListeners) listener(appId, request);
+  const tellAccepted = (appId: AppSessionId, request: string, at?: AcceptedAt) => {
+    for (const listener of acceptedListeners) listener(appId, request, at);
   };
   const probing = new Work(); // P5 O3-D M2
   const fates = new DeliveryFates(); // RW6
@@ -1076,7 +1076,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     const body = posted.body ?? {};
     const message = typeof body.error === 'string' ? body.error : `the bridge answered ${posted.status}`;
     if (posted.status === 200) {
-      tellAccepted(appId, request); // UC-1: the bridge took it; its settlement follows on the stream
+      tellAccepted(appId, request, launch !== null && typeof appearance === 'string' ? { launch, appearance } : undefined); // UC-1: the bridge took it; its settlement follows on the stream
       return { outcome: 'delivered' };
     }
     if (posted.status === 409 && body.code === 'appearance') return requestChanged;
@@ -1236,8 +1236,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       return () => void listeners.delete(listener);
     },
     fate: (key) => fates.of(key, [...sessions.values()].flatMap((s) => [...(s.previous?.entries() ?? []), ...s.lane.entries()])),
-    accepted(engineSessionId, request) {
-      for (const s of sessions.values()) if (s.engine === engineSessionId && !s.gone && s.bridge?.bridge === 'live') tellAccepted(s.appId, request);
+    accepted(engineSessionId, request, at) {
+      for (const s of sessions.values()) if (s.engine === engineSessionId && !s.gone && s.bridge?.bridge === 'live') tellAccepted(s.appId, request, at);
     },
     onAccepted(listener) {
       acceptedListeners.add(listener);
@@ -1286,6 +1286,6 @@ export function registerLaneA(driver: LaneADriver, register: Register): void {
   register('laneA.stopTask', ({ appSessionId, taskId }) => driver.stopTask(id(appSessionId), taskId));
   register('laneA.media', ({ appSessionId, files, conversation }) => driver.media(id(appSessionId), files, conversation));
   register('laneA.fate', ({ key }) => driver.fate(key)); // RW6: main's question of its own message
-  register('laneA.accepted', ({ session, request }) => driver.accepted(session, request)); // UC-1: this machine's endpoint's word
+  register('laneA.accepted', ({ session, request, at }) => driver.accepted(session, request, at)); // UC-1: this machine's endpoint's word
 }
 

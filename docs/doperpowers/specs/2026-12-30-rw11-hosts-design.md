@@ -151,10 +151,10 @@ This document had its one architectural review on 30 December: ten findings, all
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| H1 | spec | `c5cd9af1ed` | [X12 #1404](https://github.com/SSFSKIM/MAWS/pull/1404); #1409; `rw11-h1-page` | in-flight | X12 landed (`ef81bbe28e`). The cold wake (#1409) and the page next |
+| H1 | spec | `c5cd9af1ed` | [X12 #1404](https://github.com/SSFSKIM/MAWS/pull/1404); #1409; `rw11-h1-page` | in-flight | X12 and the cold wake landed (`ef81bbe28e`, `3380e88181`); the page next |
 | H2 | direct | `ef81bbe28e` | `rw11-h2` | in-flight | On top of H3's attempt |
 | H3 | spec | `fd0423dc11` | #1413; `rw11-h3-removal` | in-flight | The attempt lands first |
-| H5 | spec | `ef81bbe28e` | `rw11-h5` | in-flight | Restart may land before update |
+| H5 | spec | `ef81bbe28e` | `rw11-h5` | in-flight | Its spec is accepted. First, by itself, a fault it found: an update ends terminals opened before a chat |
 | H4 | direct | — | — | not-dispatched | H1–H3, H5 |
 
 ## Outcomes & Retrospective

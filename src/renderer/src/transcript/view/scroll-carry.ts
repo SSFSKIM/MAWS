@@ -38,7 +38,15 @@ export interface MountedList {
   now(): TranscriptScroll | null;
   /** Whether it opened at the end for want of a place, a moment ago, and its reader has not moved. */
   opened(): boolean;
-  /** Brings its reader to their place, as if it had been there when it mounted. */
+  /**
+   * RW10 P4: brings the row to stand at `y` on the screen at once, as if the reader had scrolled to it, and says how far
+   * off it then stands; null where it isn't drawn. Not to be called while React renders.
+   */
+  stand(row: string, y: number): number | null;
+  /** Goes on from where it stands as the reader's own scroll would: following again, from the end. */
+  settle(): void;
+  readonly element: HTMLElement | null;
+  /** Brings its reader to their place, as if it had been there when it mounted; to the end, where they followed it. */
   bring(place: TranscriptScroll): void;
 }
 const lists = new Map<string, MountedList>();
@@ -46,6 +54,7 @@ export function listMounted(key: string, list: MountedList): () => void {
   lists.set(key, list);
   return () => void (lists.get(key) === list && lists.delete(key));
 }
+export const mountedList = (key: string): MountedList | null => lists.get(key) ?? null;
 /** Where its reader is, on screen or as the last mount left it. */
 export const transcriptScrollNow = (key: string): TranscriptScroll | null => lists.get(key)?.now() ?? transcriptScrollOf(key);
 

@@ -215,6 +215,18 @@ describe('the address field', () => {
     await waitFor(() => expect(calls('browser.history.suggest').at(-1)).toEqual({ partition: 'persist:maws-browser', query: 'local', machine: OTHER_MACHINE }));
   });
 
+  // RW9 F7
+  it('names no profile beside a page of another machine, whose storage is not the profile’s, and names it again beside any other', () => {
+    const chip = () => document.querySelector('[data-browser-partition-name]')?.textContent ?? null;
+    const page = (over: Partial<BrowserTab>) => <Chrome appSessionId={A} surface="panel" tab={tab(over)} tabs={[]} />;
+    const { rerender } = render(page({ url: 'http://localhost:5173/', machine: OTHER_MACHINE }));
+    expect(chip()).toBeNull();
+    for (const over of [{ url: 'https://example.com/', machine: OTHER_MACHINE }, { url: '', machine: OTHER_MACHINE }, { url: 'http://localhost:5173/' }]) {
+      rerender(page(over));
+      expect(chip(), JSON.stringify(over)).toBe(BROWSER_COPY.partition.default);
+    }
+  });
+
   it('typing lists the typed address, then the partition’s history; the arrows move; Enter runs the row as typed', async () => {
     const user = setup();
     suggest = () => ok({ suggestions: [{ url: 'https://wikipedia.org/wiki/A', title: 'A', kind: 'history' }] });

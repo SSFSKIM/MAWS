@@ -146,7 +146,7 @@ export function startOwnerChannel(deps: OwnerChannelDeps): OwnerChannel {
     let enabled = appEnabled();
     offs.push(
       deps.onEvent('session.eventBatch', ({ appSessionId, events }) => service.onEvents(appSessionId as AppSessionId, events)),
-      deps.onTranscriptAttention?.((record, said) => service.transcriptMarks(record.appId, said.marks)) ?? (() => {}), // MAWS #1047
+      deps.onTranscriptAttention?.((record, said) => service.transcriptMarks(record.appId, said.marks, record.engineSessionId)) ?? (() => {}), // MAWS #1047
       deps.onEvent('session.queue', ({ appSessionId, entries }) => service.queueShown(appSessionId as AppSessionId, entries)), // an answer's entry edited
       deps.onHostState((state) => {
         if (state.state !== 'ready') service.hostDown();

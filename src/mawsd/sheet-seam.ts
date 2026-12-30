@@ -18,9 +18,10 @@ import { watchSheets, type SheetWatchDeps } from './sheet-watch';
 export function sheetSeam(root: () => SpineRoot | null): SheetBindingSource {
   return {
     ready: () => root()?.sheetBindings?.ready() === true,
+    conversationOf: app => root()?.sheetBindings?.conversationOf?.(app) ?? null,
     of: (session) => {
       const bound = root()?.sheetBindings?.of(session) ?? null;
-      return bound === null ? null : { appSessionId: bound.appSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }), ...(typeof bound.engineSessionId === 'string' ? { engineSessionId: bound.engineSessionId } : {}) }; // MAWS #974
+      return bound === null ? null : { appSessionId: bound.appSessionId, ...(bound.continuedFrom && { continuedFrom: bound.continuedFrom }), ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }), ...(typeof bound.engineSessionId === 'string' ? { engineSessionId: bound.engineSessionId } : {}) }; // MAWS #974
     },
     stale: (session) => root()?.sheet?.stale(session) === true, // C8 (M4's fix round 2)
     record: (session) => {

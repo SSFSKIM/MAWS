@@ -22,7 +22,8 @@ export function registerPaneControls(controls: PaneControls): () => void {
 
 /** The registered transcript inside that pane, the latest registered when two are; null when none is in the document. */
 export function paneControlsIn(pane: HTMLElement): PaneControls | null {
-  return registered.findLast((controls) => controls.root.isConnected && pane.contains(controls.root)) ?? null;
+  const inside = registered.filter((controls) => controls.root.isConnected && pane.contains(controls.root));
+  return inside.findLast((controls) => controls.root.closest('[inert]') === null) ?? inside.at(-1) ?? null; // RW10: the one a far window covers is not the one in view
 }
 
 /** The registered transcript whose root holds `element`, the latest registered when two do; null when none (Peers M3). */

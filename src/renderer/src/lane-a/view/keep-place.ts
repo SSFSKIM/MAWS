@@ -22,7 +22,8 @@ export const VOLATILE = /^(time|divider|record-fold|desk-stream|activity):/;
 const STEADY_FRAMES = 5;
 const MAX_FRAMES = 120;
 
-export type Place = { id: string; offset: number };
+/** `end`: where the row ended; it is kept by that where a page grew it at its start (RW10 P3, a prompt longer than an answer). */
+export type Place = { id: string; offset: number; end: number; byEnd?: boolean };
 
 function placeOf(scroller: HTMLElement): Place | null {
   const top = scroller.getBoundingClientRect().top;
@@ -33,7 +34,7 @@ function placeOf(scroller: HTMLElement): Place | null {
     const rect = element.getBoundingClientRect();
     if (rect.bottom <= top) continue; // above the viewport
     const offset = rect.top - top;
-    if (best === null || offset < best.offset) best = { id, offset };
+    if (best === null || offset < best.offset) best = { id, offset, end: rect.bottom - top };
   }
   return best;
 }
@@ -41,7 +42,9 @@ function placeOf(scroller: HTMLElement): Place | null {
 /** How far the kept row sits from where it was, or null while the list has not drawn it. */
 function driftOf(scroller: HTMLElement, kept: Place): number | null {
   const element = scroller.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(kept.id)}"]`);
-  return element ? element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset : null;
+  if (element === null) return null;
+  const rect = element.getBoundingClientRect();
+  return (kept.byEnd === true ? rect.bottom - kept.end : rect.top - kept.offset) - scroller.getBoundingClientRect().top;
 }
 
 /** Moves the scroller back by the kept row's drift; whether the row was drawn to move by. */
@@ -56,7 +59,7 @@ function settle(scroller: HTMLElement, kept: Place): boolean {
  * `rows` are the held rows, whose change says a page's rows are in; `indexOf` is a row's index in what the list draws
  * now (-1 when it draws none by that id).
  */
-export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandle | null>, rows: readonly Row[], loadingOlder: boolean, indexOf: (id: string) => number): void {
+export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandle | null>, rows: readonly Row[], loadingOlder: boolean, indexOf: (id: string) => number, grewAtStart = false): void {
   const place = useRef<Place | null>(null);
   const asked = useRef(false); // an older page is on its way
   const landed = useRef(false); // it was answered; its rows are the next drawn
@@ -117,7 +120,7 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
     const handle = list.current;
     const scroller = handle?.scrollElement;
     if (!handle || !scroller) return;
-    const kept = place.current;
+    const kept = place.current === null ? null : { ...place.current, byEnd: grewAtStart };
     if (landed.current) {
       // These are the page's rows. A reader the list holds at the end, or one with no row in view, is the list's.
       landed.current = false;
