@@ -2,6 +2,7 @@
 // whose values are choices, and a reading of free text that takes whatever isn't plainly harmless for a possible key. A
 // setting that isn't here is told by its name. The list follows code.claude.com/docs/en/settings-reference; that it lags
 // costs a value on the page, never a secret.
+import { isWebFetch } from '../engine/web-fetch';
 
 const KEY_WORDS = /(?:authori[sz]ation|bearer|basic|passw(?:or)?d|passwd|secret|token|credential|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|cookie|signature)["']?\s*[:= ]\s*["']?[^\s"']/i;
 const KEY_FORMS = /(?:^|[^A-Za-z0-9])(?:(?:sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|glpat|npm|pypi|xox[abeoprs]|hf)[-_]|AKIA|ASIA|AIza|ya29|eyJ)[A-Za-z0-9_-]{8,}/;
@@ -60,7 +61,7 @@ function saidRule(rule: string): string | null {
   const [, tool, what] = /^([\w*-]+)(?:\((.*)\))?$/s.exec(rule) ?? [];
   if (tool === undefined || what === undefined) return tool ?? null;
   if (tool === 'Bash' || tool === 'PowerShell') return `${tool}(${saidCommand(what)})`;
-  const whole = tool === 'WebFetch' ? what.startsWith('domain:') && HOSTS.test(what.slice('domain:'.length)) : NAMES_ONE.has(tool) && /^[\p{L}\p{N}_.*/~@+:-]+(?: \*)?$/u.test(what);
+  const whole = isWebFetch(tool) ? what.startsWith('domain:') && HOSTS.test(what.slice('domain:'.length)) : NAMES_ONE.has(tool) && /^[\p{L}\p{N}_.*/~@+:-]+(?: \*)?$/u.test(what);
   return whole ? rule : `${tool}(…)`;
 }
 
