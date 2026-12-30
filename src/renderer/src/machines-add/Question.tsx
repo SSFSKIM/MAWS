@@ -1,5 +1,5 @@
 // ssh's questions, each a dialog over the run's sheet (board ticket 934: docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md,
-// M6, A12 to A15, §13; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7).
+// M6, A12 to A15, §13; also over a machine's page, for what is done to its MAWS there, RW11 H5; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7).
 // The kind and the origin are main's (A13); the dialog names the origin and never the destination in its place:
 // a first contact (A14, Claude Desktop's model: the key type and fingerprint in their own box, Cancel and Trust and
 // connect), a password, a local key's passphrase (marked as this Mac's), a server's challenge (its text drawn as the
@@ -24,7 +24,8 @@ const hostOf = (origin: Origin): string | null => (origin.kind === 'host' ? orig
 /** A13: "It is on the way to {host}." for a question whose origin is a host that is not the destination. */
 const onTheWay = (origin: Origin, host: string): string | null => (origin.kind === 'host' && !origin.destination ? ADD.onTheWay(host) : null);
 
-export function Question({ run, host, title: sheetTitle, prompt }: { run: number; host: string; title: string; prompt: SshPromptShown }) {
+/** `of`: whose run asks: the one that adds a machine, or one that keeps a machine's MAWS (@shared/machine/update). */
+export function Question({ of = 'ssh.add', run, host, title: sheetTitle, prompt }: { of?: 'ssh.add' | 'ssh.upkeep'; run: number; host: string; title: string; prompt: SshPromptShown }) {
   const [answer, setAnswer] = useState('');
   const [sent, setSent] = useState(false);
   const [failedLine, setFailed] = useState<string | null>(null); // a call that failed, under the buttons that sent it
@@ -33,16 +34,16 @@ export function Question({ run, host, title: sheetTitle, prompt }: { run: number
     setSent(true);
     setFailed(null);
     setAnswer(''); // held only until it is sent (A15)
-    void ipc.invoke('ssh.add.answer', { run, prompt: prompt.id, answer: value }).then((result) => {
+    void ipc.invoke(`${of}.answer`, { run, prompt: prompt.id, answer: value }).then((result) => {
       if (result.ok) return;
-      setFailed(unanswered('ssh.add.answer', result.error)[0]);
+      setFailed(unanswered(`${of}.answer`, result.error)[0]);
       setSent(false); // not delivered: the person answers again
     });
   };
   // before an answer is sent, the question's own cancel; after, the run's (the answer may be on its way to ssh)
   const cancel = () => {
     if (!sent) return send(null);
-    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && setFailed(unanswered('ssh.add.cancel', result.error)[0]));
+    void ipc.invoke(`${of}.cancel`, { run }).then((result) => !result.ok && setFailed(unanswered(`${of}.cancel`, result.error)[0]));
   };
   const muted = (line: string | null) => line !== null && <p className="m-0 text-fg-muted">{line}</p>;
   const failure = failedLine !== null && (

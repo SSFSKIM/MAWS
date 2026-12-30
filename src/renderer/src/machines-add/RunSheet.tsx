@@ -19,13 +19,12 @@ import { ORG } from '../settings-tab/copy';
 import { Disclosure, useDisclosed } from '../settings-tab/org/parts';
 import { INPUT, TEXT_ACTION } from '../settings-tab/parts';
 import { useSshAdd } from '../stores/ssh-add';
-import { SPINNER } from '../ui/spinner';
 import { ADD, failureWords, leftWords, megabytes, pendingWords } from './copy';
 import { Question } from './Question';
 import { startRun, unanswered } from './start';
+import { StepMark } from './StepMark';
 
 type Status = NonNullable<SshAddStatus>;
-type Mark = Status['steps'][number]['state'];
 
 /** Try again: the start sent again, the sheet moving on to the run main started; the refusal's lines, or null. */
 type Retry = (input: SshAddStartInput) => Promise<readonly string[] | null>;
@@ -246,17 +245,6 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
       </SheetForm>
       {live && status.prompt !== null && <Question key={status.prompt.id} run={run} host={host} title={title} prompt={status.prompt} />}
     </Sheet>
-  );
-}
-
-/** A step's mark, by shape as well as tone: a ring waiting, the spinner running, a check done, a cross failed. */
-function StepMark({ state }: { state: Mark }) {
-  if (state === 'running') return <span aria-hidden className={SPINNER} />;
-  if (state === 'waiting') return <span aria-hidden className="inline-block size-3 shrink-0 rounded-full border border-border-strong" />;
-  return (
-    <span aria-hidden className={`inline-flex size-3 shrink-0 items-center justify-center text-ui-sm leading-none ${state === 'done' ? 'text-success' : 'text-danger'}`}>
-      {state === 'done' ? '✓' : '✕'}
-    </span>
   );
 }
 

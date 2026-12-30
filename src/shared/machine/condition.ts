@@ -153,7 +153,7 @@ export function linkFault(phase: LinkPhase, machine: string, why: LinkWhy = NOTH
   if (phase === 'removed') return fault('removed', 'permission', ACTIVITIES, removedWords(machine), 'not allowed', { presses: ['org-settings'] });
   if (why.here) return fault('here', 'route', ACTIVITIES, HERE_OFFLINE, null);
   if (phase === 'offline' && why.doing != null) return fault('under-way', 'service', ACTIVITIES, why.doing.words, why.doing.short);
-  if (why.incompatible && why.doing == null) return fault('unreadable', 'service', ACTIVITIES, `Connecting to ${machine} got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs`, 'can’t be read', { presses: ['try'] });
+  if (why.incompatible && why.doing == null) return fault('unreadable', 'service', ACTIVITIES, `Connecting to ${machine} got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs`, 'can’t be read', { presses: ['try', 'look-over-ssh'] });
   if (phase !== 'offline') return null;
   const [words, press]: [string, Press] =
     why.hub === 'expired' ? [`${machine} doesn’t answer directly, and this Mac’s hub sign-in has expired`, 'hub-sign-in']

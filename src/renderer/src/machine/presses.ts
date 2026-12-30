@@ -4,13 +4,14 @@
 // A restart isn't here: it asks what stops before it does anything (./Restart.tsx).
 import type { Press } from '@shared/machine/condition';
 import { isRestart } from '@shared/machine/press';
+import { LOOK, PRESS_LABELS } from '@shared/machine/update-words';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
-import { startRun } from '../machines-add/start';
 import { useLayout } from '../stores/layout';
-import { linkOf, useSshAdd } from '../stores/ssh-add';
 import { useTerminals } from '../stores/terminals';
+import { offerOf, useUpkeep } from '../stores/upkeep';
 import { chatsHeldOn } from './there';
+import { isPressed, lookOverSsh, openUpdate } from './update';
 
 export interface PressAct {
   label: string;
@@ -46,10 +47,16 @@ export const PRESSES: Partial<Record<Press, PressAct>> = {
   },
   'org-settings': { label: 'Open Org settings', run: async () => openOrg() },
   'update-maws': {
-    label: 'Update MAWS…',
-    offered: (machine) => linkOf(useSshAdd.getState(), machine)?.update === true,
-    run: async (machine) => (await startRun({ machine, purpose: 'update' }, null))?.join(' ') ?? null,
+    label: PRESS_LABELS.update,
+    going: 'Asking…',
+    offered: (machine) => {
+      const update = offerOf(useUpkeep.getState(), machine)?.update ?? null;
+      return update !== null && isPressed(update.way);
+    },
+    run: (machine, name) => openUpdate(machine, name),
   },
+  // one more beside what a silent machine's fault offers first, where this Mac has the way (./MachinePage.tsx)
+  'look-over-ssh': { label: LOOK.label, going: 'Asking…', offered: (machine) => offerOf(useUpkeep.getState(), machine)?.look != null, run: lookOverSsh },
 };
 
 /** The first of a fault's presses that has something behind it for this machine now. */
