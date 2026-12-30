@@ -574,7 +574,7 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     const code = encodeEnrollmentCodeV2({ hub: org.hub.url, token: issued.token, roots: at.state.root.keys, recoveryPub: at.state.root.recoveryPub, k: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
     expect((await enter(h, code, '--name', 'stuck')).code).toBe(4);
     const refused = await a.enrollStart({ name: 'stuck' }, WINDOW);
-    expect(refused).toMatchObject({ ok: false, reason: 'attempt-open', underWay: { posted: true } });
+    expect(refused).toMatchObject({ ok: false, reason: 'attempt-open', underWay: { mine: true } });
     const { id } = (refused as { underWay: { id: string } }).underWay;
     expect(await a.enrollEnd({ id })).toEqual({ ok: true, state: 'ended' });
     await h.endpoint.unenroll();
