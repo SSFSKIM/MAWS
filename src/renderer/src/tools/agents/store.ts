@@ -93,6 +93,7 @@ interface Watch {
   held: SessionEvent[][] | null; // batches that arrived while the snapshot was being read
   generation: number; // bumped per snapshot read, at the last release and when the status goes, so a stale answer is dropped
   cursorN: number; // the cursor's place within row `lastSeq`: +Infinity after a snapshot (whole rows), else the last event's n
+  lost: boolean; // RW10 G13: where this stands in the launch isn't known, so what is held of it is replaced by the next answer that has all of it
   frozen: { lastSeq: number | null; cursorN: number } | null; // after a failed snapshot: the cursor stays here, so the next watch re-reads the launch
   status: EngineSessionStatus | null; // the latest applied: the stop's absence check reads it alone
   settle: Map<TaskId, ReturnType<typeof setTimeout>>;
@@ -116,7 +117,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
   const watches = new Map<AppSessionId, Watch>();
   const watchOf = (id: AppSessionId): Watch => {
     let w = watches.get(id);
-    if (!w) watches.set(id, (w = { watchers: 0, offs: [], wire: false, held: null, generation: 0, cursorN: Infinity, frozen: null, status: null, settle: new Map(), workflowTimer: null, initializing: false, remote: false, before: emptyGraph(), removed: new Set(), binding: 0, waiting: NONE, laid: null }));
+    if (!w) watches.set(id, (w = { watchers: 0, offs: [], wire: false, held: null, generation: 0, cursorN: Infinity, lost: false, frozen: null, status: null, settle: new Map(), workflowTimer: null, initializing: false, remote: false, before: emptyGraph(), removed: new Set(), binding: 0, waiting: NONE, laid: null }));
     return w;
   };
 
@@ -256,6 +257,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       const e = read(id);
       if (!w.wire || launchId !== e.launchId) return; // its status is still to come, and reads it
       w.generation += 1;
+      w.lost = false;
       w.held = null;
       const own = events.filter((ev) => ev.seq !== null && launchOf(ev.id) === launchId);
       let graph = applySnapshot(applyTaskEvents(w.before, own), w.status?.backgroundTasks ?? []);
@@ -305,7 +307,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
             if (w.generation !== generation) return;
             const { launchId } = read(id);
             // an opening not told here, for it brought nothing new to who listens; or all of it, from a host that has none to tell
-            if (launchId !== null && (snapshot.launchId === launchId || (snapshot.launchId === undefined && lastSeq === null && snapshot.covers !== false))) {
+            if (launchId !== null && (snapshot.launchId === launchId || (snapshot.launchId === undefined && w.lost && snapshot.covers !== false))) {
               const held = w.held ?? [];
               applyLaunch(id, { events: snapshot.events, launchId, lastSeq: snapshot.lastSeq });
               for (const batch of held) applyWire(id, batch);
@@ -391,6 +393,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
           relaunched = true;
         }
         [w.before, w.removed] = [graph, new Set()];
+        w.lost = false; // nothing of this launch was read
         patch.launchId = status.launchId;
       }
       graph = applySnapshot(graph, status.backgroundTasks); // after the relaunch's exit mark, so the new launch's tasks stay running
@@ -441,6 +444,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
         part: ({ launch }) => applyLaunch(id, launch),
         readAgain() { // from its start: where this stands in it isn't known
           if (!w.wire) return;
+          w.lost = true;
           w.cursorN = Infinity;
           write(id, { lastSeq: null });
           startWire(id);
