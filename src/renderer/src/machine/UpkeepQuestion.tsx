@@ -6,7 +6,6 @@
 // asked anew for whoever is here now.
 import { useEffect, useEffectEvent, useId, useState } from 'react';
 import type { MachineRef } from '@shared/machine/ref';
-import { closedNow } from '@shared/machine/condition';
 import { beginRefusal, FRESH_MS, restartQuestion, updateQuestion, wayWords } from '@shared/machine/update-words';
 import { CHANGED } from '@shared/machine/restart-words';
 import { closeDialog } from '../sessions/dialogs';
@@ -38,7 +37,7 @@ export function UpkeepQuestion({ machine, name, ask: first, shows }: { machine: 
   }, [read]);
   const line = update?.facts.way.by === 'line' ? ownLine() : null;
   const there = useCondition(machine);
-  const types = line !== null && there !== null && canTypeOn(there.entry) && closedNow(there.condition, 'terminal') === null;
+  const types = line !== null && there !== null && canTypeOn(there.entry, there.condition);
   const [typing, setTyping] = useState(() => useSetupRuns.getState().runs.get(machine)?.press === 'update-maws'); // one that runs already is shown, not asked about again
   const { title, lead, stops, goesOn, asOf, act } = update === null ? restartQuestion(name) : updateQuestion(name, update.facts, Math.max(now, Date.parse(update.facts.asOf)), update.found ?? undefined, types);
   /** The question anew, for who is here now and what is there now. */
