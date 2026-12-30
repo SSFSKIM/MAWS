@@ -259,6 +259,7 @@ describe('conversation search across machines', () => {
     useVisits.setState({ opened: [{ kind: 'session', appSessionId: row.appId }] });
     await openAndType('');
     expect(options('Recent')[0]).toContain('Terminal build');
+    expect(options('Recent')[0]).toContain('@Studio');
   });
 
   it('shows each answer immediately, asks for terminal sessions, retries only indexing and names missing coverage', async () => {
@@ -446,6 +447,7 @@ describe('conversation search across machines', () => {
     });
     expect(within(dialog()).queryByText('Nothing matches')).toBeNull();
     expect(within(dialog()).getByRole('status').textContent).toContain('Studio');
+    expect(within(dialog()).getByText('No matches so far')).toBeTruthy();
   });
 
   it('merges every machine’s hits under its machine and names one that can’t answer, quietly', async () => {
@@ -468,6 +470,8 @@ describe('conversation search across machines', () => {
     expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
     expect(within(group('Studio')!).getByRole('option').textContent).toContain('deploy to the studio');
     expect(group('Lab')).toBeNull();
+    expect(within(group('Studio')!).getByText('deploy').tagName).toBe('STRONG');
+    expect(within(group('This Mac')!).getByText('deploy').tagName).toBe('STRONG');
     expect(within(dialog()).getByRole('status').textContent).toContain('Lab');
     expect(group('Studio')!.closest('[data-search-machine]')?.getAttribute('data-search-machine')).toBe(OTHER_MACHINE); // M6d's selector
     expect(within(dialog()).queryByRole('alert')).toBeNull();
@@ -634,7 +638,7 @@ it('shows terminal incomplete indexing without polling forever or hiding availab
     render(<CommandPalette />);
     act(() => openConversationSearch('needle'));
     await act(() => vi.advanceTimersByTimeAsync(150));
-    expect(screen.getByRole('status').textContent).toContain('This Mac'); // names the unfinished index
+    expect(screen.queryByRole('status')).toBeNull(); // a permanent indexing gap is quiet while there is a match
     expect(screen.getByText('Available conversation text')).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(invoke).toHaveBeenCalledTimes(1);
@@ -920,6 +924,7 @@ describe('Artifacts in the palette', () => {
     expect(options('Artifacts · This Mac')).toEqual([expect.stringContaining('Plan A')]);
     expect(options('Artifacts · Studio')).toEqual([expect.stringContaining('Plan B')]);
     expect(group('Artifacts · Lab')).toBeNull();
+    expect(within(dialog()).getByRole('status').textContent).toContain('Type again to retry.');
     expect(within(dialog()).getByRole('status').textContent).toContain('Lab');
     expect(within(dialog()).queryByRole('alert')).toBeNull();
   });

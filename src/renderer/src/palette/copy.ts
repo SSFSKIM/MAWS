@@ -8,6 +8,7 @@ export const PALETTE = {
   searching: 'Searching conversations',
   firstShown: (limit: number) => `First ${limit} shown`,
   nothing: 'Nothing matches',
+  soFar: 'No matches so far',
   recent: 'Recent',
   artifacts: 'Artifacts',
   artifactsOn: (machine: string) => `Artifacts · ${machine}`,

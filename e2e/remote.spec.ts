@@ -4659,6 +4659,7 @@ for (const direct of [true, false]) test(`Find it: both sessions on another mach
     scene.aHub.cut();
     await expect(palette.getByRole('status')).toContainText(B_NAME, { timeout: 60_000 });
     await expect(palette.getByText('Nothing matches')).toHaveCount(0);
+    await expect(palette.getByText('No matches so far')).toBeVisible();
     await picture('away');
     scene.aDirect?.restore();
     scene.aHub.restore();
@@ -4677,6 +4678,7 @@ for (const direct of [true, false]) test(`Find it: both sessions on another mach
     await menu(electron, 'palette.open');
     await expect(input).toBeFocused();
     await expect(palette.getByRole('group', { name: 'Recent' })).toContainText('Tide tables');
+    await expect(palette.getByRole('group', { name: 'Recent' })).toContainText('@B');
     await picture('recent');
     await palette.getByRole('button', { name: 'Conversations' }).click();
     await electron.evaluate(({ ipcMain }, machine) => {

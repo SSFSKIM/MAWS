@@ -470,14 +470,14 @@ function Palette({ run }: { run(id: ActionId): void }) {
         className="max-h-[min(420px,54vh)] overflow-y-auto p-1 [overflow-anchor:none]"
       >
         {/* only for an answered query: while one is out the spinner speaks, and an empty word would be a false negative */}
-        {!searching && !search.words && <Command.Empty className="p-3 text-ui-sm text-fg-muted">{PALETTE.nothing}</Command.Empty>}
+        {(!searching || search.words) && <Command.Empty className="p-3 text-ui-sm text-fg-muted">{search.words ? PALETTE.soFar : PALETTE.nothing}</Command.Empty>}
         {recent.length > 0 && (
           <Command.Group heading={PALETTE.recent} className={GROUP}>
             {recent.map((row) =>
               row.kind === 'session' ? (
-                <SessionItem key={row.record.appId} record={row.record} project={row.record.projectId ? (projects.get(row.record.projectId) ?? null) : null} onOpen={openSession} />
+                <SessionItem recent key={row.record.appId} record={row.record} project={row.record.projectId ? (projects.get(row.record.projectId) ?? null) : null} onOpen={openSession} />
               ) : row.kind === 'listed' ? (
-                <ListedItem key={row.listed.appId} listed={row.listed} snippet={null} onOpen={openSession} />
+                <ListedItem recent key={row.listed.appId} listed={row.listed} snippet={null} onOpen={openSession} />
               ) : (
                 <ArtifactItem key={artifactKey(row.machine, row.artifactId)} row={row.row} machine={row.machine} onOpen={openArtifact} />
               ),
@@ -535,7 +535,22 @@ function Palette({ run }: { run(id: ActionId): void }) {
   );
 }
 
-function SessionItem({ record, project, snippet, onOpen }: { snippet?: string | null; record: SessionRecord; project: ProjectRecord | null; onOpen(id: AppSessionId, here: boolean): void }) {
+function RecentMachine({ app }: { app: AppSessionId }) {
+  const machine = machineOf(app);
+  const name = useMachines((s) => machineName(s.machines, machine, ipc.localMachine));
+  return machine === ipc.localMachine ? null : <span className="max-w-[30%] shrink-0 truncate text-ui-sm text-fg-muted">@{name}</span>;
+}
+
+function Snippet({ text }: { text: string }) {
+  const query = usePalette((s) => s.query.trim());
+  const line = conversationSnippet(text);
+  const at = query ? line.toLowerCase().indexOf(query.toLowerCase()) : -1;
+  return <span className="line-clamp-2 text-ui-sm text-fg-muted">{at < 0 ? line : (
+    <>{line.slice(0, at)}<strong className="font-medium text-fg">{line.slice(at, at + query.length)}</strong>{line.slice(at + query.length)}</>
+  )}</span>;
+}
+
+function SessionItem({ record, project, snippet, onOpen, recent }: { recent?: boolean; snippet?: string | null; record: SessionRecord; project: ProjectRecord | null; onOpen(id: AppSessionId, here: boolean): void }) {
   const now = useNow();
   const digest = useSessions((s) => s.digests.get(record.appId) ?? null);
   const seenAt = useSessions((s) => selectSeenAt(s, record.appId)); // P5 O7 M10
@@ -544,7 +559,8 @@ function SessionItem({ record, project, snippet, onOpen }: { snippet?: string | 
   return (
     <Command.Item value={ROW.session(record.appId)} onSelect={() => onOpen(record.appId, false)} className={`${ITEM} ${snippet ? "h-auto min-h-(--row-h) py-1.5" : ""}`}>
       <GlyphMark glyph={glyphFor(record, digest, pending, listing)} className="w-4 shrink-0" />
-      <span className="min-w-0 flex-1"><span className="block truncate">{displayTitle(record)}</span>{snippet && <span className="line-clamp-2 block text-ui-sm text-fg-muted">{conversationSnippet(snippet)}</span>}</span>
+      <span className="min-w-0 flex-1"><span className="block truncate">{displayTitle(record)}</span>{snippet && <Snippet text={snippet} />}</span>
+      {recent && <RecentMachine app={record.appId} />}
       {project && <span className="ml-auto max-w-[30%] shrink-0 truncate text-ui-sm text-fg-muted">{project.name}</span>}
       <span className="shrink-0 text-ui-sm text-fg-faint">{sessionAge(record, digest, now, seenAt, listing)}</span>
     </Command.Item>
@@ -552,14 +568,15 @@ function SessionItem({ record, project, snippet, onOpen }: { snippet?: string | 
 }
 
 // P5 O7 M6: another machine's session the search found with no record, drawn from its listing as the sidebar's listed row
-function ListedItem({ listed, snippet, onOpen }: { listed: ListedSession; snippet: string | null; onOpen(id: AppSessionId, here: boolean): void }) {
+function ListedItem({ listed, snippet, onOpen, recent }: { recent?: boolean; listed: ListedSession; snippet: string | null; onOpen(id: AppSessionId, here: boolean): void }) {
   const now = useNow();
   const pending = useAttention((s) => selectPendingOf(s, listed.appId));
   const issued = Date.parse(listed.issued);
   return (
     <Command.Item value={ROW.session(listed.appId)} onSelect={() => onOpen(listed.appId, false)} className={`${ITEM} ${snippet ? 'h-auto min-h-(--row-h) py-1.5' : ''}`}>
       <GlyphMark glyph={listedGlyph(listed.state, pending)} className="w-4 shrink-0" />
-      <span className="min-w-0 flex-1"><span className="block truncate">{listedTitle(listed)}</span>{snippet && <span className="line-clamp-2 block text-ui-sm text-fg-muted">{conversationSnippet(snippet)}</span>}</span>
+      <span className="min-w-0 flex-1"><span className="block truncate">{listedTitle(listed)}</span>{snippet && <Snippet text={snippet} />}</span>
+      {recent && <RecentMachine app={listed.appId} />}
       <span className="ml-auto shrink-0 text-ui-sm text-fg-faint">{Number.isFinite(issued) ? formatAge(now - issued) : null}</span>
     </Command.Item>
   );

@@ -121,7 +121,7 @@ export function useSearch(scope: Scope, query: string) {
     if (answer.gap === 'slow') searching = true;
     const missing = answer.hits?.some(({ appSessionId: id }) => !records.has(id) && !rows.has(id) && accessGone(id) === null);
     if (missing && (!answer.gap || answer.gap === 'place')) add('unlisted', name);
-    else if (answer.gap) add(answer.gap, name);
+    else if (answer.gap && !(answer.gap === 'partial' && answer.hits?.length && !missing)) add(answer.gap, name);
   }
   for (const [gap, names] of gaps) {
     const where = new Intl.ListFormat('en').format(names);
@@ -130,7 +130,7 @@ export function useSearch(scope: Scope, query: string) {
       case 'slow': lines.add(`Still searching ${where}…`); break;
       case 'indexing': lines.add(`Indexing on ${where}…`); break;
       case 'partial': lines.add(`Some conversations on ${where} aren’t indexed`); break;
-      case 'failed': lines.add(`Search failed on ${where}`); break;
+      case 'failed': lines.add(`Search failed on ${where}. Type again to retry.`); break;
       case 'older': lines.add(`Search needs a newer MAWS on ${where}`); break;
       case 'terminal': lines.add(`Terminal conversations aren’t searched on ${where}`); break;
       case 'unlisted': lines.add(`Only listed conversations on ${where} are shown`); break;
