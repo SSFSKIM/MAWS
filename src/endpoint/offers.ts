@@ -10,8 +10,11 @@
 import type { Feed, ReadStreamKind } from 'org-protocol';
 import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
+import type { PermissionMode } from '@shared/graph/enums';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
+import { PLAN_NEXT_MODES } from '@shared/sessions/plan-next-mode';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
+import { isFastAlone } from './by-effect';
 import { takesMedia } from './media';
 import type { GradeSpec } from '@shared/ipc/grades';
 import { FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
@@ -186,14 +189,13 @@ const isLaunchModels = (input: unknown): boolean => isFields(input, ['refresh', 
 /** P5 O7 M8: `fs.unfollow` from another machine names the agent whose follow it lets go of. */
 const namesAnAgent = (input: unknown): boolean => typeof input === 'object' && input !== null && typeof (input as { agentId?: unknown }).agentId === 'string';
 /**
- * UX wave U1a §F (Reported 2, ruled): a plan's answer from another machine names no mode. An answer is graded `approve`
- * and a mode change `manage` (by-effect.ts, the registry's grades), so a mode inside an answer would let a caller set a
- * mode it may not; it is refused here, on the input the engine host would act on. Carrying it is a debt row: a by-effect
- * grade of `manage` held to the ceiling, behind a capability.
+ * UX wave U1a §F, RW10 G10: a plan's answer may name the session's next mode where it is one the engine host applies there,
+ * and names the request it was given to: a host that compares that is new enough to apply the mode, where an older one
+ * would drop it and implement in another. Its grade is `manage` (by-effect.ts).
  */
-const answersWithoutMode = (input: unknown): boolean => {
-  const answer = typeof input === 'object' && input !== null ? (input as { answer?: unknown }).answer : undefined;
-  return !(typeof answer === 'object' && answer !== null && (answer as { kind?: unknown }).kind === 'plan' && Object.hasOwn(answer, 'mode'));
+const answersAsMeant = (input: unknown): boolean => {
+  const { answer, presentedEventId } = (input ?? {}) as { answer?: { kind?: unknown; mode?: unknown }; presentedEventId?: unknown };
+  return answer?.kind !== 'plan' || answer.mode === undefined || (typeof presentedEventId === 'string' && PLAN_NEXT_MODES.includes(answer.mode as PermissionMode));
 };
 /**
  * RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; EXPERIMENTAL,
@@ -262,7 +264,7 @@ export const OFFERS: Offers = {
     'session.send.waking': laneB('act'), // RW10 G2
     'session.steer': laneB('act'),
     'session.interrupt': { ...laneB('act'), accepts: stopsUnboundOrOnATurn },
-    'session.answer': { ...laneB('act'), accepts: answersWithoutMode },
+    'session.answer': { ...laneB('act'), accepts: answersAsMeant },
     'session.queue.edit': laneB('act'),
     'session.queue.promote': laneB('act'),
     'session.queue.setPaused': laneB('act'),
@@ -570,6 +572,11 @@ export const OFFERS: Offers = {
     'side.question.list': laneB('call'),
     'side.question.clear': laneB('act'),
     'session.reloadPlugins': laneB('act'),
+    // RW10 G10, behind `rl2.run-acts`: a word for one of its agents, given it by the session's own mod (`converse`, as the
+    // relay through its parent is); Fast alone of the flags, as `/fast` is graded; Reload skills (`manage`)
+    'session.tellAgent': laneB('act'),
+    'session.applyFlagSettings': { ...laneB('act'), grade: { floor: 'converse', byEffect: true }, accepts: isFastAlone },
+    'session.reloadSkills': laneB('act'),
     'fs.subagents': laneB('call'),
     'fs.workflows': laneB('call'),
     'session.operations': laneB('call'),
