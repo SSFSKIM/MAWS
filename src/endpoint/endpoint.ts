@@ -1072,6 +1072,7 @@ export class Endpoint implements EndpointModule {
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
     this.planeA = new PlaneA({
+      wakes: () => this.rl10.sminosCapabilities()?.includes('send.waking') === true,
       send: (frame) => this.rl10.send(frame),
       connected: () => this.rl10.connected,
       member: (session) => {
@@ -1810,7 +1811,6 @@ export class Endpoint implements EndpointModule {
 
   /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
   #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
-    if (capability === 'rl2.terminal-wakes') return this.rl10.sminosCapabilities()?.includes('send.waking') === true;
     if (capability === 'rl2.results') return this.#services?.engineHostOffers(ENGINE_RESULTS_CAPABILITY) === true;
     if (capability === 'rl2.places.ended') return this.#services?.engineHostOffers(ENGINE_PLACES_ENDED_CAPABILITY) === true;
     if (capability === 'rl2.places.find') return this.#services?.engineHostOffers(ENGINE_PLACES_FIND_CAPABILITY) === true;

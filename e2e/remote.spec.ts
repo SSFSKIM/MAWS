@@ -3276,7 +3276,7 @@ for (const direct of [false, true]) {
       const reply = 'I found two rows with a missing date.';
       const rows = [terminalRow(1, 'user', 'Check the imported rows.', checkout), terminalRow(2, 'assistant', reply, checkout)];
       const scene = (held.scene = await startRemoteScene({
-        scratch: join(root, 'scene'), aUserData, directPipe: direct,
+        scratch: join(root, 'scene'), aUserData, directPipe: direct, terminalWakes: true,
         b: { prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, engine, rows) },
       }));
       const launcher = join(root, 'bin', 'sminos');
@@ -3287,7 +3287,7 @@ for (const direct of [false, true]) {
       const name = 'Check the import';
       writeFileSync(join(root, 'rows.json'), JSON.stringify([
         { session: lead, machine: 'A', local: true, state: 'idle', alias: 'Planner', by_machine: null },
-        { session: engine, machine: B_NAME, local: false, state: 'busy', alias: name, charge: 'Checking the dates', thread: 'worker', origin: { kind: 'sminos-spawn', spawnerSession: lead }, by_machine: 'A' },
+        { session: engine, machine: B_NAME, local: false, state: 'stopped', alias: name, charge: 'Checking the dates', thread: 'worker', origin: { kind: 'sminos-spawn', spawnerSession: lead }, by_machine: 'A' },
       ]));
       const target = addressOf(scene.b.ref, engine);
       // Exercise both forms of the result: synchronously and as a later sminos message.
@@ -3332,7 +3332,18 @@ for (const direct of [false, true]) {
       await expect(page.getByText('No peer sessions')).toHaveCount(0);
       await shoot('waiting');
       const start = Date.now();
-      scene.sminos.laneA(PROJECT, { engine, title: name, cwd: checkout, owners: [scene.member], launch, main: rows, agents: {}, subagents: [] });
+      const sent: Array<{ rpc: string; args: Record<string, unknown> }> = [];
+      const plane = scene.sminos.laneA(PROJECT, {
+        engine, title: name, cwd: checkout, owners: [scene.member], launch, main: rows, agents: {}, subagents: [],
+        rpc({ rpc, args }) {
+          sent.push({ rpc, args });
+          if (sent.length === 2) return { state: 'done', result: { step: 'undelivered', why: 'stopped' } };
+          const row = terminalRow(rows.length + 1, 'user', String(args.text), checkout);
+          rows.push(row, terminalRow(rows.length + 2, 'assistant', sent.length === 1 ? 'The rows are marked.' : 'Both dates are fixed.', checkout));
+          return { state: 'done', result: { entered: true, uuid: row.uuid } };
+        },
+      });
+      plane.presence(null);
       const peer = page.locator(`[data-peer-row="${target}"]`);
       await expect(peer).toBeVisible({ timeout: 60_000 });
       await expect(pending).toHaveCount(0);
@@ -3343,6 +3354,33 @@ for (const direct of [false, true]) {
       await expect(page.locator(`[data-view="peer"][data-peer="${target}"]`)).toContainText(reply, { timeout: 30_000 });
       console.log(`[RW10 G8] ${direct ? 'direct' : 'relay'}: list to ready ${listed - start} ms, press to transcript ${Date.now() - opening} ms`);
       await shoot('open');
+
+      const detail = page.locator(`[data-view="peer"][data-peer="${target}"]`);
+      const field = detail.getByRole('textbox', { name: /to wake it/ });
+      const words = 'Mark those rows.';
+      await field.fill(words);
+      await field.press('Enter');
+      await expect(detail).toContainText('The rows are marked.');
+      expect(sent).toEqual([{ rpc: 'send.waking', args: { session: engine, text: words } }]);
+
+      await detail.getByRole('button', { name: 'Go to session' }).click();
+      const box = composerOf(page);
+      await expect(box).toBeEditable({ timeout: 30_000 });
+      await box.click();
+      const text = 'Fix both dates.';
+      await page.keyboard.type(text);
+      await page.keyboard.press('Enter');
+      const resume = main(page).getByRole('button', { name: 'Resume & send' });
+      await expect(resume).toBeVisible();
+      await expect(main(page).locator('[data-intent]').filter({ hasText: text })).toContainText('the session was stopped');
+      await shoot('resume');
+      await resume.click();
+      await expect(chatText(page, 'Both dates are fixed.').first()).toBeVisible();
+      expect(sent.slice(1)).toEqual([
+        { rpc: 'send.waking', args: { session: engine, text } },
+        { rpc: 'send.waking', args: { session: engine, text, resume: true } },
+      ]);
+      await shoot('answered');
     } finally {
       await held.a?.cleanup();
       await held.scene?.stop();

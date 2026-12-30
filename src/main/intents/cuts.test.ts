@@ -216,7 +216,7 @@ describe('a stopped terminal on another machine', () => {
   const text = 'bring it back';
   const input = { appSessionId: TO, text };
 
-  async function terminal(capable = true, record: unknown = null) {
+  async function terminal(capable = true, record: unknown = null, waking = true) {
     const { app, machine, disk, reopen } = await running();
     app.engineSession = APP; // A terminal's address is its conversation.
     if (capable) app.link.peers.push('rl2.terminal-wakes');
@@ -228,7 +228,7 @@ describe('a stopped terminal on another machine', () => {
     sink.subbed('snapshot', at);
     sink.snapshot(at, {
       kind: 'snapshot', project: 'p', machine: 'mini', session: APP, sub: 'up-1', n: 0,
-      body: { rows: [], more: false, subagents: [], streaming: [], presence: { record, bridge: false, launch: null } },
+      body: { rows: [], more: false, subagents: [], streaming: [], presence: { record, bridge: false, launch: null, ...(waking && { wake: true }) } },
     });
     const state = await app.lane.dispatch(app.link, 'laneA.state', { appSessionId: APP }, ctx);
     const heard = vi.spyOn(machine, 'hear');
@@ -310,7 +310,7 @@ describe('a stopped terminal on another machine', () => {
     await app.lane.dispatch(app.link, 'laneA.send', { appSessionId: APP, text }, ctx);
     await pass(5500);
     expect(acts()).toEqual([]);
-    for (const other of [await terminal(false), await terminal(true, { status: 'idle' })]) {
+    for (const other of [await terminal(false), await terminal(true, null, false), await terminal(true, { status: 'idle' })]) {
       expect(other.state).not.toHaveProperty('value.wake');
       other.press();
       await pass(5500);

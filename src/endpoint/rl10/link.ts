@@ -199,8 +199,9 @@ export type Rl10Context = {
    * resolves to in the step that writes `{ t: 'press', id, verdict }`, on the asking connection while it is the live one.
    * Given only where the message kind is built and on.
    */
-  wake?: (frame: Frame) => Promise<() => boolean>;
   press?: (frame: Record<string, unknown>) => Promise<(() => HeldWord | null) | null>;
+  /** RW10 G8: judge a waking send again against the launch that came up. */
+  wake?: (frame: Frame) => Promise<() => boolean>;
   now(): number;
   log(line: string): void;
   /** RW6: the name of sminos's operation ledger, as its hello or a `ledger` frame says it; null from one that names none. */

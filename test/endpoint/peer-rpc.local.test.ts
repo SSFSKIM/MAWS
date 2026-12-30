@@ -188,6 +188,7 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
     const welcome = await door.next((f) => f.t === 'peer-welcome', 'peer-welcome');
     expect(welcome).toMatchObject({
       t: 'peer-welcome',
+      capabilities: expect.arrayContaining(['peer-caller']),
       ref: svcA.machine.ref,
       name: 'mac-a',
       hub_connected: true,

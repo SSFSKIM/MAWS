@@ -332,7 +332,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const accepted = [...s.accepted].flatMap(([request, at]) => at.launch === w.fold.launch() && at.appearance === w.fold.raised(request)?.appearance ? [request] : []);
     const state = w.fold.state({ appSessionId: s.id, status: s.status, deliveries, link: linkView(s.link, viewOf(w)), acts: [...s.acts.values()], accepted });
     if (state.reason !== NOT_RUNNING) return state;
-    return peerLists(s.link, TERMINAL_WAKES_CAPABILITY) ? { ...state, wake: true } : { ...state, reason: wakingWords('no-wake', s.link.name) };
+    return w.fold.wakes() && peerLists(s.link, TERMINAL_WAKES_CAPABILITY) ? { ...state, wake: true } : { ...state, reason: wakingWords('no-wake', s.link.name) };
   }
 
   /**

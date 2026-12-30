@@ -121,12 +121,12 @@ export class LaneA {
    * in the step the decision goes back; never trust the old decision. */
   async wake(frame: Record<string, unknown>): Promise<() => boolean> {
     const { session, nonce, opId, launch } = frame;
-    const copy = typeof nonce === 'string' ? this.#copies.get(nonce) : undefined;
+    if (typeof nonce !== 'string') return () => false;
+    const copy = this.#copies.get(nonce);
     if (!copy || typeof session !== 'string' || copy.waking !== session || opId !== copy.opId ||
         typeof launch !== 'string' || !launch) return () => false;
-    const copyNonce = nonce as string;
     const ranks = await this.ctx.ranks?.(copy.member);
-    return () => !copy.channel.closed && this.#copies.get(copyNonce) === copy && ranks?.terminal?.(session)?.launch === launch &&
+    return () => !copy.channel.closed && this.#copies.get(nonce) === copy && ranks?.terminal?.(session)?.launch === launch &&
       ranks.holds({ target: { lane: 'A', session } }, 'converse');
   }
 
@@ -147,7 +147,8 @@ export class LaneA {
       else {
         // A refusal's reason can describe the session's folder or mode.
         const denied = { state: 'refused', reason: 'grade' };
-        void this.ctx.ranks!(held.member).then((ranks) => {
+        if (!this.ctx.ranks) { tell(denied); continue; }
+        void this.ctx.ranks(held.member).then((ranks) => {
           if (!held.channel.closed) tell(ranks.holds({ target: { lane: 'A', session } }, 'view') ? outcomeFor(result.outcome) : denied);
         }, () => tell(denied));
       }

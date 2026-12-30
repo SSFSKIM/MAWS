@@ -641,6 +641,7 @@ export class PeerRpc {
     connection.send({
       t: 'peer-welcome',
       protocol: RL10_PROTOCOL,
+      capabilities: ['peer-caller'], // G8: recovery holds the caller to the same session-owner check as dispatch
       ref: identity?.ref ?? null,
       name: identity?.name ?? null,
       hub_connected: this.presence.ready,
