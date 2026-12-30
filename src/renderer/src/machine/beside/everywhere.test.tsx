@@ -32,7 +32,7 @@ import { ON, whereOf } from './on-words';
 import { OnMachines, useOwnMachines } from './OnMachines';
 import { freshLook, lookAt, useLooks } from './looks';
 import { SentSheet } from './Sent';
-import { closeSending } from './sending';
+import { closeSending, useSending } from './sending';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
 const AT = new Date(NOW).toISOString();
@@ -321,6 +321,19 @@ describe('“On” in the sheet that adds a thing', () => {
     expect(sent('studio').textContent).toMatch(which === 'refused' ? /read-only/ : /isn’t known/);
     expect(sent('studio').textContent).not.toContain(ON.going);
     expect(fake.invoked('customization.changing').at(-1)).toMatchObject({ machine: OTHER_MACHINE, bound: 'owner', op: 'sent-op' });
+  });
+
+  it('tells this Mac’s end like the others’, and that it goes on only while one does', () => {
+    const op = (state: unknown) => new Map([['op', { opId: 'op', request: { action: 'install', scope: 'user', target: what.id, input: { plugin: what.id, scope: 'user' } }, state }]]) as never;
+    const shown = (state: unknown) => (
+      <QueryClientProvider client={new QueryClient()}><ManageProvider value={{ cwd: '', ops: { entries: op(state), run: async () => null, cancel: () => {} }, ask: () => {}, reloadMods: null }}><SentSheet /></ManageProvider></QueryClientProvider>
+    );
+    useSending.setState({ now: { name: 'map-review', here: 'op', rows: [] } });
+    const drawn = render(shown({ phase: 'working', opId: 'op', line: null, reloading: false }));
+    expect(document.body.textContent).toContain(ON.goesOn);
+    drawn.rerender(shown({ phase: 'done', event: { opId: 'op', phase: 'done', outcome: { ok: true, result: { message: 'Successfully installed plugin: map-review' } } } }));
+    expect(sent('This Mac').textContent).toBe(`This Mac${ON.added}`);
+    expect(document.body.textContent).not.toContain(ON.goesOn);
   });
 
   it('asks one machine after another, and one that isn’t confirmed holds up no other and can be asked again', async () => {

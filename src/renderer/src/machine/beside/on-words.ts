@@ -45,6 +45,7 @@ export const ON = {
   addTo: (machines: readonly string[]) => (machines.length === 1 ? `Add to ${machines[0]!}` : `Add to ${machines.length} machines`),
   // once it was pressed
   adding: (name: string) => `Adding ${name}`,
+  added: 'added',
   waits: 'Waits for the one before',
   asks: (machine: string) => `Waits for you to confirm it for ${machine}`,
   signIn: 'After adding, sign in to it from that machine’s page.',

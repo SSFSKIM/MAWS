@@ -651,7 +651,7 @@ test(`a plugin is added on this Mac and ${NAME} on one press, its page says who 
     });
 
     await test.step('its page says that the other has it, and when that was seen', async () => {
-      await (await card(customizePage(page), 'code-simplifier')).locator('[data-card-open]').click();
+      await (await card(customizePage(page), 'code-simplifier')).locator('[data-catalog-description]').click();
       await expect(page.locator(`[data-on-machine="${NAME}"]`)).toContainText('the same', { timeout: 60_000 });
       await picture(page, 'thing-elsewhere');
     });
