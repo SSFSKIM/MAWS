@@ -8,8 +8,9 @@ export const GRID = { kind: 'projects' } as const;
 
 /** Back, by Esc: inside the Fleet page as it says (`fleetBack`), from any other page to what it covers. */
 export function leavePage(): void {
-  const { destination, closeDestination } = useLayout.getState();
+  const { destination, closeDestination, openDestination } = useLayout.getState();
   if (destination?.kind === 'taskBoard' && destination.task === null && fleetBack(useFleetLeft)) return;
+  if (destination?.kind === 'machine' && destination.view !== undefined) return openDestination({ kind: 'machine', ref: destination.ref }); // RW10 G11: to the machine's page first
   closeDestination();
 }
 
