@@ -3484,7 +3484,7 @@ const toastsOf = (page: Page) => page.locator('[data-toast-viewport]');
  * machine's own project takes no row key on A, so the session's row stays under B's machine row however its listing,
  * its record and B's registry entry reach A, and in whichever order they arrive (ticket 644's filing).
  */
-async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true }, held: Held) {
+async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true; search?: { terminal: PlaneRow[]; direct: boolean } }, held: Held) {
   const checkout = join(opts.root, 'b-checkout');
   const journals = join(opts.root, 'journals');
   for (const dir of [checkout, journals]) mkdirSync(dir);
@@ -3493,10 +3493,12 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   const scene = (held.scene = await startRemoteScene({
     scratch: join(opts.root, 'scene'),
     aUserData: opts.aUserData,
+    directPipe: opts.search?.direct,
     b: {
       root: '/tmp', // the replay writes the session's transcript only into a config home that is its own real path
       env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', ...opts.bEnv },
       prepare: ({ claudeConfigDir }) => {
+        if (opts.search) seedTranscript(claudeConfigDir, checkout, PANEL_TERMINAL.engine, opts.search.terminal);
         writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
         writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
       },
@@ -3520,7 +3522,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   /** One more turn of B's own, written over its machine.sock as its own app's composer would. */
   const sendOnB = (content: string) => b.request('session.send', { appSessionId: app, content });
   const engine = (await status())?.engineSessionId ?? opts.journal.sessionId;
-  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } }));
+  const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.search?.direct ?? false), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
   await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
@@ -4576,3 +4578,116 @@ for (const direct of [false, true]) {
     }
   });
 }
+
+// RW10 G5. The answers for both sessions, and for the same query across a cut and a restart, come over the real link.
+// Only the last pictures stand in for the outcomes that depend on an older build, a slow read or an index failure.
+for (const direct of [true, false]) test(`Find it: both sessions on another machine, over the ${direct ? 'direct link' : 'relay'}`, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-find-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-find-'));
+  const held: Held = { scene: null, a: null };
+  try {
+    const cwd = join(root, 'b-checkout');
+    const firstReply = 'The breakwater needs another survey.';
+    const secondReply = 'I measured the breakwater at low tide.';
+    const journal = new SideJournal(PLACE_SESSION, cwd);
+    journal.turn(firstReply);
+    const terminal = [terminalRow(1, 'user', 'Check the tide tables.', cwd), terminalRow(2, 'assistant', secondReply, cwd)];
+    const { scene, b, page, electron, app, bProject } = await laneBOpened({
+      root, aUserData, journal, first: 'Read the coastal survey.', firstReply, title: 'Coastal survey', transcript: true, open: false, search: { terminal, direct },
+    }, held);
+    scene.sminos.laneA(bProject, { engine: PANEL_TERMINAL.engine, title: 'Tide tables', cwd, owners: [scene.member], launch: PANEL_TERMINAL.launch, main: terminal, agents: {}, subagents: [] });
+    const link = async () => (await machineOf(page, b.ref))?.carrier;
+    const up = () => expect.poll(link, { timeout: 60_000 }).toBe(direct ? 'direct' : 'relay');
+    await up();
+    const ready = () => expect.poll(async () => (await rowsOf(page)).filter((row) => row.machine === b.ref && [app, PANEL_TERMINAL.engine].includes(row.session)).length, { timeout: 60_000 }).toBe(2);
+    await ready();
+    type Reply = { hits: { appSessionId: string; place?: { conversation: string; message: string } }[] };
+    const query = 'breakwater';
+    const read = () => invoke<Reply>(page, 'session.search', { query, terminal: true, places: true }, b.ref);
+    await expect.poll(async () => (await read()).hits.map((h) => h.place?.conversation).sort(), { timeout: 60_000, message: 'both public message ids from B’s index' }).toEqual([PLACE_SESSION, PANEL_TERMINAL.engine].sort());
+    const start = Date.now();
+    const local = await invoke<Reply>(page, 'session.search', { query, places: true });
+    expect(local.hits).toHaveLength(0);
+    const remoteStart = Date.now();
+    const reply = await read();
+    expect(reply.hits.find((hit) => hit.appSessionId === PANEL_TERMINAL.engine)?.place?.message).toBe(terminal[1]!.uuid);
+    console.log('[rw10-g5]', { direct, localMs: remoteStart - start, remoteMs: Date.now() - remoteStart, bytes: Buffer.byteLength(JSON.stringify(reply)) });
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    const input = palette.getByRole('combobox');
+    const search = async () => {
+      await menu(electron, 'palette.open');
+      await expect(input).toBeFocused();
+      await palette.getByRole('button', { name: 'Conversations' }).click();
+      await input.fill(query);
+      await expect(palette.getByRole('option')).toHaveCount(2, { timeout: 30_000 });
+    };
+    const shots = join(REPO_ROOT, 'test-results', 'rw10-g5');
+    const picture = async (name: string) => {
+      if (direct) return;
+      for (const theme of ['dark', 'light'] as const) {
+        await invoke(page, 'settings.set', { theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+      }
+    };
+    for (const [index, words] of [firstReply, secondReply].entries()) {
+      await search();
+      if (!index) await picture('hits');
+      await palette.getByRole('option').filter({ hasText: words }).click();
+      await expect(main(page).locator('[data-landed]').filter({ hasText: words })).toBeVisible({ timeout: 30_000 });
+      await expect.poll(() => page.evaluate(() => (CSS.highlights as unknown as Map<string, Set<Range>>).get('transcript-place')?.size ?? 0)).toBe(1);
+      await picture(index ? 'terminal' : 'app');
+    }
+    await search();
+    scene.aDirect?.cut();
+    scene.aHub.cut();
+    await expect(palette.getByRole('status')).toContainText(B_NAME, { timeout: 60_000 });
+    await expect(palette.getByText('Nothing matches')).toHaveCount(0);
+    await expect(palette.getByText('No matches so far')).toBeVisible();
+    await picture('away');
+    scene.aDirect?.restore();
+    scene.aHub.restore();
+    await up();
+    await expect(palette.getByRole('option')).toHaveCount(2, { timeout: 30_000 });
+    if (direct) return;
+    await b.restart();
+    await up();
+    await ready();
+    await input.fill('breakwater ');
+    await expect(palette.getByRole('option')).toHaveCount(2, { timeout: 30_000 });
+    await input.fill('albatross');
+    await expect(palette.getByText('Nothing matches')).toBeVisible({ timeout: 30_000 });
+    await picture('empty');
+    await page.keyboard.press('Escape');
+    await menu(electron, 'palette.open');
+    await expect(input).toBeFocused();
+    await expect(palette.getByRole('group', { name: 'Recent' })).toContainText('Tide tables');
+    await expect(palette.getByRole('group', { name: 'Recent' })).toContainText('@B');
+    await picture('recent');
+    await palette.getByRole('button', { name: 'Conversations' }).click();
+    await electron.evaluate(({ ipcMain }, machine) => {
+      type Handler = (event: unknown, input: { query: string }, to: string) => Promise<unknown>;
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
+      const key = 'maws:cmd:session.search';
+      const read = handlers.get(key)!;
+      handlers.set(key, async (event, input, to) => {
+        if (machine !== to) return read(event, input, to);
+        if (input.query === 'headland') await new Promise((resolve) => setTimeout(resolve, 6000));
+        if (input.query === 'beach') return { ok: false, error: { code: 'host_unavailable', message: 'not offered', issues: { refusal: 'not-offered' } } };
+        if (input.query === 'harbour') return { ok: false, error: { code: 'timeout', message: 'late' } };
+        return { ok: true, value: { hits: [], indexing: input.query === 'dunes', incomplete: input.query === 'coast' } };
+      });
+    }, b.ref);
+    for (const [word, state] of [['headland', 'Still searching'], ['dunes', 'Indexing'], ['coast', 'aren’t indexed'], ['beach', 'newer MAWS'], ['harbour', 'Search failed']] as const) {
+      await input.fill(word);
+      await expect(palette.getByRole('status')).toContainText(state);
+      await picture(word);
+    }
+  } finally {
+    held.transcript?.();
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    rmSync(aUserData, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});

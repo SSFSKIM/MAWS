@@ -1005,7 +1005,7 @@ export class Calls {
    * registry's grade on. Every read is made first (the answer, each session's placement by its record, the member's
    * ranks); what it resolves to is the cut, which `execute` takes in the same synchronous step as it sends the answer.
    */
-  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | (() => Result)> {
+  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage, again = true): Promise<Result | Step> {
     const member = channel.member;
     const filter = Object.hasOwn(EACH_SESSION, m.name) ? EACH_SESSION[m.name] : undefined;
     const grade = filter?.grade ?? gradeOf(m.name);
@@ -1023,6 +1023,10 @@ export class Calls {
     // RW10 X8: each hit is judged on the session its words are of for a device that asked for terminal sessions; one that
     // didn't is answered as before it could, by its record's placements
     const terminals = isObject(asked) && asked.terminal === true;
+    const places = isObject(asked) && asked.places === true;
+    if (isObject(asked) && ((places && !terminals) || (asked.locate !== undefined && !places))) return done({ ok: false, code: 'malformed' });
+    const launches = new Map<string, string | null | undefined>();
+    let scopeStands: (now: SessionRanks) => boolean = () => true;
     if (isObject(asked) && asked.within !== undefined) return done({ ok: false, code: 'malformed' }); // said here alone
     let listed = new Map<string, Placement>();
     const earlier = new Earlier(this.ctx.ended);
@@ -1038,10 +1042,16 @@ export class Calls {
           // matches takes no place among the hits and shows in no answer
           await earlier.gather(ranks, [...read.values()].flatMap(({ placement, texts }) => texts.map((session) => earlier.of(ranks, [placement], { session }, grade))));
           const known = earlier.over(ranks, member);
-          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => (terminals ? whose(known, [placement], { session }, grade) !== null : placement !== null && ranks.holds(placement, grade) && holdsEarlier(known, placement, session, grade))).map((session) => ({ app, session })));
+          const reads = (now: SessionRanks, seen: Placement[], session: string | null) =>
+            terminals ? whose(now, seen, { session }, grade) !== null : seen.every((placement) => placement !== null && ranks.holds(placement, grade)) && holdsEarlier(now, seen.at(-1)!, session, grade);
+          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => reads(known, [placement], session)).map((session) => ({ app, session })));
+          if (terminals) for (const { session } of pairs) if (session !== null) launches.set(session, ranks.terminal?.(session)?.launch);
+          scopeStands = (now) => pairs.every(({ app, session }) =>
+            (!terminals || session === null || launches.get(session) === ranks.terminal?.(session)?.launch) && reads(now, [listed.get(app) ?? null, ...(heard.get(app) ?? [])], session));
           input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
+          scopeStands = () => viewed.every((id) => [listed.get(id) ?? null, ...(heard.get(id) ?? [])].every((p) => ranks.holds(p, grade)));
           if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
         }
       }
@@ -1080,6 +1090,12 @@ export class Calls {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const known = earlier.over(ranks, member);
+      // Index status describes the whole narrowed scope, not just the hits. A revoked share must not reveal a
+      // pending job even on an empty page. Ask anew once if the set shrank, never return the stale flags.
+      if (m.name === 'session.search' && isObject(output) && (output.indexing || output.incomplete) && !scopeStands(known)) {
+        if (!again) return { ok: false, code: 'unavailable' };
+        return this.#eachSession(dispatch, channel, m, false).then((result): Step => typeof result === 'function' ? result : () => result);
+      }
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsSession(ranks, placement, grade) : ranks.holds(placement, grade)));
       // RW10 X8: each hit named by its session's listing, a session once; what names that session at the machine stays there
@@ -1090,7 +1106,14 @@ export class Calls {
           if (id === null || !isObject(hit)) continue;
           const from = isText(hit.sessionId, 512) ? hit.sessionId : null;
           const session: Whose | null = terminals ? whose(known, seen(id), { session: from }, grade) : kept(id) && (known.ended === undefined || holdsEarlier(known, seen(id).at(-1)!, from, grade)) ? { lane: 'B', address: id } : null;
-          if (session !== null && !named.has(session.address)) named.set(session.address, { appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }) });
+          if (session === null || named.has(session.address)) continue;
+          if (terminals && from !== null && launches.get(from) !== ranks.terminal?.(from)?.launch) continue;
+          if (places && isObject(hit.place) && hit.place.conversation !== hit.sessionId) continue;
+          named.set(session.address, {
+            appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }),
+            ...(places && isObject(hit.place) && { place: hit.place }),
+            ...(places && isText(hit.locate, 64) && { locate: hit.locate }),
+          });
         }
         return [...named.values()];
       };
