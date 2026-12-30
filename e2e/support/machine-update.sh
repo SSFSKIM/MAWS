@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # e2e/machine-update.spec.ts on a Linux system of its own (RW11 H5): two builds of MAWS one commit apart, and namespaces in
 # which the other machine is a real one, a user manager with its units, an sshd, its own home and a tailnet address, while
-# what runs there reaches nothing beyond this computer. GitHub's two names lead to a server of the spec's own.
+# what runs there reaches nothing beyond this computer. GitHub's two names lead to a server of the spec's own, and studio.local to its way to the machine.
 #
 #   e2e/support/machine-update.sh [playwright's arguments]
 #
@@ -67,7 +67,7 @@ openssl req -newkey rsa:2048 -nodes -subj '/CN=github.com' -keyout "$run/ssh/git
 openssl x509 -req -in "$run/ssh/github.csr" -CA "$run/ssh/ca.pem" -CAkey "$run/ssh/ca.key" -CAcreateserial -days 2 -out "$run/ssh/github.pem" \
   -extfile <(printf 'subjectAltName=DNS:github.com,DNS:raw.githubusercontent.com') 2>/dev/null
 cat /etc/ssl/certs/ca-certificates.crt "$run/ssh/ca.pem" >"$run/etc/certs"
-{ cat /etc/hosts; echo '127.0.0.1 github.com raw.githubusercontent.com'; } >"$run/etc/hosts"
+{ cat /etc/hosts; echo '127.0.0.1 github.com raw.githubusercontent.com studio.local'; } >"$run/etc/hosts"
 : >"$run/ssh/config"
 password=$(openssl rand -hex 8)
 echo "$password" >"$run/ssh/password"
@@ -105,7 +105,7 @@ ip link set lo up
 ip link add ts0 type dummy
 ip address add 100.101.102.105/32 dev ts0
 ip link set ts0 up
-sysctl -qw net.ipv4.ip_unprivileged_port_start=443
+sysctl -qw net.ipv4.ip_unprivileged_port_start=22
 /usr/sbin/sshd -D -e -f "$MU_RUN/ssh/password.conf" 2>"$MU_RUN/ssh/password.log" &
 unset MU_HASH
 exec setpriv --reuid "$MU_UID" --regid "$MU_GID" --init-groups bash "$MU_RUN/etc/play" "$@"

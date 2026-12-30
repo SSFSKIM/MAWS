@@ -128,9 +128,11 @@ test('an older machine linked over SSH is updated from its page: asked, run, tol
       await picture(page, 'run-copying');
       expect(m.runs(), 'nothing began there').toBe(older.release);
       way.free();
+      const go = await m.slow();
       await expect(running(page)).toContainText('It can’t be taken back now.', { timeout: 60_000 });
       await expect(running(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
       await picture(page, 'run-acting');
+      go();
     });
 
     await test.step('the machine says it runs the new build, once started', async () => {

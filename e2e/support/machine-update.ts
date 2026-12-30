@@ -61,13 +61,13 @@ export class GitHub {
       const file = createReadStream(archive);
       file.on('data', (chunk) => {
         given += chunk.length;
-        if (!response.write(chunk)) {
-          file.pause();
-          response.once('drain', () => file.resume());
-        }
+        const full = !response.write(chunk);
         if (hub.heldAt !== null && given >= hub.heldAt) {
           file.pause();
           hub.#free.push(() => file.resume());
+        } else if (full) {
+          file.pause();
+          response.once('drain', () => file.resume());
         }
       });
       file.on('end', () => response.end());
@@ -89,7 +89,7 @@ export class GitHub {
 
 // ---- the way to its sshd ----------------------------------------------------------------------------------------------
 
-const WAY = 2200;
+const WAY = 22;
 /** One address, which leads to an sshd that signs in by key, to one that asks for the password, to another machine's, or nowhere. */
 export class Way {
   #to = 2222;
@@ -101,9 +101,9 @@ export class Way {
   came = 0;
 
   /** What ssh is told of `HOST`. `known`: this Mac has seen its key. `at`: another address. */
-  settings({ known = true, at = '127.0.0.1' }: { known?: boolean; at?: string } = {}): void {
-    writeFileSync(ssh('known'), known ? `[127.0.0.1]:${WAY} ${readFileSync(ssh('host.pub'), 'utf8').split(' ').slice(0, 2).join(' ')}\n` : '');
-    writeFileSync(ssh('config'), [`Host ${HOST}`, `  HostName ${at}`, `  Port ${WAY}`, 'Host *', `  User ${userInfo().username}`, `  UserKnownHostsFile ${ssh('known')}`, '  GlobalKnownHostsFile /dev/null', `  IdentityFile ${ssh('user')}`, '  IdentitiesOnly yes', '  IdentityAgent none', ''].join('\n'));
+  settings({ known = true, at = HOST }: { known?: boolean; at?: string } = {}): void {
+    writeFileSync(ssh('known'), known ? `${HOST} ${readFileSync(ssh('host.pub'), 'utf8').split(' ').slice(0, 2).join(' ')}\n` : '');
+    writeFileSync(ssh('config'), [`Host ${HOST}`, `  HostName ${at}`, 'Host *', `  User ${userInfo().username}`, `  UserKnownHostsFile ${ssh('known')}`, '  GlobalKnownHostsFile /dev/null', `  IdentityFile ${ssh('user')}`, '  IdentitiesOnly yes', '  IdentityAgent none', ''].join('\n'));
   }
   async leads(to: 'key' | 'password' | 'another'): Promise<void> {
     this.#to = { key: 2222, password: 2223, another: 2224 }[to];
@@ -169,6 +169,7 @@ export class Machine {
     this.home = join(at, 'h');
     this.profile = join(this.home, '.config', 'MAWS');
     this.mawsd = join(this.home, '.local', 'share', 'maws', 'mawsd');
+    spawnSync('chmod', ['-R', 'u+rwX', at]); // its manager leaves some that nobody may enter
     for (const name of readdirSync(at)) rmSync(join(at, name), { recursive: true, force: true });
     for (const name of ['h', 'r', 't']) mkdirSync(join(at, name), { mode: 0o700 });
     writeFileSync(join(this.home, '.bashrc'), "PS1='dev@studio:\\w$ '\n");
@@ -179,7 +180,7 @@ export class Machine {
   async start(more: Record<string, string> = {}): Promise<void> {
     const { username } = userInfo();
     this.#env = { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', USER: username, LOGNAME: username, SHELL: '/bin/bash', LANG: 'C.UTF-8', HOME: this.home, XDG_RUNTIME_DIR: join(this.at, 'r'), TMPDIR: join(this.at, 't'), CLAUDE_CONFIG_DIR: join(this.home, '.claude') };
-    this.#cgroup = join(CGROUP, `s${(systems += 1)}`);
+    this.#cgroup = join(CGROUP, `s${process.pid}-${(systems += 1)}`);
     mkdirSync(this.#cgroup);
     const log = openSync(join(this.at, 'system.log'), 'a');
     this.#manager = spawn('/bin/bash', ['-c', 'echo $$ >"$0/cgroup.procs"; exec /lib/systemd/systemd --user --log-target=console', this.#cgroup], { env: { ...this.#env, ...more }, stdio: ['ignore', log, log] });
@@ -245,9 +246,17 @@ export class Machine {
     execFileSync('fallocate', ['-l', String(this.free() - leave), file]);
     return () => rmSync(file);
   }
+  /** An installer that came over SSH stands still, as on a slow machine, until it is called. */
+  async slow(): Promise<() => void> {
+    let held: number[] = [];
+    await expect.poll(() => (held = this.installers()).length, { timeout: 60_000, intervals: [10], message: 'the installer runs there' }).toBeGreaterThan(0);
+    held.forEach((pid) => process.kill(pid, 'SIGSTOP'));
+    return () => held.forEach((pid) => { try { process.kill(pid, 'SIGCONT'); } catch { /* gone */ } });
+  }
   /** The processes of an installer that came over SSH. */
   installers(): number[] {
-    return processesNaming(join(this.mawsd, 'upload')).map(({ pid }) => pid);
+    const own = (pid: number) => { try { return readlinkSync(`/proc/${pid}/exe`).startsWith(join(this.mawsd, 'upload')); } catch { return false; } }; // not the shell that waits for it
+    return processesNaming(join(this.mawsd, 'upload')).map(({ pid }) => pid).filter(own);
   }
 
   async stop(): Promise<void> {
