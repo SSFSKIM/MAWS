@@ -67,6 +67,8 @@ Whatever makes a place from now on (a notification, a scheduled row, a request c
 
 The parent says that a new launch makes a place say it is gone. This is read as a launch that begins another conversation. One that continues the same transcript leaves the message where it was, and calling it gone would be untrue.
 
+Two of these are said by the window and not by the host, which can't tell them: `moved-on`, when the tab the ask came from is in another conversation now, and `elsewhere`, when the lists show that conversation's session on another machine.
+
 `gone` is said where the person is; nothing opens and nothing scrolls. A place needs no ask only where the present is known to be that same conversation and draws the message as part of it; the present can also be showing turns that were taken back, and those don't count.
 
 ### P3. The far window
@@ -169,7 +171,7 @@ Text is bounded today (RW5); events are not. The host sends the light form of ev
 
 ### P9. Compatibility
 
-- MAWS's half is one capability, `rl2.places`, listed when both commands are served. sminos's half is one of its own, on its local connection with MAWS's endpoint, for the statement P6 needs. Neither is judged by a version number.
+- MAWS's half is one capability a command: `rl2.places` for `history.window`, and one of its own for `history.find`, which lands later. sminos's half is one of its own, on its local connection with MAWS's endpoint, for the statement P6 needs. Neither is judged by a version number.
 - **An older MAWS there:** an app session is reached as today, by reading back to the message; so is a terminal session, which until now gave up after 2 s. Both show progress and Cancel, and end in the present. Ended conversations: "‹machine› needs a newer MAWS for this."
 - **An older sminos beside a newer MAWS:** everything but ended conversations; the search is told `not covered`.
 - **A machine with sminos and no MAWS:** its sessions are listed and nothing of their text can be read from here, as today. A place there says "MAWS isn't running on ‹machine›, so its conversations can't be read from here." sminos alone gets no reader.
