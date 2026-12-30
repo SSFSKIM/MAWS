@@ -233,8 +233,10 @@ export function withoutMoved(outcome: unknown): unknown {
 /** C8 (N28): the operation id a put sent again after `moved` goes under, one per operation (the ledger's id form). */
 export const movedOpId = (opId: string): string => createHash('sha256').update(`sheet-moved:${opId}`).digest('base64url').slice(0, 43);
 
-/** P5 O7 M5c: the run a `delivery.send` or `delivery.cancel` names, or null. */
+/** A send and its sign-in share the channel's reservation, so delivery.cancel can stop either by id. */
 const runIdOf = (args: unknown): string | null => (isObject(args) && typeof args.runId === 'string' ? args.runId : null);
+
+const startedRun = ({ action, args }: ActMessage['action']) => action === 'delivery.send' || action === 'delivery.connect' ? runIdOf(args) : null;
 
 /** P5 O7 M5a: the prefix of the target a claim stores for an artifact act, which a query reads back (queries.ts). */
 export const ARTIFACT_TARGET = 'artifact:';
@@ -310,7 +312,7 @@ export class Actions {
     if (refusal !== null) return void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason: refusal });
     // P5 O7 M5c review 1: a send is pending from here, so its channel's cancel is placed on it while it is decided; one
     // past the channel's bound, or a second of an id pending, is `busy` at once
-    const runId = m.action.action === 'delivery.send' ? runIdOf(m.action.args) : null;
+    const runId = startedRun(m.action);
     const artifactId = runId !== null && isObject(m.action.args) && typeof m.action.args.artifactId === 'string' ? m.action.args.artifactId : null;
     if (this.ctx.leases !== undefined && runId !== null && artifactId !== null) {
       if (!this.ctx.leases.pendRun(channel, runId, artifactId)) return void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason: 'busy' });
@@ -670,8 +672,12 @@ export class Actions {
       // A send's run id reserved for this channel and its artifact in the step it is handed on (leases.ts): one any
       // channel holds is `busy`, never moved to another artifact; freed when the machine says the run ended. Its cancel
       // waiting, if any, is handed on in that step, before the send.
-      const runId = action.action === 'delivery.send' ? runIdOf(action.args) : null;
-      if (runId !== null && (decision.artifact?.artifactId == null || this.ctx.leases?.reserveRun(channel, runId, decision.artifact.artifactId) !== true)) return refuse('busy');
+      const runId = startedRun(action);
+      if (runId !== null) {
+        // Sign-in acts on the machine's account; its artifact places only a later cancel, not the sign-in itself.
+        const artifactId = action.action === 'delivery.connect' ? (action.args as CommandInput<'delivery.connect'>).artifactId : decision.artifact?.artifactId;
+        if (artifactId == null || this.ctx.leases?.reserveRun(channel, runId, artifactId) !== true) return refuse('busy');
+      }
       // RW9 F5: the folder a terminal is asked for, found by the machine's services as who asks may have it; the pty host
       // compares it once more as the terminal starts. Its refusal goes there too, so that an act that ran already is
       // answered from its ledger, whatever has become of the folder.

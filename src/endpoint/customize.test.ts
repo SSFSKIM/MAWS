@@ -15,7 +15,7 @@ beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'maws-customize-'))));
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const off = (id: string): Item => ({ do: 'plugin-off', id: `${id}@market`, was: 'a'.repeat(22) });
-const list = (...ids: string[]): CustomizeArgs => ({ key: 'b'.repeat(64), items: ids.map(off) });
+const list = (...ids: string[]): CustomizeArgs => ({ key: 'b'.repeat(64), folder: '/home/me/.claude', items: ids.map(off) });
 const DONE: End = { is: 'done' };
 
 function machine(answers: (at: number) => End | null | Promise<End | null> = () => DONE) {
@@ -36,6 +36,7 @@ function machine(answers: (at: number) => End | null | Promise<End | null> = () 
     closed: () => is.closed,
     now: () => 1_000,
     log: () => {},
+    watchMs: 5,
   });
   const ends = async (args: CustomizeArgs, op = 'op-1') => {
     const result = await customizer.run(op, 'me', args);
@@ -87,13 +88,31 @@ it('asks before each whether it is still theirs to do', async () => {
   expect(await ends(list('one'))).toEqual(['done']);
 });
 
+it('ends the item at work once it isn’t theirs to do any more, however long it waits there', async () => {
+  for (const [lose, why] of [[{ owner: false }, 'right'], [{ closed: 'read-only' as const }, 'read-only']] as const) {
+    let stopped = () => {};
+    const { asked, is, ends } = machine(() => new Promise((done) => (stopped = () => done({ is: 'stopped', part: true }))));
+    const all = ends(list('one', 'two'), `op-${why}`);
+    await expect.poll(() => asked).toEqual(['one@market']);
+    Object.assign(is, lose);
+    await expect.poll(() => asked).toEqual(['one@market', 'applyStop']);
+    const file = () => readFileSync(join(dir, 'customize', files()[0]!), 'utf8');
+    Object.assign(is, { owner: true, closed: null }); // it comes back before the item has ended
+    stopped();
+    expect(await all).toEqual([`refused ${why}`, `refused ${why}`]);
+    expect(asked).toEqual(['one@market', 'applyStop', 'applied']);
+    expect(file()).toContain('"part":true');
+    rmSync(join(dir, 'customize'), { recursive: true });
+  }
+});
+
 it('takes no second list while one is at work, and tells of it only to whose it is', async () => {
   let go = () => {};
   const { customizer, asked, is, ends } = machine(() => new Promise((done) => (go = () => done({ is: 'stopped' }))));
   const first = ends(list('one', 'two'));
   await expect.poll(() => asked).toEqual(['one@market']);
   expect(await ends(list('three'), 'op-2')).toBe('busy');
-  const told = async (member: string, op: string, stop = false) => (await customizer.customizing(member, op, stop))();
+  const told = async (member: string, op: string, stop = false) => (await customizer.customizing(member, { op, ...(stop && { stop: true }) }))();
   expect(await told('me', 'op-1')).toEqual({ ok: true, output: { known: true, ends: [], at: 0 } });
   expect(await told('another', 'op-1', true)).toEqual({ ok: true, output: { known: false, ends: [], at: null } });
   expect(asked).toEqual(['one@market']);
@@ -135,7 +154,7 @@ it('begins nothing of a list whose files aren’t there, gives each its own, and
   const body = Buffer.from('Be brief.');
   const sha256 = createHash('sha256').update(body).digest('hex');
   const text: Item = { do: 'text-put', id: 'CLAUDE.md', was: 'absent', size: 9, bundle: { sha256, from: 0 } };
-  const args: CustomizeArgs = { key: 'b'.repeat(64), items: [text, off('one')] };
+  const args: CustomizeArgs = { key: 'b'.repeat(64), folder: '/home/me/.claude', items: [text, off('one')] };
   const { customizer, asked, ends } = machine((at) => (at === 0 ? { is: 'done', kept: 'trash' } : DONE));
   expect(await ends(args)).toBe('files');
   const send = () => customizer.files.take({ member: 'me', device: '' }, { part: { id: 'i'.repeat(16), sha256, bytes: 9, offset: 0, data: body.toString('base64') } });

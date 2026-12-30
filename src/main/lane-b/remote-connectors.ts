@@ -163,9 +163,17 @@ export function createRemoteConnectors(deps: RemoteConnectorsDeps): RemoteConnec
   };
 
   return {
-    handles: (name) => LEASES.has(name) || CONSENT_COMMANDS.has(name) || name === 'delivery.send',
+    handles: (name) => LEASES.has(name) || CONSENT_COMMANDS.has(name) || name === 'delivery.send' || name === 'delivery.cancel',
     dispatch(link, name, fields, client) {
       if (LEASES.has(name)) return lease(link, name, fields, client);
+      if (name === 'delivery.cancel') {
+        if (deps.port.cancel(link, fields.runId)) return Promise.resolve({ ok: true, value: { cancelled: true } });
+        return deps.act(link, name, fields, { oneChannel: true });
+      }
+      if (name === 'delivery.connect') {
+        // Unlike the connector sheet's immediate ack, Send to waits for the whole consent on this one channel.
+        return deps.port.consent(link, name, fields, (input, onHandle) => deps.act(link, name, input, { oneChannel: true, onHandle, ...answerMs(link, name) }));
+      }
       if (CONSENT_COMMANDS.has(name)) return deps.port.consent(link, name, fields, (withCallback, onHandle) => deps.act(link, name, withCallback, { onHandle }));
       return deps.act(link, name, fields, answerMs(link, name)); // delivery.send
     },

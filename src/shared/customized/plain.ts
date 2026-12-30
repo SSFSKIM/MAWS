@@ -75,6 +75,17 @@ export function hostOf(address: string): string | null {
 /** An address whose every part may be said: no query, no fragment, nobody's name, no part that looks random. */
 export const plainAddress = (address: string): boolean => hostOf(address) !== null && !/[?#]/.test(address) && plainText(address, 2048) !== null;
 
+/** What by its name is a key, whatever its value looks like. */
+const NAMED_KEY = /token|key|secret|pass|auth|cred|cookie|sign(?:ature|ing)|session|bearer|private|webhook|\b(?:pin|pat|otp|pwd|psk|jwt)\b/i;
+/** Read in words: `device_pin` and `accessPin` have a `pin` in them. */
+export const namesAKey = (name: string): boolean => NAMED_KEY.test(name.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[\W_]+/g, ' '));
+/** Whether a program and what it is given may be said: every word, and none that is given for something called a key. */
+export const plainCommand = (words: readonly string[]): boolean =>
+  words.every((word, at) => {
+    const given = /^-{0,2}([\w.-]+)=(?=.)/.exec(word)?.[1] ?? (word.startsWith('-') ? undefined : /^--?([A-Za-z][\w.-]*)$/.exec(words[at - 1] ?? '')?.[1]);
+    return plainText(word) !== null && (!/^[a-z][a-z\d+.-]*:/i.test(word) || plainAddress(word)) && (given === undefined || !namesAKey(given));
+  });
+
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 /** What a command starts, as it is written. */
 export function firstWord(command: string): string | null {

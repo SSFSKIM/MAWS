@@ -55,15 +55,39 @@ class Ask {
     return true;
   }
 
-  async read(p: number): Promise<SessionEvent | null | typeof PAUSE> {
+  async read(p: number, ahead?: { positions: readonly number[]; at: number; step: number }): Promise<SessionEvent | null | typeof PAUSE> {
     const { index, pages, follower } = this.source;
     const held = this.memo.get(p) ?? pages.cachedAt(p);
     if (held) return held;
     const uuid = index.sourceOf(p);
     const row = uuid && follower.rowOf(uuid);
     if (!uuid || !row || row.length <= STEP) {
-      if (!await this.ready(row ? row.length : index.formBytes(p))) return PAUSE;
-      return await pages.readAt([p], this.memo) ? this.memo.get(p) ?? null : null;
+      const wanted = [p];
+      let cost = row ? row.length : index.formBytes(p);
+      // A cold walk through short messages otherwise opens, stats, reads and closes the
+      // file once per message. Let the normal checked range reader coalesce neighbours.
+      // Bound the physical span (including gaps) as well as the work before yielding.
+      if (row && ahead) {
+        const { positions, at, step } = ahead;
+        let start = row.offset;
+        let end = start + row.length;
+        const limit = Math.min(STEP / 2, this.left / 2);
+        for (let n = 1; n < 64 && cost < limit; n++) {
+          const q = positions[at + n * step];
+          if (q === undefined || this.memo.has(q)) break;
+          const other = index.sourceOf(q);
+          if (other === null || other === uuid) continue;
+          const next = follower.rowOf(other);
+          if (!next) break;
+          start = Math.min(start, next.offset);
+          end = Math.max(end, next.offset + next.length);
+          if (end - start > limit) break;
+          cost = end - start;
+          wanted.push(q);
+        }
+      }
+      if (!await this.ready(cost)) return PAUSE;
+      return await pages.readAt(wanted, this.memo) ? this.memo.get(p) ?? null : null;
     }
     const epoch = follower.epoch;
     const { rows } = this.progress;
@@ -237,7 +261,7 @@ export async function placeFind(
       cursor = beyond;
       continue;
     }
-    const event = await budget.read(p);
+    const event = await budget.read(p, { positions, at: i, step });
     if (event === PAUSE) return paused();
     if (!event) return stale;
     let resultEvent: Extract<SessionEvent, { kind: 'tool.result' }> | null = null;

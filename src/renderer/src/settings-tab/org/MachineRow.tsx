@@ -16,20 +16,19 @@
 //   (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1): the key waits behind a chevron (G171); the actions are one "…" menu (G173); rights
 //   read in the page's words (G174); a machine nobody was granted rights on says nothing of it (G175); a certified
 //   machine reads "Via delegation" (G176).
-// - Board 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, §10): Update mawsd, a
-//   visible action, where main offers it on this Mac's link to the machine (stores/ssh-add.ts); it opens the run's
-//   sheet for the update, or says why it did not start.
+// - Update MAWS…, a visible action, while main offers the machine's update (stores/upkeep.ts): it asks as the machine's
+//   page does (machine/update.ts), or says here why it can't.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatClock, formatDayTime } from '@shared/app/date-format';
 import type { GrantsView, OrgChange, OrgEnrollingStatus, OrgView } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { NOT_LINKED, rowWords, type Condition } from '@shared/machine/condition';
+import { PRESS_LABELS } from '@shared/machine/update-words';
 import { useCondition } from '../../machine/condition';
 import { SeeMachine } from '../../machine/See';
-import { linkOf, useSshAdd } from '../../stores/ssh-add';
-import { ADD } from '../../machines-add/copy';
-import { startRun } from '../../machines-add/start';
+import { openUpdate, updateOffered } from '../../machine/update';
+import { useUpkeep } from '../../stores/upkeep';
 import { ORG } from '../copy';
 import { Chip, Setting, TEXT_ACTION } from '../parts';
 import { RowMenu } from '../row-menu';
@@ -98,7 +97,7 @@ const stateWords = (condition: Condition): string | null => {
 
 export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenroll }: RowProps) {
   const found = useCondition(machine.ref as MachineRef);
-  const offersUpdate = useSshAdd((s) => linkOf(s, machine.ref)?.update === true);
+  const offersUpdate = useUpkeep((s) => updateOffered(s, machine.ref as MachineRef));
   const grants = useGrantsView(machine.ref, signIn);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [outcome, setOutcome] = useState<Outcome>(null);
@@ -120,7 +119,7 @@ export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenr
   };
   const grant = (draft: GrantDraft | null) => signIn !== null && open({ at: 'grant', draft, signIn });
   const owners = (owned: ViewMachine['owners']): string => (owned === 'org' ? ORG.ownedByOrg : ORG.ownedBy(inWords(owned.map((id) => memberName(view.members, id)))));
-  const state = thisMac ? null : found === null ? capital(NOT_LINKED) : (found.condition.linking?.replace(` to ${found.entry.name}`, '') ?? stateWords(found.condition)); // beside its name
+  const state = thisMac ? null : found === null ? capital(NOT_LINKED) : found.condition.underWay !== null ? capital(found.condition.underWay.short) : (found.condition.linking?.replace(` to ${found.entry.name}`, '') ?? stateWords(found.condition)); // beside its name
   return (
     <div id={machineRowId(ref)} tabIndex={-1} className="rounded-sm outline-accent data-sought:outline-2">
       <Setting label={<SeeMachine machine={ref as MachineRef}>{name}</SeeMachine>}>
@@ -133,10 +132,10 @@ export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenr
             className={TEXT_ACTION}
             onClick={() => {
               setOutcome(null);
-              void startRun({ machine: ref as MachineRef, purpose: 'update' }, null).then((refused) => refused !== null && setOutcome({ text: refused.join(' '), refused: true }));
+              void openUpdate(ref as MachineRef, name, { shows: true }).then((words) => words !== null && setOutcome({ text: words, refused: true }));
             }}
           >
-            {ADD.update}
+            {PRESS_LABELS.update}
           </button>
         )}
         <DisclosureChevron label={ORG.keyDetails} disclosed={key} />

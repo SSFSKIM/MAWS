@@ -26,7 +26,7 @@ const studio = (platform: 'darwin' | 'linux' = 'darwin'): MachineState => ({
   said: { heard: { at: AT, live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { platform, needs: NEEDS, parts: { maws: { is: 'ok', version: '1.4.2' }, chats: { is: 'ok' }, claude: { is: 'ok', looked: AT } } } } },
 });
 const line = (over: Partial<Listed>, file: Partial<ListedFile> = {}): Listed => ({
-  do: 'skill-put', id: 'label-placement', at: 0, group: 'added', ticked: true, from: null, runs: null, needs: [], options: [], versions: null, on: false, command: null, no: null, ...over,
+  do: 'skill-put', id: 'label-placement', at: 0, group: 'added', ticked: true, from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...over,
   file: { files: 6, bytes: 900, goes: 6, must: null, programs: [], differ: 0, newer: null, stay: [], both: false, kind: 'skill', ...file },
 });
 const KEY = { name: '.env', title: '.env', is: 'chosen' as const, value: null, required: false };
@@ -65,7 +65,7 @@ const row = (name: string) => screen.getByTitle(name).closest('li')!;
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 it('a row offers what fits how the thing is there, and only on a machine that takes it', () => {
-  const of = (key: string, files: string | null = 'studio') => actsOf(setups(), files).get(key)?.map(({ label }) => label);
+  const of = (key: string, files: string | null = 'studio') => actsOf(setups(), { connectors: false, files }).get(key)?.map(({ label }) => label);
   expect([of('skill label-placement'), of('skill survey-import'), of('skill tide-tables'), of('instruction CLAUDE.md'), of('instruction agents/reviewer.md'), of('instruction rules/units.md')]).toEqual([
     ['Add to studio…'], ['Use this Mac’s…', 'Remove…'], ['Remove…'], ['Use this Mac’s…', 'Remove…'], ['Add to studio…'], ['Remove…'],
   ]);

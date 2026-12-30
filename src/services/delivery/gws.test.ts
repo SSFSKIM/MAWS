@@ -8,6 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { endableClientRef } from '@shared/ipc/client';
+import { fakeBus } from '../../../test/support/fake-bus';
+import { createRelayedCallbacks } from '../connectors/relayed-callback';
+import { startDelivery } from '.';
 import { findGws, gwsLogin, gwsStateFromStatus, gwsUpload, NO_ADC, readGwsState } from './gws';
 
 const FAKE = fileURLToPath(new URL('../../../e2e/support/fake-gws.mjs', import.meta.url));
@@ -202,6 +206,37 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       expect(await readGwsState(unexecutable, env)).toMatchObject({ state: 'failed', why: 'spawn', message: expect.stringContaining('EACCES') });
     });
   });
+
+  it.each(['connected', 'denied', 'gone'])('runs a remote sign-in through the CLI’s own listener: %s', async (end) => {
+    fakeState({ client: true });
+    const bus = fakeBus();
+    const client = endableClientRef('channel');
+    const relayed = createRelayedCallbacks();
+    const pages: Array<{ url: string; driveRunId?: string }> = [];
+    const log: string[] = [];
+    const service = startDelivery({ bus, hosts: {} as never, connectors: null, artifactsRoot: root, shellEnv: async () => env, relayed, log: (line) => log.push(line),
+      port: { openExternal: async (_, target) => { if ('url' in target) pages.push(target); return { opened: true }; } } });
+    try {
+      const input = { target: 'drive', artifactId: crypto.randomUUID(), runId: crypto.randomUUID() };
+      const result = bus.main('delivery.connect', input, { remote: true, client });
+      await vi.waitFor(() => expect(pages).toHaveLength(1), WAIT);
+      expect(pages[0]!.driveRunId).toBe(input.runId);
+      const consent = new URL(pages[0]!.url);
+      const state = consent.searchParams.get('state');
+      expect(state).toBeTruthy(); // neither gws path prints one
+      const back = new URL(consent.searchParams.get('redirect_uri')!);
+      const callback = (url: string) => relayed.answer(client, { port: Number(back.port), method: 'GET', url });
+      for (const path of ['/?code=test', '/?code=test&state=old', '/other?code=test&state=' + state, '/?code=test&state=old&state=' + state]) expect(callback(path).status).toBe(404);
+      if (end === 'gone') client.end();
+      else expect(callback('/?' + (end === 'denied' ? 'error=access_denied' : 'code=test') + '&state=' + state).status).toBe(200);
+      expect(await result).toEqual({ ok: true, value: end === 'connected' ? { ok: true } : { ok: false, why: end === 'gone' ? 'cancelled' : 'denied' } });
+      expect(relayed.armed()).toBe(0);
+      expect((await readGwsState(bin, env)).state).toBe(end === 'connected' ? 'ready' : 'signedOut');
+      expect(JSON.stringify([runs(), log, bus.emitted])).not.toMatch(/accounts\.google\.com|code=test|access_denied|state=/);
+    } finally {
+      service.stop();
+    }
+  }, 20_000);
 
   describe('gwsLogin', () => {
     it('opens the one Google URL the CLI printed; the browser’s code signs in (-s drive by default)', async () => {

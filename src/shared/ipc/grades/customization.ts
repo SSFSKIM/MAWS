@@ -14,6 +14,9 @@ export const grades = {
   'customization.look': 'internal', // RW10 G11: the endpoint's and main's own
   'customization.apply': 'internal', // the endpoint's, as the three are
   'customization.applyStop': 'internal',
+  'customization.applyConnector': 'internal',
+  'customization.applyVisit': 'internal',
+  'customization.connectors': 'internal', // their keys are in it: main's alone
   'customization.options': 'internal', // a value can be a key: main's alone, for a list its person makes
   'customization.applied': 'internal',
   'customization.applyFiles': 'internal',

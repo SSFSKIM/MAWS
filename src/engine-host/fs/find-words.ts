@@ -135,7 +135,16 @@ export function projection(part: SearchText, start: number, end: number) {
   const words = part.text.slice(start, end);
   if (part.markdown && /[\n\\*_~<>\x60[&#]/.test(words)) {
     const markers = words.match(/[\n\\*_~<>\x60[&#\]+-]/g);
-    if (markers && markers.length <= 256) return markdown(words);
+    if (markers && markers.length <= 256) {
+      // A final LF alone is not a reason to build a tree for every reply. A paragraph
+      // starting with a letter or number, without an ordered-list marker, inline syntax,
+      // trailing space or line break inside, projects to its own text at the same offsets.
+      if (words.endsWith('\n') && /^[\p{L}\p{N}]/u.test(words) && !/^\d{1,9}[.)]\s/.test(words)) {
+        const line = words.slice(0, -1);
+        if (!/[\n\r\t\\*_~<>\x60[&#]| $/.test(line) && !line.includes('\0')) return { words: line, sourceAt: (i: number) => i };
+      }
+      return markdown(words);
+    }
   }
   return { words, sourceAt: (i: number) => i };
 }

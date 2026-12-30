@@ -26,7 +26,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { RemoteViewState } from '@shared/ipc/schema/browser';
 import { machineOf } from '@shared/machine/address';
 import { silentWords } from '@shared/machine/condition';
-import { useLinkWords } from '../../../app/machine-mark';
+import { useLinkWords, useSilentWords } from '../../../app/machine-mark';
 import { ipc } from '../../../ipc/client';
 import { useMachines } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
@@ -86,7 +86,7 @@ function remoteStatus(view: RemoteViewState, inventory: BrowserInventory | null,
 const WORD = /^[a-z]+(?:-[a-z]+)*$/;
 
 /** Why control was not taken: a machine's word named (never shown as it came), main's own sentence as main says it. */
-export function controlRefusedWords(reason: string, machine: string): string {
+export function controlRefusedWords(reason: string, machine: string, silent = silentWords(machine)): string {
   const R = C.controlRefused;
   switch (reason) {
     case '':
@@ -120,7 +120,7 @@ export function controlRefusedWords(reason: string, machine: string): string {
     case 'carrier':
     case 'closed':
     case 'not sent': // main's word for an act the machine never received
-      return R.unreachable(machine);
+      return R.unreachable(silent);
   }
   return WORD.test(reason) ? R.unavailable(machine) : R.said(reason);
 }
@@ -214,7 +214,8 @@ export function RemoteNav({ remote, machine }: { remote: RemoteBrowser; machine:
   const tab = shownTab(state);
   const held = state.control === 'held';
   const { notice: said } = state;
-  const notice = said === null ? null : said.kind === 'revoked' ? C.controlRevoked : said.kind === 'paste-too-long' ? C.pasteTooLong(said.kb) : controlRefusedWords(said.reason, machine);
+  const silent = useSilentWords(machineOf(client.appSessionId), machine);
+  const notice = said === null ? null : said.kind === 'revoked' ? C.controlRevoked : said.kind === 'paste-too-long' ? C.pasteTooLong(said.kb) : controlRefusedWords(said.reason, machine, silent);
   return (
     <>
       <div data-browser-nav="remote" className="flex h-9 shrink-0 items-center gap-2 px-2">

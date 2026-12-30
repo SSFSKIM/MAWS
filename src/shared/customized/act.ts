@@ -6,6 +6,7 @@
 // What comes back is a word of a closed list for each item, and nothing that a program there printed; the one text is the
 // command a marketplace asks to run, which has to be read before it is agreed to.
 import * as z from 'zod';
+import { CameSchema, CONNECTOR_ITEMS, VisitSchema, WHY_CONNECTORS } from './act-connectors';
 import { FILE_ITEMS, KEPT, WHY_FILES } from './act-files';
 import { LOOK_BOUNDS, type Look, type Marks } from './contract';
 
@@ -40,13 +41,13 @@ const PLUGIN_ITEMS = [
   z.strictObject({ do: z.enum(['plugin-on', 'plugin-off', 'plugin-remove']), id: Plugin, was: Word }),
   z.strictObject({ do: z.enum(['marketplace-update', 'marketplace-remove']), id: Name, was: Word }),
 ] as const;
-/** Those that Claude Code itself does; the files are done by MAWS there (./act-files.ts). */
+/** Those `customization.apply` does on the machine: each further kind has a command of its own there. */
 export const PluginItemSchema = z.discriminatedUnion('do', PLUGIN_ITEMS);
 export type PluginItem = z.infer<typeof PluginItemSchema>;
-export const ItemSchema = z.discriminatedUnion('do', [...PLUGIN_ITEMS, ...FILE_ITEMS]);
+export const ItemSchema = z.discriminatedUnion('do', [...PLUGIN_ITEMS, ...CONNECTOR_ITEMS, ...FILE_ITEMS]);
 export type Item = z.infer<typeof ItemSchema>;
-/** `key`: the look's, under which each `was` was made. */
-export const CustomizeArgsSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), items: z.array(ItemSchema).min(1).max(ITEMS_MAX) });
+/** `key`: the look's, under which each `was` was made. `folder`: Claude's folder there, as that look had it: where it is another now, nothing of the list is done. */
+export const CustomizeArgsSchema = z.strictObject({ key: z.string().regex(/^[0-9a-f]{64}$/), folder: z.string().min(1).max(4096), items: z.array(ItemSchema).min(1).max(ITEMS_MAX) });
 export type CustomizeArgs = z.infer<typeof CustomizeArgsSchema>;
 
 /**
@@ -67,13 +68,15 @@ const WHY_PLUGINS = [
   'read-only', // the machine takes no change now
   'unwritten', // its beginning couldn't be written down
   'values', // the plugin takes no such value
+  'no-newer', // its marketplace there has nothing newer
   'time', // it took too long and was ended
   'claude', // Claude Code there refused it
 ] as const;
-export const WHY_REFUSED = [...WHY_PLUGINS, ...WHY_FILES] as const;
+export const WHY_REFUSED = [...WHY_PLUGINS, ...WHY_CONNECTORS, ...WHY_FILES] as const;
 export type WhyRefused = (typeof WHY_REFUSED)[number];
-/** `unset`: it is done, and its options weren't taken. */
-export const PluginEndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_PLUGINS).optional(), unset: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
+/** `unset`: it is there, and its options weren't taken. `part`: it isn't done, and something of it was done before that. */
+export const PluginEndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_PLUGINS).optional(), unset: z.literal(true).optional(), part: z.literal(true).optional(), command: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/), text: z.string().max(4096) }).optional() });
+export const ConnectorEndSchema = PluginEndSchema.extend({ why: z.enum([...WHY_PLUGINS, ...WHY_CONNECTORS]).optional() });
 /** `kept`: where what it replaced or removed is. */
 export const FileEndSchema = z.strictObject({ is: z.enum(ENDS), why: z.enum(WHY_FILES).optional(), kept: z.enum(KEPT).optional() });
 export const EndSchema = PluginEndSchema.extend({ why: z.enum(WHY_REFUSED).optional(), kept: FileEndSchema.shape.kept });
@@ -84,16 +87,17 @@ export const CustomizedEndsSchema = z.strictObject({ ends: z.array(EndSchema).ma
 /** Refusals of the whole list, before anything of it was begun: another list is at work there, or no change is taken now. */
 export const CUSTOMIZE_REFUSALS = ['files' /* theirs aren't there whole */, 'busy', 'not-offered', 'owners-only', 'read-only', 'state-too-old'] as const;
 
-export const CustomizingInputSchema = z.strictObject({ op: z.string().min(1).max(128), stop: z.literal(true).optional() });
+export const CustomizingInputSchema = z.strictObject({ op: z.string().min(1).max(128), stop: z.literal(true).optional(), came: CameSchema.optional() /* the browser of the sign-in at work */ });
 export type CustomizingInput = z.infer<typeof CustomizingInputSchema>;
 /** `at`: the item at work, null between two; `known` false: no list of that id is at work here. */
-export const CustomizingSchema = z.strictObject({ known: z.boolean(), ends: z.array(EndSchema).max(ITEMS_MAX), at: z.number().int().nonnegative().nullable() });
+export const CustomizingSchema = z.strictObject({ known: z.boolean(), ends: z.array(EndSchema).max(ITEMS_MAX), at: z.number().int().nonnegative().nullable(), visit: VisitSchema.optional() /* the item at work waits for it */ });
 export type Customizing = z.infer<typeof CustomizingSchema>;
 
 type PluginRow = Look['plugins']['rows'][number];
 type MarketplaceRow = Look['marketplaces']['rows'][number];
 /** What was shown of a thing, as a word: of what a change to it rests on, and not of what was only told beside it. */
-export const pluginWord = (mark: Marks, row: PluginRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'plugin', row.id], [row.version, row.on, row.set]));
+/** `market`: its marketplace there, since a plugin of the same name from another one is another plugin. */
+export const pluginWord = (mark: Marks, row: PluginRow | undefined, market: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'plugin', row.id], [row.version, row.on, row.set, market?.mark ?? null]));
 export const marketplaceWord = (mark: Marks, row: MarketplaceRow | undefined): string => (row === undefined ? 'absent' : mark(['word', 'marketplace', row.name], row.mark));
 
 /** One repository of GitHub, however it was named; anything else as it is. The place both sides mark a marketplace by. */

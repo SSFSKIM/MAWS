@@ -6,13 +6,16 @@
 //   consent, the engine's MCP sign-in) opens the URL on this Mac as a link of that machine's session opens
 //   (`openUrl`: ../open-external.ts, which refuses a loopback URL, since it names the machine's own loopback).
 //   `openExternal {path}` answers `{opened: false, reason: 'a path on <machine>'}`; `reveal` has no failure form and
-//   answers `noClient`, as does any other kind. Every answer is given at once: nothing is held for the machine.
+//   answers `noClient`, as does any other kind. Drive's page waits only for the device to bind its return port.
 // - The callback listener. A consent's redirect lands on the browser's loopback, this Mac's, where nothing of the
 //   machine's listens. For `connectors.connect`, `reconnect`, `signIn` and (P5 O7 M8) `signInServer` on an RL2 machine a loopback listener is bound on
 //   127.0.0.1:0 before the act goes and the act carries its port (`callback: {port}`); each request it receives is relayed
 //   as the machine's `connectors.callback {port, method, url}` (`url` the path and query as received) and the machine's
 //   `{status, headers?, body}` is written to the browser. A request the machine routes to no flow (a favicon, an old tab)
 //   comes back 404 and the listener keeps listening: an answered request never ends it.
+// - Send to (RW10 G11): Notion takes this Mac's port as Connect does. A Drive run instead waits for gws to pick
+//   the port, carried in the page it asks this Mac to open. Both commands answer at the end of the consent, not at
+//   its start. Cancellation here closes the listener and withdraws any act still waiting for confirmation.
 // - A listener's life, ended by the first of: the act refused (any outcome but `done`, or a Connect's `{accepted: false}`,
 //   `busy` among them); the flow's end on the machine, heard on the `artifacts` feed (`heard`) any time after the act went
 //   out: a sign-in's terminal `connectors.signInChanged` naming its operation, a Connect's `connectors.serversChanged`
@@ -32,6 +35,8 @@
 //   Every failure of a relay or its write is answered 502 at this boundary, never left to reject.
 import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
+import { driveVisit } from '@shared/delivery/drive-consent';
+import { listenOn } from '../machines/sign-in';
 import { NO_CLIENT, type OpenAnswer } from '@shared/client/port';
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
@@ -40,8 +45,8 @@ import type { MachineRef } from '@shared/machine/ref';
 import { budgetedMs } from '../machines/budgets';
 import type { ActHandle, ActOutcome, ClientRequest, RemoteLink } from '../machines/remote/link';
 
-/** The acts whose consent's redirect lands here: each gets a listener, its port in the act's `callback`. */
-export const CONSENT_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['connectors.connect', 'connectors.reconnect', 'connectors.signIn', 'connectors.signInServer', 'connectors.signInDynamicServer']);
+/** The acts whose consent's redirect lands here. Only Drive supplies its own port. */
+export const CONSENT_COMMANDS: ReadonlySet<CommandName> = new Set<CommandName>(['delivery.connect', 'connectors.connect', 'connectors.reconnect', 'connectors.signIn', 'connectors.signInServer', 'connectors.signInDynamicServer']);
 /** The sign-ins among them, by the entry's file or (P5 O7 M8) by the server's name: a receipt, a sign-in's time and its end by `opId`. */
 const SIGN_INS: ReadonlySet<CommandName> = new Set<CommandName>(['connectors.signIn', 'connectors.signInServer', 'connectors.signInDynamicServer']);
 /** Listeners at once per machine: the machine's own bound on owner actions running at once (OWNER_ACTION_LIMIT). */
@@ -117,6 +122,8 @@ export type ConsentAct = (fields: Record<string, unknown>, onHandle: (handle: Ac
 export interface RemotePort {
   /** A consent's act on `link`'s machine, with a listener for its redirect from before the act goes. */
   consent(link: RemoteLink, name: CommandName, fields: Record<string, unknown>, act: ConsentAct): Promise<CommandResult<CommandName>>;
+  /** Stops taking callbacks at once. True if the request was withdrawn before it left. */
+  cancel(link: RemoteLink, runId: unknown): boolean;
   /** An event of the machine's `artifacts` feed (./remote-artifact-feed.ts): a flow's end among them. */
   heard(machine: MachineRef, name: string, payload: unknown): void;
   /** The listeners alive (tests). */
@@ -128,6 +135,10 @@ type Listener = {
   readonly machine: MachineRef;
   readonly link: RemoteLink;
   readonly name: CommandName;
+  readonly runId: string | null; // Send to: the command answers at the end, not the beginning
+  readonly drive: boolean; // gws, not this Mac, picks the port
+  cancelled?: true;
+  handle?: ActHandle;
   readonly artifactId: string | null;
   /** A Connect's row (its `sourceHandle`), which its action's end names. */
   readonly sourceHandle: string | null;
@@ -166,13 +177,30 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
 
   // ---- The port's answers --------------------------------------------------------------------------------------------
 
-  function answerOf(link: RemoteLink, { kind, request }: ClientRequest): unknown {
+  async function openDrive(link: RemoteLink, url: string, runId: unknown): Promise<OpenAnswer> {
+    const listener = [...listeners].find((each) => each.link === link && each.drive && each.runId === runId);
+    const visit = driveVisit(url);
+    if (!listener || listener.port !== 0 || !visit || listener.channel !== link.peerCapabilities()) return NO_CLIENT;
+    listener.port = visit.port;
+    const servers = await listenOn(visit.port, (request, response) => {
+      if (request.method !== 'GET' || !visit.answer(request.url ?? '')) return reply(response, 404, '');
+      relayed(listener, request, response);
+    });
+    if (servers === null) return { opened: false, reason: 'The return port is in use' };
+    const close = () => servers.forEach((server) => { server.close(); server.closeAllConnections(); });
+    if (listener.ended) { close(); return NO_CLIENT; }
+    listener.server = { port: visit.port, close };
+    return deps.openUrl(url, link.machine);
+  }
+
+  async function answerOf(link: RemoteLink, { kind, request }: ClientRequest): Promise<unknown> {
     if (kind !== 'openExternal' || !isObject(request)) return NO_CLIENT; // `reveal` has no failure form; any other kind
     if (typeof request.url === 'string') {
       try {
+        if (request.driveRunId !== undefined) return await openDrive(link, request.url, request.driveRunId);
         return deps.openUrl(request.url, link.machine);
-      } catch (error) {
-        deps.log(`lane B: a URL ${link.name} asked this Mac to open didn't open: ${(error as Error).message}`);
+      } catch {
+        deps.log(`lane B: a URL ${link.name} asked this Mac to open didn't open`);
         return NO_CLIENT;
       }
     }
@@ -184,7 +212,7 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
   function answering(link: RemoteLink): void {
     if (stopped || asking.get(link.machine)?.link === link) return;
     asking.get(link.machine)?.off();
-    asking.set(link.machine, { link, off: link.onClient((request, answer) => answer(answerOf(link, request))) });
+    asking.set(link.machine, { link, off: link.onClient((request, answer) => void answerOf(link, request).then(answer)) });
   }
 
   const offRemote = deps.onRemote((machines) => {
@@ -212,7 +240,7 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
     for (const response of [...listener.relays]) reply(response, 503, 'This MAWS sign-in is no longer waiting here.');
     listener.relays.clear();
     listener.server?.close();
-    if (listener.server !== null) deps.log(`lane B: the ${listener.name} listener on port ${listener.port} for ${listener.link.name} ended: ${why}`);
+    if (listener.server !== null) deps.log(`lane B: the ${listener.name} listener for ${listener.link.name} ended: ${why}`);
   }
 
   function after(listener: Listener, ms: number, why: string): void {
@@ -237,12 +265,14 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
     if (listener.channel === null) return end(listener, 'the channel that took the act ended');
     const release = listener.link.keepChannel?.(); // the sign-in ends with this channel: the link doesn't leave it by choice
     if (release !== undefined) listener.offs.push(release);
-    after(listener, SIGN_INS.has(listener.name) ? deps.timing.consentSignInMs : deps.timing.consentConnectMs, 'its time passed');
+    const budget = listener.runId !== null ? budgetedMs(listener.link.budgets, listener.name) : undefined;
+    after(listener, budget ?? (SIGN_INS.has(listener.name) ? deps.timing.consentSignInMs : deps.timing.consentConnectMs), 'its time passed');
   }
 
   function settled(listener: Listener, outcome: ActOutcome): void {
     if (listener.ended) return;
-    if (outcome.state !== 'done') return end(listener, `the act ended ${outcome.state}${'reason' in outcome ? ` ${outcome.reason}` : ''}`);
+    if (outcome.state !== 'done') return end(listener, `the act ended ${outcome.state}`);
+    if (listener.runId !== null) return; // the delivery command itself ends it
     const result = outcome.result;
     if (SIGN_INS.has(listener.name)) {
       const opId = isObject(result) && typeof result.opId === 'string' ? result.opId : null;
@@ -250,13 +280,14 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
       listener.opId = opId;
       if (signInEnds.get(listener.machine)?.includes(opId) === true) return end(listener, 'the sign-in ended');
     } else if (!isObject(result) || result.accepted !== true) {
-      return end(listener, `the machine refused it${isObject(result) && typeof result.why === 'string' ? ` (${result.why})` : ''}`);
+      return end(listener, 'the machine refused it');
     }
     accepted(listener);
   }
 
   function watch(listener: Listener, handle: ActHandle): void {
     if (listener.ended) return;
+    listener.handle = handle;
     const moved = (progress: string) => {
       if (progress !== 'waiting') listener.sent = true;
       if (progress === 'accepted') accepted(listener);
@@ -271,8 +302,8 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
     try {
       response.writeHead(status, { ...headers, 'content-length': String(Buffer.byteLength(body)), connection: 'close' });
       response.end(body);
-    } catch (error) {
-      deps.log(`lane B: a sign-in page could not be written: ${(error as Error).message}`);
+    } catch {
+      deps.log('lane B: a sign-in page could not be written');
       response.destroy();
     }
   }
@@ -309,7 +340,7 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
     let answered: Awaited<ReturnType<RemoteLink['call']>>;
     try {
       const timeoutMs = budgetedMs(link.budgets, 'connectors.callback');
-      answered = await link.call('connectors.callback', { port: listener.port, method, url }, timeoutMs === undefined ? undefined : { timeoutMs });
+      answered = await link.call('connectors.callback', { port: listener.port, method, url }, { oneChannel: true, ...(timeoutMs !== undefined && { timeoutMs }) });
     } finally {
       listener.calls -= 1;
       listener.relays.delete(response);
@@ -324,13 +355,20 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
 
   /** A relay's every failure answered 502 here. */
   function relayed(listener: Listener, request: IncomingMessage, response: ServerResponse): void {
-    relay(listener, request, response).catch((error: unknown) => {
-      deps.log(`lane B: a request to the ${listener.name} listener on port ${listener.port} failed: ${(error as Error).message}`);
+    relay(listener, request, response).catch(() => {
+      deps.log(`lane B: a request to the ${listener.name} listener failed`);
       reply(response, 502, 'MAWS could not answer this sign-in.');
     });
   }
 
   return {
+    cancel(link, runId) {
+      const listener = [...listeners].find((each) => each.link === link && each.runId !== null && each.runId === runId);
+      if (!listener) return false;
+      listener.cancelled = true;
+      end(listener, 'cancelled');
+      return listener.handle === undefined || listener.handle.withdraw?.() === true;
+    },
     async consent(link, name, fields, act) {
       if (stopped) return failure('host_unavailable', `${name}: this app is quitting`);
       answering(link); // its consent page is asked of this device through the port
@@ -340,6 +378,8 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
         machine: link.machine,
         link,
         name,
+        runId: name === 'delivery.connect' ? String(fields.runId) : null,
+        drive: name === 'delivery.connect' && fields.target === 'drive',
         artifactId: typeof fields.artifactId === 'string' ? fields.artifactId : null,
         sourceHandle: typeof fields.sourceHandle === 'string' ? fields.sourceHandle : null,
         sent: false,
@@ -355,20 +395,23 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
         ended: false,
       };
       listeners.add(listener); // counted while it binds, so the bound holds across binds at once
-      let server: CallbackServer;
-      try {
-        server = await listen((request, response) => relayed(listener, request, response));
-      } catch (error) {
-        end(listener, 'it could not bind');
-        return failure('internal', `${name}: this Mac could not listen for the sign-in’s answer: ${(error as Error).message}`);
+      const channel = link.peerCapabilities();
+      if (!listener.drive) {
+        try {
+          listener.server = await listen((request, response) => relayed(listener, request, response));
+          listener.port = listener.server.port;
+        } catch {
+          end(listener, 'it could not bind');
+          return failure('internal', `${name}: this Mac could not listen for the sign-in’s answer`);
+        }
       }
-      // the bind awaited: the link may have left, or the app begun quitting, meanwhile
-      if (listener.ended) {
-        server.close();
+      // A delivery cannot wait for another channel, even while the listener binds.
+      if (listener.ended || (listener.runId !== null && (channel === null || channel !== link.peerCapabilities()))) {
+        if (listener.ended) listener.server?.close();
+        else end(listener, 'the link closed');
+        if (listener.cancelled) return { ok: true, value: { ok: false, why: 'cancelled' } };
         return failure('host_unavailable', `${name}: the link to ${link.name} closed`);
       }
-      listener.server = server;
-      listener.port = server.port;
       listener.offs.push(
         link.onState(() => checkLink(listener)),
         link.onCaps(() => checkLink(listener)),
@@ -377,12 +420,13 @@ export function createRemotePort(deps: RemotePortDeps): RemotePort {
       after(listener, deps.timing.consentActMs + Math.max(deps.timing.consentConnectMs, deps.timing.consentSignInMs), 'its time passed');
       checkLink(listener);
       if (listener.ended) return failure('host_unavailable', `${name}: the link to ${link.name} closed`);
-      deps.log(`lane B: ${name} on ${link.name}: listening on port ${listener.port} for its consent’s answer`);
       try {
-        return await act({ ...fields, callback: { port: listener.port } }, (handle) => watch(listener, handle));
+        return await act(listener.drive ? fields : { ...fields, callback: { port: listener.port } }, (handle) => watch(listener, handle));
       } catch (error) {
         end(listener, 'its act failed');
         throw error;
+      } finally {
+        if (listener.runId !== null) end(listener, 'the sign-in ended');
       }
     },
     heard(machine, name, payload) {

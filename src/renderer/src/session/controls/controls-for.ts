@@ -150,11 +150,17 @@ export const portSends = (client: MawsBridge, appSessionId: AppSessionId, conten
  * where nobody can say whether they arrived, the words are the message's line's (`unconfirmed`, with its `intent`), and
  * the caller lets them go as it does for a sent one.
  */
-export async function sendToSession(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge = ipc, shown?: SessionControls | null): Promise<HumanPromptResult> {
+export async function sendToSession(appSessionId: AppSessionId, content: SendContent, { following, ...options }: HumanPromptOptions & { following?: { ready: Promise<string | null>; done(): void } }, client: MawsBridge = ipc, shown?: SessionControls | null): Promise<HumanPromptResult> {
   const media = typeof content !== 'string' && content.some((block) => block.type !== 'text');
   // Bind remote media before waiting for main or a previous press. A comment may already have waited for its screenshot.
   const bound = shown === undefined && media && isRemoteLaneA(appSessionId) ? sessionControls(appSessionId, client) : shown;
-  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: media && (bound !== undefined || drivenByBridge(appSessionId)) }, portSends(client, appSessionId, content, options, media ? bound : undefined));
+  const send = portSends(client, appSessionId, content, options, media ? bound : undefined);
+  // A session still catching up waits *inside* the press: the same line owns the words and Cancel.
+  const go: Go = following === undefined ? send : async (one) => {
+    const why = await following.ready;
+    return why ? { disposition: 'refused', started: false, reason: why } : send(one);
+  };
+  const answer = await press(client, { to: appSessionId, finished: following?.done, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: media && (bound !== undefined || drivenByBridge(appSessionId)) }, go);
   if (answer.line !== null) return { disposition: 'unconfirmed', started: false, intent: answer.line };
   if (answer.error !== undefined) throw answer.error;
   return answer.result;

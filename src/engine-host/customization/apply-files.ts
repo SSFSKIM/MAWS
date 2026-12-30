@@ -25,6 +25,8 @@ import { lookingAt, skillAt, textAt, type Found, type Where } from './files';
 import type { Looking } from './look';
 
 type End = z.infer<typeof FileEndSchema>;
+/** The key of the look it was asked by, and Claude's folder here as that look had it. */
+export interface Asked { key: string; folder: string }
 export interface ApplyFilesDeps {
   captureEnv(): Promise<Record<string, string>>;
   platform?: NodeJS.Platform;
@@ -73,10 +75,11 @@ export async function sweepReplaced(home: string, now: number): Promise<void> {
 export class ApplyingFiles {
   constructor(private readonly deps: ApplyFilesDeps) {}
 
-  async one(key: string, item: FileItem, bundle: string | undefined, stopped: () => boolean): Promise<End> {
+  async one({ key, folder }: Asked, item: FileItem, bundle: string | undefined, stopped: () => boolean): Promise<End> {
     const env = await this.deps.captureEnv();
     const home = env.HOME || homedir();
     const where: Where = { home, folder: env.CLAUDE_CONFIG_DIR || join(home, '.claude'), platform: this.deps.platform ?? process.platform };
+    if (where.folder !== folder) return { is: 'changed' };
     const keep = this.deps.keep ?? ((path: string) => keepIt(path, where));
     void sweepReplaced(home, Date.now());
     const halt = (): void => { if (stopped()) throw new No({ is: 'stopped' }); };

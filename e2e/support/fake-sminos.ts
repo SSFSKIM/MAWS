@@ -47,6 +47,9 @@ export interface LaneASession {
   jobs?: Array<Record<string, unknown>>;
   /** RW10 G3: what its bridge declares, in its presence; an old sminos's without, which nothing can be sent through. */
   capabilities?: unknown;
+  /** Delay the first answer or restate a pending bridge request just after it, as a real plane does. */
+  snapshot?(send: () => void): void;
+  raised?(): Record<string, unknown> | undefined;
   /** RW10 G1: a command another device sent the session (`decide`, `answer`), and what became of it; unanswered when absent. */
   rpc?(command: { rpc: string; args: Record<string, unknown>; context?: Record<string, unknown> }): Record<string, unknown>;
 }
@@ -119,7 +122,14 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
         const agentId = typeof f.agentId === 'string' ? f.agentId : null;
         upstreams.set(sub, { session: held.spec.engine, agentId, n: 0 });
         const rows = transcriptOf(held.spec, agentId);
-        s.send(envelope(held.project, held.spec.engine, 'snapshot', sub, 0, { rows: [...rows].reverse(), more: false, subagents: agentId === null ? held.spec.subagents : [], ...(agentId === null && held.spec.jobs !== undefined && { jobs: held.spec.jobs }), presence: held.presence, streaming: [] }));
+        const snapshot = () => {
+          if (!upstreams.has(sub)) return;
+          s.send(envelope(held.project, held.spec.engine, 'snapshot', sub, 0, { rows: [...rows].reverse(), more: false, subagents: agentId === null ? held.spec.subagents : [], ...(agentId === null && held.spec.jobs !== undefined && { jobs: held.spec.jobs }), presence: held.presence, streaming: [] }));
+          const raised = agentId === null ? held.spec.raised?.() : undefined;
+          if (raised) s.send(envelope(held.project, held.spec.engine, 'raised', null, null, { session: held.spec.engine, mac: machine, ...raised }));
+        };
+        if (held.spec.snapshot) held.spec.snapshot(snapshot);
+        else snapshot();
       } else if (f.t === 'unsubscribe') {
         upstreams.delete(sub);
       } else if (f.t === 'rows') {

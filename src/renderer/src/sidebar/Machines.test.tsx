@@ -49,6 +49,13 @@ it('isn’t there while the machines weren’t read, nor with none but this Mac:
   expect(screen.getByRole('region').textContent).toContain('1 machine');
 });
 
+it('says of one that is being updated that it is, whether it answers or not', () => {
+  const upkeep: MachineState['upkeep'] = { act: 'update', at: iso(60_000), to: null, stands: 'going', build: null, quiet: null, until: null };
+  roster(entry(OTHER_MACHINE, 'studio', { upkeep }), entry(MINI, 'mini', { ...DOWN, upkeep: { ...upkeep, act: 'restart', quiet: iso(30_000) } }));
+  draw();
+  expect(rows()).toEqual(['minirestarting', 'studiobeing updated']);
+});
+
 it('names those that work and nothing more, and says one word of each that doesn’t', () => {
   roster(entry(OTHER_MACHINE, 'studio'), entry(MINI, 'mini', DOWN));
   draw();

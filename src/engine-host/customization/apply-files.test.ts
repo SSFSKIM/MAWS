@@ -46,7 +46,7 @@ async function bundled(item: Record<string, unknown>, bytes: string): Promise<{ 
 const skill = (id: string, was: string, files: Sent) => bundled({ do: 'skill-put', id, was, files: files.map(([path, says, program]) => ({ path, size: Buffer.byteLength(says), ...(program && { program }) })) }, files.map(([, says]) => says).join(''));
 const instruction = (id: string, was: string, says: string) => bundled({ do: 'text-put', id, was, size: Buffer.byteLength(says) }, says);
 const act = async ({ item, bundle }: { item: Item; bundle?: string }, over: Partial<ApplyFilesDeps> = {}, stopped = () => false) =>
-  EndSchema.parse(await new ApplyingFiles({ captureEnv: env, platform: 'linux', ...over }).one(KEY, item as FileItem, bundle, stopped));
+  EndSchema.parse(await new ApplyingFiles({ captureEnv: env, platform: 'linux', ...over }).one({ key: KEY, folder: join(home, '.claude') }, item as FileItem, bundle, stopped));
 /** What was kept, by its own name. */
 const kept = async (): Promise<Record<string, string>> => {
   const folder = REPLACED_FOLDER.replace('~', home);
@@ -66,6 +66,8 @@ it('puts a new skill there whole, with its programs, and says it is there the se
   expect(await act(asked)).toEqual({ is: 'already' });
   expect(await litter(at('skills'), at('.'))).toEqual([]);
   expect(await kept()).toEqual({});
+  expect(await act(await skill('labels', 'absent', [['SKILL.md', '# Labels\n']]), { captureEnv: async () => ({ HOME: home, CLAUDE_CONFIG_DIR: join(home, 'other') }) }), 'Claude’s folder is another than the look had').toEqual({ is: 'changed' });
+  expect(await names(home)).toEqual(['.claude']);
 });
 
 it('replaces what differs in a skill, keeps what only this machine has in it, and keeps the old one', async () => {

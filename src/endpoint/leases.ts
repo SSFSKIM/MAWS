@@ -6,7 +6,7 @@
 // lease ids the device holds are this channel's: the endpoint keeps, per channel, each lease the device opened with the
 // artifact it was opened on (`opened`, from the open's input and its answer), which the `artifact` rule reads for the
 // lease's commands (targets.ts' `HeldNames`) and the `artifacts` feed for its updates (artifacts-feed.ts). A run names its
-// artifact at `delivery.send {runId, artifactId}`, which `delivery.cancel {runId}` is placed by.
+// artifact at `delivery.send` or `delivery.connect` (`{runId, artifactId}`), which `delivery.cancel {runId}` is placed by.
 //
 // A lease outlives the decision that admitted it: the broker's refresh loop runs and publishes on its own, ended only by
 // the owner's close or the ref's end. So a lease is authorized again as a stream is, by the one predicate the call rows

@@ -6,8 +6,9 @@ import { readable, useWhileShown } from '../../app/shown';
 import { useNow } from '../../app/use-now';
 import { isTextField } from '../../destination/escape';
 import { INBOX } from '../../inbox/copy';
-import { useInboxWaiting } from '../../inbox/waiting';
+import { useInboxWaiting, type Away } from '../../inbox/waiting';
 import { accessGone } from '../../lane-b/access'; // RW4
+import { useCondition } from '../../machine/condition';
 import { usePagePlace } from '../../pages/place';
 import { noted } from '../../tools/sheet/owner';
 import type { SheetRound } from '../../sheet';
@@ -67,7 +68,7 @@ export function QuestionsPart() {
       list={
         <>
           <Projects rows={rows} chosen={chosen} onChoose={(to) => go(to, 'first')} />
-          {away.map(({ mac, n }) => <p key={mac} className="m-0 px-2 pt-3 text-ui-sm text-fg-muted">{INBOX.away(n, mac)}</p>)}
+          {away.map((one) => <AwayLine key={one.ref} machine={one.ref} mac={one.mac} n={one.n} className="px-2 pt-3" />)}
         </>
       }
     >
@@ -75,7 +76,7 @@ export function QuestionsPart() {
         <>
           <Nothing>{!read ? INBOX.reading : heard && current ? INBOX.noQuestions : silent.length > 0 ? <>{INBOX.noneYet} <UnreportedWords silent={silent} />{silent[0]!.older === true ? '.' : INBOX.maybeThere}</> : '\u00a0'}</Nothing>
           {/* narrow, the list that says it is not drawn */}
-          {away.map(({ mac, n }) => <p key={mac} className="m-0 px-6 text-center text-ui-sm text-fg-muted @min-[720px]/fleet:hidden">{INBOX.away(n, mac)}</p>)}
+          {away.map((one) => <AwayLine key={one.ref} machine={one.ref} mac={one.mac} n={one.n} className="px-6 text-center @min-[720px]/fleet:hidden" />)}
         </>
       ) : (
         <Asked key={row.key} row={row} round={round} back={<BackTo list={INBOX.askers} name={INBOX.asking} onClick={() => setTurned(true)} />} />
@@ -113,4 +114,8 @@ function Row({ row, current, onChoose }: { row: AskingRow; current: boolean; onC
       </button>
     </li>
   );
+}
+
+function AwayLine({ machine, mac, n, className }: Omit<Away, 'ref'> & { machine: Away['ref']; className: string }) {
+  return <p className={`m-0 text-ui-sm text-fg-muted ${className}`}>{INBOX.away(n, mac, useCondition(machine)?.condition.underWay?.short ?? null)}</p>;
 }

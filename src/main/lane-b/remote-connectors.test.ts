@@ -280,6 +280,24 @@ describe('Send to and Connect on the machine', () => {
     expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'delivery.send', executor: 'machine', args: input });
   });
 
+  it('keeps a Send to consent on its channel through the browser wait, never asking an older machine', async () => {
+    const l = await ready(50);
+    const input = { runId: LEASE, target: 'notion', artifactId: ART, source: LEASE_2 };
+    expect(await l.cmd('delivery.connect', input)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.link.acts).toHaveLength(0);
+    l.link.peers = [...PEERS, 'rl2.delivery-connect'];
+    Object.assign(l.link, { budgets: { 'delivery.connect': 5_000 } });
+    l.link.onAct = (act) => act.move('accepted');
+    const pending = l.cmd('delivery.connect', input);
+    await until(() => l.link.acts.length > 0, 'the consent');
+    expect(l.link.acts[0]!.request).toMatchObject({ action: 'delivery.connect', executor: 'machine', requires: 'rl2.delivery-connect', oneChannel: true, args: { ...input, callback: { port: 41_000 } } });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    l.link.lose();
+    expect(await pending).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+    l.link.relink();
+    expect(l.link.acts).toHaveLength(1);
+  });
+
   it('carries a Connect’s listener’s port in its act', async () => {
     const l = await ready();
     l.link.onAct = (act) => act.settle({ state: 'done', result: { accepted: true } });

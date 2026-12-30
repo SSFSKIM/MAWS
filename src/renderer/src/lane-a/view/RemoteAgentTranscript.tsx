@@ -14,9 +14,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
-import { silentWords } from '@shared/machine/condition';
+import { machineOf } from '@shared/machine/address';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { QuietSpinner } from '../../ui/spinner';
+import { useSilentWords } from '../../app/machine-mark';
 import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import type { TranscriptActions } from '../../transcript/view/context';
@@ -44,11 +45,11 @@ interface Props {
 
 // What the pane says where nothing of the agent's is held, and whether a read is under way: the first, or main asking
 // again after a pause other than the link going down (the word cut, C133), which has the quiet spinner (Acceptance 5).
-function emptyWords(why: Unserved | null, live: boolean, machine: string): { words: string; reading: boolean } {
+function emptyWords(why: Unserved | null, live: boolean, machine: string, silent: string): { words: string; reading: boolean } {
   const reading = { words: LANE_A_WORDS.agentReading(machine), reading: true };
   if (why === null) return live ? { words: LANE_A_WORDS.agentNoRows, reading: false } : reading;
   if (why.kind === 'refused') return { words: why.reason, reading: false };
-  return why.reason === 'offline' ? { words: silentWords(machine), reading: false } : reading;
+  return why.reason === 'offline' ? { words: silent, reading: false } : reading;
 }
 
 /** When this pane first drew each streaming block, on its clock: a live thinking label ticks from it. */
@@ -71,6 +72,7 @@ export function RemoteAgentTranscript({ appSessionId, agentId, actions, renderRe
   const state = useStore(transcript.state);
   const why = useStore(unserved, (s) => s.why);
   const machine = remoteMachineName(appSessionId);
+  const silent = useSilentWords(machineOf(appSessionId), machine);
   const since = useSince();
   const sheetSession = useSheetKnown(appSessionId); // the question sheet's C6.2 (Z13): a subagent's sheet rows read the session's sheet
   const tail = useMemo(() => streamingRows(state.streaming, since), [state.streaming, since]);
@@ -85,7 +87,7 @@ export function RemoteAgentTranscript({ appSessionId, agentId, actions, renderRe
   useOlderPages(transcript, list, state);
   // Words only where nothing of the agent's transcript is held: what was drawn stays drawn through a pause or a reset.
   const empty = state.held.length === 0 && state.streaming.length === 0;
-  const shown = empty ? emptyWords(why, state.phase === 'live', machine) : null;
+  const shown = empty ? emptyWords(why, state.phase === 'live', machine, silent) : null;
   return (
     <>
       {state.olderFailed !== null && (

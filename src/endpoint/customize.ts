@@ -4,7 +4,8 @@
 // this keeps the list, whose right it is, and what came of each.
 //
 // - One list at a time on a machine. Another one is told `busy`, and nothing of whose the first is.
-// - Whether it is still the asker's to do is read again before each item, and before anything of it is told.
+// - Whether it is still the asker's to do is read again before each item, every second while one is at work (which is ended
+//   then), and before anything of it is told.
 // - The ledger knows one claim and one end for the whole list. So that an end in the middle loses nothing that was told,
 //   each item is written down before it is begun, and its end before the next: in a file of the operation's own beside the
 //   ledger. It holds places in the list, times and words of `act.ts`'s closed lists, and no name of a thing. Its own name
@@ -14,11 +15,12 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { ENDS, EndSchema, MACHINE_CUSTOMIZE_ACT, WHY_REFUSED, type CustomizeArgs, type Customizing, type End, type WhyRefused } from '@shared/customized/act';
+import { ENDS, EndSchema, MACHINE_CUSTOMIZE_ACT, WHY_REFUSED, type CustomizeArgs, type Customizing, type CustomizingInput, type End, type WhyRefused } from '@shared/customized/act';
+import { isConnectorItem, type Visit } from '@shared/customized/act-connectors';
 import { isFileItem, KEPT, type Kept } from '@shared/customized/act-files';
 import { ledgerFile, syncDirectory, writeAll } from '@shared/host/ledger-file';
 import type { OpLedger } from '@shared/host/op-ledger';
-import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/host/socket-protocol';
+import { ENGINE_CUSTOMIZE_CAPABILITY, ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY, ENGINE_CUSTOMIZE_FILES_CAPABILITY } from '@shared/host/socket-protocol';
 import type { SessionRanks } from './authorize';
 import { CustomizeFiles } from './customize-files';
 import type { EffectResult } from './endpoint-actions';
@@ -35,14 +37,19 @@ export interface CustomizeContext {
   closed(): 'read-only' | 'state-too-old' | null;
   now(): number;
   log(line: string): void;
+  watchMs?: number; // tests
 }
 export type CustomizingResult = { ok: true; output: Customizing } | { ok: false; code: string };
 type Step = () => CustomizingResult | Promise<Step>;
-type Work = { opId: string; member: string; ends: End[]; at: number | null; stopped: boolean };
+type Work = { opId: string; member: string; signIns: ReadonlySet<number> /* the places of those that wait for a browser */; ends: End[]; at: number | null; stopped: boolean };
 
 const FOLDER = 'customize';
 const FILE = /^[\w-]{43}\.jsonl$/;
+/** How often the right is read again while an item is at work: it can wait minutes there for its turn. */
+const WATCH_MS = 1_000;
 const NONE: Customizing = { known: false, ends: [], at: null };
+type No = 'owners-only' | 'grade' | 'read-only' | 'state-too-old';
+const taken = (no: No): End => ({ is: 'refused', why: no === 'owners-only' || no === 'grade' ? 'right' : 'read-only' });
 const refused = (code: string): EffectResult => ({ ok: false, error: { code } });
 
 export class Customizer {
@@ -81,21 +88,22 @@ export class Customizer {
     return () => (ranks.current() ? this.#owns(ranks) : null);
   }
 
-  async run(opId: string, member: string, { key, items }: CustomizeArgs, device = ''): Promise<EffectResult> {
+  async run(opId: string, member: string, { key, folder, items }: CustomizeArgs, device = ''): Promise<EffectResult> {
     if (this.#work !== null) return refused('busy');
-    if (!this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_CAPABILITY)) return refused('not-offered');
-    if (items.some(isFileItem) && !this.ctx.engineHostOffers(ENGINE_CUSTOMIZE_FILES_CAPABILITY)) return refused('not-offered');
+    const offers = (capability: string): boolean => this.ctx.engineHostOffers(capability);
+    if (!offers(ENGINE_CUSTOMIZE_CAPABILITY) || (items.some(isConnectorItem) && !offers(ENGINE_CUSTOMIZE_CONNECTORS_CAPABILITY)) || (items.some(isFileItem) && !offers(ENGINE_CUSTOMIZE_FILES_CAPABILITY))) return refused('not-offered');
     const bundles = this.files.of({ member, device }, items);
     if (bundles === null) return refused('files');
-    const work: Work = { opId, member, ends: [], at: null, stopped: false };
+    const work: Work = { opId, member, signIns: new Set(items.flatMap((item, at) => (item.do === 'connector-signin' ? [at] : []))), ends: [], at: null, stopped: false };
     this.#work = work;
     let begun = false;
+    let gone: No | null = null; // seen once, it stays so for the rest of the list, also where the right comes back
     try {
       for (const [at, item] of items.entries()) {
-        const no = work.stopped ? null : await this.#refusal(member);
+        const no: No | null = work.stopped ? null : (gone ?? (await this.#refusal(member)));
         if (at === 0 && no !== null) return refused(no);
         const rest: End | null = work.stopped ? { is: 'not-begun' }
-          : no !== null ? { is: 'refused', why: no === 'owners-only' || no === 'grade' ? 'right' : 'read-only' }
+          : no !== null ? taken(no)
             : (at === 0 && !this.#write(opId, { items: items.length })) || !this.#write(opId, { at, t: this.ctx.now() }) ? { is: 'refused', why: 'unwritten' } : null;
         if (rest !== null) {
           work.ends.push(...items.slice(at).map(() => rest));
@@ -103,15 +111,20 @@ export class Customizer {
         }
         begun = true;
         work.at = at;
-        const answer = await (isFileItem(item)
-          ? this.ctx.dispatch('engine-host', 'customization.applyFiles', { op: opId, at, key, item, ...(bundles[at] !== undefined && { bundle: bundles[at] }) })
-          : this.ctx.dispatch('engine-host', 'customization.apply', { op: opId, at, key, item })).catch(() => null);
+        const watched = this.#watch(work, at);
+        const asked = { op: opId, at, key, folder };
+        const answer = await (isConnectorItem(item) ? this.ctx.dispatch('engine-host', 'customization.applyConnector', { ...asked, item })
+          : isFileItem(item) ? this.ctx.dispatch('engine-host', 'customization.applyFiles', { ...asked, item, ...(bundles[at] !== undefined && { bundle: bundles[at] }) })
+            : this.ctx.dispatch('engine-host', 'customization.apply', { ...asked, item })).catch(() => null);
+        const lost = watched();
+        gone = lost;
         const read = answer?.ok === true ? EndSchema.safeParse(answer.value) : null;
-        const end: End = read?.success === true ? read.data : { is: 'unknown' };
+        const said: End = read?.success === true ? read.data : { is: 'unknown' };
+        const end: End = lost !== null && said.is === 'stopped' ? { ...taken(lost), ...(said.part && { part: true }) } : said;
         work.at = null;
         work.ends.push(end);
         // the command of one that asks isn't among the words the file may hold
-        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }), ...(end.unset && { unset: true }), ...(end.kept !== undefined && { kept: end.kept }) });
+        const written = this.#write(opId, { at, is: end.is, ...(end.why !== undefined && { why: end.why }), ...(end.unset && { unset: true }), ...(end.part && { part: true }), ...(end.kept !== undefined && { kept: end.kept }) });
         // the engine host ended, or this can't be written down any more: what hadn't begun isn't done
         if (read?.success !== true || !written) {
           work.ends.push(...items.slice(at + 1).map((): End => (written ? { is: 'not-begun' } : { is: 'refused', why: 'unwritten' })));
@@ -135,11 +148,15 @@ export class Customizer {
     }
   }
 
-  /** How far one's own list is, made in the step its answer goes in; `stop` ends the item at work and begins no other. */
-  async customizing(member: string, op: string, stop: boolean): Promise<Step> {
+  /**
+   * How far one's own list is, made in the step its answer goes in. `stop` ends the item at work and begins no other; `came`
+   * is handed to the sign-in at work, whose address is told while it waits. `asked`: what that said just now.
+   */
+  async customizing(member: string, input: CustomizingInput, asked?: { at: number; visit: Visit | null }): Promise<Step> {
+    const { op, stop = false, came } = input;
     const ranks = await this.ctx.ranks(member);
     return () => {
-      if (!ranks.current()) return this.customizing(member, op, stop);
+      if (!ranks.current()) return this.customizing(member, input, asked);
       if (!this.#owns(ranks)) return { ok: false, code: 'owners-only' };
       const work = this.#work;
       if (work === null || work.opId !== op || work.member !== member) return { ok: true, output: NONE };
@@ -147,7 +164,34 @@ export class Customizer {
         work.stopped = true;
         if (work.at !== null) void this.ctx.dispatch('engine-host', 'customization.applyStop', { op, at: work.at }).catch(() => {});
       }
-      return { ok: true, output: { known: true, ends: [...work.ends], at: work.at } };
+      const { at } = work;
+      if (at !== null && work.signIns.has(at) && asked?.at !== at) {
+        return this.ctx.dispatch('engine-host', 'customization.applyVisit', { op, at, ...(came !== undefined && { came }) }).then((answer) => (answer.ok ? (answer.value as { visit: Visit | null }).visit : null), () => null)
+          .then((visit) => this.customizing(member, { op }, { at, visit }));
+      }
+      const visit = at !== null && asked?.at === at ? asked.visit : null;
+      return { ok: true, output: { known: true, ends: [...work.ends], at, ...(visit !== null && { visit }) } };
+    };
+  }
+
+  /** Ends the item at work once it isn't its asker's to do any more. What it hands back ends the watch and says why it did. */
+  #watch(work: Work, at: number): () => No | null {
+    let lost: No | null = null;
+    let over = false;
+    let timer: NodeJS.Timeout;
+    const next = () => {
+      timer = setTimeout(() => void this.#refusal(work.member).catch(() => null).then((no) => {
+        if (over) return;
+        if (no === null) return next();
+        lost = no;
+        void this.ctx.dispatch('engine-host', 'customization.applyStop', { op: work.opId, at }).catch(() => {});
+      }), this.ctx.watchMs ?? WATCH_MS);
+    };
+    next();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+      return lost;
     };
   }
 
@@ -155,7 +199,7 @@ export class Customizer {
     return ranks.ownsItself?.() === true;
   }
 
-  async #refusal(member: string): Promise<'owners-only' | 'grade' | 'read-only' | 'state-too-old' | null> {
+  async #refusal(member: string): Promise<No | null> {
     for (;;) {
       const ranks = await this.ctx.ranks(member);
       if (!ranks.current()) continue;
@@ -201,11 +245,11 @@ export class Customizer {
       } catch {
         continue; // the last one, cut in the middle
       }
-      const { items, at, is, why, unset, kept } = said;
+      const { items, at, is, why, unset, part, kept } = said;
       if (typeof items === 'number' && Number.isSafeInteger(items) && items > 0 && items <= 1024 && ends.length === 0) ends.push(...Array.from({ length: items }, (): End => ({ is: 'not-begun' })));
       if (typeof at !== 'number' || ends[at] === undefined) continue;
       const word = ENDS.find((end) => end === is);
-      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }), ...(unset === true && { unset: true as const }), ...(KEPT.includes(kept as Kept) && { kept: kept as Kept }) };
+      ends[at] = word === undefined ? { is: 'unknown' } : { is: word, ...(WHY_REFUSED.includes(why as WhyRefused) && { why: why as WhyRefused }), ...(unset === true && { unset: true as const }), ...(part === true && { part: true as const }), ...(KEPT.includes(kept as Kept) && { kept: kept as Kept }) };
     }
     return ends.length === 0 ? null : ends;
   }

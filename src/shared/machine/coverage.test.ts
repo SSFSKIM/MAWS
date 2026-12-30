@@ -288,6 +288,11 @@ const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'events.session.intent.changed.intent.launchedBy.action': JSON_OBJECT,
   'commands.ssh.add.status.output.failure.values': SSH_FAILURE_VALUES,
   'events.ssh.add.changed.failure.values': SSH_FAILURE_VALUES,
+  // RW11 H5: the same values, of the runs that keep a machine going
+  'commands.ssh.upkeep.status.output.runs[].end<is=found>.finding.found<is=untold>.values': SSH_FAILURE_VALUES,
+  'commands.ssh.upkeep.status.output.runs[].end<is=refused>.values': SSH_FAILURE_VALUES,
+  'events.ssh.upkeep.changed.runs[].end<is=found>.finding.found<is=untold>.values': SSH_FAILURE_VALUES,
+  'events.ssh.upkeep.changed.runs[].end<is=refused>.values': SSH_FAILURE_VALUES,
 };
 
 const isPlainString = (schema: z.ZodType): boolean => {

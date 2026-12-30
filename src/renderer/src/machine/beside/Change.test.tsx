@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MACHINE_CUSTOMIZE_CAPABILITY } from '@shared/customized/act';
 import { beside } from '@shared/customized/beside';
+import type { End } from '@shared/customized/act';
 import type { Changing, Listed } from '@shared/customized/list';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -14,7 +15,7 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useMachines } from '../../stores/machines';
 import { resetShellStores } from '../../test-support/shell-stores';
-import { actsOf, askedOf, endOf, lineOf } from './change-words';
+import { actsOf, askedOf, cameWords, endOf, lineOf } from './change-words';
 import { SetupPage } from './SetupPage';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
@@ -23,7 +24,7 @@ const studio = (more: Partial<MachineState> = {}): MachineState => ({
   ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: AT, generation: 1, owner: true, mine: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: [MACHINE_SAYS_CAPABILITY, MACHINE_CUSTOMIZE_CAPABILITY], build: '1.4.2+b',
   said: { heard: { at: AT, live: true, may: { chat: true, terminal: true, folder: true, manage: true }, facts: { platform: 'darwin', needs: NEEDS, parts: { maws: { is: 'ok', version: '1.4.2' }, chats: { is: 'ok' }, claude: { is: 'ok', looked: AT } } } } }, ...more,
 });
-const line = (over: Partial<Listed>): Listed => ({ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], options: [], versions: null, on: false, command: null, no: null, ...over });
+const line = (over: Partial<Listed>): Listed => ({ do: 'plugin-add', id: 'map-review@cartographers', at: 0, group: 'added', ticked: true, from: null, runs: [], needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...over });
 const THINGS: Listed[] = [
   line({ from: 'github.com/cartographers/maps', runs: ['hooks', 'servers'], needs: ['tile-core@cartographers'], on: true }),
   line({ at: 1, id: 'kept-here@mine', ticked: false, no: 'folder' }),
@@ -73,7 +74,7 @@ describe('the words', () => {
   });
   it('of what a row offers, by how the thing is there', () => {
     const { here, there } = twoSetups(NOW);
-    const acts = actsOf(beside(here, there));
+    const acts = actsOf(beside(here, there), { connectors: false });
     const of = (key: string) => acts.get(key)?.map(({ label }) => label);
     expect([of('plugin map-review@cartographers'), of('plugin code-review@claude-plugins-official'), of('plugin sketch-kit@tide-tools'), of('plugin sheet-export@tide-tools')]).toEqual([['Add…'], ['Update…', 'Turn off…', 'Remove…'], ['Turn on…', 'Update…', 'Remove…'], ['Turn off…', 'Update…', 'Remove…']]);
     expect(of('marketplace tide-tools'), 'plugins there are from it').toEqual(['Update…']);
@@ -81,6 +82,15 @@ describe('the words', () => {
   it('of an end nobody knows, only once nobody is at it', () => {
     const thing = { do: 'plugin-add' as const, id: 'a@b', end: null };
     expect([endOf(thing, 'studio', 'going').words, endOf(thing, 'studio', 'lost')]).toEqual(['', { part: 'unknown', words: 'what became of it isn’t known' }]);
+  });
+  it('of one thing alone: never that it wasn’t done where that isn’t known, or part of it was', () => {
+    const came = (end: End | null, more: Partial<Changing> = {}) => cameWords(changing({ stands: end === null ? 'lost' : 'over', over: AT, things: [{ do: 'plugin-update', id: 'maps@tools', end }], ...more }), 'studio', NOW);
+    expect([came(null), came({ is: 'unknown' }), came({ is: 'stopped', part: true }), came({ is: 'stopped' }), came({ is: 'not-begun' }, { refused: 'busy' })]).toEqual([
+      'Whether maps was updated isn’t known.', 'Whether maps was updated isn’t known.', 'maps was only partly updated.', 'maps wasn’t updated.', 'Another change of studio is under way. Nothing was done.',
+    ]);
+    const said = (end: End) => endOf({ do: 'plugin-update', id: 'maps@tools', end }, 'studio', 'over').words;
+    expect([said({ is: 'refused', why: 'no-newer', part: true }), said({ is: 'already', unset: true })]).toEqual(['Its marketplace on studio has nothing newer. Part of it was done before that', 'was there already, and its options were left as they are']);
+    expect(lineOf(line({ do: 'plugin-update', group: 'otherwise', no: 'other-marketplace' }), 'studio').words).toBe('On studio it comes from another marketplace named cartographers');
   });
 });
 
@@ -107,7 +117,7 @@ describe('the whole list', () => {
     expect(document.querySelector('[data-machine-part="plugins"]')).toBeNull();
     await answers('customization.changing', changing({}));
     press('Stop');
-    expect(fake.invoked('customization.changing').at(-1)).toEqual({ machine: OTHER_MACHINE, stop: true });
+    expect(fake.invoked('customization.changing').at(-1)).toEqual({ machine: OTHER_MACHINE, stop: changing({}).sent });
     const looks = fake.invoked('customization.beside').length;
     await answers('customization.changing', changing({ stands: 'over', over: AT, now: null, things: [{ do: 'plugin-add', id: 'map-review@cartographers', end: { is: 'refused', why: 'no-access' } }, { do: 'plugin-update', id: 'code-review@official', end: { is: 'done' } }], also: ['tile-core@cartographers'] }));
     expect(fake.invoked('customization.beside')).toHaveLength(looks + 1);
@@ -201,4 +211,14 @@ it('a machine whose MAWS is older, or that doesn’t answer, offers nothing', as
   act(() => useMachines.getState().applyRoster([studio({ state: 'down', capabilities: undefined })]));
   expect(screen.getByText(/studio doesn’t answer now\. What came of it is said once it is back\./)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+});
+
+it('looks once more at a machine whose change ended after the look that is shown, also where nobody saw it go', async () => {
+  const over = (at: number) => changing({ stands: 'over', sent: new Date(at).toISOString(), over: new Date(at).toISOString(), now: null });
+  await page({}, over(NOW + 1_000));
+  const looks = fake.invoked('customization.beside').length;
+  expect(looks).toBe(2);
+  await reads();
+  while (fake.pending('customization.changing') > 0) await answers('customization.changing', over(NOW + 1_000));
+  expect(fake.invoked('customization.beside'), 'once of each').toHaveLength(looks);
 });

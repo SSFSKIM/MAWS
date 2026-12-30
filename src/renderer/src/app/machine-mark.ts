@@ -20,7 +20,7 @@ import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { awayReason, linkFault, linkingWords, removedWords, silentWords, UNDER_WAY_MS, type HubAccess, type LinkWhy } from '@shared/machine/condition';
+import { awayReason, doingOf, linkFault, linkingWords, removedWords, silentWords, UNDER_WAY_MS, type HubAccess, type LinkWhy } from '@shared/machine/condition';
 import { lastWord, phaseOf, showsOffline } from '@shared/machine/link-phase';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { ipc } from '../ipc/client';
@@ -43,7 +43,7 @@ export interface MachineMark {
 }
 
 /** O-39's words for a phase, with RW4's reasons, as @shared/machine/condition words them; null for up. */
-export const phaseWords = (phase: LinkPhase, machine: string, why?: LinkWhy): string | null => linkFault(phase, machine, why)?.words ?? linkingWords(phase, machine);
+export const phaseWords = (phase: LinkPhase, machine: string, why?: LinkWhy): string | null => linkFault(phase, machine, why)?.words ?? linkingWords(phase, machine, why?.doing);
 
 // O-39's table is one rule for main and the window (the Decision Log's ruling of 2026-11-13): it lives under src/shared/
 export { phaseOf };
@@ -55,7 +55,7 @@ export const selectShownOffline = (state: Pick<MachinesStore, 'machines'>, machi
 export const linkPhaseNow = (machine: MachineRef): LinkPhase => phaseOf(useMachines.getState().machines.get(machine), Date.now());
 
 // The phase clock: the time phases are read at. Two things change with time alone: a reconnecting machine's phase, at its
-// `since` plus the minute, and a restart that is told as under way (RW11 H5), at its end. So the clock moves only then, by
+// `since` plus the minute, and a restart or an update that is told as under way (RW11 H5), at its end. So the clock moves only then, by
 // one timer armed for the earliest such moment while anything reads it (no tick), and armed again at each roster change. A link that goes down after the clock last moved has its
 // `since` after it, so it reads reconnecting until its own timer moves the clock.
 let clock = Date.now();
@@ -68,7 +68,8 @@ function arm(): void {
   timer = null;
   let next: number | null = null;
   for (const entry of useMachines.getState().machines.values()) {
-    const moves = (entry.pressed ?? []).map(({ at }) => Date.parse(at) + UNDER_WAY_MS).filter((at) => at > clock);
+    const began = [...(entry.pressed ?? []).map(({ at }) => at), ...(entry.upkeep?.quiet == null ? [] : [entry.upkeep.quiet])];
+    const moves = began.map((at) => Date.parse(at) + UNDER_WAY_MS).filter((at) => at > clock);
     if (phaseOf(entry, clock) === 'reconnecting') moves.push(Date.parse(entry.since) + REMOTE_ACT_PENDING_MS);
     for (const at of moves) next = next === null ? at : Math.min(next, at);
   }
@@ -116,7 +117,7 @@ export function useLinkPhase(machine: MachineRef): LinkPhase {
 export const whyOf = (state: Pick<MachinesStore, 'machines'>, machine: MachineRef, hub: HubAccess | null): LinkWhy => {
   const entry = state.machines.get(machine);
   // a machine another profile's socket reaches has no owner (MachineState) and no hub between
-  return { here: !navigator.onLine, incompatible: entry?.incompatible === true, hub: entry?.owner === undefined ? null : hub };
+  return { here: !navigator.onLine, incompatible: entry?.incompatible === true, hub: entry?.owner === undefined ? null : hub, doing: entry === undefined ? null : doingOf(entry, Date.now()) };
 };
 export const online = (heard: () => void): (() => void) => {
   for (const event of ['online', 'offline']) window.addEventListener(event, heard);
@@ -149,6 +150,22 @@ export const awayReasonNow = (machine: MachineRef, name: string): string | undef
   const phase = linkPhaseNow(machine);
   return showsOffline(phase) ? awayReason(phase, name, whyOf(useMachines.getState(), machine, useHubAccess.getState().access)) : undefined;
 };
+
+/**
+ * Why something the machine had to answer came to nothing, for that sentence: what is being done to it from here, why it is
+ * away, or that it doesn't answer. Unlike `awayReason` it has an answer whatever the link does by now.
+ */
+export const silentWordsNow = (machine: MachineRef, name: string): string => {
+  const entry = useMachines.getState().machines.get(machine);
+  return (entry === undefined ? null : doingOf(entry, Date.now()))?.words ?? awayReasonNow(machine, name) ?? silentWords(name);
+};
+/** The same, followed in a render. */
+export function useSilentWords(machine: MachineRef, name: string): string {
+  useLinkPhase(machine);
+  useHubAccess((s) => s.access);
+  useSyncExternalStore(online, () => navigator.onLine);
+  return useMachines(() => silentWordsNow(machine, name));
+}
 
 /** When a machine that is away was last heard from, as an ISO time; null where nothing says, or it is up. */
 export function lastHeard(entry: MachineState | undefined, seen: string | undefined): string | null {
@@ -183,5 +200,6 @@ export const greyWords = (mark: Pick<MachineMark, 'name' | 'words'>): string => 
 /** When a machine that is away was last heard from, beside other words; null where that is not known. */
 export function lastSeen(since: string | null, now: number): string | null {
   const at = since === null ? Number.NaN : Date.parse(since);
-  return Number.isFinite(at) ? `last heard from ${formatAgo(Math.max(0, now - at), { narrow: true })}` : null;
+  if (!Number.isFinite(at)) return null;
+  return now - at < 60_000 ? 'last heard from just now' : `last heard from ${formatAgo(now - at, { narrow: true })}`;
 }

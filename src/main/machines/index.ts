@@ -32,6 +32,7 @@ import { createConnectionManager, type ConnectionManagerDeps } from './manager';
 import { createMachinePresses, MACHINE_PRESSES_FILE, type MachinePresses } from './presses';
 import { createSocketLink } from './socket-link';
 import { installRemoteBenchSeam } from './remote/bench-seam';
+import type { McpEntry } from '@shared/plugins/cli';
 import type { RemoteLink, RemoteLinkDeps } from './remote/link';
 import { createRemoteSource, ownsItself, type Enrolled } from './remote/source';
 import { createSetupFiles } from './setup-files';
@@ -54,6 +55,7 @@ export interface MachinesDeps {
   register<N extends 'machines.list' | 'machines.departures' | 'machines.check' | 'machines.stops' | 'machines.restart' | 'machines.waiting' | `customization.${'beside' | 'list' | 'change' | 'changing' | 'both'}`>(name: N, handler: MainHandler<N>): void;
   dispatchLocal(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>;
   invokeOwn(name: CommandName, input: unknown, ctx: MainContext): Promise<CommandResult<CommandName>>; // RW10 G11: main's own calls, a main-only command's among them
+  openUrl(url: string, machine: MachineRef): boolean; // RW10 G11: the page of a connector's sign-in on that machine, in the person's browser
   localCapabilities?: ConnectionManagerDeps['localCapabilities']; // panel scalpel-3#2: the local state's, as main reads them
 }
 
@@ -66,6 +68,11 @@ export interface Machines {
   departures: { add(store: DepartureStore): void }; // RW11 H3: what this Mac keeps of other machines joins here (departures.ts)
   /** RW11 H1: what the machines say of themselves is followed from here on, and what is asked of them (H5, ./presses.ts), for whom and under which keys as given (./said.ts). */
   followSaid(whose: Pick<MachineSaidDeps, 'bound' | 'boundAt' | 'onBound'>): void;
+  /** RW11 H5: the start its mawsd named last, and whether that is its word of now (./said.ts). */
+  start(machine: MachineRef): { start: string; live: boolean } | null;
+  /** RW11 H5: what became of an act over SSH is told with the machine's state (../upkeep/run.ts), and that it is another. */
+  followUpkeep(of: NonNullable<ConnectionManagerDeps['upkeep']>): void;
+  upkeepMoved(): void;
   /** Each event a session of another machine says to the windows, for what it tells of the machine. */
   heard(machine: MachineRef, name: EventName, payload: EventPayload<EventName>): void;
   stop(): Promise<void>;
@@ -78,9 +85,11 @@ export function startMachines(deps: MachinesDeps): Machines {
   let said: MachinesSaid | null = null;
   let presses: MachinePresses | null = null;
   let setups: MachineSetups | null = null;
+  let upkeep: ConnectionManagerDeps['upkeep'];
   const manager = createConnectionManager({
     said: (machine) => said?.of(machine),
     pressed: (machine) => presses?.of(machine),
+    upkeep: (machine) => upkeep?.(machine),
     local,
     localName,
     localLink: createLocalLink({ ref: local, name: localName, dispatchLocal }),
@@ -165,16 +174,29 @@ export function startMachines(deps: MachinesDeps): Machines {
             const answer = await deps.invokeOwn('customization.options', { plugins: [...plugins] }, { client: mainClient, target: local }) as CommandResult<'customization.options'>;
             return answer.ok ? answer.value.plugins : {};
           },
+          async connectors(key, ids) { // P3
+            const answer = await deps.invokeOwn('customization.connectors', { key, ids: [...ids] }, { client: mainClient, target: local }) as CommandResult<'customization.connectors'>;
+            return answer.ok ? { ...answer.value, connectors: answer.value.connectors.map((each) => ({ ...each, entry: each.entry as McpEntry | null })) } : null;
+          },
+          openUrl: deps.openUrl,
+          // both machines of a scene are this one, where the port is the other's
+          ...(env.MAWS_E2E === '1' && env.MAWS_E2E_CALLBACK_SHIFT !== undefined && { port: (at: number) => at + Number(env.MAWS_E2E_CALLBACK_SHIFT) }),
         }));
         deps.register('customization.both', ({ machine, question, at }) => changes.both(machine as MachineRef, question, at));
         deps.register('customization.list', ({ machine, look, of, agreed }) => changes.list(machine as MachineRef, look, of, agreed));
         deps.register('customization.change', ({ machine, question, ticked, options }) => changes.change(machine as MachineRef, question, ticked, options));
-        deps.register('customization.changing', ({ machine, stop, question }) => changes.changing(machine as MachineRef, stop === true, question));
+        deps.register('customization.changing', ({ machine, ...how }) => changes.changing(machine as MachineRef, how));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
         for (const store of [said.departures, presses.departures, setups.departures]) departures.add(store); // RW11 H3
       }
       manager.moved();
     },
+    start: (machine) => said?.start(machine) ?? null,
+    followUpkeep(of) {
+      upkeep = of;
+      manager.moved();
+    },
+    upkeepMoved: () => manager.moved(),
     heard: (machine, name, payload) => said?.heard(machine, name, payload),
     async stop() {
       departures.close();

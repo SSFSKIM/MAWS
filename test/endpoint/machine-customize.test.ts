@@ -18,7 +18,7 @@ beforeAll(async () => {
 afterEach(() => stopAll(started));
 afterAll(() => stopAll(started));
 
-const ARGS: CustomizeArgs = { key: 'c'.repeat(64), items: [{ do: 'plugin-add', id: 'planted@market', was: 'absent', from: 'planted/market' }, { do: 'plugin-off', id: 'other@market', was: 'd'.repeat(22) }] };
+const ARGS: CustomizeArgs = { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'plugin-add', id: 'planted@market', was: 'absent', from: 'planted/market' }, { do: 'plugin-off', id: 'other@market', was: 'd'.repeat(22) }] };
 const TEXT = { is: 'text', text: 'PLANTED words', mark: 'e'.repeat(22) };
 async function machine(options: StartOptions = {}, before: (at: number) => void | Promise<void> = () => {}) {
   const f = await startEndpoint(org, started, options);
@@ -94,7 +94,7 @@ it('takes a skill’s bytes beforehand without a touch, from a member owner alon
   const a = await openRemote(f, org.a1, org.A);
   const body = Buffer.from('PLANTED skill');
   const sha256 = createHash('sha256').update(body).digest('hex');
-  const args = { key: 'c'.repeat(64), items: [{ do: 'skill-put', id: 'labels', was: 'absent', files: [{ path: 'SKILL.md', size: body.length }], bundle: { sha256, from: 0 } }] };
+  const args = { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [{ do: 'skill-put', id: 'labels', was: 'absent', files: [{ path: 'SKILL.md', size: body.length }], bundle: { sha256, from: 0 } }] };
   expect((await press(f, a, args)).outcome).toEqual({ state: 'failed', error: { code: 'files' } });
   const send = async (r: Remote) => {
     const action = r.device.action({ machine: f.ref, action: MACHINE_CUSTOMIZE_PART, args: { part: { id: 'i'.repeat(16), sha256, bytes: body.length, offset: 0, data: body.toString('base64') } } });
