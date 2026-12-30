@@ -11,7 +11,7 @@ import type { SubagentRef, TurnId } from '../transcript/model/rows';
 import { replaySource, type ReplaySource } from '../transcript/source/replay';
 import type { TranscriptSource } from '../transcript/source/types';
 import type { LoadedFixture } from './fixtures';
-import { pagedSource } from './paged';
+import { Hearing, pagedSource } from './paged';
 
 let sessions = 0;
 
@@ -24,6 +24,7 @@ export class HarnessSession {
   readonly source: TranscriptSource; // the player, with every batch timed
   readonly eventCount: number;
   readonly events: readonly SessionEvent[]; // the fixture's, whatever is loaded of them
+  readonly hearing = new Hearing(); // RW10: what a paged one hears live
   batches = 0;
   lastBatchMs = 0;
   deriveMs = 0; // the last batch that changed the row list
@@ -36,7 +37,7 @@ export class HarnessSession {
     this.eventCount = fixture.events.length;
     this.events = fixture.events;
     const { player } = this;
-    this.source = paged ? pagedSource(this.key, fixture.events, paged.delayMs) : {
+    this.source = paged ? pagedSource(this.key, fixture.events, paged.delayMs, undefined, undefined, this.hearing) : {
       key: this.key,
       snapshot: () => player.snapshot(),
       subscribe: (listener) =>

@@ -8,6 +8,8 @@ export const AttentionItemSchema = z.strictObject({
   id: AttentionIdSchema,
   appSessionId: AppSessionIdSchema,
   sessionId: SessionIdSchema.nullable(),
+  // An owner mark's original transcript, for opening its anchor only. Not the item's ownership (sessionId).
+  markConversation: SessionIdSchema.optional(),
   kind: AttentionKindSchema,
   request: z.strictObject({
     requestId: RequestIdSchema.nullable(),

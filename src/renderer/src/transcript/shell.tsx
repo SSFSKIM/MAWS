@@ -14,6 +14,7 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
 import { ipcSource } from './source/ipc';
+import { WithFar } from './far/FarLayer'; // RW10
 import { TranscriptSlot } from './lazy';
 import { registerTranscriptActions } from './view/registry';
 import { useForkUnavailable } from '../lane-b/remote-unavailable'; // UX wave U3b
@@ -46,7 +47,8 @@ export const ShellTranscript: Slots['transcript'] = ({ appSessionId, agentId, wa
     useTranscriptStore.getState().setLive(key, live);
     return () => useTranscriptStore.getState().setLive(key, null); // a closed tab says nothing more about the key
   }, [key, live]);
-  return <TranscriptSlot appSessionId={appSessionId} agentId={agentId ?? undefined} className="h-full" waiting={waiting} />; // UX wave U4a: `waiting`
+  const transcript = <TranscriptSlot appSessionId={appSessionId} agentId={agentId ?? undefined} className="h-full" waiting={waiting} />; // UX wave U4a: `waiting`
+  return agentId === null || agentId === undefined ? <WithFar tab={appSessionId}>{transcript}</WithFar> : transcript; // RW10: its far window stands over it
 };
 
 // A path chip: C5's file tab at that line, in the space of the chip's session, on its machine (P5 O6 M4); with none, in the

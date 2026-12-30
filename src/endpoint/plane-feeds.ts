@@ -75,6 +75,7 @@ import { InventoryFeeds, type InventoryFeedsContext } from './inventory-feed';
 import type { RemoteChannel } from './channels';
 import { readerOf, withReading } from './readers';
 import { dispatchAs, type EndpointServices } from './services';
+import type { MachineSaysFeeds } from './machine-says';
 import { SheetFeeds } from './sheet-feed';
 import { NO_RECORDS, type RecordSource } from './sources';
 import { namesSession, type Plane, type SessionSubscription, type Subscription } from './subscriptions';
@@ -111,6 +112,8 @@ export type PlaneFeedsContext = {
   /** RW9 F1: who may ask for a folder, and this machine's ref (the `folder` feed); absent, nobody. */
   folderAsker?: FolderFeedsContext['folderAsker'];
   machine?: FolderFeedsContext['machine'];
+  /** RW11 H1: the `machine` feed's keeper; absent, none is served. */
+  says?: MachineSaysFeeds;
   bindings?: SheetBindingSource;
   records?: Pick<RecordSource, 'record'>;
   recheckRetryMs?: readonly number[];
@@ -188,6 +191,7 @@ export class PlaneFeeds implements Plane {
   readonly #channel: ChannelFeeds;
   readonly #sheet: SheetFeeds;
   readonly #folder: FolderFeeds;
+  readonly #says: MachineSaysFeeds | undefined;
   /** P5 O8 M6a: the index's revision the latest `session.changed` carried, which a member's own update doesn't move. */
   #revision = 0;
 
@@ -199,6 +203,7 @@ export class PlaneFeeds implements Plane {
     this.#sheet = new SheetFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, log: ctx.log, backlogBytes: ctx.backlogBytes, ...sheet });
     this.#artifacts = new ArtifactsFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, artifacts: ctx.artifacts, leases: ctx.leases, log: ctx.log, backlogBytes: ctx.backlogBytes });
     this.#inventory = new InventoryFeeds({ browser: ctx.browser, backlogBytes: ctx.backlogBytes });
+    this.#says = ctx.says;
     this.#folder = new FolderFeeds({ folderAsker: ctx.folderAsker, machine: ctx.machine, backlogBytes: ctx.backlogBytes });
     this.#channel = new ChannelFeeds({ dispatch: ctx.dispatch, ranks: ctx.ranks, cursors: ctx.cursors, log: ctx.log, backlogBytes: ctx.backlogBytes });
   }
@@ -209,6 +214,7 @@ export class PlaneFeeds implements Plane {
     if (sub.message.feed === 'browser.inventory' && namesSession(sub)) return this.#inventory.open(sub);
     if (sub.message.feed === 'sheet') return this.#sheet.open(sub);
     if (sub.message.feed === 'folder') return this.#folder.open(sub);
+    if (sub.message.feed === 'machine') return this.#says === undefined ? sub.end('unavailable') : this.#says.open(sub);
     if (sub.message.feed === 'attention' || !namesSession(sub)) return this.#attention.open(sub);
     const open: Open = { sub, seq: 0, bounds: null, held: new Map(), files: null, heldFiles: [], reads: 0, told: Promise.resolve(), telling: 0, stated: { said: {}, last: '', standing: { working: false, again: false }, point: { working: false, again: false }, tries: 0 }, fates: { working: false, again: false, owner: false, on: false, owed: false } };
     this.#open.set(sub, open);
@@ -227,6 +233,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.close(sub);
     this.#sheet.close(sub);
     this.#folder.close(sub);
+    this.#says?.close(sub);
   }
 
   stop(): void {
@@ -242,6 +249,7 @@ export class PlaneFeeds implements Plane {
   /** P5 O7 M5c: the members' rights were read again (a `caps` refresh): the `artifacts` feeds' ranks read again. */
   rightsMoved(): void {
     this.#artifacts.rightsMoved();
+    this.#says?.accessMoved();
   }
 
   /** A record changed or a new head came (P5 O7 M6): the machine feeds' cuts, worked out again. */
@@ -251,6 +259,7 @@ export class PlaneFeeds implements Plane {
     this.#channel.accessChanged();
     this.#sheet.accessChanged();
     this.#folder.accessChanged();
+    this.#says?.recordOrHeadMoved();
     this.standingsMoved();
   }
 

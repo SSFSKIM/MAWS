@@ -7,7 +7,7 @@
 import type { CommandGrades } from '../grades';
 
 export const grades = {
-  'daemon.status': 'list',
+  'daemon.status': 'internal', // RW11 H1: it tells process ids, resting hosts and counts; another machine asks `machine.check`
   'daemon.restart': 'machine-admin',
   'daemon.restartEngineHost': 'machine-admin', // P5 O16 M3b (Interfaces §D): a restart of the machine's engine host, its sessions kept; daemon.restart's grade
   'daemon.endpoint': 'internal',

@@ -149,7 +149,7 @@ Waking or stopping a session from afar (G8), a person's Send (G2, with these wor
 
 ## Outcomes & Retrospective
 
-A sender now reads what is known of its message, from "written here" to "it wrote to you", and is told unasked when it did not arrive. A message whose hand-over was cut off is in the conversation once. Three pull requests: sminos 1.160.0 and 1.161.0, and MAWS's half (wire 3.125, rl2 1.34, `rl2.fates`).
+A sender now reads what is known of its message, from "written here" to "it wrote to you", and is told unasked when it did not arrive. A message whose hand-over was cut off is in the conversation once. Three pull requests: sminos 1.160.0 and 1.161.0, and MAWS's half (`rl2.fates`).
 
 **Played.** `pnpm e2e:rw-fate`: two hosts on one machine with a real hub, real endpoints and real sminos daemons, engines stood in for, on Linux and on a hosted Mac. Every step came as the table says, with the other machine away, the sender off, either endpoint restarted, five kills of the receiving daemon in the middle of a hand-over, read-only, and an older sminos at either end. Forty messages in a burst made six reports of 2.8 kB together; for 30 s at rest nothing was written. MAWS's rows and the reply line went through both routes and a restart of the app in `e2e/remote.spec.ts`.
 

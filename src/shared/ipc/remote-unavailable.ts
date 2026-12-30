@@ -24,6 +24,7 @@
 import { OUTSIDE_ACTS, OUTSIDE_FILES_CAPABILITY, outsideOffer } from '@shared/files/outside';
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { gradeOf } from './grades';
+import { PLACES_CAPABILITY } from '../graph/history-place';
 import { FOLDER_ASKS, type FolderAsk } from './schema/folder';
 import type { CommandName } from './schema';
 
@@ -188,6 +189,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'sheet.list': SHEET_CAPABILITY,
   // RW9 F1: a folder before a chat, through main's adapter (src/main/lane-b/remote-folders.ts); reads, so no ACT_WORDS row
   ...(Object.fromEntries(FOLDER_ASKS.map((name) => [name, folderNeeds(name)])) as Record<FolderAsk, string>),
+  'history.window': PLACES_CAPABILITY,
   'folder.entry': FOLDER_STARTS_CAPABILITY, // RW9 F6
   'folder.write': FOLDER_WRITES_CAPABILITY, // RW9 F3
   // RW9 F5: a terminal in one, through main's adapter (src/main/lane-b/remote-pty.ts)

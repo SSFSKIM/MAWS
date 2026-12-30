@@ -646,6 +646,197 @@ test('a jump into a long session\u2019s history loads the pages back to its text
   expect(harness.consoleErrors()).toEqual([]);
 });
 
+// RW10 (docs/doperpowers/specs/2026-12-30-rw10-g4-long-conversations-design.md, P1 to P5): a place the present doesn’t draw
+// opens as a far window over it, with the way back, and becomes the present again where the reader comes to it. The host
+// is the page’s stand-in (harness/places.ts). Its wheel is the scene’s own, so no input is blocked. Each state is pictured,
+// light and dark, in the test’s output folder.
+test('a place far back in a conversation opens over the present, says what it is and comes back to it', async ({ harness }, testInfo) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const places = (state: Parameters<HarnessApi['places']>[0]) => page.evaluate((given) => (window as unknown as HarnessWindow).__maws_harness.places(given), state);
+  const reach = (n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.reach(turn), n);
+  let pictures = 0;
+  const picture = async (name: string) => {
+    const n = String((pictures += 1)).padStart(2, '0');
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((to) => void (document.documentElement.dataset.theme = to), theme);
+      const path = testInfo.outputPath(`far-${n}-${name}-${theme}.png`);
+      await page.screenshot({ path, scale: 'css', animations: 'disabled' });
+      await testInfo.attach(`${name}, ${theme}`, { path, contentType: 'image/png' });
+    }
+  };
+  const far = page.locator('[data-far]');
+  const present = page.locator('[data-present]');
+  const back = far.locator('.far-now');
+  const bar = page.getByTestId('place');
+
+  const { turns, total } = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  expect(total - turns, 'the present draws the newest part only').toBeGreaterThan(50);
+  await places({});
+
+  // The window: over the present, on the message, which has the focus
+  await reach(20);
+  await expect(far).toHaveAttribute('data-far', 'window');
+  await expect(far.getByRole('heading', { name: 'Earlier in this conversation' })).toBeVisible();
+  await expect(far.locator('[data-landed]')).toBeFocused();
+  await expect(far.locator('[data-landed]')).toBeInViewport();
+  await expect(present).toHaveAttribute('inert', '');
+  await expect(back).toHaveText('Back to now');
+  await settle(page, 300);
+  await picture('window');
+
+  // What is there now, on the way back
+  await places({ wrote: { words: 'Something new was said meanwhile.', heard: true } });
+  await expect(back).toHaveText('New messages');
+  await picture('new-messages');
+  await places({ waits: true });
+  await expect(back).toHaveText('Waiting for you');
+  await picture('waiting');
+  await back.click();
+  await expect(far).toHaveCount(0);
+  await expect(present.getByText('Something new was said meanwhile.')).toBeInViewport();
+  await places({ waits: false });
+
+  // Paged both ways, and a machine that stops answering
+  await reach(40);
+  await expect(far).toBeVisible();
+  const scroller = far.locator('[data-transcript-scroller]');
+  const heightOf = () => scroller.evaluate((element) => element.scrollHeight);
+  const height = await heightOf();
+  await scroller.hover();
+  await expect.poll(async () => (await page.mouse.wheel(0, -500), await heightOf()), { message: 'what came before is read in' }).toBeGreaterThan(height);
+  await places({ up: false });
+  await expect.poll(async () => (await page.mouse.wheel(0, -30_000), await far.locator('[data-far-note]').textContent()), { message: 'the window says it waits' }).toContain('isn\u2019t answering');
+  await picture('paused');
+  await places({ up: true });
+  await expect(far.locator('[data-far-note]')).toHaveText('', { timeout: 15_000 });
+
+  // An agent’s transcript, as history over it
+  await reach(40);
+  await expect(far.locator('[data-landed]')).toBeVisible();
+  await settle(page, 300);
+  const agent = far.locator('.transcript-subagent .transcript-name-link').first();
+  if (!(await agent.isVisible())) await far.locator('.transcript-subagent .transcript-run-line').first().click();
+  await agent.click();
+  await expect(far).toHaveAttribute('data-far', 'agent');
+  await settle(page, 300);
+  await picture('agent');
+  await far.getByRole('button', { name: 'Back to the conversation' }).click();
+  await expect(far).toHaveAttribute('data-far', 'window');
+  await back.click();
+
+  // Where it comes to nothing: words, and nothing opened
+  for (const [why, words] of [
+    ['rewound', 'This message was taken back.'],
+    ['replaced', 'This message was replaced by a later one.'],
+    ['absent', 'This message isn\u2019t in this conversation any more.'],
+    ['not-here', 'This message isn\u2019t in this session\u2019s present conversation.'],
+    ['cleaned', 'is no longer kept on'],
+    ['unavailable', 'This conversation can\u2019t be opened.'],
+  ] as const) {
+    await places({ answers: [why] });
+    await reach(20);
+    await expect(bar).toContainText(words);
+    await expect(far).toHaveCount(0);
+    await picture(why);
+    await bar.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(bar).toHaveCount(0);
+  }
+
+  // On its way, and called off
+  await places({ answers: Array.from({ length: 40 }, () => ({ reading: 0.42 })) });
+  await reach(20);
+  await expect(bar).toContainText('Finding the message \u00b7 42%');
+  await picture('finding');
+  await bar.getByRole('button', { name: 'Cancel' }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(far).toHaveCount(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('a far window is the present again where the reader comes to it, and says so where it can\u2019t be', async ({ harness }, testInfo) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const places = (state: Parameters<HarnessApi['places']>[0]) => page.evaluate((given) => (window as unknown as HarnessWindow).__maws_harness.places(given), state);
+  const reach = (n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.reach(turn), n);
+  const picture = async (name: string) => {
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((to) => void (document.documentElement.dataset.theme = to), theme);
+      const path = testInfo.outputPath(`seam-${name}-${theme}.png`);
+      await page.screenshot({ path, scale: 'css', animations: 'disabled' });
+      await testInfo.attach(`${name}, ${theme}`, { path, contentType: 'image/png' });
+    }
+  };
+  const far = page.locator('[data-far]');
+  const { turns, total } = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 50));
+  const first = total - turns + 1; // the oldest turn the present draws
+  await places({});
+
+  // Read on into the present. At each scroll of the window, before anything answers it, where its rows stand; at each
+  // frame, which of the two is in view. The step from one to the other moves no row by more than a pixel.
+  await reach(first - 2);
+  await expect(far.locator('[data-landed]')).toBeInViewport();
+  await settle(page, 300);
+  await page.evaluate(() => {
+    const seen = { last: {} as Record<string, number>, after: null as Record<string, number> | null, both: 0, none: 0 };
+    (window as unknown as { __seam: typeof seen }).__seam = seen;
+    const tops = (root: Element) => {
+      const scroller = root.querySelector('[data-transcript-scroller]')!;
+      const view = scroller.getBoundingClientRect();
+      return Object.fromEntries(Array.from(scroller.querySelectorAll('[data-row-id]')).map((row) => [row.getAttribute('data-row-id')!, row.getBoundingClientRect()] as const).filter(([, rect]) => rect.height > 0 && rect.bottom > view.top && rect.top < view.bottom).map(([id, rect]) => [id, rect.top]));
+    };
+    const parts = () => ({ far: document.querySelector('[data-far]'), present: document.querySelector<HTMLElement>('[data-present]')! });
+    addEventListener('scroll', () => {
+      const { far } = parts();
+      if (far !== null) seen.last = tops(far);
+    }, true);
+    const frame = () => {
+      const { far, present } = parts();
+      const shown = getComputedStyle(present).visibility === 'visible';
+      if (far !== null && shown) seen.both += 1;
+      if (far === null && !shown) seen.none += 1;
+      if (far === null) return void (seen.after = tops(present));
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  await far.locator('[data-transcript-scroller]').hover();
+  for (let step = 0; step < 200 && (await far.count()) > 0; step += 1) {
+    await page.mouse.wheel(0, 90);
+    await page.waitForTimeout(100);
+  }
+  await expect(far, 'the present took its place').toHaveCount(0);
+  const seam = await page.evaluate(() => (window as unknown as { __seam: { last: Record<string, number>; after: Record<string, number>; both: number; none: number } }).__seam);
+  console.log(`seam: ${JSON.stringify(seam)}`);
+  expect({ both: seam.both, none: seam.none }, 'one of the two in every frame').toEqual({ both: 0, none: 0 });
+  expect(Object.keys(seam.last).length).toBeGreaterThan(0);
+  for (const [id, top] of Object.entries(seam.last)) expect(Math.abs((seam.after[id] ?? Infinity) - top), `${id} stands where it stood`).toBeLessThanOrEqual(1);
+  await picture('handed-over');
+
+  // The present doesn’t have what the record ends with: the window ends with a line that leads there
+  await places({ wrote: { words: 'Only the record has this.', heard: false } });
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.reach('written'));
+  const line = far.getByRole('button', { name: 'The conversation goes on now' });
+  await expect(line).toBeVisible();
+  await expect(far.getByText('Only the record has this.')).toBeInViewport();
+  await picture('goes-on-now');
+  await line.click();
+  await expect(far).toHaveCount(0);
+
+  // One whose session has ended: whose it is and when it ended, and the way back to the session it stands over
+  await places({ ended: { at: '2026-11-02T09:00:00.000Z', title: 'Synthetic work, long done' } });
+  await reach(20);
+  await expect(far).toHaveAttribute('data-far', 'ended');
+  await expect(far.getByRole('heading', { name: 'Synthetic work, long done' })).toBeVisible();
+  await settle(page, 300);
+  await picture('ended');
+  await far.locator('.far-now').click();
+  await expect(far).toHaveCount(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // Prose on a drawn page. A list item that wraps starts its next line under its text, not under its mark, at every depth and
 // for a two-digit number, with the mark inside the column (the items are put in an answer's prose with the classes
 // Streamdown gives them). Then, in a narrow transcript, a long unbreakable token (a path, a URL) wraps instead of scrolling

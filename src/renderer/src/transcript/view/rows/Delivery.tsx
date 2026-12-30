@@ -27,7 +27,7 @@ import { Tip, unavailableClickProps } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
 import { DELIVERY, deliveryHeading } from '../../model/copy';
 import type { Row } from '../../model/rows';
-import { useActions, useRowSession } from '../context';
+import { useGiven, useRowSession } from '../context';
 import { FileIcon } from './icons';
 
 type DeliveryRow = Extract<Row, { kind: 'delivery' }>;
@@ -51,7 +51,8 @@ function FileAction({ words, name, reason, fact, disabled, onPress }: { words: s
 }
 
 function FileLine({ file, appSessionId, actionable }: { file: DeliveryRow['files'][number]; appSessionId: AppSessionId | null; actionable: boolean }) {
-  const actions = useActions();
+  const openArtifact = useGiven('openArtifact');
+  const [openDelivered, revealDelivered] = [useGiven('openDelivered'), useGiven('revealDelivered')];
   const [problem, setProblem] = useState<{ text: string } | null>(null); // a new object per refusal, so each one is shown its full time
   const recorded = actionable ? file.id : null; // E2: the artifact id the name opens; none while pending or refused
   const elsewhere = useElsewhereMachine(appSessionId); // P5 O7 M4
@@ -73,9 +74,9 @@ function FileLine({ file, appSessionId, actionable }: { file: DeliveryRow['files
   return (
     <li className="transcript-delivery-file" data-path={file.path}>
       <Tip content={file.path} description={file.path}>
-        {recorded !== null ? (
+        {recorded !== null && openArtifact !== null ? (
           // E2: a recorded file's name opens its artifact (P3-L M6b)
-          <button type="button" className="transcript-delivery-name transcript-delivery-open" disabled={appSessionId === null} onClick={() => appSessionId && actions.openArtifact(appSessionId, recorded)}>
+          <button type="button" className="transcript-delivery-name transcript-delivery-open" disabled={appSessionId === null} onClick={() => appSessionId && openArtifact(appSessionId, recorded)}>
             {file.name}
           </button>
         ) : (
@@ -85,10 +86,10 @@ function FileLine({ file, appSessionId, actionable }: { file: DeliveryRow['files
         )}
       </Tip>
       <TouchFact className="min-w-0 [overflow-wrap:anywhere]">{file.path}</TouchFact>
-      {actionable && (
+      {actionable && openDelivered !== null && revealDelivered !== null && (
         <span className="transcript-delivery-actions" data-on-hover="">
-          {opensExternally(file.name) && <FileAction words={DELIVERY.openExternally} name={file.name} {...opens} disabled={appSessionId === null} onPress={run(actions.openDelivered)} />}
-          <FileAction words={DELIVERY.reveal} name={file.name} {...reveals} disabled={appSessionId === null} onPress={run(actions.revealDelivered)} />
+          {opensExternally(file.name) && <FileAction words={DELIVERY.openExternally} name={file.name} {...opens} disabled={appSessionId === null} onPress={run(openDelivered!)} />}
+          <FileAction words={DELIVERY.reveal} name={file.name} {...reveals} disabled={appSessionId === null} onPress={run(revealDelivered!)} />
         </span>
       )}
       {actionable && elsewhere !== null && <span className="transcript-delivery-elsewhere">{ELSEWHERE_WORDS.on(elsewhere)}</span>}

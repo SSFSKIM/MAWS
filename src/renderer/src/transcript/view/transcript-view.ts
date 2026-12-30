@@ -4,3 +4,4 @@
 // import Vite warns of.
 export { Transcript } from './Transcript';
 export { TranscriptSlot } from './TranscriptSlot';
+export { FarView } from '../far/FarView'; // RW10: a tab's far window

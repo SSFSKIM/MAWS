@@ -165,6 +165,7 @@ import { inboxSeam } from './inbox-seam'; // the hosted Messages page: the inbox
 import { messageExtras } from './message-seam'; // the hosted store's H5: the message kind, behind MAWS_MESSAGE_STORE
 import { boardOn } from '../services/task-board/on'; // the board's own switch, which the board's kind follows (Node builtins alone)
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
+import { createMachineParts, type MachinePartsDeps } from './machine-parts';
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
 import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b fix round 2; P5 O5 M4
@@ -266,6 +267,7 @@ export interface DaemonOptions {
   // P5 O7 M9: the machine route's resolution for engine.models to an older engine host: the engine's environment (the
   // login-shell capture unless a test brings one) and the managed settings' root (a test's; else `/`)
   routeResolution?: { env?(): Promise<Record<string, string>>; systemRoot?: string };
+  machineParts?: Partial<Pick<MachinePartsDeps, 'run' | 'home' | 'locate' | 'restartToldMs' | 'shell'>>; // RW11 H1: a test's
   // the question sheet's C4 (sheet-page/serve.ts): the bundle's directory (a test's fixture; else beside this build), the
   // login shell's capture, the chunk's load, the clock, the binds, the browsers' file's replace and the timings
   sheetPage?: Partial<Pick<SheetPageOptions, 'bundleDir' | 'shell' | 'load' | 'now' | 'listen' | 'write' | 'timing' | 'sheets'>>; // sheets: a suite that asks nothing of the spine (M3)
@@ -479,6 +481,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   let stopping: Promise<void> | null = null;
   const parked = { 'engine-host': true, 'pty-host': true };
   const noIdleRelease = engineHostIdleReleaseOff({ kind, env, packaged });
+  let machineParts: ReturnType<typeof createMachineParts> | null = null;
   const hosts = createHostSupervisor({
     hosts: {
       // P5 O17 M7 fix 4: the engine host's spawn names mawsd as its spawner (engine-host/spawner.ts); the pty host's does not
@@ -509,6 +512,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     onParked: (host, isParked) => {
       if (host === 'machine') return;
       parked[host] = isParked;
+      machineParts?.moved(host); // RW11 H1
       clocks.hosts({ engine: parked['engine-host'], pty: parked['pty-host'] });
     },
   });
@@ -889,6 +893,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // What the render entries read (the panel's sweep#2): only a connected engine host whose welcome lists no host.render
   // predates rendering; none connected is a cold host, which starts on demand as this build
   const engineHostMayRender = () => hosts.peer('engine-host') === null || engineHostRenders();
+  // RW10 X9: the same of any capability, for what a request may wake it for. Not of one that can't be reached (`crashed`: an
+  // older one that refuses this build among them), where a request is refused at once
+  const engineHostOffers = (capability: string) => hosts.peer('engine-host')?.capabilities.includes(capability) ?? (hosts.snapshot('engine-host').state !== 'crashed' && (PEER_CAPABILITIES.engineHost as readonly string[]).includes(capability));
   const tellAttachment = (attached: boolean): Promise<void> => {
     if (hosts.parked('engine-host')) return Promise.resolve();
     const input = engineHostRenders() ? { attached, render: true } : { attached };
@@ -1732,6 +1739,20 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   let nextHold = 0;
   const endpointChannels = new Map<number, EndpointChannel>();
   const endpointNeeds = new Map<number, () => void>(); // P5 O7 M5b: each open channel's park need, released at its end
+  // RW11 H1: what this machine's parts are, which the endpoint says to another machine. Made here, after the hosts it follows
+  if (platform === 'darwin' || platform === 'linux') {
+    machineParts = createMachineParts({
+      platform,
+      profileDir,
+      build: options.build,
+      env,
+      hosts,
+      shell,
+      baseUrl: (given) => effectiveBaseUrl({ env: given, cwd: null, platform, systemRoot: options.routeResolution?.systemRoot }),
+      log: (line) => log(`[parts] ${line}`),
+      ...options.machineParts,
+    });
+  }
   const services: DaemonServices = {
     machine: { ref, profileDir, stateDir: paths.endpoint, kind },
     async dispatch(host, name, input, client?: ClientRef, reader?: Reader) {
@@ -1838,11 +1859,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     browser: browserFeed, // P5 O17 M6
     clientPort: { serve: (ref, target) => front.serveRemote(ref, target) }, // P5 O7 M5c
     engineHostLists: (capability) => hosts.peer('engine-host')?.capabilities.includes(capability) ?? false, // P5 O7 M8
+    engineHostOffers,
     wakeWaited: async (...args) => {
       const root = await spine.ensure('endpoint');
       return root.wakeWaited ? root.wakeWaited(...args) : 'again';
     },
     channel: spineChannel(spine, log), // P5 O8 M7b: lane A's to-human entries, to the spine's journal (loaded for one if cold)
+    ...(machineParts !== null && { parts: machineParts }),
     log: (line) => log(`[endpoint] ${line}`),
   };
 
@@ -1983,6 +2006,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log(`exiting (${reason})`);
       for (const server of servers) server.close(); // no new client
       await sheetPage.stop(); // the question sheet's C4: its listeners and connections, bounded (STOP_MS), before the endpoint's
+      machineParts?.stop();
       heldWatch?.stop(); // MAWS #974
       undeliveredWatch?.stop();
       sessionFates.stop(); // RW10 G7

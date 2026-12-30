@@ -8,7 +8,7 @@
 // routing class can never be satisfied by a rank. O1 compares no grades; O10 defines the comparison.
 //
 // P5 O2 M5 (a rubric line beside O1 M4's, settled with O10): a main-only command is `internal` unless a remote caller
-// reaches it through the endpoint, in which case it takes its effect's grade (`daemon.status` is `list`, `daemon.restart`
+// reaches it through the endpoint, in which case it takes its effect's grade (`daemon.restart`
 // `machine-admin`; grades/daemon.ts).
 import type { NAMES, Namespace } from './names';
 import { grades as artifacts } from './grades/artifacts';
@@ -105,6 +105,7 @@ const NAMESPACE_GRADES = {
   pulls, // pull requests
   messages, // the Inbox
   fleet, // the Fleet page
+  history: 'view', // RW10 X9
   folder, // RW9 F1
 } as const satisfies { readonly [N in Namespace]: NamespaceGrades<CommandsOf<N>> };
 

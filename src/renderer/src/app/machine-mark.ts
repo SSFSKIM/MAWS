@@ -19,10 +19,11 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { linkFault, linkingWords, removedWords, type HubAccess, type LinkWhy } from '@shared/machine/condition';
 import { phaseOf, showsOffline } from '@shared/machine/link-phase';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { ipc } from '../ipc/client';
-import { useHubAccess, type HubAccess } from '../stores/hub-access';
+import { useHubAccess } from '../stores/hub-access';
 import { useMachines, type MachinesStore } from '../stores/machines';
 import { machineName } from '../stores/org-projects';
 
@@ -38,34 +39,11 @@ export interface MachineMark {
   words: string | null; // RW4: the phase's words with what is known to keep the link down; null while it is up
 }
 
-/** RW4: what is known, on this side, to keep a machine's link down. */
-export interface LinkWhy {
-  here: boolean; // this Mac has no network
-  incompatible: boolean; // the machine last answered in a protocol this build doesn't speak (MachineState's `incompatible`)
-  hub: HubAccess | null; // the hub's word to this Mac, whose relay is the machine's other route; null for a machine it doesn't carry
-}
-const NOTHING_KNOWN: LinkWhy = { here: false, incompatible: false, hub: null };
-
-/** O-39's words for a phase; null for up. */
-export function phaseWords(phase: LinkPhase, machine: string, why: LinkWhy = NOTHING_KNOWN): string | null {
-  if (phase === 'up') return null;
-  if (phase !== 'removed') {
-    if (why.here) return 'This Mac is offline';
-    if (why.incompatible) return `Connecting to ${machine} got an answer this MAWS can’t read. MAWS may need an update on one of the two Macs`;
-  }
-  switch (phase) {
-    case 'connecting':
-      return `Connecting to ${machine}…`;
-    case 'reconnecting':
-      return `Reconnecting to ${machine}…`;
-    case 'offline':
-      if (why.hub === 'expired') return `${machine} doesn’t answer directly, and this Mac’s hub sign-in has expired. Sign in again in Settings`;
-      if (why.hub === 'denied') return `${machine} doesn’t answer directly, and the hub no longer admits this account`;
-      if (why.hub === 'unreachable') return `Neither ${machine} nor the hub answers`;
-      return `${machine} doesn’t answer`; // what was tried: whether the machine is on, nobody here knows
-    case 'removed':
-      return removedWords(machine);
-  }
+/** O-39's words for a phase, with RW4's reasons, as @shared/machine/condition words them; null for up. */
+export function phaseWords(phase: LinkPhase, machine: string, why?: LinkWhy): string | null {
+  const fault = linkFault(phase, machine, why);
+  if (fault === null) return linkingWords(phase, machine);
+  return fault.presses.includes('hub-sign-in') ? `${fault.words}. Sign in again in Settings` : fault.words;
 }
 
 // O-39's table is one rule for main and the window (the Decision Log's ruling of 2026-11-13): it lives under src/shared/
@@ -179,7 +157,8 @@ export const machineChipText = (mark: MachineMark): string | null => (mark.offli
 export const MACHINE_OFFLINE = 'machine offline'; // P5 §8's words for a greyed row
 
 // P5 O7 M2: why a row is greyed, in its words: the machine removed this device, or it is offline.
-export const removedWords = (name: string): string => `This Mac is no longer allowed on ${name}`;
+export { removedWords };
+export type { LinkWhy };
 export const greyWords = (mark: Pick<MachineMark, 'name' | 'refusal'>): string => (mark.refusal === 'removed' ? removedWords(mark.name) : MACHINE_OFFLINE);
 
 /** When an offline machine was last seen: when its link went down, as the roster says; null where that is not known. */
