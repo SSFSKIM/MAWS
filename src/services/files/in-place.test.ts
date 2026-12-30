@@ -80,6 +80,15 @@ describe('a start after a save was cut off', () => {
     expect(endings).toEqual([{ op: 'op-1', saved: false, hash: sha(was) }]);
   });
 
+  it('goes back too where all of it was written, and only putting it on the disk had failed', async () => {
+    await cut(was, text('n', 9000), text('n', 9000));
+    renameSync(join(dir, kept()[0]!), join(dir, kept()[0]!.replace('.save', '.back')));
+    await start();
+    expect(readFileSync(file)).toEqual(was);
+    expect(endings).toEqual([{ op: 'op-1', saved: false, hash: sha(was) }]);
+    expect(kept()).toEqual([]);
+  });
+
   it('leaves a file another program has written since, keeps nothing of it, says nothing of the save, and names no path in the log', async () => {
     const left = Buffer.concat([text('n', 4096), text('o', 904), Buffer.from('someone’s line\n')]);
     await cut(was, text('n', 9000), left);
