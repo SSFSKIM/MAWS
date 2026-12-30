@@ -103,10 +103,10 @@ describe('an act', () => {
     for (const { opId } of [first, second]) expect(h.flows[h.sent.findIndex((m) => m.t === 'query' && m.opId === opId)]).toEqual(history);
   });
 
-  it('queries a save after rollback without sending the final part again', async () => {
+  it.each([['files.writePart', 'rl2.save-parts'], ['session.fork', 'rl2.worktree-fork']])('queries %s after rollback without sending it again', async (action, requires) => {
     const h = await harness();
-    h.channel.peer.push('rl2.save-parts');
-    const handle = h.table.act({ action: 'files.writePart', args: { appSessionId: 'app-1' }, requires: 'rl2.save-parts', executor: 'machine', atOnce: true }, null);
+    h.channel.peer.push(requires);
+    const handle = h.table.act({ action, args: { appSessionId: 'app-1' }, requires, executor: 'machine', atOnce: true }, null);
     expect(h.acts()).toHaveLength(1);
     h.drop();
     h.channel.peer = ['rl2.executor.machine'];

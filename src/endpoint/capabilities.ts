@@ -226,6 +226,7 @@ export const LATER_CAPABILITIES = [
   'rl2.folds', 'rl2.dynamic-sign-in', // RW10 G10: conversation summaries and consent through the asking Mac
   'rl2.composer-acts', // at dispatch the engine host must list engine.composerActs (actions.ts)
   'rl2.add-directory',
+  'rl2.worktree-fork',
 ] as const;
 
 export const ENDPOINT_CAPABILITIES = [...FIRST_CAPABILITIES, ...LATER_CAPABILITIES] as const;
