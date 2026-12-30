@@ -135,11 +135,11 @@ for (const carrier of ['direct', 'relay'] as const) {
         await expect(cancel).toBeVisible({ timeout: 15_000 });
         await expect.poll(() => opened().length).toBe(index + 1);
         const redirect = new URL(new URL(opened()[index].split(' ')[1]).searchParams.get('redirect_uri')!);
-        expect(redirect.hostname).toBe('127.0.0.1');
+        expect([redirect.protocol, redirect.hostname, redirect.pathname]).toEqual(['http:', '127.0.0.1', '/callback']);
         if (index === 0) {
           await picture('dynamic-consent');
-          expect((await fetch(redirect.href + '?code=fixture&state=fixture')).status).toBe(200);
-          await expect(row).toContainText(/Signed in|Connected/i, { timeout: 15_000 });
+          expect((await fetch(redirect.href + '?code=fixture&state=fixture', { redirect: 'error' })).status).toBe(200);
+          await expect(row).toContainText('Signed in · connected here', { timeout: 15_000 });
         } else {
           await cancel.click();
           await expect(row).toContainText(/cancelled/i, { timeout: 15_000 });
