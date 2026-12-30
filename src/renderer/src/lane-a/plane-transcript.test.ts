@@ -159,6 +159,61 @@ describe('the main transcript through the session plane', () => {
     expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
   });
 
+  describe('a walk back to a message older than what is loaded (RW10 P9)', () => {
+    const anchorOf = (rows: readonly SessionBodies['row']['row'][]) => {
+      const row = rows.find((each) => each.type === 'assistant' && (each.message as { content: Array<{ type: string }> }).content[0]!.type === 'text')!;
+      return { messageUuid: row.uuid as never, blockIndex: 0 };
+    };
+    const answerWhenAsked = async (script: LiveItem[], cut: number, limit: number) => {
+      for (let answered = 0; answered < plane.current.asked.length; answered++) {
+        plane.send('rows', rowsBefore(script, cut, String(plane.current.asked[answered]!.before), limit));
+        await settle();
+        await settle();
+      }
+    };
+
+    it('lands on it, however many pages it takes, and says it is on its way', async () => {
+      const script = scriptOf(recording.session, null);
+      plane.snapshot(script, script.length, 3);
+      await settle();
+      const message = anchorOf(rowsOf(script)).messageUuid;
+      const reaching = store.getState().reachMessage(controller.key, { messageUuid: message });
+      expect(store.getState().entries[controller.key]!.reach).toMatchObject({ phase: 'loading' });
+      await answerWhenAsked(script, script.length, 4);
+      expect(plane.current.asked.length).toBeGreaterThan(1);
+      expect(await reaching).toBe('landed');
+      expect(store.getState().entries[controller.key]!.jump?.rowId).toMatch(/^text:/);
+      expect(store.getState().entries[controller.key]!.reach).toBeUndefined();
+    });
+
+    it('says the message is in none of it only once all is read, and ends when the reader gives up', async () => {
+      const script = scriptOf(recording.session, null);
+      plane.snapshot(script, script.length, 3);
+      await settle();
+      const reaching = store.getState().reachMessage(controller.key, { messageUuid: 'none' as never });
+      await answerWhenAsked(script, script.length, 40);
+      expect(controller.state.getState().more).toBe(false);
+      expect(await reaching).toBe('missing');
+
+      controller.close();
+      unmount();
+      plane = new FakePlane(PROJECT, metas);
+      store = createTranscriptStore();
+      controller = new PlaneTranscript({ plane, sessionKey: 'mini/sess-1', target: TARGET, store });
+      controller.open();
+      unmount = mount(controller, store);
+      plane.snapshot(script, script.length, 3);
+      await settle();
+      const given = store.getState().reachMessage(controller.key, { messageUuid: 'none' as never });
+      store.getState().stopReach(controller.key);
+      expect(await given).toBe('stopped');
+      const asked = plane.current.asked.length;
+      plane.send('rows', rowsBefore(script, script.length, String(plane.current.asked[0]!.before), 4));
+      await settle();
+      expect(plane.current.asked).toHaveLength(asked);
+    });
+  });
+
   /** Rows as the plane sends them (newest first) with the oldest one carried again, newer than its first place. */
   const withOldestTwice = <R,>(rows: readonly R[]): R[] => [...rows.slice(0, -2), rows.at(-1)!, ...rows.slice(-2)];
 

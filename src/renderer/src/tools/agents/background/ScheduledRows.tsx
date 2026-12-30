@@ -14,7 +14,7 @@ import type { TurnId } from '../../../transcript/model/rows';
 import type { SessionRecord } from '@shared/graph/session';
 import { formatClock, formatDayTime, formatShortDate, formatWeekdayClock } from '@shared/app/date-format';
 import { useTranscriptStore } from '../../../transcript';
-import { cellId } from '../../../transcript/model/keys';
+import { goToCall } from '../../../transcript/far/go';
 import { BACKGROUND_COPY, SCHEDULED_COPY } from '../copy';
 import { formatAgo, formatIn } from '../model/elapsed';
 import { createdCrons, cronHistoryActivity, scheduledRows, sessionCrons, type ScheduledRow } from '../model/scheduled';
@@ -76,11 +76,7 @@ export function ScheduledSection({ appSessionId, session, live, visible, expande
   const error = file?.status === 'error' ? file.message : null;
   if (rows.length === 0 && error === null) return null;
   const open = (row: ScheduledRow) => {
-    if (!row.link) return;
-    const cell = cellId.tool(row.link.toolUseId);
-    // A creating turn older than what is loaded: its pages first (a jump into history, the bar saying so)
-    if (row.link.messageUuid !== null) void useTranscriptStore.getState().reachMessage(appSessionId, { messageUuid: row.link.messageUuid, cell, turnId: row.link.turnId });
-    else useTranscriptStore.getState().jumpTo(appSessionId, cell, { align: 'center', turnId: row.link.turnId });
+    if (row.link) goToCall(appSessionId, row.link);
   };
   return (
     <Group id="scheduled" heading={BACKGROUND_COPY.scheduled(rows.length)} expanded={expanded} onToggle={onToggle}>

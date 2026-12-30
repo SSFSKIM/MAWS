@@ -1,5 +1,6 @@
 // The transcript harness's automation surface, `window.__maws_harness` (C6 execution document, "Replay stub, synthetic
 // fixtures and harness"); Playwright drives the harness through it. Types only, so the e2e project can import them.
+import type { PlaceGone } from '@shared/graph/history-place';
 import type { PaneKey } from '../transcript/view/pane-controls';
 
 export interface HarnessMetrics {
@@ -32,10 +33,14 @@ export interface HarnessApi {
   // The long-transcript window: the fixture as a long session's disk history, opened on its newest window, each older
   // page `delayMs` away (paged.ts); `turns` how many of its `total` turns the open drew
   loadPaged(fixture: string, delayMs: number): Promise<HarnessLoad & { turns: number; total: number }>;
-  // A jump to the first text of the fixture's `n`-th turn, as an attention item's mark makes one (the store's
-  // `reachMessage`), or to a message in none of its history (`'missing'`); not awaited
-  reach(n: number | 'missing'): void;
+  // The one way to a place (RW10), to the first text of the fixture's `n`-th turn, as an attention item's mark makes one, or
+  // to a message in none of its history (`'missing'`), or to the last one `places` wrote (`'written'`); not awaited. The page's machine is an older peer, whose present is
+  // walked back, until `places`
+  reach(n: number | 'missing' | 'written'): void;
   rowOfText(n: number): string | null; // the row the n-th turn's first text is drawn in, null while it is not loaded
+  // RW10: from the first call on, the session shown is in a conversation its machine serves places of (harness/places.ts),
+  // and the transcript stands in what a tab wraps it in; each call then changes what is so there
+  places(state?: PlaceState): Promise<void>;
   // UX wave U1b (Proof 3, ruling A2): the loaded fixture's question calls in reading order, each with the row it is drawn
   // in, its turn (1-based, as `scrollToTurn` counts) and whether the person dismissed it (else it is an asynchronous
   // question left open); and `raise`, which makes an asynchronous one a waiting request of the transcript's session, as a
@@ -51,6 +56,16 @@ export interface HarnessApi {
   // keyboard's argument), on that transcript; throws while it has not opted in. A scene's keys never reach the menu, so
   // a scene stands for the key through this
   key(id: PaneKey): void;
+}
+
+export interface PlaceState {
+  /** What the next asks get, one each, before the conversation's own answer. */
+  answers?: (PlaceGone['why'] | 'unavailable' | { reading: number })[];
+  up?: boolean; // whether the machine answers at all
+  ended?: { at: string; title: string } | null;
+  /** A turn written now: in the session, which hears it, or in the conversation's record alone. */
+  wrote?: { words: string; heard: boolean };
+  waits?: boolean; // a question of the session's
 }
 
 export interface HarnessQuestion {

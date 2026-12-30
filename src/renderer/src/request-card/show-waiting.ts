@@ -27,6 +27,7 @@ import { currentSet, floatingPane } from '../stores/layout-model';
 import { useNotices } from '../stores/notices';
 import { sideInView } from '../stores/spaces';
 import { registeredActions } from '../transcript/view/registry';
+import { leaveFar } from '../transcript/far/store';
 import { waitingViewsOf, whenWaitingViewMounts } from '../transcript/view/waiting-view';
 
 const GONE_COPY = 'That request is no longer waiting';
@@ -85,6 +86,7 @@ export function showWaiting(appSessionId: AppSessionId, attentionId: AttentionId
   }
   const question = questionOfItem(id);
   if (question !== null) return registeredActions().openSheet(appSessionId, question.questionId, question.session); // board 940: its own record
+  leaveFar(appSessionId); // RW10 P5: what waits is the present's, never a far window's
   // The caller's visit is drawn first: a transcript the visit takes away (the session as a guest where the person came from)
   // leaves, and one it brings is asked below, or waited for.
   flushSync(() => {});

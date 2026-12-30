@@ -3,8 +3,8 @@
 // words stand where the finished detail has something else as high, or over the end of a list that scrolls, so nothing
 // around it moves when the rest is here. A picture or a file change is not drawn until then: half of one shows nothing.
 import type { ReactNode } from 'react';
-import { LARGE, LEFT_OUT } from '../../model/copy';
-import { savedCopyOf } from '../../model/keys';
+import { LARGE, LEFT_OUT, LEFT_OUT_THERE } from '../../model/copy';
+import { isFarKey, savedCopyOf } from '../../model/keys';
 import type { Cell } from '../../model/rows';
 import { remoteMachineName } from '../../../lane-a/remote-session';
 import { QuietSpinner } from '../../../ui/spinner';
@@ -32,13 +32,14 @@ function Beginning({ cell, rest }: { cell: Cell; rest: ReactNode }) {
   }
 }
 
-/** Of a saved copy: what the call was given and gave was not kept, and nothing here can bring it. */
+/** Of a saved copy: what the call was given and gave was not kept, and nothing here can bring it; of a far window: it is past what an answer carries. */
 export function LeftOutDetail() {
-  const session = savedCopyOf(useTranscriptContext().storeKey);
+  const { storeKey } = useTranscriptContext();
+  const session = savedCopyOf(storeKey);
   return (
     <div className="transcript-large" data-testid="left-out">
       <div className="transcript-spill">
-        <span>{LEFT_OUT(session === null ? 'its machine' : remoteMachineName(session))}</span>
+        <span>{isFarKey(storeKey) ? LEFT_OUT_THERE : LEFT_OUT(session === null ? 'its machine' : remoteMachineName(session))}</span>
       </div>
     </div>
   );
