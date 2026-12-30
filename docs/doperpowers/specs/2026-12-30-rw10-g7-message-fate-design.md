@@ -11,11 +11,10 @@ After this work an agent, and the person reading its conversation, can say of ea
 ## Progress
 
 - [x] (2026-12-30) Approved baseline `2c3aa59b5f` by the coordinator, with three additions; architectural review folded.
-- [ ] sminos: once in the conversation (its own pull request).
-- [ ] sminos: the fate is read, asked for and told (readers).
-- [ ] sminos: the receiving machine reports (writers).
-- [ ] MAWS: the words and the parser; then the later steps on the sent message, here and from another machine.
-- [ ] Acceptance played; review at `high`; Outcomes written.
+- [x] (2026-12-30) sminos 1.160.0: once in the conversation (doperpowers #1102).
+- [x] (2026-12-30) sminos 1.161.0: the fate is read, asked for and told, and the receiving machine reports (doperpowers #1103).
+- [x] (2026-12-30) MAWS: the words and the parser, and the later steps on the sent message, here and from another machine.
+- [x] (2026-12-30) Acceptance played between two hosts; reviews at `high`; Outcomes written.
 
 ## What is there today
 
@@ -61,9 +60,9 @@ What makes each word safe to act on:
 
 - A refusal by the recipient's machine because its session isn't the sender's to reach is never reported, and never noted as anything that could be.
 - The report is written by the recipient's session *to* the sender's, through the same choice of audience as any message (`stream_for`). If that session could not write to the sender now, or the message had an audience and the report's would be wider, nothing is written. The endpoint judges it again when it signs. A report signed just before its session was closed can still reach the log, like anything that session said last; the next rule keeps the sender from being told of it.
-- The sender's machine judges once more each time it answers or tells: could this session send to that one now, by the test a new message has to pass? If not, only what the sender's own side knows is said: `kept`, `left`, or the hub's refusal. A session the sender may not reach, one that closed to them afterwards and one that is gone then answer alike, and like one that never answered: `kept` or `left`, "nothing is known since".
+- The sender's machine judges once more each time it answers or tells: could this session send to that one now, by the test a new message has to pass? Where another session continues the sender and hears the notice in its place, the question is asked for that one. If not, only what the sender's own side knows is said: `kept`, `left`, or the hub's refusal. A session the sender may not reach, one that closed to them afterwards and one that is gone then answer alike, and like one that never answered: `kept` or `left`, "nothing is known since".
 - The hub's refusal stays what it is, `undelivered` with `not-reachable`, the same for a hidden and a missing session. So there are two answers, and the hub's acceptance decides between them: hidden, closed or missing when the hub judged the message is `not-reachable`; hidden, closed or gone after it had taken it is `left`. Within each the causes read alike.
-- A report carries no code about the session. `held` goes bare. The reason is taken, at the moment it is told, from what the recipient's machine already publishes about the stopped session, and only where both sessions have the same owner. What `say` prints at once for a session known to be held follows the same rule. The codes a report does carry are about the message or the machine: `read-only`, `ended`, `lost`, `failed`.
+- A report carries no code about the session. `held` goes bare. The reason is taken, at the moment it is told, from what the recipient's machine already publishes about the stopped session, and only where both sessions have the same owner. What `say` prints at once for a session known to be held follows the same rule, on this machine too. The codes a report does carry are about the message or the machine: `read-only`, `ended`, `lost`, `failed`.
 - Where another session continues the recipient, each of the two speaks for itself: what one said is told only while the sender could write to that one, and is believed only from a machine that signs for that one.
 - A machine that is silent is said to be silent. No answer names sleep, and none is inferred.
 
@@ -106,7 +105,7 @@ A message given up on stays given up: a session that moves to another machine is
 
 - At once, for a session on another machine: `planner: written here, on its way to mini; not known yet whether it arrives`. Once a call, after the recipients: ``note: `sminos fate atlas/51c2a9d0:12` says what became of it; you are told if mini says it did not arrive``. A session known to be held keeps today's sentence.
 - Asked: `sminos fate <project>/<ref>` for one message (a ref can name one in each audience a sender writes under; all of the sender's that it names are given, each with its time and first words, and `--json` has the full position as `id`); `sminos fate` alone for this session's messages of the last day that are neither entered nor answered, and for those that did not arrive or are held as far back as they are kept, since a notice names only the first of several. It answers for the session it runs in alone. One line a recipient: what is known, since when, and, where there is one, what the agent can do next. For example: `planner on mini: left this machine 14:02; nothing is known since. Sent again it may arrive twice.` `--json` gives the fates as above.
-- Unasked: one notice for each message that is known not to have arrived, or that is held though the sender wasn't told so when it was sent. It goes by the way of today's notice of the hub's refusal, which becomes one of these: to the sender's session while that is live, several in one frame, no answer wanted, waking no one. What couldn't be told within a day is said once in the text sminos writes at the session's next start, for the 14 days the evidence is kept: three lines at most, and `sminos fate` for the rest. A crash at the moment of telling may repeat one notice; none is dropped for it. Arrivals, answers and passing waits are never told unasked.
+- Unasked: one notice for each message that is known not to have arrived, or that is held though the sender wasn't told so when it was sent. It goes by the way of today's notice of the hub's refusal, which becomes one of these: to the sender's session while that is live, several in one frame, no answer wanted, waking no one. It waits for that session for the 14 days the evidence is kept; the text sminos writes at the session's next start says the same sooner, once: three lines at most, and `sminos fate` for the rest. Nothing is said not to have arrived while its machine will still try again. A crash at the moment of telling may repeat one notice; none is dropped for it. Arrivals, answers and passing waits are never told unasked.
 - Within one machine `sent` stays; `sminos fate` answers for these too, from the evidence itself.
 
 ### In MAWS
