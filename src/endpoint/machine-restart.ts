@@ -36,8 +36,11 @@ export type StopsResult = { ok: true; output: Stops } | { ok: false; code: strin
 type Step = () => StopsResult | Promise<Step>;
 type Terminal = Extract<StopsItem, { kind: 'terminal' }>;
 
-/** What there is to press: `ends`, whose terminals go, `unknown` those of a part that can't be asked. `older`: it can't be handed over. */
-type Fault = { id: string; ends: 'none' | 'told' | 'unknown'; older: boolean };
+/**
+ * What there is to press: `ends`, whose terminals go, `unknown` those of a part that can't be asked. `older`: it can't be
+ * handed over. `quiet`: it is handed over at a quiet moment, said also of one that rests by now, which nobody learns.
+ */
+type Fault = { id: string; ends: 'none' | 'told' | 'unknown'; older: boolean; quiet?: true };
 
 const refused = (code: RestartRefusal | string): EffectResult => ({ ok: false, error: { code } });
 const inOrder = (items: StopsItem[]): StopsItem[] => {
@@ -115,18 +118,6 @@ export class MachineRestart {
     }
   }
 
-  /**
-   * Whether `member` is told of a terminal in an older service, for `machine.check` to say beside its statement: only
-   * where `machine.stops` would answer. Null once what that was read under stands no more.
-   */
-  async olderTerminals(member: string): Promise<() => boolean | null> {
-    const ranks = await this.#ctx.ranks(member);
-    const renew = this.#ctx.renew();
-    const older = () => renew !== null && this.#fault('terminals', renew)?.ends === 'told';
-    const held = ranks.holdsRight('machine-admin') && ranks.holdsRight('shell') && older() ? await renew!.terminals() : null;
-    return () => (!ranks.current() ? null : held !== null && this.#ctx.closed() === null && older() && this.#told(held, ranks, undefined).length > 0);
-  }
-
   #answer({ of, chats }: StopsInput, ranks: SessionRanks, renew: MachineRenew | null, held: HeldTerminal[] | null): Stops {
     const terminals = held === null ? [] : this.#told(held, ranks, chats);
     const { held: all, whole } = this.#ctx.sessions();
@@ -150,7 +141,7 @@ export class MachineRestart {
       return { can: 'yes', start: this.#word(of, fault, stops), ...asked, stops: inOrder(stops), goesOn: inOrder(sessions), known: { stops: fault.ends === 'none' || (fault.ends === 'told' && whole && placed), goesOn: whole } };
     }
     const why = fault.older ? 'older' : renew.room();
-    return { can: why ?? 'yes', ...(why === null && { start: this.#word(of, fault, []) }), ...asked, stops: [], goesOn: inOrder([...sessions, ...terminals]), known: { stops: true, goesOn: whole && known } };
+    return { can: why ?? 'yes', ...(why === null && { start: this.#word(of, fault, []) }), ...asked, ...(fault.quiet && { quiet: true }), stops: [], goesOn: inOrder([...sessions, ...terminals]), known: { stops: true, goesOn: whole && known } };
   }
 
   /**
@@ -167,7 +158,7 @@ export class MachineRestart {
     }
     const closed = this.#ctx.chatsClosed();
     if (closed === null || closed.by === null || (stands.is === 'runs' ? stands.id !== closed.by : stands.is !== 'rests')) return null;
-    return { id: `closed ${closed.by}`, ends: 'none', older: stands.is === 'runs' && !stands.handsOver };
+    return { id: `closed ${closed.by}`, ends: 'none', older: stands.is === 'runs' && !stands.handsOver, quiet: true };
   }
 
   /** The terminals the member is told of: those of a session they may view, and of the chats they named, under the right to terminals. */

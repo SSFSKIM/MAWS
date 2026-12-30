@@ -41,6 +41,7 @@ export const StopsSchema = z.object({
   can: z.enum(['yes', 'nothing', 'no-room', 'no-write', 'older']),
   start: word.optional(),
   asked: z.literal(true).optional(), // a press on that part is out and hasn't happened yet; with a fault only
+  quiet: z.literal(true).optional(), // it happens at the next quiet moment: a side question that waits and a sign-in under way may end
   stops: z.array(ItemSchema),
   goesOn: z.array(ItemSchema),
   known: z.object({ stops: z.boolean(), goesOn: z.boolean() }),

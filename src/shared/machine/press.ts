@@ -2,7 +2,7 @@
 // (src/main/machines/presses.ts), the window draws them and ./condition words them. What crosses to the machine is
 // ./restart's.
 import * as z from 'zod';
-import { StopsSchema, type RestartPart, type StopsItem } from './restart';
+import { StopsSchema, type RestartPart, type Stops, type StopsItem } from './restart';
 
 export const RESTART_PRESSES = ['restart-chats', 'restart-terminals', 'end-older-terminals'] as const;
 export type RestartPress = (typeof RESTART_PRESSES)[number];
@@ -21,6 +21,9 @@ export const NOT_YET = ['no-room', 'no-write', 'older'] as const;
 export const PressedSchema = z.strictObject({ press: z.enum(RESTART_PRESSES), at: z.string(), stands: z.enum(PRESS_STANDS), why: z.enum(NOT_YET).optional() });
 export type Pressed = z.infer<typeof PressedSchema>;
 
+/** What an answer for the terminals' part says of terminals that run on in an older service, where that part is well; null: it doesn't say. */
+export const olderIn = ({ can, stops, known }: Stops): boolean | null => (stops.length > 0 ? can === 'yes' : known.stops ? false : null);
+
 /** What stops or goes on, as the window is told it: each by the id the machine itself has for it, which is no address here. */
 const NamedSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('session'), session: z.string() }),
@@ -36,7 +39,7 @@ export const namedOf = (item: StopsItem): Named => {
 
 /** What a press would stop, as main asked it. `question`: what the restart names, held by main; null: there is nothing to press. */
 export const StopsAnswerSchema = z.discriminatedUnion('answered', [
-  z.strictObject({ answered: z.literal(true), question: z.string().nullable(), can: StopsSchema.shape.can, stops: z.array(NamedSchema), goesOn: z.array(NamedSchema), known: StopsSchema.shape.known }),
+  z.strictObject({ answered: z.literal(true), question: z.string().nullable(), can: StopsSchema.shape.can, quiet: StopsSchema.shape.quiet, stops: z.array(NamedSchema), goesOn: z.array(NamedSchema), known: StopsSchema.shape.known }),
   z.strictObject({ answered: z.literal(false), why: z.string() }),
 ]);
 export type StopsAnswer = z.infer<typeof StopsAnswerSchema>;

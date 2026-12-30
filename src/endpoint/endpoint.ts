@@ -1147,7 +1147,6 @@ export class Endpoint implements EndpointModule {
       turnsAt: () => (this.#org?.ready ? this.#org.actionsUntil() : null),
       sminos: () => this.rl10.sminosHere(),
       chatsClosed: () => this.#engineHostLedger !== null,
-      olderTerminals: (member) => this.restarts.olderTerminals(member),
       now: this.deps.now,
       log,
     });
