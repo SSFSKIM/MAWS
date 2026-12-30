@@ -250,10 +250,23 @@ describe('sminos', () => {
     expect(await part(a, 5)).toEqual({ is: 'down', why: 'not-connected', version: '2.151.0' });
   });
 
+  it('a connection nobody saw still makes the earlier missing installation old news', async () => {
+    const { f, parts } = await machine();
+    const a = await openRemote(f, org.a1, org.A);
+    parts.set({ sminos: { installed: false, running: false, version: null, looked: LOOKED } });
+    expect((await check(a)).facts?.parts.sminos?.is).toBe('missing');
+    const s = await sminos(f, [laneAMember()], []);
+    s.close();
+    await until(() => !f.endpoint.rl10.connected, 'sminos gone');
+    await feed(a);
+    expect(await part(a, 1)).toEqual({ is: 'unknown' });
+  });
+
   it('names its version and what it can do; gone and back as it was is told to nobody, back with less at once', async () => {
     const { f, parts } = await machine();
     const a = await openRemote(f, org.a1, org.A);
     parts.set({ sminos: { installed: false, running: false, version: null, looked: LOOKED } });
+    await check(a);
     let s = await sminos(f, [laneAMember()], ['record', 'locations']);
     await feed(a);
     const before = await part(a, 1);
