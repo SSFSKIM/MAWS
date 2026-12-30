@@ -120,6 +120,8 @@ Rows are named alike in both forms: a prompt, a reply, a thought, a call and a t
 
 A record that cannot be read, or that is provisional and names someone, proves nothing. A named owner is never replaced by the machine's owner. Shares and visibility are not looked at: a share ended with its session. Being the machine's administrator is not owning it.
 
+**sminos's half is a read of what it has already recorded.** Asked for one conversation by its id, it states whether the session ended, whether its record is final, provisional, missing or unreadable, and whom the record names. It makes, renews and repairs no record for the ask. It answers MAWS's endpoint on the same machine alone; the endpoint judges, and passes on nothing of the statement but the conversation itself, to a reader of rule 3. It ships with a version of its own and lands before MAWS reads it.
+
 **Reading wakes nothing and lists nothing.** No engine of the session starts, no session is resumed, no member or listing is made, and nothing is written to the session's records. MAWS's own reading process may be started for it, as for any read today. There is no command that lists ended conversations; one is reached by a place.
 
 **What the search is told.** The host can say of its older conversations `covered` or `not covered`, for G5 to show; a machine where sminos knows of further configuration folders is `not covered`. It says it for the machine, never for a conversation, and it gives no count: a member who may not read one is not told that it exists.
