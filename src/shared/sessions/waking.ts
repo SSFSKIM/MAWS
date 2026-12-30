@@ -54,6 +54,7 @@ export const undeliveredWhy = (status: unknown): WakingWhy => (typeof status ===
 
 /** What wasn't done, of the acts that belong to a launch or to a conversation at rest. */
 const NOT: Readonly<Record<string, string>> = {
+  'connectors.signInDynamicServer': 'Not signed in',
   'session.acquire': 'Not started', 'session.send': 'Not sent', 'session.steer': 'Not sent', 'session.stopTask': 'Not stopped',
   'maws.ask.answer': 'Not answered', 'maws.pane.answer': 'Not answered', 'session.sideQuestion': 'Not asked', 'side.question.clear': 'Not cleared',
   'session.rewind': 'Not rewound', 'session.rewindFiles': 'Files not restored', 'session.reloadPlugins': 'Not reloaded', 'session.mcpReconnect': 'Not reconnected',
@@ -81,7 +82,7 @@ export const WAKES_AT_REST: ReadonlySet<string> = new Set([
 export const LAUNCH_ACTS: ReadonlySet<string> = new Set([
   'session.queue.edit', 'session.queue.promote', 'session.queue.setPaused', 'session.queue.hold', 'session.queue.remove',
   'session.steer.cancel', 'session.steer.sendNow', 'session.stopTask', 'maws.ask.answer', 'maws.pane.answer', 'side.question.clear',
-  'session.forget', 'session.setKeep', 'session.generateTitle',
+  'session.forget', 'session.setKeep', 'session.generateTitle', 'connectors.signInDynamicServer',
 ]);
 /**
  * The acts a window says what it showed for. A Stop and an answer carry their own, and a person's message is its record's

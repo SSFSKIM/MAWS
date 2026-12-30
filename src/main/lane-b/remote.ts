@@ -1707,6 +1707,14 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (answer.ok) laneNow(link, app)?.session.read({ app: answer.value as CommandOutput<'session.appEvents'> });
       return answer;
     }
+    // Consent is a machine-admin act, but the server comes from this launch. Keep the pin through the browser round trip.
+    if (name === 'connectors.signInDynamicServer') {
+      const pressed = laneNow(link, String(fields.appSessionId))?.session.context();
+      if (!pressed || ctx.shown?.launch == null) return failure('internal', notPressedWords(name, ENDED_SINCE(link.name)), { refusal: 'not-live' });
+      if (pressed.launchId !== ctx.shown.launch) return startedAgain(link, name);
+      if (pressed.engineSessionId !== ctx.shown.conversation) return failure('internal', notPressedWords(name, wakingWords('moved', link.name)), { refusal: 'moved' });
+      return connectors.dispatch(link, name, { ...fields, pressed }, ctx.client);
+    }
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8

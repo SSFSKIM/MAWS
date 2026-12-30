@@ -1772,31 +1772,44 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     const l = await lab({ endpoint: { services } });
     l.a.roster();
     const appSessionId = 'app-1';
-    l.host.add(appSessionId);
+    const { launchId, engineSessionId } = l.host.add(appSessionId);
+    if (engineSessionId === null) throw new Error('expected a running conversation');
     l.place(appSessionId);
+    await opened(l.a, appSessionId, launchId);
+    const shown = { launch: launchId, conversation: engineSessionId };
+    const pins: unknown[] = [];
     const relayed = createRelayedCallbacks();
     const names = ['plugin:demo:docs', 'notes'];
     const callbacks: string[] = [];
     const service = startSignIn({
       bus: { ...l.f.spine.bus, emit: (name, payload) => (l.host.emitMachine(name, payload), true) },
-      host: { call: (async (name: string, input: { callbackUrl: string; redirectUri: string }) => {
+      host: { call: (async (name: string, input: { callbackUrl: string; redirectUri: string; pressed?: unknown }) => {
+        if (name !== 'session.mcpStatus') pins.push(input.pressed);
         if (name === 'session.mcpStatus') return { ok: true, value: { mcpServers: names.map((n) => ({ name: n, scope: 'dynamic', transport: 'http', config: { type: 'http', url: 'https://demo.example/mcp' }, status: n === names[0] && callbacks.length ? 'connected' : 'needs-auth' })) } };
         if (name === 'session.mcpAuthenticate') return { ok: true, value: { ok: true, answer: { authUrl: 'https://demo.example/consent?redirect_uri=' + encodeURIComponent(input.redirectUri), requiresUserAction: true, callbackExpected: true, redirectScheme: 'custom', state: 'state' } } };
         if (name === 'session.mcpOAuthCallback') callbacks.push(input.callbackUrl);
         return { ok: true, value: { ok: true } };
       }) as never },
       onSessionStatus: () => () => {}, onHostLost: () => () => {}, onHostStreaming: () => () => {}, hostStreaming: () => true,
-      sessions: async () => [{ appSessionId, process: 'ready', cwd: '/repo' }],
+      hostPinsSignIn: () => true,
+      sessions: async () => [{ appSessionId, process: 'ready', cwd: '/repo', launchId, engineSessionId }],
       port: front.port, listen: async () => { throw new Error('listener on wrong machine'); }, relayed, machine: 'mini',
     });
     cleanups.push(() => service.stop());
     l.f.spine.handle('connectors.callback', (input, { client }) => relayed.answer(client, input as never));
-    const begin = (name: string) => l.a.cmd('connectors.signInDynamicServer', { appSessionId, name }) as Promise<{ opId: string }>;
+    const begin = (name: string) => l.a.cmd('connectors.signInDynamicServer', { appSessionId, name }, { shown }) as Promise<{ opId: string }>;
     const member = await l.device('mac2', { member: 'B' });
-    expect((await member.route('connectors.signInDynamicServer', { appSessionId, name: names[0] })).ok).toBe(false);
+    l.f.records.set({ lane: 'B', session: engineSessionId, owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, appSessionId);
+    await opened(member, appSessionId, launchId);
+    for (const name of names) {
+      expect(await member.route('connectors.signInDynamicServer', { appSessionId, name }, { shown })).toMatchObject({ ok: false, error: { issues: { refusal: 'grade' } } });
+      expect(await l.a.route('connectors.signInDynamicServer', { appSessionId, name }, { shown: { ...shown, launch: 'previous' } })).toMatchObject({ ok: false, error: { issues: { refusal: 'context' } } });
+    }
     expect(l.a.opened).toEqual([]);
     for (const [index, name] of names.entries()) {
+      const confirmations = l.a.confirmed.length;
       const { opId } = await begin(name);
+      expect(l.a.confirmed.length).toBe(confirmations + 1);
       await until(() => l.a.opened.length > index, 'the consent URL here');
       const redirect = new URL(new URL(l.a.opened[index]).searchParams.get('redirect_uri')!);
       expect(redirect.hostname).toBe('127.0.0.1');
@@ -1808,7 +1821,10 @@ describe('O4’s surfaces across machines (P5 O7 M5c)', { timeout: 30_000 }, () 
     }
     expect(callbacks).toHaveLength(1);
     expect(callbacks[0]).toContain('code=test');
-    expect(l.a.confirmed.length).toBeGreaterThan(0);
+    expect(pins).toEqual(Array(4).fill({ launchId, engineSessionId })); // authenticate twice, callback and reconnect once
+    l.f.services.engineHostOffers = () => false;
+    const older = await l.device('mac3');
+    expect(older.link.peerCapabilities()).not.toContain('rl2.dynamic-sign-in');
   });
 
   it('completes a Connect through the device’s own loopback listener, the consent’s redirect relayed to the machine, sealing the grant there', async () => {

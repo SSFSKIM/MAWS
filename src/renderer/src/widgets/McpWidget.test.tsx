@@ -11,6 +11,7 @@ import { project, record, remoteRow } from '../../../../test/support/builders';
 import { useMachines } from '../stores/machines';
 import { addressOf } from '@shared/machine/address';
 import type { PreloadBridge } from '@shared/ipc/schema';
+import { connectPressedOn } from '../sessions/pressed-on';
 import { heard, resetSignIns } from '../customize/connectors/sign-in';
 import { useSessions } from '../stores/sessions';
 import { accessibleDescription } from '../test-support/accessible-text';
@@ -330,8 +331,7 @@ describe('toggleView: the switch from the read, never from the outcome', () => {
 
 // UX wave U11a M8 (§A, "Who offers Sign in"): a dynamic row that needs a sign-in, a plugin's (`plugin:<plugin>:<server>`)
 // or one of MAWS's own list, both `dynamic` in mcp_status (P1), offers Sign in through `connectors.signInDynamicServer`
-// by its name; `claudeai` and the managed scopes are signed in nowhere a session reaches. For a session on another
-// machine the control is drawn disabled with U9's sentence until U11f; a file-scope row beside it keeps its Sign in.
+// by its name; `claudeai` and the managed scopes are signed in nowhere a session reaches.
 describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
   const PLUGIN = 'plugin:fx-plugin:fx-oauth';
   const REMOTE = addressOf(OTHER_MACHINE, BARE);
@@ -365,7 +365,12 @@ describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
     for (const name of ['fx-claude', 'fx-managed', 'fx-enterprise', long]) expect(within(await row(name)).queryByRole('button', { name: `Sign in to ${name}` }), name).toBeNull();
   });
 
-  it('signs in a remote plugin and a configured server beside it', async () => {
+  it('pins a remote plugin to the launch shown and cancels its browser sign-in on that machine', async () => {
+    const stop = connectPressedOn();
+    const targets = new Map<string, unknown>();
+    const bridge = window.maws as PreloadBridge;
+    window.maws = { ...bridge, invoke: (name, input, target) => (targets.set(name, target), bridge.invoke(name, input, target)) } as PreloadBridge;
+    backend.script('connectors.signInCancel', () => ({ cancelled: true }));
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
     useSessions.setState({ engine: new Map([[REMOTE, { ...backend.status(BARE), appSessionId: REMOTE }]]), listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, BARE), appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
     backend.script('session.mcpStatus', () => ({ mcpServers: [dynamicServer(PLUGIN), server('tickets', 'needs-auth')] }));
@@ -383,7 +388,17 @@ describe('the Connectors dialog’s Sign in for a dynamic connector', () => {
       fireEvent.click(file);
       await waitFor(() => expect(backend.calls.filter((c) => c.command === 'connectors.signInServer')).toHaveLength(1));
       expect(sent()).toEqual([{ name: PLUGIN, appSessionId: BARE }]);
+      const { launchId, engineSessionId } = backend.status(BARE);
+      expect.soft(targets.get('connectors.signInDynamicServer')).toEqual({ machine: OTHER_MACHINE, shown: { launch: launchId, conversation: engineSessionId } });
+      const event = { opId: 'op-d', name: PLUGIN, reason: null, message: null, where: null };
+      act(() => heard({ ...event, state: 'waiting_callback' }, Date.now(), OTHER_MACHINE));
+      fireEvent.click(await within(await row(PLUGIN)).findByRole('button', { name: 'Cancel' }));
+      expect(targets.get('connectors.signInCancel')).toEqual(OTHER_MACHINE);
+      expect(backend.calls.find((c) => c.command === 'connectors.signInCancel')?.input).toEqual({ opId: 'op-d' });
+      act(() => heard({ ...event, state: 'cancelled' }, Date.now(), OTHER_MACHINE));
+      expect(within(await row(PLUGIN)).queryByRole('button', { name: 'Cancel' })).toBeNull();
     } finally {
+      stop();
       useSessions.setState({ listed: new Map(), listedMachines: new Set() });
     }
   });

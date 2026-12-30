@@ -538,7 +538,7 @@ export const OFFERS: Offers = {
     'connectors.signInCancel': machineAdmin,
     // P5 O7 M8: Sign in from a session's MCP widget, the server named as the engine reports it (no entry file)
     'connectors.signInServer': machineAdmin,
-    'connectors.signInDynamicServer': { ...machineAdmin, accepts: (input) => isFields(input, ['appSessionId', 'name', 'entry', 'callback']) && input.callback !== undefined },
+    'connectors.signInDynamicServer': { ...machineAdmin, accepts: (input) => isFields(input, ['appSessionId', 'name', 'entry', 'callback', 'pressed']) && input.callback !== undefined && input.pressed !== undefined },
     'artifacts.grantConnectorTool': machineAdmin,
     'artifacts.revokeConnectorTool': machineAdmin,
     // A consent's redirect relayed from this device's loopback listener (`list`), run by the flow its own channel armed

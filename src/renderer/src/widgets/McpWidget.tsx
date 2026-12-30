@@ -33,7 +33,7 @@ import { serverKey, signInViewOf, usedEntries } from '../customize/connectors/pr
 import { useCustomizationInventory } from '../customize/inventory';
 import { InventoryState } from '../customize/InventoryState';
 import type { CustomizationServer } from '@shared/ipc/schema/customization';
-import { signInKeyOf, signInMachineOf, signsInDynamic, startSignInByName, startSignInDynamic, useSignIns, type SignInServer } from '../customize/connectors/sign-in';
+import { cancelSignIn, signInKeyOf, signInMachineOf, signsInDynamic, startSignInByName, startSignInDynamic, useSignIns, type SignInServer } from '../customize/connectors/sign-in';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M5
 import { useSessions } from '../stores/sessions';
 import { useCommand } from '../ipc/query';
@@ -199,16 +199,18 @@ function useSignIn({ server, appSessionId, cwd, readAt }: { server: McpServerVie
   const unavailable = useRemoteUnavailable(appSessionId, target?.scope === 'dynamic' ? 'connectors.signInDynamicServer' : 'connectors.signInServer');
   if (target === null) return { button: null, line: null };
   const live = { status: server.status, error: server.error };
-  const line = record === null ? null : (signInViewOf({ live, liveRead: readAt === null ? null : { appSessionId, at: readAt }, posture: null, last: record, transport: null })?.text ?? null);
+  const view = record === null ? null : signInViewOf({ live, liveRead: readAt === null ? null : { appSessionId, at: readAt }, posture: null, last: record, transport: null });
   const button =
-    server.status === 'needs-auth' ? (
+    target.scope === 'dynamic' && view?.cancel && record ? (
+      <TextButton onClick={() => cancelSignIn(record.event.opId, record.appSessionId)}>{CONNECTORS.cancel}</TextButton>
+    ) : server.status === 'needs-auth' ? (
       <UnavailableButton reason={unavailable}>
         <button type="button" aria-label={CONNECTORS.signInName(server.name)} onClick={() => void (target.scope === 'dynamic' ? startSignInDynamic({ name: target.name }, null, appSessionId) : startSignInByName({ ...target, scope: target.scope }, appSessionId))} className={SIGN_IN}>
           {CONNECTORS.signIn}
         </button>
       </UnavailableButton>
     ) : null;
-  return { button, line: line || null };
+  return { button, line: view?.text || null };
 }
 const SIGN_IN = `shrink-0 rounded-sm px-1 text-ui-sm text-accent outline-accent hover:bg-bg-hover focus-visible:outline-2 ${UNAVAILABLE_LOOK}`;
 
