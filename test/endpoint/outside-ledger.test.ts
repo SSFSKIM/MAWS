@@ -6,6 +6,8 @@
 //   conversion as a failed outcome holding `issues.refusal: 'not-kept'`) and runs nothing, and its query answers `done`
 //   (that the file holds none of the bytes answered is src/services/machine-ops.test.ts's);
 // - a save's text and sealed action are not kept.
+import { createHash } from 'node:crypto';
+import { SaveParts } from '../../src/services/files/save-parts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,6 +88,30 @@ describe('a read and a listing, met again', () => {
 });
 
 describe('a save', () => {
+  it('never finishes an outside save under another engine session at the very same destination', async () => {
+    const { a, f } = await setup();
+    const saves = new SaveParts();
+    const head = Buffer.alloc(2 * 1024 ** 2, 97);
+    const sha256 = createHash('sha256').update(head).update('b').digest('hex');
+    const send = (offset: number, data: string) => run(a, a.device.action({
+      machine: f.ref, action: 'files.writeOutsidePart',
+      args: { appSessionId: APP, path: '/same', real: '/same', expectedHash: 'a'.repeat(64), part: { id: 'transfer-00000001', sha256, bytes: head.length + 1, offset, data } },
+    }));
+    f.spine.handle('files.writeOutsidePart', (input, context) => {
+      const { part, ...target } = input as import('@shared/ipc/schema').CommandInput<'files.writeOutsidePart'>;
+      const answer = saves.take(context.op!, target, part);
+      return typeof answer === 'string' ? { status: 'ok', hash: sha256 } : answer;
+    });
+    try {
+      expect(await send(0, head.toString('base64'))).toMatchObject({ state: 'done', result: { status: 'more' } });
+      f.spine.set(APP, 'other-engine', { appId: APP });
+      f.records.set({ lane: 'B', session: 'other-engine', owners: [org.A], access: 'private' }, APP);
+      expect(await send(head.length, 'Yg==')).toMatchObject({ state: 'failed' });
+    } finally {
+      saves.dispose();
+    }
+  });
+
   it('leaves neither its text nor its sealed action in the ledger’s file; a choice keeps its action', async () => {
     const { a, action, ledger } = await setup();
     await run(a, action('files.writeOutside'));

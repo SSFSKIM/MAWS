@@ -118,6 +118,9 @@ export const FOLLOW_STATES = ['backfilling', 'following', 'reloading', 'stopped'
 // the file's inode, a digest of the file's head and of the bytes just before the offset, and whether it has produced a
 // block yet (the next block's separator). The index stores it with the text and offers it back on the next pass; the
 // host resumes only when the file still agrees with it, and otherwise reads from byte 0 (`from` 0 in the answer).
+// The start in this page of a message's text, its public id (null where absent) and the assistant block when known.
+const SearchSpanSchema = z.union([z.tuple([z.number().int().nonnegative(), z.string().nullable()]), z.tuple([z.number().int().nonnegative(), z.string(), z.number().int().nonnegative()])]);
+export type SearchSpan = z.infer<typeof SearchSpanSchema>;
 export const SearchCheckpointSchema = z.strictObject({ offset: z.number().int().nonnegative(), ino: z.string(), head: z.string(), started: z.boolean() });
 export type SearchCheckpoint = z.infer<typeof SearchCheckpointSchema>;
 
@@ -125,7 +128,7 @@ export const commands = {
   'fs.sessionText': {
     input: z.strictObject({ sessionId: SessionIdSchema, cursor: z.string().optional(), resume: SearchCheckpointSchema.optional() }),
     // `from`: the byte offset the pass started at (0 for a full pass); `checkpoint`: on the last page, where it ended
-    output: z.strictObject({ text: z.string().max(128 * 1024), cursor: z.string().nullable(), size: z.number(), mtimeMs: z.number(), from: z.number().int().nonnegative().optional(), checkpoint: SearchCheckpointSchema.optional() }),
+    output: z.strictObject({ text: z.string().max(128 * 1024), cursor: z.string().nullable(), size: z.number(), mtimeMs: z.number(), from: z.number().int().nonnegative().optional(), checkpoint: SearchCheckpointSchema.optional(), spans: z.array(SearchSpanSchema).optional() }),
     owner: 'engine-host',
   },
   'fs.state': { input: z.void(), output: FsStateSchema, owner: 'engine-host' },

@@ -148,6 +148,20 @@ useLayout.subscribe((state, before) => {
   endFarOf((tab) => was.has(tab) && !now.has(tab));
 });
 
+/** A search hit in text indexed before places. Its one extra read belongs to the same Cancel and tab lifetime. */
+export async function locatePlace(tab: AppSessionId, machine: MachineRef, query: string, locate: string): Promise<void> {
+  stopGoing(tab);
+  const stop = () => { going.delete(tab); setFar(tab, { going: null }); };
+  going.set(tab, { stop });
+  setFar(tab, { said: null, going: { is: 'finding', share: null } });
+  const result = await ipc.invoke('session.search', { query, places: true, locate, ...(machine !== ipc.localMachine && { terminal: true }) }, { machine }).catch(() => null);
+  if (going.get(tab)?.stop !== stop) return;
+  stop();
+  const place = result?.ok && result.value.hits.find((hit) => hit.appSessionId === tab)?.place;
+  if (place) void goToPlace({ tab, machine, place });
+  else setFar(tab, { said: { why: result?.ok ? 'absent' : 'unavailable', machine, open: null } });
+}
+
 export function goToPlace(way: WayTo): Promise<Arrival> {
   const { tab } = way;
   stopGoing(tab);

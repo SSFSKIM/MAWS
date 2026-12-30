@@ -64,6 +64,8 @@
 "commands.files.watch.input":[".appSessionId AppSessionId"],
 "commands.files.write.input":[".appSessionId AppSessionId"],
 "commands.files.writeOutside.input":[".appSessionId AppSessionId"],
+"commands.files.writeOutsidePart.input":[".appSessionId AppSessionId"],
+"commands.files.writePart.input":[".appSessionId AppSessionId"],
 "commands.fleet.channel.input":[".appSessionId AppSessionId"],
 "commands.fleet.fate.input":[".appSessionId AppSessionId"],
 "commands.fleet.write.input":[".appSessionId AppSessionId"],

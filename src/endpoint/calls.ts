@@ -989,7 +989,7 @@ export class Calls {
    * registry's grade on. Every read is made first (the answer, each session's placement by its record, the member's
    * ranks); what it resolves to is the cut, which `execute` takes in the same synchronous step as it sends the answer.
    */
-  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage): Promise<Result | (() => Result)> {
+  async #eachSession(dispatch: EndpointServices['dispatch'], channel: RemoteChannel, m: CallMessage, again = true): Promise<Result | Step> {
     const member = channel.member;
     const filter = Object.hasOwn(EACH_SESSION, m.name) ? EACH_SESSION[m.name] : undefined;
     const grade = filter?.grade ?? gradeOf(m.name);
@@ -1007,6 +1007,10 @@ export class Calls {
     // RW10 X8: each hit is judged on the session its words are of for a device that asked for terminal sessions; one that
     // didn't is answered as before it could, by its record's placements
     const terminals = isObject(asked) && asked.terminal === true;
+    const places = isObject(asked) && asked.places === true;
+    if (isObject(asked) && ((places && !terminals) || (asked.locate !== undefined && !places))) return done({ ok: false, code: 'malformed' });
+    const launches = new Map<string, string | null | undefined>();
+    let scopeStands = () => true;
     if (isObject(asked) && asked.within !== undefined) return done({ ok: false, code: 'malformed' }); // said here alone
     let listed = new Map<string, Placement>();
     try {
@@ -1020,9 +1024,15 @@ export class Calls {
           // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
           // matches takes no place among the hits and shows in no answer
           const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(ranks, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
+          for (const { session } of pairs) if (session !== null) launches.set(session, ranks.terminal?.(session)?.launch);
+          scopeStands = () => pairs.every(({ app, session }) => {
+            const seen = [listed.get(app) ?? null, ...(heard.get(app) ?? [])];
+            return (session === null || launches.get(session) === ranks.terminal?.(session)?.launch) && whose(ranks, seen, { session }, grade) !== null;
+          });
           input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
+          scopeStands = () => viewed.every((id) => [listed.get(id) ?? null, ...(heard.get(id) ?? [])].every((p) => ranks.holds(p, grade)));
           if (viewed.length <= SESSION_SEARCH_SESSIONS_MAX) input = filter.narrow(input, viewed);
         }
       }
@@ -1052,6 +1062,12 @@ export class Calls {
     return () => {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
+      // Index status describes the whole narrowed scope, not just the hits. A revoked share must not reveal a
+      // pending job even on an empty page. Ask anew once if the set shrank, never return the stale flags.
+      if (m.name === 'session.search' && isObject(output) && (output.indexing || output.incomplete) && !scopeStands()) {
+        if (!again) return { ok: false, code: 'unavailable' };
+        return this.#eachSession(dispatch, channel, m, false).then((result): Step => typeof result === 'function' ? result : () => result);
+      }
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsSession(ranks, placement, grade) : ranks.holds(placement, grade)));
       // RW10 X8: each hit named by its session's listing, a session once; what names that session at the machine stays there
@@ -1061,7 +1077,14 @@ export class Calls {
           const id = sessionOf(hit);
           if (id === null || !isObject(hit)) continue;
           const session: Whose | null = terminals ? whose(ranks, seen(id), { session: isText(hit.sessionId, 512) ? hit.sessionId : null }, grade) : kept(id) ? { lane: 'B', address: id } : null;
-          if (session !== null && !named.has(session.address)) named.set(session.address, { appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }) });
+          if (session === null || named.has(session.address)) continue;
+          if (terminals && isText(hit.sessionId, 512) && launches.get(hit.sessionId) !== ranks.terminal?.(hit.sessionId)?.launch) continue;
+          if (places && isObject(hit.place) && hit.place.conversation !== hit.sessionId) continue;
+          named.set(session.address, {
+            appSessionId: session.address, snippet: hit.snippet, ...(session.lane === 'A' && { lane: 'A' }),
+            ...(places && isObject(hit.place) && { place: hit.place }),
+            ...(places && isText(hit.locate, 64) && { locate: hit.locate }),
+          });
         }
         return [...named.values()];
       };

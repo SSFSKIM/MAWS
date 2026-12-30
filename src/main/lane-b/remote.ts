@@ -168,6 +168,7 @@ import { createRemoteOutsideFiles } from './remote-outside-files';
 import { createRemoteSheets, SHEET_OVER_LINK, type RemoteSheets } from './remote-sheet';
 import { createRemoteForwards, REMOTE_FORWARDS_TIMING, type RemoteForwards, type RemoteForwardsTiming } from './remote-forward';
 import { createRemotePty, PTY_NAMES, REMOTE_PTY_TIMING, type RemotePtyTiming } from './remote-pty';
+import { saveAcross } from './remote-save';
 import { uploadInParts } from './remote-upload';
 
 export interface RemoteLaneBTiming extends RemoteSessionTiming, RemoteCheckoutTiming, RemotePtyTiming, RemoteForwardsTiming, Omit<RemotePortTiming, 'consentActMs'> {
@@ -353,7 +354,7 @@ export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
 export const MACHINE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'session.acquire',
   // P5 O7 M4: the checkout's writes, an upload's parts and the spawn
-  'files.write', 'files.upload', 'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
+  'files.write', 'files.writePart', 'files.writeOutsidePart', 'files.upload', 'scm.stage', 'scm.unstage', 'scm.discard', 'scm.commit', 'scm.push', 'scm.pr.create', 'scm.remote.cancel',
   'session.spawn',
   // P5 O7 M5c: a page's two lease commands that run the owner's connector tools (`converse` by effect on the artifact);
   // Send to's send and cancel (`manage`); the owner's connections, sign-ins and grants (`machine-admin`, a step-up each)
@@ -499,10 +500,9 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     const result = await base(machine, name, SENDS.has(name) ? withoutResume(input) : input, ctx);
     const app = (input as { appSessionId?: unknown } | null | undefined)?.appSessionId;
     if (name === 'session.get' && typeof app === 'string' && remote(machine) !== null) laneB.replay(machine, app);
-    // P5 O7 M6 fix wave 1: an endpoint older than M6 offers no search; to the renderer's merge it is a machine left out, as
-    // an offline one is
+    // Keep the older error code, but let the palette tell a machine too old to search from a link that went down.
     if (name === 'session.search' && !result.ok && (result.error.issues as { refusal?: unknown } | undefined)?.refusal === 'not-offered' && remote(machine) !== null) {
-      return { ok: false, error: ipcError('host_unavailable', `session.search: machine ${remote(machine)!.name} offers no search`) };
+      return { ok: false, error: ipcError('host_unavailable', `session.search: machine ${remote(machine)!.name} offers no search`, { refusal: 'not-offered' }) };
     }
     return result;
   };
@@ -961,7 +961,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
    * goes on the channel it was pressed on or not at all: the person may let the text go before there is another.
    */
   const save = (link: RemoteLink, name: 'files.write' | 'files.writeOutside' | 'folder.write', fields: Fields) =>
-    answered(link, name, (pending) => machineAct(link, name, fields, now() + timing.sendPendingMs, { pending, atOnce: true }));
+    answered(link, name, (pending) => saveAcross(link, name, fields, () => machineAct(link, name, fields, now() + timing.sendPendingMs, { pending, atOnce: true }), now, timing.sendPendingMs, pending));
 
   /** A send, a Stop or a save answered at its end, or at the pending bound with the name its end is asked by (`outcome`). */
   function answered(link: RemoteLink, name: CommandName, act: (pending: () => void) => Promise<CommandResult<CommandName>>): Promise<CommandResult<CommandName>> {
