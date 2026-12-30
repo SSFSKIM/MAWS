@@ -63,6 +63,7 @@ import { PtyIdSchema } from './pty'; // P5 O6 M1: takeOverPane's ptyId, branded 
 // P2-C start (2026-10-09)
 import { PromptHistoryEventSchema } from '../../graph/events';
 import { SessionCapabilitiesSchema } from './session-capabilities'; // P5 O5 M5
+import { MessageFatesSchema } from '../../sessions/fates'; // RW10 G7
 // P2-C end
 import { ObservedFactsAnswerSchema } from '../../engine/observed-facts'; // P2-A
 import { TELL_TEXT_MAX } from '../../maws/tell'; // the direct tell
@@ -1063,6 +1064,18 @@ const o5Events = {
   'session.capabilitiesChanged': z.strictObject({ appSessionId: AppSessionIdSchema, capabilities: SessionCapabilitiesSchema }), // one session's, at each flip
 } as const satisfies Record<`session.${string}`, z.ZodType>;
 
+// RW10 G7 (X11; docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md, "In MAWS"): what became of the messages
+// the session sent to sessions on other machines, as its own machine knows it, for the session's owner alone. Read for
+// the engine session the machine keeps under this id. Its changes are told while someone follows it: a page until it
+// lets go or ends (`on`; again changes nothing), another machine's app by its `checkout` feed.
+const fatesCommands = {
+  'session.fates': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: MessageFatesSchema, owner: 'machine' },
+  'session.fates.follow': { input: z.strictObject({ appSessionId: AppSessionIdSchema, on: z.boolean() }), output: z.void(), owner: 'machine' },
+} as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+const fatesEvents = {
+  'session.fatesChanged': z.strictObject({ appSessionId: AppSessionIdSchema }),
+} as const satisfies Record<`session.${string}`, z.ZodType>;
+
 // P5 O7 M4 start (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, Interfaces §O; O10's "lane B spawn"): a lane
 // B session started on this machine at another's request, composed by the spine from what the renderer does for a New
 // chat (`session.create`, `.intent.patch`, `.start`) on the machine's own settings. Its input is exactly DX6's spawn fields,
@@ -1198,6 +1211,7 @@ export const commands = {
   ...o10Commands, // P5 O10 M8
   ...o3dCommands, // P5 O3-D
   ...o5Commands, // P5 O5 M5
+  ...fatesCommands, // RW10 G7
   ...o7Commands, // P5 O7 M4
   ...o7m8Commands, // P5 O7 M8
   ...u4aCommands, // UX wave U4a
@@ -1215,5 +1229,6 @@ export const events = {
   ...c10Events, // C10
   ...o3dEvents, // P5 O3-D
   ...o5Events, // P5 O5 M5
+  ...fatesEvents, // RW10 G7
   ...r2Events, // R2
 } as const satisfies Record<`session.${string}`, z.ZodType>;

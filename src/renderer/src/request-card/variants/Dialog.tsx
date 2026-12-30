@@ -13,7 +13,8 @@ import { useLayoutEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ipc } from '../../ipc/client';
 import { startInlineEdit } from '../../composer/resubmit-seam';
-import type { UserRow } from '../../composer/edit-prefill';
+import { useComposerStore } from '../../stores/composer';
+import { newestUserUuid, type UserRow } from '../../composer/edit-prefill';
 import type { MessageUuid } from '@shared/graph/ids';
 import { toast } from '../../stores/notices';
 import { ipcSource, useTranscriptStore } from '../../transcript';
@@ -30,11 +31,13 @@ import type { VariantProps } from './types';
 // view's attachment is shared (counted, already hydrated), and with no holder the key hydrates again from the source.
 // A kept `live` entry alone is not current: the store keeps it after its last holder detaches, and stops following.
 // Board ticket 714: `'none'` where the newest human turn holds no prompt of the person's own (an answer opened it alone).
-async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(UserRow & { messageUuid: MessageUuid }) | 'none' | 'unread' | null> {
+async function captureInitiatingPrompt(appSessionId: AppSessionId): Promise<(UserRow & { messageUuid: MessageUuid; seenCursor: MessageUuid }) | 'none' | 'unread' | null> {
   const read = () => {
     const rows = factRowsOf(useTranscriptStore.getState().entries[appSessionId]) ?? []; // RW5: the prompt of a long turn stands above the first row drawn
     const activity = useTranscriptStore.getState().activity(appSessionId);
-    return opensWithoutPrompt(rows, activity) ? 'none' : initiatingPrompt(rows, activity);
+    if (opensWithoutPrompt(rows, activity)) return 'none' as const;
+    const prompt = initiatingPrompt(rows, activity);
+    return prompt && { ...prompt, seenCursor: newestUserUuid(rows) ?? prompt.messageUuid };
   };
   await useTranscriptStore.getState().attach(appSessionId, ipcSource(appSessionId));
   try {
@@ -68,13 +71,17 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
   const retry = () => !capturing && answer('retry_fallback', `Retry with ${payload.fallbackModel}`);
   const cancel = () => !capturing && answer('cancelled', 'Cancelled');
   const editPrompt = async () => {
+    const editing = useComposerStore.getState().inlineEdits.get(item.appSessionId);
     setCapturing(true);
     const prompt = await captureInitiatingPrompt(item.appSessionId);
     setCapturing(false);
     if (prompt === 'unread') return void toast({ level: 'warning', text: CARD_WORDS.promptNotRead, actions: [], dismissible: true }); // RW5: the request stays, to be answered or tried again
     if (prompt === 'none' || (prompt !== null && !prompt.editable)) return setNotEditable(true); // UX wave U5a, board ticket 714: rows can change between the render and the click
     answer('edit_prompt', 'Edit prompt', () => {
-      if (prompt) startInlineEdit(item.appSessionId, prompt.messageUuid, 'edit'); // ticket 733a: the stored row, by its id
+      // A late confirmation must not overwrite an edit the person began or changed while waiting.
+      const now = useComposerStore.getState().inlineEdits.get(item.appSessionId);
+      if (now && now !== editing) return;
+      if (prompt) startInlineEdit(item.appSessionId, prompt.messageUuid, 'edit', prompt.seenCursor); // ticket 733a: the stored row, by its id
       else toast({ level: 'info', text: 'No prompt to edit', actions: [], dismissible: true });
     });
   };

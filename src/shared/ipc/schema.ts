@@ -356,6 +356,7 @@ export const MACHINE_EVENTS = [
   'render.hostGeneration', // P5 O5 M4: the engine host's link generation, to the render host alone
   'browserEngine.request', // P5 O17 M4: mawsd's request to a session's selected tab engine, posted to that connection alone
   'session.capabilitiesChanged', // P5 O5 M5: the front's own, at each flip of a session's capabilities
+  'session.fatesChanged', // RW10 G7: the front's own, of a session someone follows
   'connectors.watchUpdate', 'connectors.serversChanged', 'connectors.signInChanged', 'delivery.receipt', // P5 O4 M2: the connectors' and delivery's, composed with the spine
   'catalog.engineChanged', // P5 O4 M3: the catalog's machine half, composed with the spine
   'daemon.engineHandover', // P5 O16 M3c fix wave 2: `mawsd`'s engine host update under way (the front's own)

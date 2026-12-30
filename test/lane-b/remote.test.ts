@@ -1287,6 +1287,34 @@ describe('artifacts across machines (P5 O7 M5a)', { timeout: 30_000 }, () => {
     expect(of(l.a, 'session.capabilitiesChanged', 'app-1')).toEqual([{ appSessionId: 'app-1', capabilities: { browser: { available: true } } }]);
   });
 
+  // RW10 G7
+  it('reads what became of a remote session’s messages and hears their changes on its checkout feed, and asks a machine that knows nothing of them nothing', async () => {
+    const l = await lab();
+    l.host.add('app-1');
+    l.place('app-1');
+    const fates = (step: string) => ({ session: 'eng-app-1', messages: [{ id: 'm:1', project: 'atlas', ref: 'ab12cd34:1', at: '2026-12-30T05:01:12.040Z', to: [{ n: 0, session: 's-2', alias: 'planner', step }] }] });
+    let step = 'left';
+    const follows: boolean[] = [];
+    l.f.spine.handle('session.fates', () => fates(step));
+    l.f.spine.handle('session.fates.follow', (input: unknown) => void follows.push((input as { on: boolean }).on));
+    expect(await l.a.cmd('session.fates.follow', { appSessionId: 'app-1', on: true })).toBeUndefined();
+    expect(follows).toEqual([]); // the page's own following asks nothing there
+    expect(await l.a.cmd('session.fates', { appSessionId: 'app-1' })).toEqual(fates('left'));
+    await opened(l.a, 'app-1', 'launch-1');
+    await until(() => of(l.a, 'session.fatesChanged', 'app-1').length === 1, 'the word as the feed’s following begins');
+    expect(follows).toEqual([true]);
+    step = 'entered';
+    l.host.emitMachine('session.fatesChanged', { appSessionId: 'app-1' });
+    await until(() => of(l.a, 'session.fatesChanged', 'app-1').length === 2, 'the change on the checkout feed');
+    expect(await l.a.cmd('session.fates', { appSessionId: 'app-1' })).toEqual(fates('entered'));
+
+    endpointWithout('rl2.fates');
+    const older = await l.device('mac2');
+    const asked = l.host.calls.length;
+    expect(await older.route('session.fates', { appSessionId: 'app-1' })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.host.calls.slice(asked).filter((c) => c.name.startsWith('session.fates'))).toEqual([]);
+  });
+
   it('carries bytes both ways tagged: a version’s state read as a Uint8Array, a 64 KiB asset sealed, verified and written as sent', async () => {
     const l = await lab();
     l.host.artifact(ID, ['app-1']);

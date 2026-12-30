@@ -196,6 +196,8 @@ export type SessionRanks = {
   terminal?(engineSession: string): { launch: string | null } | null;
   /** RW10 X8: whether sminos holds a record of an engine session now, of either lane, or can't be told to hold none; no answer to whether it ever had one. */
   recorded?(engineSession: string): boolean;
+  /** RW10 X8 (earlier.ts): of an engine session sminos has dropped, whether its statement makes it this member's; absent, it makes none. */
+  ended?(engineSession: string): boolean;
   /** X9: prepared only for history reads. No argument means this endpoint. */
   theirsAlone?(machine?: string): boolean;
   /** P5 O7 M5a: whether the member is one of the machine's owners (the `artifact` rule's short cut), while `current`. */

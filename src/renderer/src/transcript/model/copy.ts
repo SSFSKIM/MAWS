@@ -8,6 +8,7 @@ export * from '@shared/transcript/copy';
 import { MCP_TOOL } from './classify';
 import type { BrowserActivity } from '@shared/browser/activity'; // E13
 import { duration } from './time';
+import { fateWords, type FateStep } from '@shared/sessions/fate'; // RW10 G7
 import type { Arrival } from '@shared/engine/arrival-schema'; // UX wave U2
 
 const capitalise = (text: string) => (text.length === 0 ? text : text[0].toUpperCase() + text.slice(1));
@@ -588,9 +589,10 @@ export const LISTING = {
   more: (n: number) => `${n} more`, fewer: 'Show fewer',
   kept: (branch: string | null) => (branch === null ? 'Its work is kept.' : `Its work is kept on ${branch}.`), notKept: 'Its folder was removed.',
 } as const;
-// Whether a message got there, said only where it did not or cannot be told
+// Whether a message got there, said only where it did not or cannot be told; how far one came is `@shared/sessions/fate`'s
+// to word, and `unsure` is of a session's start
 export const MESSAGE = {
-  sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', held: 'held', sentLater: 'sent later', startedLater: 'started later', unanswered: 'the call was never answered',
+  sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', sentLater: 'sent later', startedLater: 'started later', unanswered: 'the call was never answered',
   openNamed: (name: string) => `Open ${name}`, open: 'Show the whole message', both: 'both working', all: 'all working',
   later: (minutes: number) => (minutes < 60 ? `${minutes} min later` : `${Math.floor(minutes / 60)} h later`),
 } as const;
@@ -617,10 +619,22 @@ export const peerMessageCopy = {
   askedTurnOpen: (mode: PeerMode, session: string) => `Asked ${session} to ${mode === 'reply' ? 'reply' : 'send it'} · ${session} sends it at its next tool boundary or when this turn ends`,
   askedLongWait: (mode: PeerMode, session: string) =>
     `Asked ${session} to ${mode === 'reply' ? 'reply' : 'send it'} · ${session} is inside a long tool call; it sends it when that call returns or this turn ends`,
-  forwarded: (mode: PeerMode, session: string) => (mode === 'reply' ? `${session} is replying with SendMessage` : `${session} is sending it with SendMessage`),
-  sent: (mode: PeerMode, session: string) => (mode === 'reply' ? `${session} replied with SendMessage` : `${session} sent it with SendMessage`),
+  // `tool`: the one that sends to the address (`sendingTool`)
+  forwarded: (mode: PeerMode, session: string, tool: string) => (mode === 'reply' ? `${session} is replying with ${tool}` : `${session} is sending it with ${tool}`),
+  sent: (mode: PeerMode, session: string, tool: string) => (mode === 'reply' ? `${session} replied with ${tool}` : `${session} sent it with ${tool}`),
   // E11 W-D: the session's send to the address carried other words than the owner's
-  sentReworded: (mode: PeerMode, session: string) => (mode === 'reply' ? `${session} replied with SendMessage, in its own words` : `${session} sent it with SendMessage, in its own words`),
+  sentReworded: (mode: PeerMode, session: string, tool: string) => `${peerMessageCopy.sent(mode, session, tool)}, in its own words`,
+  // RW10 G7: nothing says that the session was given it: only the call is told of
+  called: (_mode: PeerMode, session: string, tool: string) => `${session} called ${tool}`,
+  calledReworded: (mode: PeerMode, session: string, tool: string) => `${peerMessageCopy.called(mode, session, tool)}, in its own words`,
+  // RW10 G7: less than sent is known of it. The line says what waits on the person: why it is held, and what another send risks
+  recorded: ({ step, machine, why }: { step: FateStep; machine: string | null; why: string | null }): { line: string; why: string | null } => {
+    const words = fateWords({ step }, machine);
+    const reason = why ?? words.why;
+    const said = capitalise(words.text);
+    if (step !== 'held' && step !== 'unknown') return { line: said, why: [reason, words.twice].filter((part) => part !== null).join('; ') || null };
+    return { line: [reason === null ? said : `${said}: ${reason}`, ...(words.twice === null ? [] : [words.twice])].join('; '), why: null };
+  },
   failed: (mode: PeerMode, message: string) => `${mode === 'reply' ? 'Reply' : 'Message'} failed: ${message}`,
 } as const;
 

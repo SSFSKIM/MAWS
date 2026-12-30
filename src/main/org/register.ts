@@ -66,6 +66,8 @@ type OrgCommand =
   | 'org.enroll.start'
   | 'org.enroll.approve'
   | 'org.enroll.cancel'
+  | 'org.enroll.end'
+  | 'org.enroll.effect'
   | 'org.drop.retry'
   | 'org.delegation.create'
   | 'org.delegation.rewrite'
@@ -139,6 +141,8 @@ export function registerOrgHandlers(deps: {
     deps.register('org.enroll.start', () => unenrolled);
     deps.register('org.enroll.approve', () => unsigned);
     deps.register('org.enroll.cancel', () => ({ ok: false, reason: 'not-current', detail: 'MAWS_DEV_ORG is in force' }));
+    deps.register('org.enroll.end', () => ({ ok: false, reason: 'refused', detail: 'MAWS_DEV_ORG is in force' }));
+    deps.register('org.enroll.effect', () => ({ effect: 'unknown', silent: 'hub' }));
     deps.register('org.drop.retry', () => unretried);
     const unhalved: HubHalfResult = { ok: false, reason: 'none', detail: 'MAWS_DEV_ORG is in force' };
     const undelegated: DelegationResult = { ok: false, reason: 'busy', detail: 'MAWS_DEV_ORG is in force', phase: 'refused', stored: false, run: null, rev: 0 };
@@ -176,6 +180,8 @@ export function registerOrgHandlers(deps: {
   deps.register('org.enroll.start', (input, { client }) => service.enrollStart(input, client.id));
   deps.register('org.enroll.approve', (input) => service.enrollApprove(input));
   deps.register('org.enroll.cancel', (input, { client }) => service.enrollCancel(input, client.id));
+  deps.register('org.enroll.end', (input) => service.enrollEnd(input));
+  deps.register('org.enroll.effect', (input) => service.enrollEffect(input));
   deps.register('org.drop.retry', ({ name }) => service.dropRetry(name));
   deps.register('org.delegation.create', (input) => service.delegationCreate(input));
   deps.register('org.delegation.rewrite', (input) => service.delegationRewrite(input));

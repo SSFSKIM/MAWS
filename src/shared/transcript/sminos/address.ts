@@ -52,3 +52,6 @@ export function nameOf(address: Address, given: string | null = null): string {
   if (address.kind === 'agent' && (address.name === 'main' || address.name === 'parent')) return 'its parent';
   return given ?? address.name ?? address.id?.slice(0, 8) ?? address.agent ?? address.written;
 }
+
+/** The tool that sends to an address: a session sminos listed is named by one of its own (`@planner`), which only its MessageAgent reaches. */
+export const sendingTool = (address: string): 'MessageAgent' | 'SendMessage' => (address.startsWith('@') ? 'MessageAgent' : 'SendMessage');

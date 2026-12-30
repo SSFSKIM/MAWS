@@ -40,7 +40,7 @@ import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-p
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
 import { MESSAGES, moveAnsweredAside, moveRecordsAside, moveStoreAside, removeMessagesDirectory, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
-import { ownerEvidence, rememberOwner, type OwnerNote } from './owner-note';
+import { joinOwner, judgedOwner, ownerEvidence, OwnerNoteSchema, rememberOwner, type OwnerNote } from './owner-note';
 import { FleetPaceSchema } from '../fleet/kept';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
@@ -285,6 +285,32 @@ const StoreAnsweredSchema = z
   .strictObject({ v: z.literal(1), of: StoreOfSchema, presses: z.record(z.string().min(1), AnsweredEntrySchema) })
   .refine((file) => answeredCoherent(file.presses), 'a part is not where it belongs');
 
+/**
+ * An enrollment under way (RW11 H3; attempt.ts): its key, its credential and what the state that lists it will leave. The
+ * MAC is the one posted with the key (the pairing secret it was made under is not here); `code` is the code's digest, by
+ * which the same code entered again goes on with this attempt. `chain` is the org's state where the machine's own `org.json`
+ * is of none or of another org, and `owner` what the states read for it, those no longer kept too, said of who owns
+ * the machine (owner-note.ts). `taken` marks the change begun: from there the set is written from this file alone.
+ */
+const AttemptSchema = z.strictObject({
+  version: z.literal(1),
+  id: z.string().min(1),
+  name: z.string().min(1),
+  ref: z.string().min(1),
+  org: z.string().min(1),
+  hub: z.string().min(1),
+  credentials: z.strictObject({ clientId: z.string().min(1), clientSecret: z.string().min(1) }),
+  pins: PinsSchema,
+  machineKey: z.strictObject({ keyId: z.string().min(1), jwk: Jwk, created: Iso }),
+  mac: z.string().min(1),
+  code: Hex64Text,
+  at: Iso,
+  posted: Iso.optional(),
+  chain: OrgSchema.optional(),
+  owner: OwnerNoteSchema.optional(),
+  taken: z.strictObject({ at: Iso, grants: z.boolean() }).optional(),
+});
+
 /** `retire`'s durable record (O14 M1, Interfaces §B): the same signed record and `notAfter` on every rerun. */
 const RetirementSchema = z.strictObject({
   version: z.literal(1),
@@ -365,6 +391,7 @@ export type SheetSessions = z.infer<typeof SheetSessionsSchema>['sheets'];
 export type HandedOffFile = z.infer<typeof HandedOffSchema>;
 export type DelegationFile = z.infer<typeof DelegationSchema>;
 export type ProvisioningFile = z.infer<typeof ProvisioningSchema>;
+export type AttemptFile = z.infer<typeof AttemptSchema>;
 export type RetirementFile = z.infer<typeof RetirementSchema>;
 export type ProjectsKeptFile = z.infer<typeof ProjectsKeptSchema>;
 export type ProjectsHeldFile = z.infer<typeof ProjectsHeldSchema>;
@@ -391,6 +418,7 @@ export const FILES = {
   hosts: 'hosts.json',
   delegation: 'delegation.json',
   provisioning: 'provisioning.json',
+  attempt: 'attempt.json', // RW11 H3: an enrollment under way, and nothing else's
   retirement: 'retirement.json',
   authority: 'records-authority.json',
   handedOff: 'handed-off.json', // P5 O12 M11
@@ -436,6 +464,7 @@ export class EndpointState {
   #delegation: DelegationFile | null = null;
   #provisioning: ProvisioningFile | null = null;
   #retirement: RetirementFile | null = null;
+  #attempt: AttemptFile | null = null;
   #authority: Authority | null = null;
   #projects: ProjectsKeptFile = NO_PROJECTS_KEPT;
   #projectsHeld: ProjectsHeldFile['machines'] = {};
@@ -488,12 +517,14 @@ export class EndpointState {
       const provisioning = read(FILES.provisioning, ProvisioningSchema);
       const retirement = read(FILES.retirement, RetirementSchema);
       const authority = read(FILES.authority, AuthoritySchema);
+      // an attempt is beside the machine in force: one this build cannot read is no reason to refuse that
+      const attempt = checkPrivateFile(join(dir, FILES.attempt), options.uid) ? (AttemptSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.attempt), 'utf8'))).data ?? null) : null;
       const projects = read(FILES.projects, ProjectsKeptSchema);
       const projectsHeld = read(FILES.projectsHeld, ProjectsHeldSchema);
 
-      // A pending provisioning's set may be half written: it is completed from its record, never moved aside.
       const note = rememberOwner(dir, enrollment, org);
-      const alone = provisioning === null && (machineKey === null) !== (ledger === null);
+      // A pending provisioning's set, or a taken attempt's, may be half written: it is completed from its record, never moved aside.
+      const alone = provisioning === null && attempt?.taken === undefined && (machineKey === null) !== (ledger === null);
       const state = new EndpointState(dir, null, alone);
       if (alone) {
         const aside = join(dir, STALE_DIRECTORY(options.now?.() ?? Date.now()));
@@ -525,6 +556,7 @@ export class EndpointState {
       state.#delegation = delegation;
       state.#provisioning = provisioning;
       state.#retirement = retirement;
+      state.#attempt = attempt;
       state.#authority = authority === null ? null : { org: authority.org, hub: authority.hub, recoveryPub: authority.recoveryPub };
       state.#projects = projects ?? NO_PROJECTS_KEPT;
       state.#projectsHeld = projectsHeld?.machines ?? {};
@@ -577,6 +609,10 @@ export class EndpointState {
   /** A provisioning whose write set is not yet complete, or null. */
   get provisioning(): ProvisioningFile | null {
     return this.#provisioning;
+  }
+  /** The enrollment under way (never logged, never sent on), or null. */
+  get attempt(): AttemptFile | null {
+    return this.#attempt;
   }
   /** `retire`'s record while a retirement is under way, or null. */
   get retirement(): RetirementFile | null {
@@ -720,17 +756,42 @@ export class EndpointState {
   /**
    * Writes what an adoption made of the org file held as it began. It runs in the adoptions' queue, as an enrollment's
    * writes do, so the org file stands; the enrollment's listing marker is written outside it, in answer to the head
-   * before, and the owners are then judged again under the record as it is.
+   * before, and the owners are then judged again under the record as it is. `told` runs in the step that writes: nobody
+   * meets the head before those who follow it.
    */
-  async adoptOrg(value: OrgFile, beforePruning?: SignedOrgState[]): Promise<void> {
+  async adoptOrg(value: OrgFile, beforePruning?: SignedOrgState[], told: () => void = () => {}): Promise<void> {
     const { org } = this;
     for (;;) {
-      await this.checkedOwners();
+      const before = (await this.checkedOwners()) ?? (org?.head ? await ownerEvidence(org, {}) : null);
       const { enrollment } = this;
-      const facts = enrollment && (await ownerEvidence(value, enrollment, beforePruning));
+      const facts = await ownerEvidence(value, enrollment ?? {}, beforePruning);
       if (org !== this.org) throw new Error('the org file changed while an org state was adopted onto it');
-      if (enrollment === this.enrollment) return this.setOrg(value, beforePruning, facts?.claims);
+      if (enrollment !== this.enrollment) continue;
+      this.#judgeAttempt(org, before?.claims);
+      this.#judgeAttempt(value, facts.claims, beforePruning);
+      this.setOrg(value, beforePruning, facts.claims);
+      return told();
     }
+  }
+
+  /**
+   * RW11 H3: an attempt on this same org file is judged by the enrollment in force (`rememberOwner`), but where there is
+   * none, or one by another name or ref: then for itself, and what was said stays with it until its enrollment is in force.
+   */
+  #judgeAttempt(org: OrgFile | null, claims?: Awaited<ReturnType<typeof ownerEvidence>>['claims'], states?: SignedOrgState[]): void {
+    const [a, now] = [this.#attempt, this.#enrollment];
+    if (a === null || a.chain !== undefined || (now?.org === a.org && now.ref === a.ref && now.name === a.name)) return;
+    const owner = judgedOwner(a.owner ?? null, a, org, states, claims);
+    if (owner !== null && owner !== a.owner) this.setAttempt({ ...a, owner });
+  }
+  /** Of an attempt whose change has begun: the machine's, though a write of the change failed. */
+  #joinAttempt(): void {
+    if (this.#attempt?.taken !== undefined && this.#attempt.owner !== undefined) this.joinOwner(this.#attempt.owner);
+  }
+
+  joinOwner(said: OwnerNote): void {
+    this.#refuseWrites();
+    this.#ownerNote = joinOwner(this.dir, said);
   }
 
   setOrg(value: OrgFile, beforePruning?: SignedOrgState[], claims?: Awaited<ReturnType<typeof ownerEvidence>>['claims']): void {
@@ -851,6 +912,17 @@ export class EndpointState {
     removeFile(this.dir, FILES.provisioning);
     this.#provisioning = null;
   }
+  setAttempt(value: AttemptFile): void {
+    this.#write(FILES.attempt, AttemptSchema.parse(value));
+    this.#attempt = value;
+  }
+  /** The attempt ended, or its set is written: its file goes, and its key with it. */
+  removeAttempt(): void {
+    this.#refuseWrites();
+    this.#joinAttempt();
+    removeFile(this.dir, FILES.attempt);
+    this.#attempt = null;
+  }
   setRetirement(value: RetirementFile): void {
     this.#write(FILES.retirement, RetirementSchema.parse(value));
     this.#retirement = value;
@@ -909,6 +981,7 @@ export class EndpointState {
   async unenroll(now: number): Promise<{ aside: string; keyIds: string[] }> {
     this.#refuseWrites();
     await this.checkedOwners();
+    this.#joinAttempt();
     // The kept records outlive the enrollment: their marker names its authority, for the next one to compare.
     const authority = this.#authority === null ? this.#enrolledAuthority() : null;
     if (authority !== null) this.#setAuthority(authority);
@@ -931,6 +1004,7 @@ export class EndpointState {
     this.#projectsHeld = {};
     this.#delegation = null;
     this.#provisioning = null;
+    this.#attempt = null;
     this.#retirement = null;
     return { aside, keyIds: [...ids] };
   }
@@ -1038,6 +1112,7 @@ async function privateKeyIds(dir: string): Promise<string[]> {
   const named = (value: unknown) => (typeof value === 'string' && value !== '' ? ids.push(value) : 0);
   named(parsed(FILES.machineKey)?.keyId);
   named((parsed(FILES.provisioning)?.machineKey as { keyId?: unknown } | undefined)?.keyId);
+  named((parsed(FILES.attempt)?.machineKey as { keyId?: unknown } | undefined)?.keyId);
   const jwk = parsed(FILES.delegation)?.privateJwk;
   if (typeof jwk === 'object' && jwk !== null) {
     try {

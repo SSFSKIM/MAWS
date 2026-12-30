@@ -53,7 +53,7 @@ export function fateOfAct(name: string, outcome: ActOutcome, machine: string): F
   if (outcome.state === 'unknown' && outcome.reason === 'closed') return { is: 'later' };
   if (name === WAITED_SEND) return fateOfWaited(outcome, machine);
   if (name === 'laneA.send') return fateOfDelivery({ key: null, ...sendFate(outcome, machine) }, machine);
-  if (name === 'laneA.command') return fateOf(name, { ok: true, value: controlOf(outcome, machine, 'command') } as CommandResult<CommandName>, machine);
+  if (name === 'laneA.command' || name === 'laneA.media') return fateOf(name, { ok: true, value: controlOf(outcome, machine, name === 'laneA.media' ? 'media' : 'command') } as CommandResult<CommandName>, machine);
   if (name === 'laneA.interrupt' || name === 'laneA.answer') {
     const answer = name === 'laneA.answer';
     const control = controlOf(outcome, machine, answer ? 'answer' : 'interrupt');
