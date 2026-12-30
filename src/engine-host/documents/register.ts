@@ -343,9 +343,9 @@ export function registerArtifacts(on: HostOn, emit: HostEmit, client: Pick<HostC
     const store = storeOf();
     return store.readCommitted(() => ({ instructions: store.allSpaceInstructions() }));
   });
-  serve('spaces.setInstructions', async ({ spaceId, text }) => {
+  serve('spaces.setInstructions', async ({ spaceId, text, expectedDigest }) => {
     const store = storeOf();
-    await store.writeCommitted(() => store.setSpaceInstructions(spaceId, text)); // a Space gone is store state too
+    await store.writeCommitted(() => store.setSpaceInstructions(spaceId, text, expectedDigest)); // a Space gone is store state too
   });
 
   const offs: (() => void)[] = [];

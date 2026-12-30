@@ -3,6 +3,7 @@
 // main's index has it (`library.changed`), never before. Each answers the command's value, or the failure with the
 // store's refusal read back (`artifactRefusalOf`: `designSystemInUse {artifactIds}`, `notFound`, …), null when the
 // failure is not the store's (a timeout, an unavailable host).
+import { sha256Hex } from '@shared/composer/sha256';
 import type { ArtifactKind } from '@shared/artifacts/entity';
 import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { AppSessionId } from '@shared/graph/ids';
@@ -62,8 +63,8 @@ export const markArtifactViewed = (artifactId: string, machine: MachineRef, clie
 
 // ---- Spaces ------------------------------------------------------------------------------------------------------------
 
-export const createSpace = (machine: MachineRef, name: string, linkedDir?: string, client: MawsBridge = ipc) =>
-  run(client, 'spaces.create', linkedDir === undefined ? { name } : { name, linkedDir }, spaceOf, { machine });
+export const createSpace = (machine: MachineRef, input: CommandInput<'spaces.create'>, client: MawsBridge = ipc) =>
+  run(client, 'spaces.create', input, spaceOf, { machine });
 export const renameSpace = (machine: MachineRef, spaceId: string, name: string, client: MawsBridge = ipc) => run(client, 'spaces.update', { spaceId, name }, spaceOf, { machine });
 // null: unlinked (its mirror's files are removed by the host)
 export const linkSpaceDirectory = (machine: MachineRef, spaceId: string, linkedDir: string | null, client: MawsBridge = ipc) => run(client, 'spaces.update', { spaceId, linkedDir }, spaceOf, { machine });
@@ -71,9 +72,10 @@ export const linkSpaceDirectory = (machine: MachineRef, spaceId: string, linkedD
 export const deleteSpace = (machine: MachineRef, spaceId: string, client: MawsBridge = ipc) => run(client, 'spaces.delete', { spaceId }, nothing, { machine });
 // UX wave U10b (M9, §E.2): a Space's instructions on its machine ('' removes them), read again once written, so this window
 // shows them whether or not the host's announcement reaches it first.
-export async function setSpaceInstructions(machine: MachineRef, spaceId: string, text: string, client: MawsBridge = ipc): Promise<LibraryActionResult<void>> {
-  const result = await run(client, 'spaces.setInstructions', { spaceId, text }, nothing, { machine });
-  if (result.ok) refreshSpaceInstructions(client, machine);
+export async function setSpaceInstructions(machine: MachineRef, spaceId: string, text: string, base: string, client: MawsBridge = ipc): Promise<LibraryActionResult<void>> {
+  const remote = machine !== client.localMachine;
+  const result = await run(client, 'spaces.setInstructions', { spaceId, text, ...(remote && { expectedDigest: sha256Hex(base) }) }, nothing, { machine });
+  if (result.ok || remote) refreshSpaceInstructions(client, machine);
   return result;
 }
 

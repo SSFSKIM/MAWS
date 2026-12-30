@@ -222,7 +222,21 @@ export function connectLibrary(client: MawsBridge = ipc): () => void {
   // then ask again for the shared rows that are still on screen.
   const offOwners = useMachines.subscribe((next, previous) => {
     for (const machine of new Set(machineOfKey.values())) {
-      if (machine === client.localMachine || ownsSpaces(machine, previous, client.localMachine) === ownsSpaces(machine, next, client.localMachine)) continue;
+      if (machine === client.localMachine) continue;
+      const owns = ownsSpaces(machine, next, client.localMachine);
+      if (ownsSpaces(machine, previous, client.localMachine) === owns) {
+        const before = previous.machines.get(machine);
+        const now = next.machines.get(machine);
+        const key = instructionsKey(machine);
+        // Save needs a reading from this connection, even when the old request answers late.
+        if (owns && watchers.has(key) && (before?.state !== now?.state || before?.generation !== now?.generation)) {
+          tickets.delete(key);
+          rest(key);
+          setRead(key, () => IDLE);
+          if (now?.state === 'up') read(key, client);
+        }
+        continue;
+      }
       const reads = new Map(library.getState().reads);
       for (const [key, on] of machineOfKey) {
         if (on !== machine) continue;

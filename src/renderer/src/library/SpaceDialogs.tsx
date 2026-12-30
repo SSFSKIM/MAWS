@@ -147,7 +147,7 @@ export function LinkSpaceSheet({ dialog }: SheetOf<'linkSpace'>) {
   );
 }
 
-// New Space; from "Move to Space › New Space…", the artifact moves into it once it exists.
+// On another machine the move is part of the create. This Mac still works with an older local host.
 export function NewSpaceSheet({ dialog }: SheetOf<'newSpace'>) {
   const { moveArtifact, place } = dialog;
   const [browse, setBrowse] = useState(false);
@@ -159,12 +159,17 @@ export function NewSpaceSheet({ dialog }: SheetOf<'newSpace'>) {
   const trimmed = name.trim();
   const submit = async () => {
     setBusy(true);
-    const made = await createSpace(place.machine, trimmed, dir ?? undefined);
+    const local = place.machine === ipc.localMachine;
+    const made = await createSpace(place.machine, {
+      name: trimmed,
+      ...(dir !== null && { linkedDir: dir }),
+      ...(!local && moveArtifact && { moveArtifactId: moveArtifact.id }),
+    });
     if (!made.ok) {
       setBusy(false);
       return setError(made.error.message);
     }
-    if (moveArtifact) {
+    if (local && moveArtifact) {
       const moved = await moveArtifactToSpace(moveArtifact.id, moveArtifact.machine, made.value.id);
       if (!moved.ok) toastFailure(moved.error.message);
     }
@@ -258,21 +263,23 @@ export function DeleteSpaceSheet({ dialog }: SheetOf<'deleteSpace'>) {
 // keeps the text; closing the sheet meanwhile does not cancel the save, and a failure then is toasted. The branch review
 // of U10b-4: text the person never saw is never overwritten, so the field is held (read-only) until the stored text is
 // read, and a read that failed says so and offers no Save.
-export function SpaceInstructionsSheet({ dialog }: SheetOf<'spaceInstructions'>) {
+export function SpaceInstructionsSheet({ dialog, online }: SheetOf<'spaceInstructions'> & { online: boolean }) {
   const { space } = dialog;
   const close = () => closeLibraryDialog(dialog);
   const known = useSpaceInstructionsRead(dialog.place.machine);
   const stored = known.status === 'read' ? (known.instructions.get(space.id) ?? '') : '';
   const unknown = known.status !== 'read'; // the field is held: what it would overwrite is not shown
-  const [edited, setEdited] = useState<string | null>(null); // null until the owner edits: the stored text, as read
+  const [edited, setEdited] = useState<{ base: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const text = edited ?? stored;
+  const text = edited?.text ?? stored;
+  const changed = dialog.place.name !== null && !unknown && edited !== null && edited.base !== stored;
+  const canSave = online && !busy && !unknown && !changed && text !== stored;
   const title = onMachine(SPACE_COPY.instructionsFor(space.name), dialog.place);
   const save = async () => {
     setBusy(true);
     setError(null);
-    const result = await setSpaceInstructions(dialog.place.machine, space.id, text);
+    const result = await setSpaceInstructions(dialog.place.machine, space.id, text, edited?.base ?? stored);
     setBusy(false);
     if (result.ok) close();
     else if (useLibraryDialog.getState().open === dialog) setError(result.error.message);
@@ -283,7 +290,7 @@ export function SpaceInstructionsSheet({ dialog }: SheetOf<'spaceInstructions'>)
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && !unknown && text !== stored) void save();
+          if (canSave) void save();
         }}
         className="flex flex-col gap-3"
       >
@@ -295,18 +302,21 @@ export function SpaceInstructionsSheet({ dialog }: SheetOf<'spaceInstructions'>)
           aria-busy={known.status === 'unread' || undefined}
           value={text}
           maxLength={SPACE_INSTRUCTIONS_MAX}
-          onChange={(event) => setEdited(event.target.value.slice(0, SPACE_INSTRUCTIONS_MAX))}
+          onChange={(event) => setEdited({ base: edited?.base ?? stored, text: event.target.value.slice(0, SPACE_INSTRUCTIONS_MAX) })}
           className={`${FIELD} max-h-[40vh] min-h-[calc(8lh+0.5rem)] resize-none overflow-y-auto leading-snug field-sizing-content`}
         />
         {text.length >= INSTRUCTIONS_COUNTED_FROM && <p className="m-0 text-ui-sm text-fg-muted">{SPACE_COPY.limit(text.length)}</p>}
-        {known.status === 'failed' && <p className="m-0 text-ui-sm text-danger">{SPACE_COPY.readFailed(known.error)}</p>}
-        {error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
+        {!online && <p className="m-0 text-ui-sm text-fg-muted">Your draft is here. Save is unavailable until {dialog.place.name} answers.</p>}
+        {online && known.status === 'failed' && <p className="m-0 text-ui-sm text-danger">{SPACE_COPY.readFailed(known.error)}</p>}
+        {changed ? (
+          <p role="alert" className="m-0 text-ui-sm text-danger">The instructions changed on {dialog.place.name}. Copy your draft, then reopen the instructions to see the latest text.</p>
+        ) : error && <p className="m-0 text-ui-sm text-danger">{error}</p>}
         <div className="flex items-center justify-end gap-2">
           <button type="button" disabled={busy} onClick={close} className={SECONDARY}>
             {SPACE_COPY.cancel}
           </button>
-          {known.status !== 'failed' && (
-            <button type="submit" disabled={busy || unknown || text === stored} className={PRIMARY}>
+          {(!online || known.status !== 'failed') && (
+            <button type="submit" disabled={!canSave} className={PRIMARY}>
               {SPACE_COPY.save}
             </button>
           )}

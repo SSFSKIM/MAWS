@@ -596,6 +596,9 @@ export class Authorizer {
     // P5 O7 M8: a registry command's row may narrow the input it takes from another machine (`fs.unfollow` names an agent)
     if (this.#registered(name) && row.accepts?.(input) === false) return no('malformed');
 
+    // Local clients predate the comparison. Remote edits always name the text they replace.
+    if (name === 'spaces.setInstructions' && (!isObject(input) || input.expectedDigest === undefined)) return no('malformed');
+
     // 3. The class. C6.3 (V4): the phone names a body by a reference's hash alone, judged from the input before anything
     // of a session is placed or asked.
     const webCards = who.clientClass === 'web-cards';

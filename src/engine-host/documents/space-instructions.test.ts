@@ -3,6 +3,7 @@
 // builds keep a writable store. Two engine-host commands read and write them; a write announces `spaces.changed`
 // `updated`; an empty text removes them; deleting a Space removes its text, and a text whose Space is gone (deleted under
 // an older build, which never reads the key) is never answered and is dropped at the next write.
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +68,28 @@ function durable<T>(read: (db: DatabaseSync) => T): T {
 const metaValue = () => durable((db) => (db.prepare("SELECT value FROM meta WHERE key = 'spaceInstructions'").get() as { value: string } | undefined)?.value ?? null);
 
 describe('a Space’s instructions in the store (M9, §E.1)', () => {
+  it('creates a Space and moves a live artifact in one write, or keeps neither change', async () => {
+    const { artifact } = await call('artifacts.create', { kind: 'document', title: 'Map' });
+    const { space } = await call('spaces.create', { name: 'Trips', moveArtifactId: artifact.id });
+    expect((await call('artifacts.get', { artifactId: artifact.id })).artifact?.spaceId).toBe(space.id);
+    expect(emitted).toContainEqual({ name: 'artifacts.changed', payload: expect.objectContaining({ artifactId: artifact.id, change: 'updated' }) });
+    await call('artifacts.delete', { artifactId: artifact.id });
+    await expect(call('spaces.create', { name: 'Never made', moveArtifactId: artifact.id })).rejects.toThrow();
+    expect((await call('spaces.list', undefined)).spaces).toEqual([space]);
+    expect(spaceChanges()).toEqual([{ spaceId: space.id, change: 'created' }]);
+  });
+
+  it('commits only one of two edits of the same text, including when there was no text', async () => {
+    const { space: { id: spaceId } } = await call('spaces.create', { name: 'Field notes' });
+    const save = (base: string, text: string) => call('spaces.setInstructions', { spaceId, text, expectedDigest: createHash('sha256').update(base).digest('hex') });
+    await save('', 'Use metres.');
+    await expect(save('', 'Use feet.')).rejects.toThrow(/instructions changed/i);
+    const edits = await Promise.allSettled([save('Use metres.', 'Use centimetres.'), save('Use metres.', '')]);
+    expect(edits.map(edit => edit.status)).toEqual(['fulfilled', 'rejected']);
+    expect(await instructions()).toEqual([{ spaceId, text: 'Use centimetres.', at: T0 + 1 }]);
+    expect(spaceChanges()).toHaveLength(3);
+  });
+
   it('are written and read by their two commands, announced as the Space updated, and held in meta', async () => {
     const { space } = await call('spaces.create', { name: 'Field notes' });
     emitted.length = 0;

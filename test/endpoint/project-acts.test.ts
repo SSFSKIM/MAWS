@@ -80,9 +80,10 @@ describe('Spaces and a chat’s To-human switch', () => {
       expect(code(await call(b, name, input))).toBe('owners-only');
       expect(code(await call(a, name, input))).toBe('ok');
     }
+    expect(await act(a, await stepped(f, a, 'spaces.setInstructions', { spaceId, text: 'Blind edit' }))).toBe('malformed');
     for (const [name, args] of [
       ['spaces.create', { name: 'Notes', linkedDir: '~/work/moved' }],
-      ['spaces.update', { spaceId, linkedDir: null }], ['spaces.setInstructions', { spaceId, text: 'Use metres.' }], ['spaces.delete', { spaceId }],
+      ['spaces.update', { spaceId, linkedDir: null }], ['spaces.setInstructions', { spaceId, text: 'Use metres.', expectedDigest: 'b'.repeat(64) }], ['spaces.delete', { spaceId }],
     ] as const) {
       f.host.handlers.set(name, () => name === 'spaces.create' || name === 'spaces.update' ? { space } : undefined);
       expect(await act(b, action(f, b, name, args))).toBe('owners-only');
