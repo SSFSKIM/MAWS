@@ -20,6 +20,7 @@ import { ShareSheet } from './share/ShareSheet'; // P5 O8 M6b
 import { EnrollNewMachine } from '../settings-tab/org/EnrollSheet'; // 2026-12-01: the picker's Enroll with a code…
 import { Picker } from '../machines-add/Picker'; // board 934: Add machine…'s picker
 import { RunSheet } from '../machines-add/RunSheet'; // board 934: a run over SSH
+import { UpkeepQuestion } from '../machine/UpkeepQuestion'; // RW11 H5
 import { RenameDialog } from './RenameDialog';
 import { Sheet, SheetForm } from './Sheet';
 import { useSetup } from './store';
@@ -69,6 +70,8 @@ export function SessionDialogs() {
       return <Picker chat={open.chat} />;
     case 'sshAdd': // board 934: the run's sheet; one component across Try again, which moves it to the new run
       return <RunSheet chat={open.chat} run={open.run} />;
+    case 'upkeep': // RW11 H5
+      return <UpkeepQuestion key={`${open.machine}:${open.ask.act}:${open.ask.question ?? ''}`} machine={open.machine} name={open.name} ask={open.ask} shows={open.shows} />;
     case 'confirm':
       return (
         <Sheet title={open.title}>

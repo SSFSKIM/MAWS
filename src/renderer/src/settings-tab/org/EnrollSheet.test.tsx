@@ -6,7 +6,8 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock } from '@shared/app/date-format';
 import type { EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
-import { linuxInstall, observed, started as startedRun, type EnrollRun } from './EnrollSheet';
+import { linuxInstall } from '@shared/machine/install-line';
+import { observed, started as startedRun, type EnrollRun } from './EnrollSheet';
 import { MINI, ROOT, emit, found, group, openNewEnrollment, renderSection, resetHarness, sent, signing, foot, choose, menuItems } from './test-support';
 
 vi.hoisted(() => {

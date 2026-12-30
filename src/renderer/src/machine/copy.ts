@@ -41,6 +41,11 @@ export const MACHINE = {
   restarting: 'Restarting…',
   ending: 'Ending…',
   close: 'Close',
+  // a run over SSH, and what it came to
+  stop: 'Stop',
+  stopping: 'Stopping…',
+  dismiss: 'Dismiss',
+  technical: 'Technical details',
   restart: { chats: 'Restart chats', terminals: 'Restart terminals', older: 'End older terminals' },
   stops: 'Stops',
   goesOn: 'Goes on',

@@ -19,13 +19,12 @@ import { ORG } from '../settings-tab/copy';
 import { Disclosure, useDisclosed } from '../settings-tab/org/parts';
 import { INPUT, TEXT_ACTION } from '../settings-tab/parts';
 import { useSshAdd } from '../stores/ssh-add';
-import { SPINNER } from '../ui/spinner';
 import { ADD, failureWords, leftWords, megabytes, pendingWords } from './copy';
 import { Question } from './Question';
 import { startRun, unanswered } from './start';
+import { StepMark } from './StepMark';
 
 type Status = NonNullable<SshAddStatus>;
-type Mark = Status['steps'][number]['state'];
 
 /** Try again: the start sent again, the sheet moving on to the run main started; the refusal's lines, or null. */
 type Retry = (input: SshAddStartInput) => Promise<readonly string[] | null>;
@@ -89,9 +88,9 @@ function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: S
   return { status: shown ?? last, own: mine, retry, replacing, dismiss };
 }
 
-/** The start Try again sends: the run's own, as main says it was started (an add's host, an update's machine). */
-function againOf(status: Status): SshAddStartInput {
-  return 'machine' in status.target ? { machine: status.target.machine, purpose: 'update' } : { target: status.target, purpose: 'add' };
+/** The start Try again sends: the run's own, by the host as main says it was started. No window starts any but an add. */
+function againOf(status: Status): Extract<SshAddStartInput, { purpose: 'add' }> {
+  return { target: status.target as Exclude<Status['target'], { machine: unknown }>, purpose: 'add' };
 }
 
 export function RunSheet({ chat, run }: { chat: AddMachineChat | null; run: number | null }) {
@@ -182,7 +181,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
     setRefused(null);
     const again = againOf(status);
     // RW11 H3: pressed on a card that offers it, the start also ends the enrollment in its way
-    void retry(failure !== null && failure !== undefined && failure.canEnd.length > 0 && again.purpose === 'add' ? { ...again, end: failure.canEnd } : again).then(setRefused);
+    void retry(failure !== null && failure !== undefined && failure.canEnd.length > 0 ? { ...again, end: failure.canEnd } : again).then(setRefused);
   };
 
   const live = status.step !== 'failed' && status.step !== 'done';
@@ -198,7 +197,7 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
             ? { submit: failure.canEnd.length > 0 ? ADD.endAndGoOn : ADD.tryAgain, can: !replacing, act: tryAgain, cancel: ADD.close }
             : { submit: undefined, can: false, act: () => {}, cancel: ADD.cancel };
 
-  const title = status.purpose === 'update' ? ADD.updateTitle(host) : ADD.addTitle(host);
+  const title = ADD.addTitle(host);
   return (
     <Sheet title={title} width="w-[min(520px,90vw)]" onClose={cancel} data-ssh-add-sheet="" data-ssh-add-step={status.step}>
       <SheetForm
@@ -246,17 +245,6 @@ function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own
       </SheetForm>
       {live && status.prompt !== null && <Question key={status.prompt.id} run={run} host={host} title={title} prompt={status.prompt} />}
     </Sheet>
-  );
-}
-
-/** A step's mark, by shape as well as tone: a ring waiting, the spinner running, a check done, a cross failed. */
-function StepMark({ state }: { state: Mark }) {
-  if (state === 'running') return <span aria-hidden className={SPINNER} />;
-  if (state === 'waiting') return <span aria-hidden className="inline-block size-3 shrink-0 rounded-full border border-border-strong" />;
-  return (
-    <span aria-hidden className={`inline-flex size-3 shrink-0 items-center justify-center text-ui-sm leading-none ${state === 'done' ? 'text-success' : 'text-danger'}`}>
-      {state === 'done' ? '✓' : '✕'}
-    </span>
   );
 }
 
@@ -353,7 +341,6 @@ function Outcome({ outcome, host }: { outcome: NonNullable<Status['outcome']>; h
   if (outcome.kind === 'added') lines.push(ADD.added(outcome.name), ...(outcome.synced ? [] : [ADD.unsynced]));
   else if (outcome.kind === 'pending') lines.push(...pendingWords(outcome.waits));
   else if (outcome.kind === 'already') lines.push(ADD.already(host, outcome.name));
-  else lines.push(outcome.kind === 'current' ? ADD.current(host) : ADD.updated(host));
   return (
     <div role="status" className="flex flex-col gap-2">
       <div className="flex flex-col">

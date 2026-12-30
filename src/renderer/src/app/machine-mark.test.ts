@@ -68,6 +68,15 @@ describe('the words of a link that is not up', () => {
 describe('the phase as time passes', () => {
   beforeEach(() => vi.useFakeTimers({ now: NOW }));
 
+  it('says of the silence an update makes that the machine is being updated, and once that has lasted, that it doesn’t answer', () => {
+    roster(studio({ state: 'down', since: ago(REMOTE_ACT_PENDING_MS), upkeep: { act: 'update', at: ago(180_000), to: null, stands: 'in', build: null, quiet: ago(120_000), until: ago(-60_000) } }));
+    const { result, unmount } = renderHook(() => ({ words: useLinkWords(OTHER_MACHINE, 'Studio'), why: useAwayReason(OTHER_MACHINE, 'Studio'), short: useMachineMark(addressOf(OTHER_MACHINE, 'b1')).short }));
+    expect(result.current).toEqual({ words: 'Studio is being updated', why: 'Studio is being updated', short: 'being updated' });
+    act(() => void vi.advanceTimersByTime(UNDER_WAY_MS - 120_000));
+    expect(result.current).toEqual({ words: 'Studio doesn’t answer', why: 'Studio doesn’t answer', short: 'doesn’t answer' });
+    unmount();
+  });
+
   it('moves at the end of the time a restart is told as under way, and says of a silence in it what it says of any', () => {
     roster(studio({ state: 'down', since: ago(REMOTE_ACT_PENDING_MS), pressed: [{ press: 'restart-terminals', at: ago(120_000), stands: 'taken' }] }));
     const { result, unmount } = renderHook(() => ({ clock: usePhaseClock(), words: useLinkWords(OTHER_MACHINE, 'Studio'), why: useAwayReason(OTHER_MACHINE, 'Studio'), short: useMachineMark(addressOf(OTHER_MACHINE, 'b1')).short }));

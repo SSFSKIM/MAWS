@@ -139,8 +139,8 @@ function fakeMain({ onAnnounce }: { onAnnounce?: (send: (name: string, payload: 
         return { starts: [] };
       case 'intent.list': // RW6: no message on its way
         return { intents: [] };
-      case 'ssh.links':
-        return { links: [] };
+      case 'ssh.upkeep.status': // RW11 H5
+        return { offers: [], runs: [] };
       // the attention sidebar: the triage store's first reads at connect (nothing put away, no folder gone)
       case 'triage.list':
         return { entries: [] };

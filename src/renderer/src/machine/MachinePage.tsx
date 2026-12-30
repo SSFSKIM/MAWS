@@ -3,7 +3,7 @@
 // press that mends it; under that what is there and what of it works. It is drawn at once from what this Mac holds, with how
 // old that is, and asks the machine once: as it opens, as the person presses, as they come back to it after a while, and as
 // a MAWS that began anew there answers. By itself, never by a clock.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { closedNow, endsOlder, looksAfter, type Condition, type Fault, type Press } from '@shared/machine/condition';
 import { lastWord } from '@shared/machine/link-phase';
@@ -11,6 +11,7 @@ import { checkedAt, checkedWords, headOf, versionsOf, worksOf, type Tone } from 
 import { isRestart } from '@shared/machine/press';
 import type { MachineRef } from '@shared/machine/ref';
 import { olderWords } from '@shared/machine/restart-words';
+import { LOOK, reachedIt, wayWords } from '@shared/machine/update-words';
 import { useShown } from '../app/shown';
 import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
@@ -19,7 +20,7 @@ import { MachineAdministration, MayGive } from '../settings-tab/org/MachineAdmin
 import { useHubAccess } from '../stores/hub-access';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
-import { useSshAdd } from '../stores/ssh-add';
+import { offerOf, useUpkeep } from '../stores/upkeep';
 import { NamedGlyph } from '../ui/glyph';
 import { Mark } from '../ui/Mark';
 import { SPINNER } from '../ui/spinner';
@@ -27,12 +28,15 @@ import { chooseFolderOn, newChatOn } from './acts';
 import { useCondition } from './condition';
 import { MACHINE } from './copy';
 import { mayKnowOf } from './there';
-import { Folders, MORE } from './Folders';
+import { Folders } from './Folders';
+import { LINK } from './See';
 import { Part } from './Part';
 import { checkMachine, pressFor, PRESSES } from './presses';
 import { ASKING, RESTART_LABELS, useRestart } from './Restart';
 import { RunningNow } from './RunningNow';
 import { ToDoThere } from './ToDoThere';
+import { isPressed, ownLine } from './update';
+import { helps, UpkeepPart, useAgain, useFinding } from './UpkeepPart';
 
 /** How long a look stands for a page that is opened again, and how long one is away before coming back is a look again. */
 export const LOOK_AGAIN_MS = 60_000;
@@ -128,7 +132,9 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
   const here = useMachines((s) => s.machines.get(ipc.localMachine)?.build);
   const said = entry.said?.heard;
   const heard = Math.max(lastWord(entry, null, seen) ?? 0, said === undefined ? 0 : Date.parse(said.at));
-  const head = headOf(entry, condition, now, { heard: heard === 0 ? null : heard, hub });
+  const finding = useFinding(entry, condition);
+  const head = headOf(entry, condition, now, { heard: heard === 0 ? null : heard, hub, reached: finding !== null && reachedIt(finding) });
+  const again = useAgain(entry, condition);
   const up = condition.phase === 'up';
   const works = worksOf(entry, condition, now);
   const versions = versionsOf(entry, condition, here, now);
@@ -148,6 +154,7 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
           </span>
         )}
       </div>
+      <UpkeepPart entry={entry} condition={condition} now={now} />
       <Acts entry={entry} condition={condition} first={first} look={look} />
       <div className="mt-[26px] border-b border-border">
         {mayKnow === true && <Folders entry={entry} condition={condition} now={now} />}
@@ -162,11 +169,42 @@ function Machine({ entry, condition, now, look }: { entry: MachineState; conditi
             <p className="m-0 flex flex-wrap items-baseline gap-x-2 px-2 pt-[3px] pb-[5px] text-ui-sm">
               {versions.rest.map(({ words, tone }, at) => <span key={words} className={INK[tone]}>{at > 0 && <span aria-hidden className="mr-2 text-fg-muted">·</span>}{words}</span>)}
             </p>
+            {first?.name !== 'older' && !again && <NewerThere entry={entry} />}
           </Part>
         )}
         {entry.owner !== undefined && <MachineAdministration machine={ref} name={name} />}
       </div>
     </>
+  );
+}
+
+/** A press that stands among a part's rows: it does something, but nothing is wrong. */
+const ACT = `${LINK} mx-2 mt-1 mb-[5px] text-ui-sm`;
+
+/** The way to this Mac's version, of a machine that is older and lacks nothing for it: where something needs it, the head has it. */
+function NewerThere({ entry: { ref, name } }: { entry: MachineState }) {
+  const update = useUpkeep((s) => offerOf(s, ref)?.update ?? null);
+  const [going, setGoing] = useState(false);
+  const [told, setTold] = useState<string | null>(null);
+  if (update === null) return null;
+  const press = PRESSES['update-maws']!;
+  const go = () => {
+    if (going) return;
+    setGoing(true);
+    setTold(null);
+    void press.run(ref, name).then(setTold).finally(() => setGoing(false));
+  };
+  return (
+    <div data-machine-newer="">
+      {isPressed(update.way) ? (
+        <>
+          <button type="button" className={ACT} aria-disabled={going || undefined} onClick={go}>{going ? press.going : press.label}</button>
+          <span role="status" className="text-ui-sm text-fg-muted">{told}</span>
+        </>
+      ) : (
+        <div className="px-2 pb-[5px] text-ui-sm [&>div]:mt-1"><ToDoThere {...wayWords(update.way, name, ownLine())!} /></div>
+      )}
+    </div>
   );
 }
 
@@ -186,8 +224,8 @@ function OlderTerminals({ entry, now, look }: { entry: MachineState; now: number
       {offered ? (
         <>
           <p className="m-0 px-2 pt-[5px] pb-[3px] text-ui-sm text-fg-muted">{words}</p>
-          <button type="button" className={MORE} aria-disabled={restart.going !== null || undefined} onClick={() => void restart.begin(press, null)}>{restart.going === press ? ASKING : `${RESTART_LABELS[press]}…`}</button>
-          <span role="status" className="ml-1 text-ui-sm text-fg-muted">{restart.told?.words}</span>
+          <button type="button" className={ACT} aria-disabled={restart.going !== null || undefined} onClick={() => void restart.begin(press, null)}>{restart.going === press ? ASKING : `${RESTART_LABELS[press]}…`}</button>
+          <span role="status" className="text-ui-sm text-fg-muted">{restart.told?.words}</span>
         </>
       ) : (
         <div className="px-2 py-[5px]"><UnderWay>{words}</UnderWay></div>
@@ -197,9 +235,31 @@ function OlderTerminals({ entry, now, look }: { entry: MachineState; now: number
   );
 }
 
+/** Beside what else a silent machine offers: what is there, over the way of its own that this Mac has. */
+function LookPress({ machine, name }: { machine: MachineRef; name: string }) {
+  const note = useId();
+  const [going, setGoing] = useState(false);
+  const [told, setTold] = useState<string | null>(null);
+  const press = PRESSES['look-over-ssh']!;
+  const go = () => {
+    if (going) return;
+    setGoing(true);
+    setTold(null);
+    void press.run(machine, name).then(setTold).finally(() => setGoing(false));
+  };
+  return (
+    <span className="contents" data-machine-look="">
+      <button type="button" className={SECONDARY} aria-disabled={going || undefined} aria-describedby={note} onClick={go}>{going ? press.going : press.label}</button>
+      <span id={note} className="text-ui-sm text-fg-muted">{LOOK.note}</span>
+      <span role="status" className="text-ui-sm text-fg-muted">{told}</span>
+    </span>
+  );
+}
+
 function Acts({ entry, condition, first, look }: { entry: MachineState; condition: Condition; first: Fault | null; look(): Promise<boolean> }) {
   const { ref, name } = entry;
-  useSshAdd((s) => s.links); // whether an update is offered moves with the links
+  const offer = useUpkeep((s) => offerOf(s, ref));
+  const other = helps(useFinding(entry, condition)); // the one filled button is what was found to help
   const restart = useRestart(entry, look);
   const [going, setGoing] = useState<string | null>(null);
   const [told, setTold] = useState<{ words: string; of: Press } | null>(null);
@@ -226,20 +286,22 @@ function Acts({ entry, condition, first, look }: { entry: MachineState; conditio
   const stands = told !== null && (told.of === 'try' ? first?.name === 'silent' : told.of === 'check' ? entry.said?.check === 'failed' : told.of === shown);
   const chat = up && condition.does.chat.is !== 'no' && closedNow(condition, 'chat') === null;
   const folder = up && entry.owner !== false && condition.does.folder.is !== 'no';
-  const there = isRestart(shown) ? (restart.told?.there ?? null) : (first?.there ?? null);
+  const looks = offer?.look != null && first?.presses.includes('look-over-ssh') === true;
+  const there = isRestart(shown) ? (restart.told?.there ?? null) : first?.name === 'older' && offer?.update != null && !isPressed(offer.update.way) ? wayWords(offer.update.way, name, ownLine()) : (first?.there ?? null);
   return (
     <>
       {there !== null && <ToDoThere {...there} />}
-      {first !== null && first.kind === 'service' && first.presses.length === 0 && <div className="mt-3"><UnderWay>{MACHINE.saysWhen}</UnderWay></div>}
-      {(label !== undefined || chat || folder) && (
+      {first !== null && first.kind === 'service' && first.name !== 'under-way' && first.presses.length === 0 && <div className="mt-3"><UnderWay>{MACHINE.saysWhen}</UnderWay></div>}
+      {(label !== undefined || chat || folder || looks) && (
         <div className="mt-4 flex flex-wrap items-center gap-2" data-machine-acts="">
           {label !== undefined && (
-            <button type="button" className={shown === 'check' ? SECONDARY : PRIMARY} aria-disabled={going !== null || restart.going !== null || undefined} onClick={() => void run()}>
+            <button type="button" className={shown === 'check' || other ? SECONDARY : PRIMARY} aria-disabled={going !== null || restart.going !== null || undefined} onClick={() => void run()}>
               {restart.going !== null ? ASKING : (going ?? label)}
             </button>
           )}
           {chat && <button type="button" className={SECONDARY} onClick={() => void newChatOn(ref)}>{MACHINE.newChat}</button>}
           {folder && <button type="button" className={SECONDARY} onClick={() => void chooseFolderOn(ref)}>{MACHINE.openFolder}</button>}
+          {looks && <LookPress machine={ref} name={name} />}
           <span role="status" className="ml-1 text-ui-sm text-fg-muted">{isRestart(shown) ? restart.told?.words : stands ? told.words : null}</span>
         </div>
       )}

@@ -39,5 +39,5 @@ export const INBOX = {
   settled: { questions: 'Answered', stopped: 'Settled' },
   noQuestions: 'No question waits for you.',
   reading: 'Still reading what waits for you.',
-  away: (n: number, mac: string) => `${n} more ${counted(n, 'waits', 'wait')} on ${mac}, which doesn’t answer.`,
+  away: (n: number, mac: string, doing: string | null) => `${n} more ${counted(n, 'waits', 'wait')} on ${mac}, which ${doing === null ? 'doesn’t answer' : `is ${doing}`}.`, // `doing`: "being updated" (@shared/machine/condition's UnderWay)
 } as const;

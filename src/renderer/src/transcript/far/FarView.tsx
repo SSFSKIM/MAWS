@@ -13,6 +13,9 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { Mark } from '../../ui/Mark';
 import { QuietSpinner } from '../../ui/spinner';
 import { VOLATILE } from '../../lane-a/view/keep-place';
+import { silentWords } from '@shared/machine/condition';
+import type { MachineRef } from '@shared/machine/ref';
+import { useLinkWords } from '../../app/machine-mark';
 import { machineFor } from '../../ipc/machine';
 import { nameOfRow } from '../model/keys';
 import { NO_ACTIONS, type TranscriptActions } from '../view/context';
@@ -195,6 +198,7 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
   const promptAuthor = usePromptAuthor(tab);
   const now = useSessions(() => conversationIn(tab));
   const machine = nameOfMachine(window.machine);
+  const link = useLinkWords(window.machine as MachineRef, machine);
   const ended = state.session.is === 'ended';
   const presents = !ended && window.held.conversation === now && window.machine === machineFor(tab); // the present is of the same conversation, on the same machine
   const apart = useOnwards(tab, window, root, list, presents && !agent);
@@ -235,7 +239,7 @@ function FarWindowView({ tab, shown, agent }: { tab: AppSessionId; shown: FarOpe
   const other = now !== null && window.held.conversation !== now;
   const heading = agent ? FAR.headingAgent(shown.title) : ended && state.session.is === 'ended' ? FAR.headingEnded(state.session.title) : other ? FAR.headingOther : FAR.heading;
   const where = ended && state.session.is === 'ended' ? FAR.ended(state.session.at === null ? null : formatDate(Date.parse(state.session.at)), machine) : window.machine !== machineFor(tab) ? FAR.on(machine) : null;
-  const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(machine) : null;
+  const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(link ?? silentWords(machine)) : null;
   const foot = (
     <div className="far-foot thread-column">
       {!agent && !ended && state.end && (other || apart) ? (
