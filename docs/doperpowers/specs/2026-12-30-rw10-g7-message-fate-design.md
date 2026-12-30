@@ -149,4 +149,20 @@ Waking or stopping a session from afar (G8), a person's Send (G2, with these wor
 
 ## Outcomes & Retrospective
 
-Pending.
+A sender now reads what is known of its message, from "written here" to "it wrote to you", and is told unasked when it did not arrive. A message whose hand-over was cut off is in the conversation once. Three pull requests: sminos 1.160.0 and 1.161.0, and MAWS's half (wire 3.125, rl2 1.34, `rl2.fates`).
+
+**Played.** `pnpm e2e:rw-fate`: two hosts on one machine with a real hub, real endpoints and real sminos daemons, engines stood in for, on Linux and on a hosted Mac. Every step came as the table says, with the other machine away, the sender off, either endpoint restarted, five kills of the receiving daemon in the middle of a hand-over, read-only, and an older sminos at either end. Forty messages in a burst made six reports of 2.8 kB together; for 30 s at rest nothing was written. MAWS's rows and the reply line went through both routes and a restart of the app in `e2e/remote.spec.ts`.
+
+**What the build changed in the design.**
+
+- The hub says what it holds only as a project is opened, so a message stayed "written here" for good. The sender's machine now asks again while something is `kept`.
+- A continuation speaks for itself, on both sides: what it says, and what it may be told.
+- What is `undelivered` is said only once its delivery is settled; a first failed try is `there`.
+- The notice waits 14 days for its session and not one.
+- MAWS says `session.fatesChanged` once more as someone stops being an owner, so that what only an owner may know leaves their screen.
+
+**Not played.** Two machines apart (the two hosts shared one). A recipient that a real MAWS host runs: its receipt was stood in for. A session closed to another person: the live hub had one member, so that is covered by the tests of both repositories alone.
+
+**Left.** A report across machines in a channel's log. `sminos fate` for a session that went on under another id. A hold within one machine is told unasked only where an uplink runs. After a move, a message handed over before it stays "handed over" until it is read. On the person's own machine MAWS doesn't ask whose session it is before it shows a session's fates: its local door can't tell another member's session from one that sminos doesn't know.
+
+**Learned.** The evidence was in the receiving machine's files from the start; most of the work was in who may be told, and that is what both reviews kept finding. The live run found the one fault that no test of two homes could: what the hub never says unasked.
