@@ -4,6 +4,7 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { askSteerText } from '@shared/maws/ask';
 import { SessionEventSchema } from '@shared/graph/events';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
+import { endableClientRef, type ClientRef } from '@shared/ipc/client';
 import { Follow } from './follow';
 import { PageCache } from './page-cache';
 import { Places } from './places';
@@ -18,14 +19,14 @@ const place = (message: string, words?: string, block?: number): HistoryFrom => 
 const messages = (page: HistoryStretch) => page.events.flatMap((e) => e.kind === 'user.message' || e.kind === 'assistant.block.complete' ? [e.messageUuid] : []);
 const last: HistoryFrom = { end: true };
 
-function setup(file: MemoryFileReader, live?: Follow, ended?: true) {
+function setup(file: MemoryFileReader, live?: Follow, ended?: true, client?: ClientRef) {
   const cache = new PageCache(64 * 1024 * 1024);
   const places = new Places(120000);
   const read = async (from: HistoryFrom, maxBytes = 8192) => {
     const answer = await places.window({ of: { conversation }, from, maxBytes, ended }, {
       conversation, appSessionId, path: file.path, open: () => file, live,
       options: { sessionId: conversation, appSessionId, agent: null, holders: () => 1, cache },
-    });
+    }, client);
     expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThanOrEqual(maxBytes);
     return HistoryAnswerSchema.parse(answer);
   };
@@ -88,6 +89,42 @@ describe('history.window', () => {
     client.stop();
   });
 
+  it('the first ask returns a window when the cold reading finishes promptly', async () => {
+    const client = setup(new MemoryFileReader(lines(user('a', null))));
+    expect(await client.read(place('a'))).toMatchObject({ is: 'window' });
+    client.stop();
+  });
+
+  it.each(['stop', 'disconnect', 'lost file'])('ends the cold wait at once on %s', async cause => {
+    const file = new MemoryFileReader(lines(user('a', null)));
+    const ref = endableClientRef('window');
+    const client = setup(file, undefined, undefined, ref);
+    const blocked = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const read = file.read.bind(file);
+    file.read = async (...args) => {
+      blocked.resolve();
+      await resume.promise;
+      return read(...args);
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const answer = client.read(place('a'));
+      await blocked.promise;
+      if (cause === 'stop') client.stop();
+      if (cause === 'disconnect') ref.end();
+      if (cause === 'lost file') {
+        file.remove();
+        expect(await client.read(last)).toEqual({ is: 'gone', why: 'cleaned' });
+      }
+      expect(await answer).toEqual({ is: 'stale' });
+    } finally {
+      resume.resolve();
+      client.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('reports the part already read while a cold range is blocked, and lets go after the last ask', async () => {
     const file = new MemoryFileReader(lines(user('a', null, 'a'.repeat(2 * 1024 * 1024))));
     let pause!: () => void;
@@ -103,9 +140,9 @@ describe('history.window', () => {
       return read(offset, length);
     };
     const client = setup(file);
-    expect(await client.read(place('a'))).toEqual({ is: 'reading', share: 0 });
+    const pending = client.read(place('a'));
     await paused;
-    expect(await client.read(place('a'))).toEqual({ is: 'reading', share: 1024 * 1024 / file.size });
+    expect(await pending).toEqual({ is: 'reading', share: 1024 * 1024 / file.size });
     resume();
     const first = await client.page(place('a'));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -385,8 +422,7 @@ describe('history.window', () => {
   it('reads through a 9 MiB prompt from a middle place without rereading its row for every piece', async () => {
     const text = 'a'.repeat(4*1024*1024) + 'needle' + 'z'.repeat(5*1024*1024);
     const file = new MemoryFileReader(lines(user('a', null, text)));
-    const { read, page, stop } = setup(file);
-    expect(await read(place('a'))).toMatchObject({ is: 'reading' });
+    const { page, stop } = setup(file);
     const middle = await page(place('a','needle'), 512*1024);
     expect(middle.events.some(e => pieceText(e)?.includes('needle'))).toBe(true);
     const parts = middle.events.map(pieceText);

@@ -63,6 +63,12 @@ function setup(...rows: unknown[]) {
 }
 
 describe('history.find', () => {
+  it('returns the first match on the first ask when a cold reading finishes promptly', async () => {
+    const { ask, stop } = setup(user('a', null, 'needle'));
+    expect(await ask('needle')).toMatchObject({ is: 'searched', match: { message: 'a' } });
+    stop();
+  });
+
   it('has the same ordered matches as Find over the fully loaded rows after branch changes, both ways', async () => {
     const rows: unknown[] = [user('start', null)];
     for (let i = 0; i < 24; i++) {

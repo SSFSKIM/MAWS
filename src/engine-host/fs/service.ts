@@ -1277,13 +1277,13 @@ export class FsService {
     return later.length === 1 ? later[0]! : id;
   }
 
-  historyWindow(ask: HistoryWindowInput): Promise<HistoryAnswer> {
-    return this.history(ask, (file) => this.places.window(ask, file));
+  historyWindow(ask: HistoryWindowInput, client?: ClientRef): Promise<HistoryAnswer> {
+    return this.history(ask, (file) => this.places.window(ask, file, client));
   }
 
-  historyFind(ask: HistoryFindInput): Promise<HistoryFindAnswer> {
+  historyFind(ask: HistoryFindInput, client?: ClientRef): Promise<HistoryFindAnswer> {
     const deadline = performance.now() + 150;
-    return this.history(ask, (file) => this.places.find(ask, file, deadline));
+    return this.history(ask, (file) => this.places.find(ask, file, deadline, client));
   }
 
   private async history<T extends HistoryAnswer | HistoryFindAnswer>(
