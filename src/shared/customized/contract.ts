@@ -37,7 +37,7 @@ export const PluginRowSchema = z.strictObject({
   on: z.boolean(),
   faulty: z.boolean(), // Claude Code lists errors for it
   runs: z.array(z.string().max(32)).nullable(), // of RUNS, or what a later MAWS knows; null: its files weren't read
-  set: z.array(z.strictObject({ name: Name, mark: Mark })), // its plain values that are set
+  set: z.array(z.strictObject({ name: Name, mark: Mark })).nullable(), // its plain values that are set; null: the file they are in wasn't read
 });
 export const MarketplaceRowSchema = z.strictObject({
   name: Name,
@@ -51,13 +51,13 @@ const FileSchema = z.strictObject({
   at: z.number().int().nonnegative(), // changed last, in ms
   mark: Mark,
   program: z.literal(true).optional(), // it can be run
-  key: z.literal(true).optional(), // it looks like it holds a key: never counted as a difference, never sent by itself
+  key: z.literal(true).optional(), // it looks like it holds a key: never sent by itself
 });
 export type LookFile = z.infer<typeof FileSchema>;
 const ByPath = z.literal(true).optional(); // it names its program by a path, so whether another machine has it isn't asked
 /** Why the files of something aren't told: it lies where this isn't looked, or there is more of it than is compared. */
 export const UNTOLD = ['elsewhere', 'too-large', 'unread'] as const;
-export const SkillRowSchema = z.strictObject({ id: Name, files: z.array(FileSchema).max(LOOK_BOUNDS.files).nullable(), why: z.enum(UNTOLD).optional() }); // `id`: its folder's name
+export const SkillRowSchema = z.strictObject({ id: Name, about: z.string().max(400).optional() /* what it says of itself */, files: z.array(FileSchema).max(LOOK_BOUNDS.files).nullable(), why: z.enum(UNTOLD).optional() }); // `id`: its folder's name
 export const INSTRUCTIONS = ['memory', 'rule', 'agent', 'command', 'style'] as const;
 export type InstructionKind = (typeof INSTRUCTIONS)[number];
 export const InstructionRowSchema = z.strictObject({ id: z.string().min(1).max(1024) /* its path below Claude's folder */, is: z.enum(INSTRUCTIONS), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional() });
@@ -77,8 +77,8 @@ const Plain = z.union([z.string().max(200), z.number(), z.boolean()]);
 export const SettingRowSchema = z.strictObject({ key: Name, value: Plain.optional(), mark: Mark });
 /** One entry of a list setting; `entry` null: it may hold a key, so that there is one is all that is said. */
 export const EntryRowSchema = z.strictObject({ key: Name, entry: z.string().max(200).nullable(), mark: Mark });
-/** A setting that starts a program. `on`: a hook's event. `script`: a file below Claude's folder it names, and `file` that one; null: it isn't there, or it can't be read. */
-export const RunRowSchema = z.strictObject({ key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), mark: Mark });
+/** A setting that starts a program. `on`: a hook's event. `script`: a file below Claude's folder it names, and `file` that one; null: it isn't there, or `why` it isn't known. */
+export const RunRowSchema = z.strictObject({ key: Name, on: Name.nullable(), program: z.string().max(LOOK_BOUNDS.name).nullable(), byPath: ByPath, found: z.boolean().nullable(), script: z.string().max(1024).nullable(), file: FileSchema.nullable(), why: z.enum(UNTOLD).optional(), mark: Mark });
 
 export const LookSchema = z.strictObject({
   folder: z.string().max(4096), // Claude's folder on it, for its owner to open
@@ -87,14 +87,14 @@ export const LookSchema = z.strictObject({
   skills: kind(SkillRowSchema),
   instructions: kind(InstructionRowSchema),
   connectors: kind(ConnectorRowSchema),
-  // Claude Code's own settings of the person, by what may be said of them; `read` is one for its file
+  // Claude Code's own settings of the person, by what may be said of them; `read` is one for its files and for all of them being here
   settings: z.strictObject({ read: z.boolean(), values: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows), entries: z.array(EntryRowSchema).max(LOOK_BOUNDS.rows), runs: z.array(RunRowSchema).max(LOOK_BOUNDS.rows), variables: z.array(SettingRowSchema).max(LOOK_BOUNDS.rows) }),
   has: z.record(Name, z.boolean()), // of the asked programs
 });
 export type Look = z.infer<typeof LookSchema>;
 
-/** MAWS's own of that machine, beside it. `compared` false: it fits the machine and is no difference. */
-export const MawsRowSchema = z.strictObject({ key: Name, value: Plain, compared: z.boolean() });
+/** MAWS's own of that machine, beside it. `value` null: it isn't plain. `compared` false: it fits the machine and is no difference. */
+export const MawsRowSchema = z.strictObject({ key: Name, value: Plain.nullable(), mark: Mark, compared: z.boolean() });
 export type MawsRow = z.infer<typeof MawsRowSchema>;
 export const CustomizedSchema = z.strictObject({ look: LookSchema, maws: z.strictObject({ read: z.boolean(), rows: z.array(MawsRowSchema).max(64), connectors: z.array(ConnectorRowSchema).max(LOOK_BOUNDS.rows) /* those of its chats alone */ }) });
 export type Customized = z.infer<typeof CustomizedSchema>;

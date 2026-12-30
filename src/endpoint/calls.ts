@@ -636,6 +636,7 @@ export class Calls {
       // A draft may be the owners' private words. A share or ownership change while the index read it
       // invalidates the answer as well as admission. Decide again with the current reader (at most once).
       if ((m.name === 'session.terminalDraft.get' || m.name === 'session.drafts.get' || m.name === 'session.history.list') && decision.stands?.() === false) return failed(new DecisionMoved());
+      if (m.name === MACHINE_CUSTOMIZED_CALL && made.ok) return answer(made, () => decision.stands?.() !== false); // RW10 G11: also after it waited for its turn on the channel
       if (m.name === 'ownerChannel.folds' && made.ok) return answer(made, sessionCurrent);
       if (m.name === 'session.history.list' && made.ok) return answer({ ok: true, output: promptHistory(channel, decision, made.output) }, sessionCurrent);
       answer(made);

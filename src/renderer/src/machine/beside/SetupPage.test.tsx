@@ -21,7 +21,7 @@ const NOW = Date.parse('2026-12-30T10:00:00.000Z');
 const iso = (ago = 0) => new Date(NOW - ago).toISOString();
 const MAY = { chat: true, terminal: true, folder: true, manage: true };
 const FACTS = { platform: 'darwin' as const, needs: NEEDS, parts: { maws: { is: 'ok' as const, version: '1.4.2' }, chats: { is: 'ok' as const }, claude: { is: 'ok' as const, looked: iso(1_000) } } };
-const studio = (more: Partial<MachineState> = {}): MachineState => ({ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: iso(3_600_000), generation: 1, owner: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: [MACHINE_SAYS_CAPABILITY, 'rl2.folders'], build: '1.4.2+b', said: { heard: { at: iso(), live: true, may: MAY, facts: FACTS } }, ...more });
+const studio = (more: Partial<MachineState> = {}): MachineState => ({ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: iso(3_600_000), generation: 1, owner: true, mine: true, rights: ['spawn', 'shell', 'machine-admin'], capabilities: [MACHINE_SAYS_CAPABILITY, 'rl2.folders'], build: '1.4.2+b', said: { heard: { at: iso(), live: true, may: MAY, facts: FACTS } }, ...more });
 const DOWN: Partial<MachineState> = { state: 'down', since: iso(3_600_000), capabilities: undefined, rights: undefined, build: undefined };
 const HERE: MachineState = { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: iso(3_600_000), generation: 0 };
 const roster = (machine: MachineState) => useMachines.getState().applyRoster([HERE, machine]);
@@ -64,6 +64,14 @@ describe('its words', () => {
     const survey = sections[1]!.rows[1]!;
     expect(survey.details.map(({ name, says }) => `${name} ${says}`)).toEqual(['scripts/convert.py newer here, 5 hours ago', expect.stringMatching(/^SKILL\.md newer on studio, Dec 28$/), '2 more files are the same ']);
     expect(survey.open).toBe('/Users/dev/.claude/skills/survey-import');
+    // and what each is, once it is opened
+    const details = (name: string, id: string) => { const { rows, same } = sections.find((each) => each.name === name)!; return [...rows, ...same].find((row) => row.name === id)!.details.map((each) => [each.name, each.says].filter(Boolean).join(' ')); };
+    expect(details('plugins', 'map-review')).toEqual(['Version 0.4.0', 'Runs by itself hooks and a server']);
+    expect(details('plugins', 'sketch-kit')).toEqual(['Version 2.1.0', 'Off']);
+    expect(details('skills', 'label-placement')).toEqual(['.env has its own keys, so it isn’t compared', 'SKILL.md', 'place.py']);
+    expect(details('instructions', 'units')).toEqual([expect.stringMatching(/^1 B changed Oct 1$/)]);
+    expect(details('connectors', 'notes')).toEqual(['X-Space differs']);
+    expect(sections.find(({ name }) => name === 'skills')!.same[0]!.what).toBe('About chart-legend');
   });
 
   it('claim no more than was read', () => {
@@ -74,6 +82,8 @@ describe('its words', () => {
     expect(headOf('studio', blind).words).toBe('studio is set up like this Mac, as far as it could be read');
     expect(sectionsOf(blind, 'studio', NOW).find(({ name }) => name === 'plugins')!.notes).toEqual(['Not all of these could be read on studio, so what is missing isn’t said.']);
     const elsewhere = beside(here, { ...there, look: { ...there.look, skills: { read: true, rows: [{ id: 'survey-import', files: null, why: 'elsewhere' }] } } });
+    const only = { ...here, look: { ...here.look, skills: { read: true, rows: [{ id: 'survey-import', files: null, why: 'elsewhere' as const }] } } };
+    expect(headOf('studio', beside(only, only)).words, 'a thing that couldn’t be compared').toBe('studio is set up like this Mac, as far as it could be read');
     expect(sectionsOf(elsewhere, 'studio', NOW).find(({ name }) => name === 'skills')!.rows.find(({ name }) => name === 'survey-import')).toMatchObject({ is: 'unknown', end: 'leads outside the home folder on studio, so it isn’t read', open: null });
   });
 });
@@ -85,9 +95,11 @@ describe('the page', () => {
     fireEvent.click(within(part('customize')).getByRole('button'));
     expect(useLayout.getState().destination).toEqual({ kind: 'machine', ref: OTHER_MACHINE, view: 'customize' });
     act(() => roster(studio({ said: { heard: { at: iso(), live: true, may: { ...MAY, folder: false }, facts: FACTS } } })));
+    expect(part('customize'), 'the machine knows better').toBeNull();
+    act(() => roster(studio({ mine: undefined, said: undefined })));
     expect(part('customize'), 'an administrator of a machine the org owns').toBeNull();
-    act(() => roster(studio({ owner: false, said: undefined })));
-    expect(part('customize')).toBeNull();
+    act(() => roster(studio({ said: undefined })));
+    expect(part('customize')).not.toBeNull();
   });
 
   it('looks once as it opens, folds what is the same, and opens a skill’s folder there', async () => {
@@ -152,7 +164,7 @@ describe('the page', () => {
     roster(studio());
     page();
     await reads();
-    act(() => roster(studio({ owner: false, said: { heard: { at: iso(), live: true, may: { ...MAY, folder: false } } } })));
+    act(() => roster(studio({ ...DOWN, owner: false, mine: undefined, said: { heard: { at: iso(), live: false, may: MAY } } }))); // the machine is away, and what it said last is from before
     expect(document.body.textContent).not.toContain('map-review');
     expect(head()).toBe('How studio is set up is for its owners alone');
     act(() => roster(studio()));

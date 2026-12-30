@@ -7,8 +7,8 @@ import { Mark } from '../../ui/Mark';
 import { Part } from '../Part';
 import { BESIDE } from './words';
 
-/** The machine's own word goes before what the org's state says of its owners: of one the org owns, an administrator is none of these. */
-export const setsUp = ({ owner, said }: MachineState): boolean => said?.heard?.may?.folder ?? owner === true;
+/** As the org's state here has its owners, unless the machine said otherwise: what it said last may be from before a right went. */
+export const setsUp = ({ mine, said }: MachineState): boolean => mine === true && said?.heard?.may?.folder !== false;
 
 export function SetupRow({ machine }: { machine: MachineRef }) {
   const { go } = usePagePlace();

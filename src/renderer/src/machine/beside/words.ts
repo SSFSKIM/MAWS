@@ -5,6 +5,7 @@ import type { Beside, State } from '@shared/customized/beside';
 import type { INSTRUCTIONS } from '@shared/customized/contract';
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels';
 import { MAWS_TOOLS, SESSIONS } from '../../settings-tab/copy';
+import { formatSize } from '../../tools/code/copy';
 
 export const ICONS = ['plugin', 'marketplace', 'skill', 'instruction', 'connector', 'setting', 'maws'] as const;
 export type Icon = (typeof ICONS)[number];
@@ -44,7 +45,8 @@ export interface Told { words: string; more: string[] }
 export function headOf(machine: string, beside: Beside): Told {
   const { differs, extra } = beside;
   const parts = [beside.plugins, beside.marketplaces, beside.skills, beside.instructions, beside.connectors, beside.settings, beside.maws];
-  const whole = parts.every(({ read }) => read.here && read.there);
+  const rows: { is: string }[] = [...beside.skills.rows, ...beside.instructions.rows, ...beside.settings.runs];
+  const whole = parts.every(({ read }) => read.here && read.there) && rows.every(({ is }) => is !== 'unknown');
   const also = extra === 0 ? [] : [`It has ${things(extra)} ${differs > 0 ? 'that aren’t here' : 'more'}.`.replace('1 thing that aren’t', '1 thing that isn’t')];
   if (differs > 0) return { words: `${machine} differs from this Mac in ${things(differs)}`, more: ['What your chats have there, beside what they have here.', ...also] };
   return { words: whole ? `${machine} is set up like this Mac` : `${machine} is set up like this Mac, as far as it could be read`, more: also };
@@ -91,6 +93,8 @@ function valueWords(key: string, value: Plain): string {
   return String(value);
 }
 
+const RUNS: Readonly<Record<string, string>> = { hooks: 'hooks', servers: 'a server', monitors: 'a monitor', mods: 'mods' };
+const detail = (name: string, says: string, mono = false): Detail => ({ name, says, mono });
 const ends = (machine: string, is: State): string => (is === 'absent' ? `not on ${machine}` : is === 'extra' ? `only on ${machine}` : is === 'different' ? 'differs' : '');
 const placed = (is: State): Row['is'] => (is === 'same' ? 'same' : is === 'extra' ? 'more' : is === 'unknown' ? 'unknown' : 'counted');
 const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
@@ -119,31 +123,41 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       ...(faulty ? ['doesn’t load there'] : []),
       ...(values.length > 0 ? [`its ${list(values)} differs`] : []),
     ];
-    return row('plugin', id, is, { name: cut > 0 ? id.slice(0, cut) : id, what: cut > 0 ? id.slice(cut + 1) : '', end: said.length > 0 ? said.join(', ') : is === 'same' ? (there === null ? `off here, not on ${machine}` : [there.version, there.on ? null : 'off'].filter(Boolean).join(', ')) : ends(machine, is) });
+    const shown = there ?? here!;
+    const details = [
+      ...(shown.version !== null ? [detail('Version', shown.version)] : []),
+      ...(shown.on ? [] : [detail('Off', '')]),
+      ...(shown.runs !== null && shown.runs.length > 0 ? [detail('Runs by itself', list(shown.runs.map((each) => (Object.hasOwn(RUNS, each) ? RUNS[each]! : each))))] : []),
+      ...(faulty ? [detail(`Doesn’t load on ${machine}`, '')] : []),
+    ];
+    return row('plugin', id, is, { details, name: cut > 0 ? id.slice(0, cut) : id, what: cut > 0 ? id.slice(cut + 1) : '', end: said.length > 0 ? said.join(', ') : is === 'same' ? (there === null ? `off here, not on ${machine}` : [there.version, there.on ? null : 'off'].filter(Boolean).join(', ')) : ends(machine, is) });
   });
   const marketplaces = beside.marketplaces.rows.filter(({ withPlugin }) => !withPlugin).map(({ id, is, from, local }) =>
     row('marketplace', id, is, { what: ['a marketplace', local ? 'a folder' : from].filter(Boolean).join(', '), end: is === 'different' ? `another source on ${machine}` : ends(machine, is) }));
 
-  const skills = beside.skills.rows.map(({ id, is, files, alike, why }) => {
-    const told = files.map(({ path, is: what, key, newer }) => ({ name: path, mono: true, says: key ? 'looks like it holds a key, not compared' : what === 'different' ? newerWords(newer, machine, now) : ends(machine, what) }));
+  const skills = beside.skills.rows.map(({ id, is, about, files, alike, why }) => {
+    const told = files.map(({ path, is: what, key, newer }) => ({ name: path, mono: true, says: key ? 'has its own keys, so it isn’t compared' : what === 'different' ? newerWords(newer, machine, now) : is === what ? '' : ends(machine, what) }));
     const differ = files.filter((file) => !file.key && file.is !== 'extra').length;
     return row('skill', id, is, {
+      what: about ?? '',
       end: why !== null && is === 'unknown' ? whyWords(why, machine) : is === 'different' ? `differs in ${differ} ${differ === 1 ? 'file' : 'files'}` : ends(machine, is),
       details: told.length === 0 ? [] : [...told, ...(alike > 0 ? [{ name: `${alike} more ${alike === 1 ? 'file is' : 'files are'} the same`, says: '', mono: false }] : [])],
       open: is === 'absent' || why?.side === 'there' ? null : `${folder}/skills/${id}`,
     });
   });
 
-  const instructions = beside.instructions.rows.map(({ id, kind, is, newer, why }) =>
+  const instructions = beside.instructions.rows.map(({ id, kind, is, newer, there, why }) =>
     row('instruction', id, is, {
+      details: there === null ? [] : [detail(formatSize(there.size), `changed ${day(there.at, now)}`)],
       name: kind === 'memory' ? id : id.replace(/^[^/]+\//, '').replace(/\.md$/, ''), what: KIND[kind],
       end: why !== null && is === 'unknown' ? whyWords(why, machine) : is === 'different' ? (newer === null ? 'differs' : newerWords(newer, machine, now)) : ends(machine, is),
       open: is === 'absent' || why?.side === 'there' ? null : id.includes('/') ? `${folder}/${id.slice(0, id.lastIndexOf('/'))}` : folder,
     }));
 
-  const connectors = beside.connectors.rows.map(({ id, is, of, host, program, lacks, address, names }) => {
+  const connectors = beside.connectors.rows.map(({ id, is, of, host, program, lacks, address, names, sets }) => {
     const said = is !== 'different' ? [] : [...(address ? [host === null ? 'started otherwise there' : 'another address there'] : []), ...(names.length > 0 ? [`${list(names)} ${names.length === 1 ? 'differs' : 'differ'}`] : [])];
     return row('connector', `${of} ${id}`, is, {
+      details: [...new Set([...sets, ...names])].map((name) => detail(name, !sets.includes(name) ? `not on ${machine}` : names.includes(name) ? 'differs' : 'set', true)),
       name: id, what: [host ?? (program === null ? null : `runs ${program}${lacks ? `, which ${machine} lacks` : ''}`), of === 'maws' ? 'in MAWS’s chats alone' : null].filter(Boolean).join(', '),
       end: said.length > 0 ? said.join(', ') : is === 'different' ? 'can’t start there' : ends(machine, is),
     });
@@ -166,14 +180,14 @@ export function sectionsOf(beside: Beside, machine: string, now: number): Sectio
       const lack = lacks ? `, which ${machine} lacks` : '';
       return row('setting', id, is, {
         name: key === 'hooks' ? `Hook on ${on ?? 'an event'}` : (SETTINGS[key] ?? key), mono: key !== 'hooks' && !Object.hasOwn(SETTINGS, key), what: script !== null ? `runs ${script}${lack}` : program !== null ? `runs ${program}${lack}` : '',
-        end: is !== 'different' ? ends(machine, is) : file === 'absent' ? `its file isn’t on ${machine}` : file === 'different' ? 'its file differs' : lacks ? 'can’t start there' : 'differs',
+        end: is !== 'different' && is !== 'unknown' ? ends(machine, is) : file === 'absent' ? `its file isn’t on ${machine}` : file === 'different' ? 'its file differs' : file === 'unknown' ? 'its file couldn’t be read' : lacks ? 'can’t start there' : 'differs',
       });
     }),
     ...variables.map(({ id, is }) => row('setting', `env ${id}`, is, { name: id, mono: true, what: 'a variable' })),
   ];
   const maws = beside.maws.rows.map(({ id, is, here, there }) => {
-    const [h, t] = [valueWords(id, here), valueWords(id, there)];
-    return row('maws', id, is === 'different' ? 'different' : 'same', { name: MAWS[id] ?? id, end: id === 'pluginsOff' && is === 'different' ? 'differs' : h === t ? t : `${t}, here ${h}` });
+    const [h, t] = [here, there].map((value) => (value === null ? null : valueWords(id, value)));
+    return row('maws', id, is === 'different' ? 'different' : 'same', { name: MAWS[id] ?? id, end: h === null || t === null || (id === 'pluginsOff' && is === 'different') ? (is === 'different' ? 'differs' : '') : h === t ? t : `${t}, here ${h}` });
   });
 
   return [

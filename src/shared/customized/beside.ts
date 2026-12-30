@@ -3,13 +3,14 @@
 // mark is in it.
 //
 // - `same`: also what is no difference for another reason: a plugin that is off here and isn't there, a file only the other
-//   machine has in a skill, a file that looks like it holds a key.
+//   machine has in a skill, a file that by its name holds a machine's own keys.
 // - `different` and `absent` (here and not there) are what the page counts: one for each line a person reads.
 // - `extra`: there and not here. It is no fault.
 // - `unknown`: it couldn't be looked into, on the side `why` names. Of a kind that wasn't read whole on one side, what that
 //   side lacks isn't told at all.
 import * as z from 'zod';
 import { INSTRUCTIONS, UNTOLD, type Customized, type Look, type LookFile } from './contract';
+import { isKeyFile } from './plain';
 
 export const STATES = ['same', 'different', 'absent', 'extra', 'unknown'] as const;
 export type State = (typeof STATES)[number];
@@ -22,29 +23,30 @@ const Why = z.strictObject({ side: Side, of: z.enum(UNTOLD) });
 const Newer = z.strictObject({ side: Side, at: z.number() }).nullable();
 const part = <T extends z.ZodType>(row: T) => z.strictObject({ read: z.strictObject({ here: z.boolean(), there: z.boolean() }), rows: z.array(row) });
 
+const Installed = z.strictObject({ version: z.string().nullable(), on: z.boolean(), runs: z.array(z.string()).nullable() /* what of it runs by itself; null: that isn't known */ });
 const PluginSchema = z.strictObject({
   id: z.string(), is: Is,
-  here: z.strictObject({ version: z.string().nullable(), on: z.boolean() }).nullable(), there: z.strictObject({ version: z.string().nullable(), on: z.boolean() }).nullable(),
+  here: Installed.nullable(), there: Installed.nullable(),
   faulty: z.boolean(), // Claude Code there reports a fault in it, and none here
-  runs: z.array(z.string()).nullable(), // what of it runs by itself
-  values: z.array(z.string()), // the names of its values that are set here and not there, or otherwise there
+  values: z.array(z.string()), // the names of its values that are set on one side alone, or otherwise
 });
 const MarketplaceSchema = z.strictObject({ id: z.string(), is: Is, from: z.string().nullable(), local: z.boolean(), withPlugin: z.boolean() /* it is on one side alone together with a plugin of it, and is one thing with that */ });
-const SkillFileSchema = z.strictObject({ path: z.string(), is: z.enum(['different', 'absent', 'extra']), key: z.boolean(), newer: Newer });
-const SkillSchema = z.strictObject({ id: z.string(), is: Is, files: z.array(SkillFileSchema), alike: z.number(), programs: z.number(), why: Why.nullable() });
-const InstructionSchema = z.strictObject({ id: z.string(), kind: z.enum(INSTRUCTIONS), is: Is, newer: Newer, key: z.boolean(), why: Why.nullable() });
+const SkillFileSchema = z.strictObject({ path: z.string(), is: z.enum(['different', 'absent', 'extra']), key: z.boolean() /* it is told and not counted */, newer: Newer });
+const SkillSchema = z.strictObject({ id: z.string(), is: Is, about: z.string().nullable(), files: z.array(SkillFileSchema), alike: z.number(), programs: z.number(), why: Why.nullable() });
+const InstructionSchema = z.strictObject({ id: z.string(), kind: z.enum(INSTRUCTIONS), is: Is, newer: Newer, there: z.strictObject({ size: z.number(), at: z.number() }).nullable(), why: Why.nullable() });
 const ConnectorSchema = z.strictObject({
   id: z.string(), is: Is, of: z.enum(['claude', 'maws']), // `maws`: of the chats MAWS runs alone
   transport: z.string(), host: z.string().nullable(), program: z.string().nullable(),
   lacks: z.boolean(), // the program isn't there
   address: z.boolean(), // the address, or the program with its arguments, is another
-  names: z.array(z.string()), // the headers and variables that are set here and not there, or otherwise there
+  names: z.array(z.string()), // the headers and variables that are set on one side alone, or otherwise
+  sets: z.array(z.string()), // all that are set there, or here where only this Mac has it
 });
 const SettingSchema = z.strictObject({ id: z.string(), is: Is, here: Plain.nullable(), there: Plain.nullable() });
 /** A list setting's entries of one state. An entry that isn't said is null. */
 const EntriesSchema = z.strictObject({ id: z.string(), is: Is, entries: z.array(z.string().nullable()) });
-const RunSchema = z.strictObject({ id: z.string(), on: z.string().nullable(), is: Is, program: z.string().nullable(), lacks: z.boolean(), script: z.string().nullable(), file: z.enum(['absent', 'different']).nullable() });
-const MawsSchema = z.strictObject({ id: z.string(), is: z.enum(['same', 'different', 'beside']) /* `beside`: it fits the machine */, here: Plain, there: Plain });
+const RunSchema = z.strictObject({ id: z.string(), on: z.string().nullable(), is: Is, program: z.string().nullable(), lacks: z.boolean(), script: z.string().nullable(), file: z.enum(['absent', 'different', 'unknown']).nullable() });
+const MawsSchema = z.strictObject({ id: z.string(), is: z.enum(['same', 'different', 'beside']) /* `beside`: it fits the machine */, here: Plain.nullable(), there: Plain.nullable() });
 
 export const BesideSchema = z.strictObject({
   differs: z.number(), extra: z.number(),
@@ -67,21 +69,22 @@ function pairs<T>(here: readonly T[], there: readonly T[], read: Read, id: (row:
 }
 const alone = (here: unknown): State => (here === null ? 'extra' : 'absent');
 const newer = (here: LookFile, there: LookFile): z.infer<typeof Newer> => (here.at === there.at ? null : here.at > there.at ? { side: 'here', at: here.at } : { side: 'there', at: there.at });
-const lacking = (here: readonly { name: string; mark: string }[], there: readonly { name: string; mark: string }[]): string[] => {
-  const others = new Map(there.map(({ name, mark }) => [name, mark]));
-  return here.filter(({ name, mark }) => others.get(name) !== mark).map(({ name }) => name);
+/** The names that aren't the same on both. */
+const apart = (here: readonly { name: string; mark: string }[], there: readonly { name: string; mark: string }[]): string[] => {
+  const [mine, others] = [here, there].map((side) => new Map(side.map(({ name, mark }) => [name, mark])));
+  return [...new Set([...mine!.keys(), ...others!.keys()])].filter((name) => mine!.get(name) !== others!.get(name)).sort();
 };
 const both = <K extends { read: boolean }>(here: K, there: K): Read => ({ here: here.read, there: there.read });
 
 function plugins(here: Look, there: Look): Beside['plugins'] {
   const read = both(here.plugins, there.plugins);
   return { read, rows: pairs(here.plugins.rows, there.plugins.rows, read, (row) => row.id).map(({ id, here: h, there: t }) => {
-    const values = h === null || t === null ? [] : lacking(h.set, t.set);
+    const values = h?.set == null || t?.set == null ? [] : apart(h.set, t.set);
     const faulty = t?.faulty === true && h?.faulty !== true;
     const is: State = h === null || t === null ? (h?.on === false ? 'same' : alone(h)) // to install it would turn it on
       : faulty || values.length > 0 || h.on !== t.on || (h.version !== null && t.version !== null && h.version !== t.version) ? 'different' : 'same';
-    const said = (row: typeof h) => row && { version: row.version, on: row.on };
-    return { id, is, here: said(h), there: said(t), faulty, runs: (h ?? t)!.runs, values };
+    const said = (row: typeof h) => row && { version: row.version, on: row.on, runs: row.runs };
+    return { id, is, here: said(h), there: said(t), faulty, values };
   }) };
 }
 
@@ -89,14 +92,14 @@ function skills(here: Look, there: Look): Beside['skills'] {
   const read = both(here.skills, there.skills);
   return { read, rows: pairs(here.skills.rows, there.skills.rows, read, (row) => row.id).map(({ id, here: h, there: t }) => {
     const programs = ((h ?? t)!.files ?? []).filter((file) => file.program).length;
-    const none = { id, files: [], alike: 0, programs };
+    const none = { id, about: (t ?? h)!.about ?? null, files: [], alike: 0, programs };
     const why = h !== null && h.files === null ? { side: 'here' as const, of: h.why ?? 'unread' } : t !== null && t.files === null ? { side: 'there' as const, of: t.why ?? 'unread' } : null;
-    if (h === null || t === null) return { ...none, is: alone(h), why };
+    if (h === null || t === null) return { ...none, is: alone(h), files: ((h ?? t)!.files ?? []).map(({ path }) => ({ path, is: alone(h) as 'absent' | 'extra', key: isKeyFile(path), newer: null })), why };
     if (why !== null) return { ...none, is: 'unknown' as const, why };
     let alike = 0;
     const files = pairs(h.files!, t.files!, { here: true, there: true }, (file) => file.path).flatMap(({ id: path, here: a, there: b }) => {
       if (a?.mark === b?.mark) { alike += 1; return []; }
-      return [{ path, is: a === null ? ('extra' as const) : b === null ? ('absent' as const) : ('different' as const), key: (a ?? b)!.key === true || b?.key === true, newer: a !== null && b !== null ? newer(a, b) : null }];
+      return [{ path, is: a === null ? ('extra' as const) : b === null ? ('absent' as const) : ('different' as const), key: isKeyFile(path), newer: a !== null && b !== null ? newer(a, b) : null }];
     });
     return { ...none, is: files.some((file) => !file.key && file.is !== 'extra') ? ('different' as const) : ('same' as const), files, alike, why };
   }) };
@@ -106,7 +109,7 @@ function instructions(here: Look, there: Look): Beside['instructions'] {
   const read = both(here.instructions, there.instructions);
   return { read, rows: pairs(here.instructions.rows, there.instructions.rows, read, (row) => row.id).map(({ id, here: h, there: t }) => {
     const why = h !== null && h.file === null ? { side: 'here' as const, of: h.why ?? 'unread' } : t !== null && t.file === null ? { side: 'there' as const, of: t.why ?? 'unread' } : null;
-    const row = { id, kind: (h ?? t)!.is, newer: null, key: h?.file?.key === true || t?.file?.key === true, why };
+    const row = { id, kind: (h ?? t)!.is, newer: null, there: t?.file ? { size: t.file.size, at: t.file.at } : null, why };
     if (h === null || t === null) return { ...row, is: alone(h) };
     if (why !== null) return { ...row, is: 'unknown' as const };
     return h.file!.mark === t.file!.mark ? { ...row, is: 'same' as const } : { ...row, is: 'different' as const, newer: newer(h.file!, t.file!) };
@@ -119,8 +122,9 @@ function connectors(of: 'claude' | 'maws', here: readonly ConnectorRow[], there:
     const { transport, host, program, byPath } = (h ?? t)!;
     const lacks = t === null ? program !== null && byPath !== true && has[program] === false : t.found === false && h?.found !== false;
     const address = h !== null && t !== null && h.mark !== t.mark;
-    const names = h === null || t === null ? [] : [...lacking(h.headers, t.headers), ...lacking(h.variables, t.variables)];
-    return { id, is: h === null || t === null ? alone(h) : address || lacks || names.length > 0 ? 'different' : 'same', of, transport, host, program, lacks, address, names };
+    const names = h === null || t === null ? [] : [...apart(h.headers, t.headers), ...apart(h.variables, t.variables)];
+    const sets = [...(t ?? h)!.headers, ...(t ?? h)!.variables].map(({ name }) => name);
+    return { id, is: h === null || t === null ? alone(h) : address || lacks || names.length > 0 ? 'different' : 'same', of, transport, host, program, lacks, address, names, sets };
   });
 }
 
@@ -138,8 +142,11 @@ function runs(here: Look, there: Look, read: Read): Beside['settings']['runs'] {
   return rows.map(([h, t], at) => {
     const { key, on, program, script, byPath } = (h ?? t)!;
     const lacks = t === null ? program !== null && byPath !== true && there.has[program] === false : t.found === false && h?.found !== false;
-    const file = h?.file == null || t === null || t.script !== h.script ? null : t.file === null ? ('absent' as const) : t.file.mark !== h.file.mark ? ('different' as const) : null;
-    const is: State = h === null || t === null ? alone(h) : h.mark !== t.mark || lacks || file !== null ? 'different' : 'same';
+    const file = h === null || t === null || h.script === null || t.script !== h.script ? null
+      : h.why !== undefined || t.why !== undefined ? ('unknown' as const)
+        : h.file === null ? null // it isn't here either, or no more than there
+          : t.file === null ? ('absent' as const) : t.file.mark !== h.file.mark ? ('different' as const) : null;
+    const is: State = h === null || t === null ? alone(h) : h.mark !== t.mark || lacks || (file !== null && file !== 'unknown') ? 'different' : file === 'unknown' ? 'unknown' : 'same';
     return { id: `${key} ${at}`, on, is, program, lacks, script, file };
   });
 }
@@ -188,7 +195,7 @@ export function beside(here: Customized, there: Customized): Beside {
     connectors: { read: servers, rows: [...connectors('claude', h.connectors.rows, t.connectors.rows, servers, t.has), ...connectors('maws', here.maws.connectors, there.maws.connectors, mawsRead, t.has)] },
     settings: settings(h, t),
     // a setting only one of two builds has says nothing of either machine
-    maws: { read: mawsRead, rows: here.maws.rows.flatMap((row) => { const other = others.get(row.key); return other === undefined ? [] : [{ id: row.key, is: !row.compared ? ('beside' as const) : row.value === other.value ? ('same' as const) : ('different' as const), here: row.value, there: other.value }]; }) },
+    maws: { read: mawsRead, rows: here.maws.rows.flatMap((row) => { const other = others.get(row.key); return other === undefined ? [] : [{ id: row.key, is: !row.compared ? ('beside' as const) : row.mark === other.mark ? ('same' as const) : ('different' as const), here: row.value, there: other.value }]; }) },
   };
   const { values, entries, runs: started, variables } = parts.settings;
   const all: { is: string; withPlugin?: boolean }[] = [...parts.plugins.rows, ...parts.marketplaces.rows, ...parts.skills.rows, ...parts.instructions.rows, ...parts.connectors.rows, ...values, ...entries, ...started, ...variables, ...parts.maws.rows];

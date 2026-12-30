@@ -16,11 +16,10 @@ const rule = (key: string, entry: string) => ({ key, entry, mark: mark(['entry',
 export function twoSetups(now: number): { here: Customized; there: Customized } {
   const day = 86_400_000;
   const alike = ['frontend-design', 'hookify', 'commit-commands', 'pr-review', 'docs-lookup'].map((name, at) => plugin(`${name}@claude-plugins-official`, `1.${at}.3`));
-  const skill = (id: string) => ({ id, files: [file('SKILL.md', id, now - 40 * day)] });
+  const skill = (id: string) => ({ id, about: `About ${id}`, files: [file('SKILL.md', id, now - 40 * day)] });
   const settings = [setting('model', 'opus'), setting('theme', 'dark'), setting('language', 'English'), setting('alwaysThinkingEnabled', true), setting('cleanupPeriodDays', 90)];
-  const maws = (archive: number, memory: number): Customized['maws'] => ({ read: true, connectors: [], rows: [
-    { key: 'agentModel', value: '', compared: true }, { key: 'autoFallback', value: 'acceptEdits', compared: true }, { key: 'archiveDays', value: archive, compared: true }, { key: 'toHuman', value: true, compared: true }, { key: 'memoryLimit', value: memory, compared: false },
-  ] });
+  const own = (key: string, value: string | number | boolean, compared = true) => ({ key, value, mark: mark(['maws', key], value), compared });
+  const maws = (archive: number, memory: number): Customized['maws'] => ({ read: true, connectors: [], rows: [own('agentModel', ''), own('autoFallback', 'acceptEdits'), own('archiveDays', archive), own('toHuman', true), own('memoryLimit', memory, false)] });
   const here: Customized = {
     maws: maws(14, 24_576),
     look: {

@@ -20,10 +20,10 @@ const MAWS: Customized['maws'] = { read: true, rows: [], connectors: [] };
 function lab() {
   const link = new FakeLink();
   link.peers = [MACHINE_CUSTOMIZED_CAPABILITY];
-  const s = { bound: 'me.keys-1' as string | null, link: link as FakeLink | null, here: true, logs: [] as string[], keys: [] as string[] };
+  const s = { bound: 'me.keys-1' as string | null, mine: [] as boolean[] /* what each question whether it is theirs is told; then yes */, link: link as FakeLink | null, here: true, logs: [] as string[], keys: [] as string[] };
   link.answers.set(MACHINE_CUSTOMIZED_CALL, (input) => ({ ok: true, output: { look: { ...lookOf((input as LookInput).key, 'https://mcp.linear.test/other', 'theirs'), later: 1 }, maws: MAWS } }) as never);
   const beside = createCustomized({
-    remote: () => s.link, boundAt: () => s.bound, now: () => Date.parse('2026-12-30T10:00:00Z'), log: (line) => void s.logs.push(line),
+    remote: () => s.link, boundAt: () => s.bound, mine: () => Promise.resolve(s.mine.shift() ?? true), now: () => Date.parse('2026-12-30T10:00:00Z'), log: (line) => void s.logs.push(line),
     ask: (async (name: string, input: LookInput) => {
       if (name === 'machineSettings.get') return { ok: false, error: { code: 'internal', message: 'x' } };
       s.keys.push(input.key);
@@ -54,6 +54,10 @@ it('tells why it doesn’t know, in words of its own', async () => {
   expect(await why((l) => (l.link.peers = []))).toEqual(['not-offered', 0]);
   expect(await why((l) => (l.s.bound = null))).toEqual(['gone', 0]);
   expect(await why((l) => (l.s.here = false))).toEqual(['here', 0]);
+  // no owner of it: as it is asked for, once this Mac has been read, and by the time it answers
+  expect(await why((l) => (l.s.mine = [false]))).toEqual(['gone', 0]);
+  expect(await why((l) => (l.s.mine = [true, false]))).toEqual(['gone', 0]);
+  expect(await why((l) => (l.s.mine = [true, true, false]))).toEqual(['gone', 1]);
   for (const [code, said] of [['owners-only', 'gone'], ['not-offered', 'not-offered'], ['offline', 'offline'], ['unavailable', 'there'], ['too-large', 'there']] as const) expect(await why(fails(code))).toEqual([said, 1]);
   expect(await why((l) => l.link.answers.set(MACHINE_CUSTOMIZED_CALL, () => ({ ok: true, output: { look: 'PLANTED' } }) as never))).toEqual(['there', 1]);
 });

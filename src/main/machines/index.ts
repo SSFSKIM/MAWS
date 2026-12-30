@@ -146,7 +146,7 @@ export function startMachines(deps: MachinesDeps): Machines {
           },
         }));
         // RW10 G11: another machine's setup beside this Mac's, asked of both as the page does
-        const besideNow = createCustomized({ ...shared, ask: (name, input) => deps.invokeOwn(name, input, { client: mainClient, target: local }) as never });
+        const besideNow = createCustomized({ ...shared, mine: (machine) => ownsItself(deps.session, machine), ask: (name, input) => deps.invokeOwn(name, input, { client: mainClient, target: local }) as never });
         deps.register('customization.beside', ({ machine }) => besideNow(machine as MachineRef));
         presses = createMachinePresses({ ...shared, file: join(userData, MACHINE_PRESSES_FILE), word: (machine) => follows.word(machine), older: (machine, chats) => follows.older(machine, chats), changed: () => manager.moved() });
         for (const store of [said.departures, presses.departures]) departures.add(store); // RW11 H3
