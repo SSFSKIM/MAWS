@@ -97,7 +97,7 @@ describe('a question that is open', () => {
     linkless();
     w.app();
     const question = await asks();
-    for (const _time of [1, 2]) expect(await w.runs.begin(M, question)).toEqual({ is: 'begun', run: null });
+    expect([await w.runs.begin(M, question), await w.runs.begin(M, question)]).toEqual([{ is: 'begun', run: null }, { is: 'begun', run: null }]);
     w.says(SILENT);
     expect(w.withdrawn, 'its silence is its restart').toEqual([]);
     expect([w.prompts, w.opens, existsSync(w.file)]).toEqual([[], 0, false]);
