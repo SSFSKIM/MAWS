@@ -130,6 +130,18 @@ describe('endings', () => {
 
 // P5 O7 M4 (§R): a session's checkout feed, behind `rl2.feeds`.
 describe('feeds', () => {
+  it('keeps room for each machine report even when tabs fill the table between an ending and its retry', () => {
+    const h = harness();
+    h.channel.peer = ['rl2.feeds', 'rl2.summaries', 'rl2.machine-says'];
+    const first = h.table.subscribe({ feed: 'attention' }, h.sink, null);
+    h.table.receive({ t: 'ended', sub: first.id, reason: 'behind' });
+    for (let i = 0; i < 64; i++) h.table.subscribe({ session: { lane: 'B', id: String(i) } }, h.sink, null);
+    const feeds = ['summaries', 'machine', 'attention'] as const;
+    for (const feed of feeds) h.table.subscribe({ feed }, h.sink, null);
+    expect(h.subs().slice(-3).map((m) => m.feed)).toEqual(feeds);
+    expect(h.table.size).toBe(64);
+  });
+
   it('sends a checkout feed with no view and no cursor to a peer that lists `rl2.feeds`, again on each channel, deduping by (epoch, seq)', async () => {
     const h = harness();
     h.channel.peer = ['rl2.feeds'];
