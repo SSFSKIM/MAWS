@@ -38,8 +38,9 @@ export function customize(key: string, item: MawsItem, store: SettingsFileStore<
       if (item.do !== 'maws-set') {
         const server = engine.mcpServers.find((each) => each.name === id);
         if ((server && !plainAddress(server.url)) || (item.do === 'chat-put' && !plainAddress(item.url))) throw refuse();
-        engine.mcpServers = engine.mcpServers.filter((each) => each.name !== id);
-        if (item.do === 'chat-put') engine.mcpServers.push({ name: id, type: 'http', url: item.url });
+        if (item.do === 'chat-remove') engine.mcpServers = engine.mcpServers.filter((each) => each.name !== id);
+        else if (server) server.url = item.url;
+        else engine.mcpServers.push({ name: id, type: 'http', url: item.url });
         const word = (view: typeof now) => view.connectors.find((each) => each.id === id)?.mark ?? 'absent';
         guard(word(now), word(read(next)));
         return next;

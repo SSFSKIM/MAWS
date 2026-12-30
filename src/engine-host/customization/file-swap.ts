@@ -233,7 +233,7 @@ type Change = {
   halt(): void;
   save?: (path: string) => Promise<Kept>;
   /** Settings and scripts: compare the linked file either side of the rename. */
-  matches?(path: string): Promise<boolean>;
+  matches?(path: string, which: 'old' | 'published'): Promise<boolean>;
 };
 
 /** Stage and commit on the destination volume. A failed rollback leaves "was" and the record for recovery. */
@@ -280,12 +280,12 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
       if (matches) {
         // A new Claude must always find the deny rules, even if we crash now.
         // Compare the actual linked inode and leave only the rename after lstat.
-        if (!await matches(was)) throw new Moved();
+        if (!await matches(was, 'old')) throw new Moved();
         halt();
         if (await identity(place) !== s.was) throw new Moved();
       }
       if (kind !== 'remove') await rename(made, place);
-      if (matches) changed = !await matches(was).catch(() => false);
+      if (matches) changed = !await matches(was, 'old').catch(() => false);
       kept = await retained(paths, place, where, save);
     } catch (error) {
       const now = await checked(file, s, paths);
@@ -294,6 +294,8 @@ export async function swap({ root, where, place, old, kind, prepare, again, halt
         if (current === null) await rename(was, place);
         else if (current === s.was) await unlink(was);
         else if (current === s.made) {
+          // An editor may have saved in place since publication. Leave its save live and "was" for recovery.
+          if (matches && (!await matches(place, 'published').catch(() => false) || await identity(place, now) !== s.made)) throw error;
           if (kind === 'folder') await rename(place, made);
           await rename(was, place);
         }

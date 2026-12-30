@@ -12,7 +12,7 @@ import { SKILL_MAX } from '@shared/customized/act-files';
 import { GLOBAL_SETTINGS, PLAIN_SETTINGS, scriptOf } from '@shared/customized/plain';
 import type { Asked } from './apply-files';
 import type { Looking } from './look';
-import { commandOf, fieldMark, fields, foldersOf, keyPath, object, withScript, type Path } from './settings';
+import { absoluteRule, commandOf, fieldMark, fields, foldersOf, keyPath, object, withScript, type Path } from './settings';
 import { available, current, Halt, invalid, location, MAX_SETTINGS, put, readAt, type Place, type Reading } from './settings-file';
 import { settingsText, type Edit } from './settings-text';
 import { configure, type Config } from './settings-config';
@@ -36,6 +36,10 @@ function goal(item: SettingsItem, l: Looking): unknown {
   if ((item.do === 'variable-put' || item.do === 'entry-add') && typeof value !== 'string') throw invalid();
   const home = item.home;
   if (!home) return value;
+  if (item.do === 'entry-add' && typeof value === 'string') {
+    const moved = absoluteRule(item.id, value, home, '/' + l.home);
+    if (moved !== null) return moved;
+  }
   const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const source = item.do === 'run-put' ? item.source : undefined;
   if (item.do === 'run-put' && (item.script || item.uses)) value = withScript(value, [...(source ? [source] : []), home + '/.claude', '~/.claude'], l.named);

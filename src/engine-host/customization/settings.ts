@@ -39,6 +39,17 @@ export function withScript(value: unknown, folders: string[], target: string): u
   return { ...value, command };
 }
 
+/** In a permission rule, Claude Code spells an absolute path with two slashes.
+ * Match only the home at the start of the argument, never part of a URL or another user's name. */
+export function absoluteRule(key: string, rule: string, home: string, target: string): string | null {
+  if (!['permissions.allow', 'permissions.ask', 'permissions.deny'].includes(key)) return null;
+  const tool = /^[\w*-]+\(/.exec(rule)?.[0];
+  if (!tool || !rule.startsWith(tool + '/' + home)) return null;
+  const rest = rule.slice(tool.length + 1 + home.length);
+  return rest.startsWith('/') || rest === ')' ? tool + target + rest : null;
+}
+export const entryHere = (l: Looking, key: string, value: string) => absoluteRule(key, value, l.home, '~') ?? l.tilde(value);
+
 /** Keep the original look's word for standard hook groups. Unknown group
  * fields and a handler's own matcher must remain distinct. */
 export function fieldMark(l: Looking, kind: Field['kind'], key: string, on: string | null, value: unknown) {
@@ -46,7 +57,7 @@ export function fieldMark(l: Looking, kind: Field['kind'], key: string, on: stri
   const place = kind === 'run' ? [kind, key, on ?? ''] : [kind, key];
   if (on !== null && object(value) && object(value.when) && object(value.handler) &&
     Object.keys(value.when).every((name) => name === 'matcher') && !Object.hasOwn(value.handler, 'matcher')) return l.mark(place, l.tilde({ ...value.when, ...value.handler }));
-  return l.mark(place, l.tilde(value));
+  return l.mark(place, kind === 'entry' && typeof value === 'string' ? entryHere(l, key, value) : l.tilde(value));
 }
 
 export function fields(l: Looking, own: Record<string, unknown>, global: Record<string, unknown> = {}): Field[] {

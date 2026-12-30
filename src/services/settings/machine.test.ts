@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { machineSettingsDefaults, SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { settingsPaths, SETTINGS_FILES } from '@shared/settings/paths';
+import { mawsOf } from '@shared/customized/maws';
 import { marksUnder } from '@shared/customized/marks';
 import { MawsItemSchema } from '@shared/customized/act-settings';
 import { startMachineSettings } from './machine';
@@ -246,4 +247,15 @@ describe("the idle time's migration on disk (perf-under-load M14)", () => {
     expect(bytes(paths.machine)).toBe(before);
     expect(existsSync(migrationsFile())).toBe(false);
   });
+});
+
+it('keeps the order of chat connectors when changing the first address', () => {
+  const key = 'a'.repeat(64);
+  const machine = open();
+  const put = (id: string, url: string, was = 'absent') => machine.customize!(key, { do: 'chat-put', id, url, was });
+  expect(put('maps', 'https://example.org/maps')).toEqual({ is: 'done' });
+  expect(put('places', 'https://example.org/places')).toEqual({ is: 'done' });
+  const was = mawsOf({ settings: machine.state(), version: 1 }, marksUnder(key)).connectors[0]!.mark;
+  expect(put('maps', 'https://new.example.org/maps', was)).toEqual({ is: 'done' });
+  expect(open().state().engine.mcpServers.map(({ url }) => url)).toEqual(['https://new.example.org/maps', 'https://example.org/places']);
 });

@@ -300,3 +300,36 @@ it.each([false, true])('withholds only a pending script, even before publication
     },
   });
 });
+
+it('moves the double slash in an absolute rule with the home and compares it there', async () => {
+  const source = '/Users/me';
+  const id = 'permissions.deny';
+  const item = { do: 'entry-add', id, was: 'absent', home: source, json: '"Read(//Users/me/.ssh/**)"' } as const;
+  expect(await act(item)).toMatchObject({ is: 'done' });
+  expect(JSON.parse(await contents())).toEqual({ permissions: { deny: ['Read(/' + home + '/.ssh/**)'] } });
+  const row = (await look()).entries[0]!;
+  expect(row.entry).toBe('Read(~/.ssh/**)');
+  expect(await act({ ...item, json: '"Read(~/.ssh/**)"' })).toEqual({ is: 'already' });
+  expect(await act({ ...item, json: '"Edit(//Users/me-too/code/**)"' })).toMatchObject({ is: 'done' });
+  expect(await contents()).toContain('Edit(//Users/me-too/code/**)');
+});
+
+it.each([true, false])('rolls back a failed keep only if the published file is still ours (edited: %s)', async (edited) => {
+  const old = '{"old":1}';
+  const next = '{"mine":2}';
+  const theirs = '{"theirs":3}';
+  await writeFile(file, old);
+  await expect(swap({
+    root: folder, where: { home, platform: 'linux' }, place: file, old: true, kind: 'file',
+    prepare: async (made) => writeFile(made, next), again: async () => {}, halt: () => {},
+    matches: async (path, which) => await readFile(path, 'utf8') === (which === 'published' ? next : old),
+    save: async () => {
+      if (edited) await writeFile(file, theirs);
+      throw new Error('cannot keep');
+    },
+  })).rejects.toThrow('cannot keep');
+  expect(await contents()).toBe(edited ? theirs : old);
+  await recover(folder, { home, platform: 'linux' });
+  if (edited) expect(await kept()).toEqual([old]);
+  expect(await contents()).toBe(edited ? theirs : old);
+});

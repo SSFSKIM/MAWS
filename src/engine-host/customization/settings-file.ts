@@ -89,8 +89,9 @@ export async function put(place: Place, path: string, limit: number, edit: (read
     const old = await readAt(file, limit);
     const next = edit(old, l);
     if (next.bytes.length > limit) throw invalid();
-    const matches = async (at: string) => {
+    const matches = async (at: string, which: 'old' | 'published') => {
       const read = await readAt(at, limit);
+      if (which === 'published') return !!read && read.bytes.equals(next.bytes) && read.program === !!next.program;
       return old === null ? read === null : !!read && read.bytes.equals(old.bytes) && read.program === old.program;
     };
     try {
