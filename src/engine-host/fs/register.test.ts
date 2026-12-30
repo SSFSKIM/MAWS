@@ -32,6 +32,43 @@ describe('the engine host serves fs.* through the host protocol', () => {
     await fixture.dispose();
   });
 
+  it('reads a conversation and its own agent by id without binding or announcing a follow; a legacy id never crosses a clear', async () => {
+    const other = '22222222-2222-4222-8222-222222222222' as SessionId;
+    const prompt = (uuid: string) => JSON.stringify({ type: 'user', uuid, parentUuid: null, cwd: '/work/a', message: { role: 'user', content: uuid } });
+    await fixture.addTranscript('/work/a', S1, [prompt('one')]);
+    await fixture.addTranscript('/work/a', other, [prompt('two')]);
+    await fixture.addSidecar(S1, 'subagents/agent-side.jsonl', prompt('child') + '\n');
+    const fake = fakePort();
+    createHostRuntime((on, emit) => {
+      service = registerFs(on, emit, { CLAUDE_CONFIG_DIR: fixture.configHome });
+    }).serve(fake.port);
+    let request = 0;
+    const read = async (of: object, message: string, agent?: string): Promise<unknown> => {
+      for (;;) {
+        const id = String(++request);
+        fake.deliver({ t: 'req', id, name: 'history.window', input: { of, from: { around: { message } }, maxBytes: 8192, agent } });
+        await expect.poll(() => fake.posted.find(m => m.t === 'res' && m.id === id), { interval: 5 }).toBeDefined();
+        const response = fake.posted.find(m => m.t === 'res' && m.id === id)!;
+        expect(response).toMatchObject({ ok: true });
+        if ((response.value as { is: string }).is !== 'reading') return response.value;
+      }
+    };
+    expect(await read({ conversation: S1 }, 'one')).toMatchObject({ is: 'window', conversation: S1, session: { is: 'there', appSessionId: null } });
+    expect(await read({ conversation: S1 }, 'child', 'side')).toMatchObject({ is: 'window', events: expect.arrayContaining([expect.objectContaining({ content: 'child', agentId: 'side' })]) });
+    expect(await read({ conversation: other }, 'child', 'side')).toEqual({ is: 'gone', why: 'absent' });
+    expect(service!.state()).toMatchObject({ bound: 0, followed: [] });
+    expect(service!.pinnedBytes()).toBe(0);
+    const appSessionId = 'app' as AppSessionId;
+    await service!.bind([{ appSessionId, sessionId: S1 }]);
+    expect(await read({ appSessionId }, 'one')).toMatchObject({ is: 'window', conversation: S1 });
+    await service!.bind([{ appSessionId, sessionId: other }]);
+    expect(await read({ appSessionId }, 'one')).toEqual({ is: 'gone', why: 'not-here' });
+    expect(await read({ conversation: S1 }, 'one')).toMatchObject({ is: 'window', conversation: S1 });
+    await service!.bind([{ appSessionId, sessionId: other, earlier: [S1] }]);
+    expect(await read({ conversation: S1 }, 'two')).toMatchObject({ is: 'window', conversation: other });
+    expect(fake.posted.filter(m => m.name === 'session.eventBatch' || m.name === 'fs.followState')).toEqual([]);
+  });
+
   it('answers fs.state, fs.scan and fs.bind, and posts validated fs.* events, reading the config home from the environment', async () => {
     await fixture.addTranscript('/work/a', S1, [{ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/work/a', message: { role: 'user', content: 'hi' } }]);
     await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive' });

@@ -71,9 +71,9 @@ export function withPieceText(event: SessionEvent, text: string): SessionEvent {
 }
 
 /**
- * Consecutive history: the current branch's messages, each once, in order. `before` and `after` are null where the
- * conversation begins, and where nothing is written past it yet (an ask `after` the last edge is good again once
- * something is: `after` is then the same edge and `end` true). A client joins an answer only to one of the same `branch`.
+ * Consecutive history: the current branch's messages, each once, in order. `before` is null at the beginning.
+ * At the end, `end` is true and `after` still names the edge: ask there again to read what has arrived since.
+ * A client joins an answer only to one of the same `branch`.
  */
 export const HistoryStretchSchema = z.strictObject({
   is: z.literal('window'),

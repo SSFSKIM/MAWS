@@ -376,7 +376,7 @@ export class FollowIndex {
 
   // The index's reads, through this follow's reader and its follower's rows: one for the index's life, which learns how
   // far events pass their rows (its sizing steps)
-  private pagesOf(): IndexPages {
+  pagesOf(): IndexPages {
     if (this.pages === null) {
       const follower = this.follow.follower();
       this.pages = new IndexPages({

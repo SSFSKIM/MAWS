@@ -234,6 +234,7 @@ class FollowerCore {
   leaf: MessageUuid | null = null;
   private leafKey = NO_KEY; // the leaf's key number, beside it (`setLeaf`)
   readonly emitted = new Set<MessageUuid>();
+  cuts = 0; // X9: even a cut with no boundary (an anchor before a reply) changes the reading
   rewind: RewindState = null;
   skippedLines = 0;
   gap: FollowerState['gap'] = null;
@@ -464,6 +465,7 @@ class FollowerCore {
       return;
     }
     // Cut: the chain members after leafUuid leave the chain now, before the continuation arrives.
+    this.cuts++;
     const segment = this.chain.splice(this.chain.indexOf(leafUuid) + 1);
     for (const uuid of segment) {
       this.onChain.delete(uuid);
@@ -525,7 +527,10 @@ class FollowerCore {
   }
 
   private restart(record: TranscriptRecord, uuid: MessageUuid, id: number): void {
-    for (const member of this.chain) this.emitted.delete(member);
+    for (const member of this.chain) {
+      this.rows.archive(this.row(member));
+      this.emitted.delete(member);
+    }
     this.chain = [];
     this.onChain = new Set();
     this.gap = null;
@@ -603,6 +608,10 @@ class FollowerCore {
       if (!this.held) this.produce(null, { ...eventBase(this.ctx, `branch:${uuid}:held`), kind: 'notice.posted', level: 'warning', text: HELD_NOTICE, key: 'transcript_branch_held' });
       this.held = true;
       return;
+    }
+    if (removed.length > 0) {
+      this.cuts++;
+      if (removed.length === this.chain.length) rows.abandonFrom(rows.offsetOf(this.row(newChain[0]!)));
     }
     const terminal = !silentSwap && this.rewind === null ? this.terminalRewind(record, parent) : null;
     for (const member of removed) {
@@ -898,6 +907,7 @@ export class ChainFollower {
   private syncsBegun = 0;
   private lastSync: SyncRecord | null = null;
   private committed = { records: 0, open: false };
+  private folded: FileStat | null = null;
   private changes = 0; // moved by every change to what `footprint` counts (`revision`)
 
   // The follow's file as this follower and its cores read it: every byte any read returns is counted in `bytesRead`, the
@@ -996,6 +1006,7 @@ export class ChainFollower {
       if (!sameFile(cut, after)) return 'replaced';
       if (after.size < cut.size) return 'shrunk';
     }
+    this.folded = cut;
     this.commitReading(); // RW5: a load leaves the reading at its cut with no sync of its own
     return {
       cause: fast ? 'fast' : 'checked', checkMs: checked - started, checkBytes,
@@ -1361,6 +1372,20 @@ export class ChainFollower {
     return { successor: this.core.continued, diverged: new Set(this.core.diverged) };
   }
 
+  // X9: an occurrence belongs to the current history only while its source still stands. A compaction
+  // changes what the model sees, not what the person sees.
+  retains(uuid: MessageUuid): boolean {
+    return this.core.emitted.has(uuid) || this.core.rows.compacted(this.core.row(uuid));
+  }
+
+  get cuts(): number {
+    return this.core.cuts;
+  }
+
+  get foldedFile(): FileStat | null {
+    return this.folded;
+  }
+
   snapshot(): FollowerState {
     const core = this.core;
     return {
@@ -1616,7 +1641,11 @@ export class ChainFollower {
         this.flush(core);
       }
       if (this.stopped) return 'stopped';
-      if (whole) return 'complete';
+      if (whole) {
+        // Keep the stamp of the bytes read, not a later stat that merely saw the same size.
+        if (!this.folded || reloads || this.folded.size !== stat.size) this.folded = stat;
+        return 'complete';
+      }
       this.pass?.refuse('interrupted');
       interrupted = true;
     }

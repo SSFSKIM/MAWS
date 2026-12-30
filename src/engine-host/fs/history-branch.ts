@@ -1,0 +1,89 @@
+// X9: positions into the occurrence table, never another log. Asked only by a window. Ordinary
+// appends visit the new occurrences; a cut rebuilds the projection, including any rejoined rows.
+// A reconciled index is deliberately not eligible (Follow.forPlaces): it may have lost whole rows,
+// and even with no loss the order after a rewrite need not be delivery order.
+import { randomUUID } from 'node:crypto';
+import type { MessageUuid } from '@shared/graph/ids';
+import type { Follow } from './follow';
+
+export type PlaceSource = NonNullable<Follow['forPlaces']>;
+
+export class HistoryBranch {
+  readonly mark = randomUUID();
+  readonly positions: number[] = [];
+  readonly messages = new Map<MessageUuid, number>();
+  readonly replaced = new Set<MessageUuid>();
+  readonly turns = new Set<number>();
+  private readonly prompts = new Set<MessageUuid>();
+  private readonly cuts: number;
+  private count = 0;
+
+  constructor(private readonly source: PlaceSource) {
+    const { follower, index } = source;
+    this.cuts = follower.cuts;
+
+    // A retraction written by the engine or a supersession hides earlier messages only while
+    // the replacing event itself stands. Branch retractions (no source) are the follower's own
+    // account of a cut, not permanent bans on a UUID: a branch may flip back.
+    const latest = new Map<MessageUuid, number>();
+    let previous: MessageUuid | null = null;
+    for (let p = index.occurrences - 1; p >= 0; p--) {
+      const uuid = index.sourceOf(p);
+      const fields = index.fields(p);
+      if (uuid === null || follower.retains(uuid)) {
+        if (uuid !== null) {
+          if (previous !== uuid && latest.has(uuid)) continue;
+          latest.set(uuid, p);
+          if (this.replaced.has(uuid)) continue;
+          for (const id of fields.retractedMessageUuids) this.replaced.add(id);
+        }
+        for (const id of fields.supersedes) this.replaced.add(id);
+      }
+      previous = uuid;
+    }
+    let beside = true;
+    for (let p = 0; p < index.occurrences; p++) {
+      const fields = index.fields(p);
+      const uuid = index.sourceOf(p);
+      if (uuid !== null) beside = (latest.get(uuid) ?? Infinity) <= p && !this.replaced.has(uuid);
+      if (fields.kind === 'boundary.rewind') {
+        const rewind = index.decode(p, null);
+        if (rewind.kind === 'boundary.rewind' && rewind.precedingAssistantUuid !== null) {
+          const anchor = rewind.precedingAssistantUuid;
+          beside = follower.retains(anchor) && (latest.get(anchor) ?? p) <= p;
+        }
+      }
+      if (uuid === null && fields.kind === 'boundary.retraction') continue;
+      if (beside || fields.kind === 'session.started') this.add(p, fields);
+    }
+    this.count = index.occurrences;
+  }
+
+  /** False if a new reading is needed. Never mutate a list under a reader on a cut. */
+  extend(): boolean {
+    const { follower, index } = this.source;
+    if (follower.cuts !== this.cuts) return false;
+    for (let p = this.count; p < index.occurrences; p++) {
+      const fields = index.fields(p);
+      if (fields.retractedMessageUuids.length || fields.supersedes.length || fields.kind === 'boundary.rewind') return false;
+      this.add(p, fields);
+      this.count++;
+    }
+    return true;
+  }
+
+  private add(p: number, fields: ReturnType<PlaceSource['index']['fields']>): void {
+    const at = this.positions.length;
+    const message = fields.kind === 'turn.started' ? fields.userMessageUuid : fields.messageUuid;
+    if (message !== null) {
+      if (this.replaced.has(message)) return;
+      if (fields.kind === 'user.message') {
+        if (this.prompts.has(message)) return;
+        this.prompts.add(message);
+      }
+      if (!this.messages.has(message)) this.messages.set(message, at);
+    }
+    if (fields.kind === 'turn.started') this.turns.add(at);
+    this.positions.push(p);
+  }
+}
