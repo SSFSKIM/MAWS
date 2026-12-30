@@ -265,6 +265,12 @@ export class EndpointOrg implements OrgView {
     return this.#now() - Date.parse(head.state.issued) > BACKSTOP_MS ? 'state-too-old' : null;
   }
 
+  /** When the head held now will be too old to act on; null: none is held. */
+  actionsUntil(): number | null {
+    const head = this.#state.org?.head ?? null;
+    return head === null ? null : Date.parse(head.state.issued) + BACKSTOP_MS;
+  }
+
   #serial<T>(run: () => Promise<T>): Promise<T> {
     const next = this.#queue.then(run);
     this.#queue = next.catch(() => {});

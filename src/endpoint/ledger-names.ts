@@ -11,6 +11,7 @@
 // parked one: its name is heard with its first answer to a query.
 import { randomBytes } from 'node:crypto';
 import type { Executor, LedgersMessage } from 'org-protocol';
+import { closedLedgerOf } from './actions';
 import type { RemoteChannel } from './channels';
 import type { EndpointServices } from './services';
 
@@ -25,7 +26,7 @@ export class LedgerNames {
   readonly #names = new Map<Executor, string | null>();
   readonly #channels = new Set<RemoteChannel>();
 
-  constructor(private readonly ctx: { dispatch: EndpointServices['dispatch']; log(line: string): void }) {}
+  constructor(private readonly ctx: { dispatch: EndpointServices['dispatch']; engineHostLedger?(closed: string | null): void; log(line: string): void }) {}
 
   /** A channel whose device and endpoint both list the capability: told what is known, and what changes while it is open. */
   admit(channel: RemoteChannel): void {
@@ -52,7 +53,10 @@ export class LedgerNames {
     const nobodys = { opId: randomBytes(16).toString('base64url'), opCreated: new Date().toISOString(), tombstoneIfAbsent: false };
     void this.ctx.dispatch(owner, QUERY[owner], nobodys).then(
       (answer) => {
-        if (answer.ok) this.heard(owner, ledgerName((answer.value as { ledgerName?: unknown } | null)?.ledgerName));
+        if (!answer.ok) return;
+        // RW11 H1: whether the ledger is closed is the machine's to say, and it shouldn't take a session's act to learn it
+        if (owner === 'engine-host') this.ctx.engineHostLedger?.(closedLedgerOf(answer.value));
+        this.heard(owner, ledgerName((answer.value as { ledgerName?: unknown } | null)?.ledgerName));
       },
       (error: unknown) => this.ctx.log(`endpoint: the ${owner}'s ledger was not asked its name: ${(error as Error).message}`),
     );

@@ -96,3 +96,36 @@ it('takes what a machine said to one person, while its key was being checked, fo
   says(o.VM);
   await vi.waitFor(() => expect(kept.under(o.VM, SESSION)).not.toBeNull());
 });
+
+it('a copy alone can back a waiting message, never a fresh write of the conversation', async () => {
+  const o = await org();
+  const first = await keeping(o);
+  first.says(o.MINI);
+  const under = first.kept.under(o.MINI, SESSION)!;
+  const at = { kind: 'copy', machine: o.MINI, session: SESSION, lane: 'B' as const, id: '' };
+  expect(await first.kept.store.put(at, under, Buffer.from('old'))).toBe(true);
+  const next = await keeping(o);
+  next.disk.files = first.disk.files;
+  expect(next.kept.forWait(o.MINI, SESSION)).toEqual({ ...under, lane: 'B' });
+  expect(await next.kept.store.put(at, under, Buffer.from('new'))).toBe(false);
+});
+
+it('a certificate refresh during verification wakes the offer with the current result', async () => {
+  const o = await org();
+  const first = await keeping(o);
+  first.says(o.VM);
+  await vi.waitFor(() => expect(first.kept.under(o.VM, SESSION)).not.toBeNull());
+  const under = first.kept.under(o.VM, SESSION)!;
+  expect(await first.kept.store.put({ kind: 'copy', machine: o.VM, session: SESSION, lane: 'B', id: '' }, under, Buffer.from('old'))).toBe(true);
+  const next = await keeping(o);
+  next.disk.files = first.disk.files;
+  const offers: unknown[] = [];
+  const check = () => offers.push(next.kept.forWait(o.VM, SESSION));
+  next.kept.onChange(check);
+  check();
+  const current = next.session.current()!;
+  const refreshed = structuredClone(current.view.certificates());
+  next.session.set({ ...current, view: { ...current.view, certificates: () => refreshed } });
+  expect(offers).toEqual(['machine-keys-unread', 'machine-keys-unread']);
+  await vi.waitFor(() => expect(offers.at(-1)).toEqual({ ...under, lane: 'B' }));
+});
