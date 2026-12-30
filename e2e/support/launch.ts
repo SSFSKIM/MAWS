@@ -95,7 +95,8 @@ export interface ShellLaunchOptions extends MawsLaunchOptions {
   // scratch around it (discover-scratch.ts): the engine's Anthropic Directory off, scratch projects, the test
   // marketplace and its test-source descriptor, the recorded catalog sources, and a scratch HOME unless `home: 'runner'`.
   // The engine store stays the launch's own `claude-config`.
-  realEngine?: DiscoverScratchOptions;
+  // `version`: another of the pinned ones (real-engine.ts).
+  realEngine?: DiscoverScratchOptions & { version?: Parameters<typeof realEngine>[0] };
   // P5 O3-B (default true): false skips the wait for the daemon shape's engine host, for a spec timing the window from `launchedAt`
   hostReady?: boolean;
   // The two-build check (e2e/cross-build.spec.ts): the root of another checkout, a build of its own (its out/ and its
@@ -146,7 +147,7 @@ export async function launchMaws(opts: ShellLaunchOptions = {}): Promise<MawsLau
   // P4-AGG M1: verified before anything is created, so a missing engine leaves nothing behind; the scratch is written
   // into the launch's own engine store, which another one named by the test would bypass.
   if (opts.realEngine && (opts.env?.CLAUDE_CONFIG_DIR !== undefined || opts.ownerConfigHome)) throw new Error('realEngine writes its scratch into the launch’s own engine store: name no other');
-  const engine = opts.realEngine ? realEngine() : null;
+  const engine = opts.realEngine ? realEngine(opts.realEngine.version) : null;
   const executable = process.env.MAWS_E2E_EXECUTABLE ? resolve(REPO_ROOT, process.env.MAWS_E2E_EXECUTABLE) : null;
   if (executable && !existsSync(executable)) throw new Error(`MAWS_E2E_EXECUTABLE does not exist: ${executable} (run pnpm build:app)`);
   if (executable && opts.root !== undefined) throw new Error('root names a built checkout, not MAWS_E2E_EXECUTABLE');

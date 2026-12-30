@@ -226,8 +226,12 @@ export function mcpShownLine<A extends McpAction>(action: A, input: McpActionInp
 
 const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
 
-/** The shown line as a terminal takes it: `claude mcp add-json <name> '<json>' --scope <scope>`. */
-export const mcpShownCommand = (input: McpActionInputs['mcp-add']): string => ['claude', ...mcpShownLine('mcp-add', input).map(shellWord)].join(' ');
+/** A custom add as a person runs it by hand, the values in a file and not on the command line, where other programs and
+ * the shell's history would have them: the masked entry to write there, and the command that reads it. */
+export const mcpByHand = (input: McpEntryAdd): { entry: string; command: string } => ({
+  entry: mcpEntryJson(mcpShown(input).entry),
+  command: `${['claude', ...addJsonLine(input, '-')].map(shellWord).join(' ')} < entry.json`,
+});
 
 // Every verb the runner runs: the plugin CLI's and the MCP CLI's.
 export const RUNNER_ACTIONS = [...PLUGINS_ACTIONS, ...MCP_ACTIONS] as const;

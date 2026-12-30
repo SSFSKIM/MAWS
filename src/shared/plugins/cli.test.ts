@@ -2,7 +2,7 @@
 // it writes.
 import { describe, expect, it } from 'vitest';
 import {
-  commandLine, isMcpName, isMcpUrl, isPluginsArgument, MCP_ENTRY_BOUNDS, MCP_MASK, mcpCommandLine, mcpEntryJson, mcpEntryProblem, mcpShown, mcpShownCommand, mcpShownLine, mcpStdinOf, mcpValueSlotsOf,
+  commandLine, isMcpName, isMcpUrl, isPluginsArgument, MCP_ENTRY_BOUNDS, MCP_MASK, mcpByHand, mcpCommandLine, mcpEntryJson, mcpEntryProblem, mcpShown, mcpShownLine, mcpStdinOf, mcpValueSlotsOf,
   PLUGINS_ACTIONS, PLUGINS_SCOPES, runnerCommandLine, writesOf, type McpEntry, type McpEntryProblem, type McpPair,
 } from './cli';
 
@@ -203,8 +203,10 @@ describe('the shown line', () => {
     expect(Object.values(JSON.parse(shown[3]).env as Record<string, string>).every((value) => value === MCP_MASK)).toBe(true);
   });
 
-  it('words the shown command for a terminal, the JSON single-quoted for a shell', () => {
-    expect(mcpShownCommand(add(remote))).toBe(`claude mcp add-json files-probe '{"type":"http","url":"https://files.example.test/mcp","headers":{"X-Files-Key":"•••"}}' --scope user`);
-    expect(mcpShownCommand(add({ ...local, args: ["it's"], env: [] }))).toBe(`claude mcp add-json files-probe '{"type":"stdio","command":"/opt/files probe/bin/files-probe","args":["it'\\''s"]}' --scope user`);
+  it('gives a person the masked entry for a file and a command that reads it from there', () => {
+    expect(mcpByHand(add(remote))).toEqual({
+      entry: '{"type":"http","url":"https://files.example.test/mcp","headers":{"X-Files-Key":"•••"}}',
+      command: 'claude mcp add-json files-probe - --scope user < entry.json',
+    });
   });
 });
