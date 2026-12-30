@@ -110,6 +110,7 @@
   "layout.unsavedFiles",
   "layout.zoom",
   "library.saveAs",
+  "machines.check",
   "machines.list",
   "org.cancel",
   "org.change",

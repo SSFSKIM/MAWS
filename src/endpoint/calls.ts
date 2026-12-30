@@ -12,8 +12,8 @@
 //   - `endpoint.listings` answers the signed listing of every session on the machine the member holds `list` or more
 //     on: the one the hub holds when it is current, else one signed for the asker alone. A `private` session's listing
 //     leaves the machine only so, to its owners and shares (RL §6.2).
-//   - `daemon.status` is `mawsd`'s (O2, graded `list`): its status through `dispatch`, less every field the schema marks
-//     local-only (`remoteDaemonStatus`: file paths). Any other `machine` row (P5 O7 M2: a lane B session's record, app
+//   - `machine.check` (RW11 H1): what the machine says of its parts, looked at first where the caller may (machine-says.ts).
+//   - A `machine` row (P5 O7 M2: a lane B session's record, app
 //     events and history; O6's `machine.identity`) goes through `dispatch` to the machine's services as an engine-host
 //     row goes to the engine host; anything else answers `unavailable`.
 //   - P5 O7 M6: an `each-session` row (`attention.list`, `session.search`), admitted at `list` for the machine, answers for
@@ -99,6 +99,7 @@
 // bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
 // holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
 import { randomUUID } from 'node:crypto';
+import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
 import { ConversationPointSchema, UNSAID } from '@shared/sessions/point';
 import { standingOf, type StandingContext } from './standing';
@@ -107,7 +108,6 @@ import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
 import { FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { LegacyRoute, Route } from '@shared/engine/route';
 import { gradeOf, type SessionRank } from '@shared/ipc/grades';
-import { remoteDaemonStatus, type DaemonStatus } from '@shared/ipc/schema/daemon';
 import { SESSION_SEARCH_LIMIT, SESSION_SEARCH_SESSIONS_MAX } from '@shared/ipc/schema/session';
 import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
@@ -179,6 +179,8 @@ export type CallsContext = {
   engineHostLists(capability: string): boolean;
   /** P5 O7 M9: the folders each member opened (the authorizer's own); absent, none is kept. */
   setup?: Pick<MachineSetup, 'listed' | 'opening'>;
+  /** RW11 H1: `machine.check` for who is on the channel; absent, `unavailable`. */
+  machineCheck?(channel: RemoteChannel): Promise<Step>;
   /** P5 O8 M7b fix wave: `channel.history`'s entries' cursors. */
   cursors: Pick<ChannelCursors, 'seal' | 'open'>;
   /** P5 O8 M6a: a member's own reading of a session changed (their `session.reader.update`), for their other devices. */
@@ -519,10 +521,10 @@ export class Calls {
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
     else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, m, decision.target.session);
     else if (m.name === 'session.recentContent' && row?.executor === 'engine-host') run = this.ctx.opened(channel, (m.input as { appSessionId: string }).appSessionId).then((went) => (went ? this.#forward(dispatch, 'engine-host', m) : { ok: true, output: { recent: null } })); // RW5
-    else if (row?.executor === 'engine-host' || (row?.executor === 'machine' && m.name !== 'daemon.status')) run = this.#forward(dispatch, row.executor, m);
+    else if (row?.executor === 'engine-host' || row?.executor === 'machine') run = this.#forward(dispatch, row.executor, m);
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
-    else if (row?.executor === 'machine') run = this.#daemonStatus(dispatch);
     else if (m.name === 'record.policy' && row?.executor === 'endpoint') run = this.#recordPolicy(channel.member, m.input);
+    else if (m.name === MACHINE_CHECK_CALL) run = this.ctx.machineCheck?.(channel) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === STATED_CALL) run = this.#stated(dispatch, channel.member, m.input);
     else if (m.name === 'endpoint.grants' && row?.executor === 'endpoint') run = this.ctx.grants?.(channel.member) ?? Promise.resolve({ ok: false, code: 'unavailable' });
     else if (m.name === 'endpoint.listings') run = this.ctx.restated?.() === false ? Promise.resolve({ ok: false, code: 'unavailable' }) : this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
@@ -1143,12 +1145,6 @@ export class Calls {
       placements.set(record.appId, { placement: recordedPlacement(record.appId, record), texts: [null, record.engineSessionId, record.describes].filter((session): session is string | null => session === null || isText(session, 512)) });
     }
     return placements;
-  }
-
-  /** `mawsd`'s status as a remote caller sees it: no file paths (P5 O2). */
-  async #daemonStatus(dispatch: EndpointServices['dispatch']): Promise<{ ok: true; output: unknown } | { ok: false; code: string }> {
-    const response = await dispatch('machine', 'daemon.status', undefined);
-    return response.ok ? { ok: true, output: remoteDaemonStatus(response.value as DaemonStatus) } : { ok: false, code: 'unavailable' };
   }
 
   /** A lane A read down RL10 on the caller's own upstream subscription of that session. */

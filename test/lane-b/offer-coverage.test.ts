@@ -78,7 +78,7 @@ describe('the device’s half of an offer', () => {
   });
 
   it('grades every call row on the link that the adapter doesn’t handle plain `list` or `view` (else act-required)', () => {
-    // A row off the link (`daemon.status`, `connectors.callback`, the dashboards' asset holds) is main's own call to the
+    // A row off the link (`connectors.callback`, the dashboards' asset holds) is main's own call to the
     // machine, never a window's through `dispatchOverLink`.
     const overGraded = Object.entries(OFFERS.commands)
       .filter(([name, row]) => row.kind === 'call' && isCommand(name) && onLink(name) && !laneB.handles(name))

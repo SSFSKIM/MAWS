@@ -113,7 +113,7 @@ export function fixtureRequest(name:string,input:unknown,cwd:string,seats:Set<st
   const seat = z.strictObject({appSessionId:id.refine(v => seats.has(v))});
   const direct = z.literal('direct');
   switch(name) {
-    case 'machine.identity': case 'daemon.status': case 'attention.list': case 'pty.list': return check(input === undefined);
+    case 'machine.identity': case 'attention.list': case 'pty.list': return check(input === undefined);
     case 'host.configure': return z.strictObject({idleExitMs:z.literal([1,600000])}).parse(input);
     case 'machineSettings.set':
       return z.strictObject({patch:z.strictObject({gateway:z.strictObject({defaultRoute:direct})})}).parse(input);
