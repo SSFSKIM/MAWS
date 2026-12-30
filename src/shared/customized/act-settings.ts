@@ -25,7 +25,7 @@ export const CLAUDE_ITEMS = [
   z.strictObject({ do: z.literal('variable-remove'), id: Name, was: Seen }),
   z.strictObject({ do: z.literal('entry-add'), id: List, was: z.literal('absent'), json: Json, home: Home }),
   z.strictObject({ do: z.literal('entry-remove'), id: List, was: Seen }),
-  z.strictObject({ do: z.literal('run-put'), id: Run, on: Event, was: Word, json: Json, home: Home, source: Home, script: Script.optional(), bundle: BundleSchema.optional() })
+  z.strictObject({ do: z.literal('run-put'), id: Run, on: Event, was: Word, json: Json, home: Home, source: Home, script: Script.optional(), uses: z.strictObject({ path: Script.shape.path, was: Word }).optional(), bundle: BundleSchema.optional() })
     .refine(({ id, on, script, bundle }) => (id === 'hooks') === (on !== null) && (bundle !== undefined) === ((script?.size ?? 0) > 0)),
   z.strictObject({ do: z.literal('run-remove'), id: Run, on: Event, was: Seen }).refine(({ id, on }) => (id === 'hooks') === (on !== null)),
 ] as const;

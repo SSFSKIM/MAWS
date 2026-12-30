@@ -54,7 +54,7 @@ describe('an address', () => {
   });
   it('is plain only where every part is', () => {
     expect(plainAddress('https://mcp.linear.test/mcp')).toBe(true);
-    for (const address of ['https://mcp.linear.test/mcp?a=1', 'https://u@x.test/', 'https://x.test/s/a1b2c3d4e5f6a7b8c9/mcp', 'https://x.test/#k']) expect(plainAddress(address), address).toBe(false);
+    for (const address of ['https://mcp.linear.test/mcp?a=1', 'https://u@x.test/', 'https:u:PLANTED@x.test', 'https:///u:PLANTED@x.test', 'https://x.test/s/a1b2c3d4e5f6a7b8c9/mcp', 'https://x.test/#k']) expect(plainAddress(address), address).toBe(false);
   });
 });
 

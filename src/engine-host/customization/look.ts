@@ -26,8 +26,9 @@ import type { ManifestItemRef, PluginManifestView } from '@shared/ipc/schema/plu
 import { readableInside, walk, within, type Home } from '@shared/machine/home-folders';
 import { configFileOf, legacyConfigFileOf, nodeSourceFiles } from '../connectors/source-entry';
 import type { PluginListRow } from '../plugins/cli-result';
+import { recover } from './file-swap';
 
-export const FILES_BOUND = { skill: 20 * 1024 * 1024, file: 1024 * 1024, all: 96 * 1024 * 1024, depth: 12 } as const;
+export const FILES_BOUND = { skill: 20 * 1024 * 1024, all: 96 * 1024 * 1024, depth: 12 } as const;
 const JSON_MAX = 16 * 1024 * 1024;
 /** A kind that isn't read by then is said not to be: the whole answer is within a host request's own bound. */
 export const KIND_MS = 7_000;
@@ -109,11 +110,11 @@ export class Looking {
         if (size > FILES_BOUND.skill) return 'too-large'; // it grew
         const part = buffer.subarray(0, bytesRead);
         hash.update(part);
-        if (info.size <= FILES_BOUND.file) kept.push(part);
+        kept.push(part);
       }
       this.left -= size;
       const program = (info.mode & 0o100) !== 0;
-      const key = isKeyFile(path) || holdsKeyForm(Buffer.concat(kept).toString('utf8'));
+      const key = isKeyFile(path) || isKeyFile(real) || holdsKeyForm(Buffer.concat(kept).toString('utf8'));
       return { path, size, at: Math.trunc(info.mtimeMs), mark: this.mark([...place, path], [hash.digest('hex'), program]), ...(program && { program }), ...(key && { key }) };
     } catch { return 'unread'; } finally { await handle.close(); }
   }
@@ -375,6 +376,7 @@ export async function lookAt({ key, programs, scripts }: LookInput, deps: LookDe
   for (const program of programs) has[program] = (await l.has(program)) === true;
   if (root === null) return { folder: written, ...nothing, has };
 
+  const ready = !whole.ok || await recover(root, l.where).then(() => true, () => false);
   const configured = { ...env, HOME: home };
   const globalFile = configFileOf(configured);
   const legacy = legacyConfigFileOf(configured);
@@ -385,8 +387,8 @@ export async function lookAt({ key, programs, scripts }: LookInput, deps: LookDe
   const kind = <T, N>(reading: Promise<T>, none: N): Promise<T | N> => Promise.race([reading.catch(() => none), over.then(() => none)]);
   const cwd = whole.ok ? root : home;
   const [skillRows, instructionRows, connectorRows, settingRows, pluginRows, marketplaceRows] = await Promise.all([
-    kind(skills(l), NONE),
-    kind(instructions(l), NONE),
+    ready ? kind(skills(l), NONE) : NONE,
+    ready ? kind(instructions(l), NONE) : NONE,
     global === null ? NONE : kind(connectors(l, global.value), NONE),
     own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
     kind(plugins(l, deps, cwd, own === null ? null : (own.value ?? {})), NONE),

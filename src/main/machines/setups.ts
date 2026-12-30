@@ -131,16 +131,18 @@ function goes(line: Planned | undefined, given: readonly Given[]): { item: Item;
     return { item, asks: false, ...(line.script && { script: line.script }) };
   }
   const values: Values = {};
+  const typed = new Set<string>();
   for (const { name, value } of given) {
     const is = listed.options.find((each) => each.name === name)?.is;
     const says = is === 'typed' ? value : is === 'either' ? (value ?? own[name]) : is === 'chosen' && value === undefined ? own[name] : undefined;
     if (says === undefined) return null;
     values[name] = says;
+    if (value !== undefined) typed.add(name);
   }
   const asksOf = (stays: (option: Option) => boolean) => listed.options.some((option) => option.is !== 'copied' && !Object.hasOwn(values, option.name) && !stays(option));
   const asks = asksOf(() => false);
   if (make !== undefined) {
-    const made = make(values);
+    const made = make(values, typed);
     // a value there was to stay, and doesn't where another address was typed
     return made !== null && ItemSchema.safeParse(made).success ? { item: made, asks: asksOf(({ kept }) => kept === true && made.do === 'connector-put' && (made.keep?.length ?? 0) > 0) } : null;
   }
@@ -399,7 +401,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         if (settings && !at.link.peerCapabilities()?.includes(MACHINE_SETTINGS_CAPABILITY)) return { is: 'refused', why: 'not-offered' };
         const sends = chosen.flatMap(({ item, files }) => (files === undefined ? [] : [{ item: item as FileItem, files }]));
         if ((sends.length > 0 || chosen.some(({ script }) => script)) && !at.files) return { is: 'refused', why: 'not-offered' };
-        const packed = sends.length === 0 ? { items: [], bundles: [] } : await deps.files.pack(held.held.here.look.folder, held.key, sends);
+        const packed: Awaited<ReturnType<SetupFiles['pack']>> = sends.length === 0 ? { items: [], bundles: [] } : await deps.files.pack(held.held.here.look.folder, held.key, sends);
         const own = packed.items.values(); // in their order; null: it changed here since
         const items = chosen.map(({ item, files }) => (files === undefined ? item : (own.next().value ?? null)));
         for (const [i, { script, item }] of chosen.entries()) {

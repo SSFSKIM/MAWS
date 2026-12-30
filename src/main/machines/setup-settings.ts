@@ -9,7 +9,7 @@ import { isSettingDo, type SettingDo } from '@shared/customized/act-settings';
 import { runPairs } from '@shared/customized/beside';
 import type { LookFile } from '@shared/customized/contract';
 import type { Listed, Thing } from '@shared/customized/list';
-import { GLOBAL_SETTINGS, plainAddress, plainCommand, scriptPath } from '@shared/customized/plain';
+import { GLOBAL_SETTINGS, holdsKeyForm, isKeyFile, plainAddress, plainCommand, scriptPath } from '@shared/customized/plain';
 import { bytesOf, lookingAt } from '../../engine-host/customization/files';
 import { commandOf, fields, object } from '../../engine-host/customization/settings';
 import { settingsText } from '../../engine-host/customization/settings-text';
@@ -51,7 +51,7 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
   const theirs = there.look.settings;
   const folder = here.look.folder;
   const l = await lookingAt({ home, folder, platform: process.platform }, key);
-  const text = l && await l.words(join(l.root, 'settings.json'));
+  const text = (mine.entries.length || mine.runs.length || mine.variables.length || mine.values.some((row) => row.value === undefined)) && l && await l.words(join(l.root, 'settings.json'));
   const read = text && typeof text === 'object' ? settingsText(text.text).data : {};
   const ownFields = new Map((l ? fields(l, read) : []).map((row) => [row.mark, row.value]));
   const raw = (word: string) => {
@@ -125,7 +125,7 @@ export async function planSettings({ here, there, key, beside, own }: HeldLook, 
     const direct = h.byPath === true && h.script !== null && h.file?.program === true;
     const has = direct || (h.byPath !== true && h.program !== null && there.look.has[h.program] === true);
     const missing = (h.script !== null && h.file === null && !other) || !has;
-    add({ do: 'run-put', id, on, was: t?.mark ?? 'absent', json: JSON.stringify(value), home, source: folder, ...(script && { script, ...(script.size && { bundle: emptyBundle }) }) },
+    add({ do: 'run-put', id, on, was: t?.mark ?? 'absent', json: JSON.stringify(value), home, source: folder, ...(h.script && h.file && { uses: { path: h.script, was: h.file.mark } }), ...(script && { script, ...(script.size && { bundle: emptyBundle }) }) },
       { here: h.program, there: t?.program ?? null, private: !plainRun(value), event: on, script: file?.path ?? null, replaces: !!(file && other) },
       { starts: h.program ?? 'a program', lacks: missing ? h.program ?? 'its program' : null, ...(bad && { no: 'form' as const }) }, file, name);
   }
@@ -157,6 +157,6 @@ export async function packScript(home: string, folder: string, key: string, file
   const at = l && await l.place(join(l.root, file.path), true);
   if (!l || !at || typeof at === 'string') return null;
   const read = await bytesOf(at.real, SKILL_MAX);
-  if (!read || l.mark(['script', file.path], [read.sha256, read.program]) !== file.mark) return null;
+  if (!read || (!file.key && (isKeyFile(at.real) || isKeyFile(file.path) || holdsKeyForm(read.bytes.toString('utf8')))) || l.mark(['script', file.path], [read.sha256, read.program]) !== file.mark) return null;
   return { bytes: read.bytes, bundle: { sha256: createHash('sha256').update(read.bytes).digest('hex'), from: 0 } };
 }

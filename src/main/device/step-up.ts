@@ -431,7 +431,7 @@ function customizeLines({ items }: Action['args']): string[] {
       return [`${at + 1}: ${json(act)} ${json(id)}`, ...(typeof more.on === 'string' ? [json(more.on)] : []), ...(script?.path ? [json(script.path)] : [])].join(', ');
     }
     const names = Array.isArray(values) ? values.map((each) => String((each as Record<string, unknown>).name)) : typeof values === 'object' && values !== null ? Object.keys(values) : [];
-    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => !['was', 'market', 'home', 'bundle', 'size'].includes(name)).map(([name, value]) => `${name} ${json(value)}`), ...(typeof entry === 'object' && entry !== null ? connectorWords(entry) : []), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : []), ...(Array.isArray(files) ? [`files ${(files as Record<string, unknown>[]).map(({ path, program }) => `${json(path)}${program === true ? ' (a program)' : ''}`).join(', ')}`] : [])].join(', ');
+    return [`${at + 1}: ${json(act)} ${json(id)}`, ...Object.entries(more).filter(([name]) => !['was', 'market', 'home', 'bundle', 'size', 'private'].includes(name)).map(([name, value]) => `${name} ${json(value)}`), ...(typeof entry === 'object' && entry !== null ? connectorWords(entry) : []), ...(names.length > 0 ? [`its ${names.map(json).join(', ')}`] : []), ...(Array.isArray(files) ? [`files ${(files as Record<string, unknown>[]).map(({ path, program }) => `${json(path)}${program === true ? ' (a program)' : ''}`).join(', ')}`] : [])].join(', ');
   });
 }
 

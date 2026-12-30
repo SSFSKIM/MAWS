@@ -93,7 +93,8 @@ test('a press for one that is another thing by now makes no list, and values kee
   expect(lines(mine, theirs, { do: 'connector-add', id: 'a' })).toBeNull();
   expect(lines(mine, theirs, { do: 'marketplace-update', id: 'a' }), 'a marketplace of that name is none of these').toEqual([]);
   const [line] = lines({ a: { command: 'x', env: { P: '/Users/ann/data', Q: 'q' } } }, { a: { command: 'x' } })!;
-  expect(line!.make({ 'variable P': '/Users/ann/data', 'variable Q': '/Users/ann/typed' })).toMatchObject({ do: 'connector-set', home: '/Users/ann', literal: ['Q'] });
+  expect(line!.make({ 'variable P': '/Users/ann/data' }, new Set(['variable P'])), 'typed for it, though it is this Mac’s too').toMatchObject({ literal: ['P'] });
+  expect(line!.make({ 'variable P': '/Users/ann/data', 'variable Q': '/Users/ann/typed' }, new Set(['variable Q']))).toMatchObject({ do: 'connector-set', home: '/Users/ann', literal: ['Q'] });
 });
 
 test('what was left out is filled in where it leads elsewhere there too: this Mac’s for the same host, else only as it is typed', () => {

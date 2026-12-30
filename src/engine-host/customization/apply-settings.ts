@@ -159,7 +159,15 @@ export async function applySettings(asked: Asked, item: SettingsItem, bundle: st
       try { wrote = await script(place, item, bundle, still); } catch (error) { if (!(error instanceof Halt && error.end.is === 'already')) throw error; }
       if (wrote && wrote.is !== 'done') return wrote;
     }
-    const end = await put(place, 'settings.json', MAX_SETTINGS, (read, l) => edit(read, l, item));
+    const uses = item.do === 'run-put' ? item.uses : undefined;
+    const stillUses = async () => {
+      if (!uses) return;
+      const l = await current(place);
+      const file = await readAt(await location(l, uses.path), SKILL_MAX);
+      if ((file ? l.mark(['script', uses.path], [file.sha256, file.program]) : 'absent') !== uses.was) throw changed();
+    };
+    await stillUses();
+    const end = await put(place, 'settings.json', MAX_SETTINGS, (read, l) => edit(read, l, item), stillUses);
     return { ...wrote, ...end };
   } catch (error) {
     const end = error instanceof Halt ? error.end : refused('disk');

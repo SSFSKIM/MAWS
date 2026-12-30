@@ -159,3 +159,45 @@ it('makes no change by what it couldn’t look into', async () => {
   expect(skillWord(marksUnder(KEY), (await shown()).there.skills.rows[0])).toBeNull();
   expect([await plan(), await plan({ do: 'skill-put', id: 'labels' }), await plan({ do: 'skill-remove', id: 'labels' })]).toEqual([[], [], []]);
 });
+it('requires a separate tick for a key anywhere in a large file, and checks again when packing', async () => {
+  const big = 'data\n'.repeat(300_000) + TOKEN;
+  await file('here', 'skills/labels/SKILL.md', 'labels');
+  await file('here', 'skills/labels/sample', big);
+  const [one] = await plan();
+  expect(one!.listed.options.map(({ name }) => name)).toEqual(['sample']);
+  const go = (...given: { name: string }[]) => filesGo(one!.item as FileItem, one!.files!, null, given)!;
+  expect((await files().pack(folder(), KEY, [go()])).bundles.map(String)).toEqual(['labels']);
+  const ticked = go({ name: 'sample' });
+  expect((await files().pack(folder(), KEY, [ticked])).bundles[0]!.length).toBe(big.length + 6);
+  delete ticked.files.sends[1]!.key; // a look that didn't scan this file
+  expect((await files().pack(folder(), KEY, [ticked])).items).toEqual([null]);
+});
+
+it('withholds the local text of an instruction with a key', async () => {
+  await file('here', 'CLAUDE.md', TOKEN);
+  const [one] = await plan();
+  expect(await files().text(folder(), KEY, 'CLAUDE.md', one!.files!.keys[0]!.mark)).toEqual({ why: 'key-here' });
+});
+
+it('checks the name a link leads to, also if it changes to a key of the same bytes after the look', async () => {
+  await file('here', 'skills/labels/SKILL.md', 'labels');
+  const from = await file('here', 'skills/labels/sample', 'DATA=mine');
+  const key = join(home('here'), '.env');
+  await writeFile(key, 'DATA=mine');
+  const [plain] = await plan();
+  await rm(from);
+  await symlink(key, from);
+  const [linked] = await plan();
+  expect(linked!.listed.options.map(({ name }) => name)).toEqual(['sample']);
+  expect((await files().pack(folder(), KEY, [{ item: plain!.item as FileItem, files: plain!.files! }])).items).toEqual([null]);
+});
+
+it('a missing .env alone is an option on that skill, not a difference or part of the whole list', async () => {
+  await both('skills/labels/SKILL.md', 'labels');
+  await file('here', 'skills/labels/.env', 'DATA=mine');
+  expect((await shown()).beside.skills.rows[0]!.is).toBe('same');
+  expect(await plan()).toEqual([]);
+  const [one] = await plan({ do: 'skill-put', id: 'labels' });
+  expect(one!.listed).toMatchObject({ options: [{ name: '.env' }], file: { goes: 0, must: ['.env'] } });
+  expect(filesGo(one!.item as FileItem, one!.files!, one!.listed.file!.must, [])).toBeNull();
+});

@@ -68,6 +68,9 @@ export const B_NAME = 'B';
 export const TAILNET = '100.101.102.105';
 const ENDPOINT_WITHIN_MS = 60_000; // B's hub link and listener after its enrollment, a cold Miniflare included
 
+/** Another app of the admin's, or another member and device the test has listed in the org. */
+type Client = 'first' | 'second' | { member: string; device: string; email: string };
+
 export interface RemoteScene {
   org: LocalOrg;
   producer?: Producer;
@@ -94,7 +97,7 @@ export interface RemoteScene {
   };
   /** A's MAWS_DEV_ORG directory; `directMap` says whether the link may reach B's listener directly. P5 O7 M8: `client`
    * 'second' is the second device's (the scene started with `secondUserData`), the same member's, on the same hub pipe. */
-  devOrgDir(directMap: boolean, client?: 'first' | 'second'): string;
+  devOrgDir(directMap: boolean, client?: Client): string;
   /** RW11 H3: A reads the org's state as the hub has it now, running or at its next start: its development session asks no hub. */
   orgMoved(): Promise<void>;
   /** A's way to the hub (the pipe `devOrgDir` names): `cut` ends every connection through it and refuses new ones until
@@ -129,7 +132,7 @@ type KeysModule = {
 };
 
 /** A's device keys, made now in A's profile, and the ids the org state lists them by. */
-async function deviceOf(scratch: string, userData: string): Promise<{ device: string; channelPub: string; stepUpPub: string }> {
+export async function deviceOf(scratch: string, userData: string): Promise<{ device: string; channelPub: string; stepUpPub: string }> {
   // keys.ts imports org-protocol by its TypeScript source and extension, which Playwright's transform cannot load, and
   // `@shared/*` by the alias tsconfig.base.json declares
   const outfile = join(scratch, 'device-keys.cjs');
@@ -282,17 +285,19 @@ export async function startRemoteScene(opts: {
     const devDirs = new Set<string>();
     const writeChain = (dir: string) => writeFileSync(join(dir, 'chain.json'), JSON.stringify({ chain: chain.chain, transitions: chain.transitions, certificates: chain.certificates }));
     const advertised = `ws://${elsewhere?.address ?? TAILNET}:${directPort}`;
-    const devOrgDir = (directMap: boolean, client: 'first' | 'second' = 'first'): string => {
+    const devOrgDir = (directMap: boolean, client: Client = 'first'): string => {
       if (client === 'second' && secondDevice === null) throw new Error('the scene was started with no second device (secondUserData)');
-      const dir = join(scratch, `${directMap ? 'dev-org-direct' : 'dev-org-relay'}${client === 'second' ? '-second' : ''}`);
+      const who = typeof client === 'string' ? { ...org.admin, device: (client === 'second' ? secondDevice! : aDevice).device } : client;
+      const suffix = typeof client === 'object' ? `-${client.device}` : client === 'second' ? '-second' : '';
+      const dir = join(scratch, `${directMap ? 'dev-org-direct' : 'dev-org-relay'}${suffix}`);
       mkdirSync(dir, { recursive: true });
       const session = {
         version: 1,
         org: chain.org,
-        member: org.admin.member,
-        device: (client === 'second' ? secondDevice! : aDevice).device,
+        member: who.member,
+        device: who.device,
         pins: chain.pins,
-        hub: { url: aHub.url, standinUser: org.admin.email },
+        hub: { url: aHub.url, standinUser: who.email },
         directMap: { [advertised]: `ws://127.0.0.1:${directMap ? directTarget : deadPort}` },
       };
       writeFileSync(join(dir, 'session.json'), JSON.stringify(session, null, 2));

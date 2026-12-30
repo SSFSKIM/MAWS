@@ -6,6 +6,7 @@ import { ItemSchema } from '@shared/customized/act';
 import { REPLACED_FOLDER } from '@shared/customized/act-files';
 import type { SettingsItem } from '@shared/customized/act-settings';
 import { applySettings, type SettingsDeps } from './apply-settings';
+import { put } from './settings-file';
 import { lookAt } from './look';
 
 const key = 'e'.repeat(64);
@@ -122,6 +123,30 @@ it('places only the script named by the command before adding its matcher and re
   await writeFile(join(folder, path), 'echo another');
   expect(await act({ ...item, was: hook.mark, script: { ...item.script, was: hook.file!.mark } }, {}, bundle)).toEqual({ is: 'changed' });
   expect(await readFile(join(folder, path), 'utf8')).toBe('echo another');
+});
+
+it('rechecks the chosen script even when the same bytes were already there', async () => {
+  await mkdir(join(folder, 'hooks'));
+  const path = 'hooks/notify.sh';
+  await writeFile(join(folder, path), 'echo somebody');
+  expect(await act({ do: 'run-put', id: 'statusLine', on: null, was: 'absent',
+    json: JSON.stringify({ type: 'command', command: 'sh ~/.claude/hooks/notify.sh' }),
+    uses: { path, was: 'a'.repeat(22) } })).toEqual({ is: 'changed' });
+  expect(await readdir(folder)).toEqual(['hooks']);
+});
+
+it('never replaces the competing writer, including after every preparation, and stops retrying', async () => {
+  await writeFile(file, '{}');
+  let writes = 0;
+  const result = await put({ where: { home, folder, platform: 'linux' }, key, stopped: () => false }, 'settings.json', 1024,
+    () => ({ bytes: Buffer.from('{"mine":true}') }), async () => {
+      await writeFile(file + '.tmp', JSON.stringify({ theirs: ++writes }));
+      await rename(file + '.tmp', file);
+    });
+  expect(result).toEqual({ is: 'refused', why: 'restless' });
+  expect(writes).toBeGreaterThan(1);
+  expect(JSON.parse(await contents())).toEqual({ theirs: writes });
+  expect(await readdir(folder)).toEqual(['settings.json']);
 });
 
 // The other writer replaces by rename, without taking any lock of ours. Even when the winner
