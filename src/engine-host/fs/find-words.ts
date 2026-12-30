@@ -1,6 +1,8 @@
 // P7. The selector is the window's. For scopes the window reads from the DOM we use
 // Markdown text nodes; a hit is a candidate, confirmed by the drawing on arrival.
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { gfm } from 'micromark-extension-gfm';
 import { carriedOf, commandOf, pluginPromptOf } from '@shared/engine/arrival-schema';
 import type { SessionEvent } from '@shared/graph/events';
 import { pieceText } from '@shared/graph/history-place';
@@ -16,6 +18,11 @@ import { bubbleSegmentsOf, localCommandOutput, userTextOf } from '@shared/transc
 type Node = { type: string; value?: unknown; children?: unknown[]; position?: { start: { offset?: number } } };
 type Cell = { id: string; paths: string[]; detail: { kind: string } };
 type Row = FindRow<string, Cell>;
+
+// The syntax the window's Markdown has (Streamdown's GFM, no HTML), less the linking of bare addresses: it changes no
+// word, and the nodes it makes have no place in the source.
+const SYNTAX = [gfm(), { disable: { null: ['htmlFlow', 'htmlText', 'wwwAutolink', 'protocolAutolink', 'emailAutolink'] } }];
+const NODES = gfmFromMarkdown().filter((each) => !each.transforms);
 
 // A folded match is in the projected words. Keep an offset back to the source
 // for each unit so removing a target or emphasis cannot lose or repeat the next
@@ -39,14 +46,14 @@ function markdown(source: string) {
       for (let i = 0; i < node.value.length; i++) offsets.push(at + i);
       words += node.value;
     } else {
-      const block = ['root', 'blockquote', 'list', 'listItem'].includes(node.type);
+      const block = ['root', 'blockquote', 'list', 'listItem', 'footnoteDefinition', 'table', 'tableRow'].includes(node.type);
       for (const child of node.children ?? []) {
         if (block) split();
         draw(child as Node);
       }
     }
   };
-  draw(fromMarkdown(source, { extensions: [{ disable: { null: ['htmlFlow', 'htmlText'] } }] }));
+  draw(fromMarkdown(source, { extensions: SYNTAX, mdastExtensions: NODES }));
   return { words, sourceAt: (i: number) => offsets[i]! };
 }
 
@@ -121,7 +128,7 @@ export function findWords(event: SessionEvent, result: ToolRecord['result']): Se
 }
 
 // Micromark can take seconds on deep nesting. Read exceptionally dense syntax
-// literally instead; the client passes over a candidate not drawn. Across slice
+// literally instead (a table's bars cost little, 30 ms for a slice full of them, and don't count); the client passes over a candidate not drawn. Across slice
 // boundaries a link or fence may likewise be read as literal punctuation.
 export function projection(part: SearchText, start: number, end: number) {
   const words = part.text.slice(start, end);
