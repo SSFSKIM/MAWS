@@ -8,25 +8,28 @@
 // that leads to another folder of the same checkout leads to another file.
 import { lstat } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import { FILES_MOVED } from '@shared/ipc/schema/files';
 import { digest } from '@shared/machine/folder-statement';
 import { anchorOf } from '../index/anchor';
 import { under } from './allowlist';
 
-/** The word for the checkout `real` is in, or null: a file that is a root of its own, or a folder that is gone. */
+/** The word for the checkout `real` is in, or null for a file that is a root of its own. */
 export async function checkoutOf(real: string, roots: readonly string[]): Promise<string | null> {
-  const top = (await repositoryOf(real)) ?? roots.filter((root) => root !== real && under(root, real)).sort((a, b) => a.length - b.length)[0];
+  const root = roots.filter((folder) => folder !== real && under(folder, real)).sort((a, b) => a.length - b.length)[0];
+  const top = (await repositoryOf(real)) ?? root;
   if (top === undefined) return null;
-  // A chat may have opened any subfolder on this path before it became a session. Keep its
-  // identity in the word too, whichever root the next reader reaches the file through.
-  const folders = [top];
-  for (let at = dirname(real); at !== top; at = dirname(at)) {
-    if (at === sep) return null;
+  // A chat may open a subfolder of the checkout or a folder above a nested repository.
+  // Its session saves with only this word, so include each directory from the outermost of the two.
+  const outer = root !== undefined && root.length < top.length ? root : top;
+  const folders = [outer];
+  for (let at = dirname(real); at !== outer; at = dirname(at)) {
+    if (at === sep) throw new Error(FILES_MOVED);
     folders.push(at);
   }
-  const stats = await Promise.all(folders.map((path) => lstat(path, { bigint: true }).catch(() => null)));
+  const stats = await Promise.all(folders.map((path) => lstat(path, { bigint: true })));
   const word = [top];
   for (const stat of stats) {
-    if (!stat?.isDirectory()) return null;
+    if (!stat.isDirectory()) throw new Error(FILES_MOVED);
     const { dev, ino, birth } = anchorOf(stat);
     // A disk mounted again may have another number, and a birth time is enough beside the inode.
     word.push(ino, birth === '0' ? dev : birth);

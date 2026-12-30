@@ -1329,6 +1329,22 @@ describe('a New chat tab started on another machine', () => {
       expect([invoked('session.spawn'), invoked('intent.startChat'), editorOf().editor.getText()]).toEqual([[], [], 'look around']);
     });
 
+    it('checks the old attempt after an upgrade but binds an explicit fresh start', async () => {
+      unconfirmed.set(A, { target, input: { checkout: '/srv/site', permission_mode: 'default', brief: 'first' }, attempt: 0, open: true, unknown: true });
+      await type('build it');
+      await key(editorOf(), { key: 'Enter' });
+      await waitFor(() => expect(fake.pending('session.spawn')).toBe(1));
+      await act(() => fake.fail('session.spawn', 'Unconfirmed', 'internal', { refusal: 'unknown' }));
+      const notice = useNotices.getState().notices.at(-1)!;
+      const again = notice.kind === 'toast' ? notice.actions.find((a) => a.label === SPAWN_WORDS.startNew('mini')) : undefined;
+      await act(async () => again!.run());
+      expect(fake.pending('folder.entry')).toBe(1);
+      await act(() => fake.reply('folder.entry', { status: 'stands', word: 'w.w' }));
+      await waitFor(() => expect(invoked('intent.startChat')).toMatchObject([{ spawn: { folder: 'w.w' } }]));
+      expect(unconfirmed.get(A)?.open).not.toBe(true);
+      await act(() => fake.reply('intent.startChat', { joined: false }));
+    });
+
     it('a reconnect to an older peer does not lose an outstanding start either', async () => {
       act(() => useRemoteSpawn.getState().choose(A, { machine: OTHER_MACHINE, name: 'mini', checkout: HOME_CHECKOUT, key: null }));
       await type('look around');

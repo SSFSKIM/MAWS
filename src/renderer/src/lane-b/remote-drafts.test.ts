@@ -534,9 +534,7 @@ describe.each([['another machine', true], ['this Mac', false]] as const)('a draf
     expect(said()).toEqual([REMOTE_DRAFT_WORDS.changedThere]);
   });
 
-  it.each(['edit', 'clear'])('a lost save and another device’s save in the very same millisecond are different on the next %s', async (next) => {
-    const { store, open, save, kept } = setup();
-    await open();
+  function simultaneous(first: string, second: string) {
     const stamped = (text: string) => {
       let result!: Draft;
       const writer = createDraftWriter((draft) => { result = draft!; });
@@ -545,9 +543,28 @@ describe.each([['another machine', true], ['this Mac', false]] as const)('a draf
       return result;
     };
     vi.useFakeTimers({ toFake: ['Date'] });
-    const ours = stamped('ours');
-    const theirs = stamped('theirs');
-    vi.useRealTimers();
+    try {
+      return [stamped(first), stamped(second)] as const;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('a late Send with the box closed does not clear identical words saved anew by another device', async () => {
+    const { store, open } = setup();
+    const [sent, another] = simultaneous('go on', 'go on');
+    store.put(doc('go on'), sent.updatedAt);
+    expect(await open()).toBe('go on');
+    relaunch();
+    store.put(doc('go on'), another.updatedAt);
+    await clearDraftVersion(store.client, id, sent.updatedAt);
+    expect(await open()).toBe('go on');
+  });
+
+  it.each(['edit', 'clear'])('a lost save and another device’s save in the very same millisecond are different on the next %s', async (next) => {
+    const { store, open, save, kept } = setup();
+    await open();
+    const [ours, theirs] = simultaneous('ours', 'theirs');
     store.hold('session.drafts.set');
     await save(ours);
     store.put(doc('theirs'), theirs.updatedAt);

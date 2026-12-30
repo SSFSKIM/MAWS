@@ -69,7 +69,7 @@ describe('a folder on another machine, before the chat starts', () => {
     roster(machine());
     expect(placeStateOf(CHAT)!.is).toBe('here');
     expect(said()).toEqual([WHERE, null, false]);
-    act(() => sayFolder(CHAT, OPEN, { at: 'opening' }));
+    act(() => sayFolder(CHAT, OPEN, { at: 'opening', answer: Promise.resolve(null) }));
     expect(said()).toEqual([WHERE, null, false]);
   });
 

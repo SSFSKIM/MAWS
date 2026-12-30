@@ -127,7 +127,7 @@ spawn(file, args, { cwd, env: { ...process.env, ...env } });   // or pty.spawn
 
 It begins as a two-line shell that compares where it stands with the folder that was checked, and then becomes the program: the same process, so its terminal, signals and exit are the program's. If the folder was swapped, it exits `111` (`ENTER_MOVED`) and nothing ran. With a repository it runs at the checkout's top with `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` set. Don't start one with `cwd: folder.path` directly.
 
-**What the act was asked on.** A save names the file's `hash`, a Git act the `head`, `branch` and `index` it was shown. The folder being the same says nothing about its contents. A file’s opaque `checkout` also identifies the directories from the checkout down to the file’s parent. A save through the session after handover still compares that word, even when the bytes in a replacement are identical.
+**What the act was asked on.** A save names the file's `hash`, a Git act the `head`, `branch` and `index` it was shown. The folder being the same says nothing about its contents. A file’s opaque `checkout` also identifies the directories from the outermost of the opened folder and checkout down to the file’s parent. A save through the session after handover still compares that word, even when the bytes in a replacement are identical.
 
 ## Adding an ask
 

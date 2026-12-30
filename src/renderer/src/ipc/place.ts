@@ -43,7 +43,7 @@ export type Place = { machine: MachineRef } & (
 
 // ---- what the machine last said of a chat's folder -------------------------------------------------------------
 
-export type FolderStanding = { at: 'opening' } | { at: 'refused'; reason: FolderReason; path?: string } | { at: 'unreached' };
+export type FolderStanding = { at: 'opening'; answer: Promise<CommandResult<'folder.open'> | null> } | { at: 'refused'; reason: FolderReason; path?: string } | { at: 'unreached' };
 type Standings = { said: ReadonlyMap<AppSessionId, { of: string; standing: FolderStanding }> };
 
 /** Of the choice it was asked for: chosen again elsewhere, it says nothing any more. */
@@ -54,7 +54,7 @@ const useStandings = create<Standings>()(() => ({ said: new Map() }));
 export function sayFolder(tab: AppSessionId, target: SpawnTarget, standing: FolderStanding | null): void {
   const { said } = useStandings.getState();
   const of = choiceOf(target);
-  if (standing === null ? !said.has(tab) : same(said.get(tab), { of, standing })) return;
+  if (standing === null ? !said.has(tab) : standing.at !== 'opening' && same(said.get(tab), { of, standing })) return;
   const next = new Map(said);
   if (standing === null) next.delete(tab);
   else next.set(tab, { of, standing });
@@ -126,14 +126,14 @@ export function placeKey(place: Place): string {
 }
 
 const SOURCES = [useRemoteSpawn, useStandings, useSetup, useSessions, useMachines] as const;
-export const onPlaceChange = (listener: () => void): (() => void) => {
+const onChange = (listener: () => void): (() => void) => {
   const offs = SOURCES.map((store) => store.subscribe(listener));
   return () => offs.forEach((off) => off());
 };
 
 /** The chat's place, followed in a render. */
 export function usePlace(appSessionId: AppSessionId | null): Place {
-  const key = useSyncExternalStore(onPlaceChange, () => placeKey(placeOf(appSessionId)));
+  const key = useSyncExternalStore(onChange, () => placeKey(placeOf(appSessionId)));
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for all the place is made of
   return useMemo(() => placeOf(appSessionId), [appSessionId, key]);
 }
@@ -158,7 +158,7 @@ export function followPlaces(moved: (tab: AppSessionId, place: Place) => void): 
     }
   };
   read(true);
-  return onPlaceChange(() => read(false));
+  return onChange(() => read(false));
 }
 
 /** The chats whose tools work in the folder a machine names `id` in an event. */

@@ -203,8 +203,8 @@ describe('a save', () => {
     expect(readFileSync(at(), 'utf8')).toBe('hello\n');
   });
 
-  it('a session saving an edit begun in a subfolder refuses its replacement even with identical bytes in the same checkout', async () => {
-    mkdirSync(join(home, '.git'));
+  it.each(['above', 'below'])('a session saving an edit begun in a subfolder refuses its replacement with identical bytes and the same checkout %s it', async (where) => {
+    mkdirSync(join(where === 'above' ? home : join(site, 'src'), '.git'));
     const path = join(site, 'src', 'notes.txt');
     writeFileSync(path, 'hello\n');
     const { binding } = await open(site);

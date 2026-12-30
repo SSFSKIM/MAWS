@@ -75,7 +75,7 @@ import { checkToStart } from '../sessions/chosen-folder'; // RW9 F1
 import { BEFORE_CHAT, placeWords } from '../sessions/folder-words';
 import { holdsSend, placeStateOf, usePlaceState } from '../sessions/place-state'; // RW9 F2
 import { isProjectThere } from '../sessions/remote-setup';
-import { startIsOut } from '../sessions/spawn-target';
+import { checksLegacyStart, startIsOut } from '../sessions/spawn-target';
 import { firstSendPending, sendFirstOnce, setSpawning, SPAWN_WORDS, spawnOnMachine, spawnTargetOf, stricterMode, useSpawning, useSpawnTarget } from '../sessions/remote-spawn'; // P5 O7 M4: the machine menu's spawn
 import { submitRemoteMode } from './modes/remote';
 import { sameChatReader } from '../sessions/chat-member';
@@ -518,7 +518,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           }
           if (attachmentsOf(doc).length === 0 && !precheck(s)) return false; // the text is the brief; attachments go up
           // RW9 F6: a machine that starts a chat in the folder that is open there; one from before that goes on below
-          if (startsInFolders(at.machine) && !startIsOut(appSessionId, at)) {
+          if (startsInFolders(at.machine) && !checksLegacyStart(appSessionId, at, fresh)) {
             await startChat({ from: appSessionId, target: at, doc, intent: setup.intent, mode: bindings.mode.value ?? 'default', own: userDefaults?.defaultMode ?? 'auto', keep: (draft) => setup.patch({ draft }) }, client);
             return false; // the words stay where they are until the chat has them
           }
@@ -572,8 +572,9 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
           } else if (spawned.trust) {
             // P5 O7 M9: the machine refused an untrusted checkout: its trust card, then this Send again, which reads the
             // tab's target as the card left it (the accepted trust)
+            const target = at;
             warn(spawned.words, () => {
-              if (current()) openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target: at, then: tryAgain } });
+              if (current()) openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: appSessionId, target, then: tryAgain } });
             }, undefined, SPAWN_WORDS.reviewTrust);
           } else if (spawned.ceiling !== undefined) {
             const { ceiling } = spawned;

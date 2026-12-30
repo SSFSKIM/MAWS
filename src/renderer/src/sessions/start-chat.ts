@@ -17,6 +17,7 @@
 // nothing to send: it gives that message its words back, which no disk of main's has, and what becomes of it is RW6's.
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
+import { GRACE_MS } from '@shared/intent/words';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ChatStart } from '@shared/ipc/schema/intent';
 import { HOME_CHECKOUT, type SessionSpawnInput } from '@shared/ipc/schema/session';
@@ -34,7 +35,7 @@ import { goFromBox } from '../composer/editor/submit';
 import { boxWords, withoutFiles, type BoxDoc } from '../intents/box-words';
 import { press } from '../intents/press';
 import { ipc } from '../ipc/client';
-import { elsewhereFor, folderStandingOf, onPlaceChange, placeOf, reasonOf, sayFolder } from '../ipc/place';
+import { elsewhereFor, folderStandingOf, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { isRemoteLaneB, useRemoteLaneB } from '../lane-b/remote-session';
 import { draftHeldAs, readRemoteDraft, saveRemoteDraft, tookRemoteDraft, whenKept } from '../lane-b/remote-drafts';
 import { heldWords, sessionControls } from '../session/controls/controls-for';
@@ -122,18 +123,21 @@ export interface ChatStartRequest {
 
 /** Join the choice's first open. Asking by path again could return a replacement while the original answer is in flight. */
 export async function openedForStart(tab: AppSessionId, target: SpawnTarget): Promise<SpawnTarget | string> {
-  const waiting = () => {
+  const unknown = `Not started: couldn’t confirm the folder on ${target.name}`;
+  const said = folderStandingOf(tab);
+  if (said?.at === 'opening') {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), GRACE_MS); });
+    const answer = await Promise.race([said.answer, expired]).finally(() => clearTimeout(timer));
+    if (!answer?.ok) return unknown;
     const now = elsewhereFor(tab);
-    const said = folderStandingOf(tab);
-    return samePlace(target, now) && now?.folder === undefined && (said === null || said.at === 'opening');
-  };
-  await until(() => !waiting(), [{ subscribe: onPlaceChange }], 5_000);
-  const now = elsewhereFor(tab);
-  if (now === null || !samePlace(target, now)) return 'Not started: the project changed';
-  if (now.folder !== undefined) return now;
+    if (now === null || !samePlace(target, now)) return 'Not started: the project changed';
+    // Another window can open the same path in parallel and publish a different folder first.
+    if (answer.value.status === 'open') return now.folder?.binding === answer.value.binding ? now : unknown;
+    if (answer.value.reason !== 'owners-only') return unknown;
+  }
   const place = placeStateOf(tab);
-  if (place?.is === 'no' && place.spawnOnly) return now;
-  return `Not started: couldn’t confirm the folder on ${target.name}`;
+  return elsewhereFor(tab) === target && place?.is === 'no' && place.spawnOnly ? target : unknown;
 }
 
 /** Starts the chat; what becomes of it is the start's to say (../stores/starts.ts), from this step on. */
