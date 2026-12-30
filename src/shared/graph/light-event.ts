@@ -373,11 +373,21 @@ export function smallestOf(event: OpeningEvent): OpeningEvent | null {
     fields[key] = value;
   };
   const answer = (): LightEvent => ({ ...base, ...fields, light: [...cuts] }) as LightEvent;
-  // Long text, an arbitrary tool payload and the content block that repeats it. Keep
-  // the block's type and call id even when the input consists of a million small fields.
-  for (const [key, value] of Object.entries(fields)) {
-    if (typeof value === 'string' && value.length > 96 && !/(?:[iI]d|Uuid|^at|^kind|^toolName|^plugin)$/.test(key)) replace(key, headOf(value, 96));
-  }
+  // Shorten nested words first: losing a report's prose must not also lose
+  // the task, a question or a delivery. An unbounded array or opaque input is
+  // left for the whole-field fallback rather than making a mark per element.
+  let remaining = 256;
+  const shorten = (value: unknown, key: string, at: string): unknown => {
+    if (remaining-- <= 0 || /(?:Id|Ids|Uuid|Uuids|^id|^keys|^call|^at|^kind|^name|^toolName|^plugin|^subject)$/.test(key)) return value;
+    if (typeof value === 'string' && value.length > 96) {
+      cuts.set(at, cuts.get(at) ?? value.length);
+      return headOf(value, 96);
+    }
+    if (Array.isArray(value)) return value.length > remaining ? value : value.map((v, n) => shorten(v, key, at + '.' + n));
+    if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shorten(v, k, at + '.' + k)]));
+    return value;
+  };
+  for (const [key, value] of Object.entries(fields)) fields[key] = shorten(value, key, key);
   if (cuts.size && fits(answer())) return answer();
   for (const key of ['input', 'updatedInput', 'structured', 'response', 'payload', 'progress', 'modelUsage', 'answers', 'result']) {
     if (typeof fields[key] === 'object') replace(key, Array.isArray(fields[key]) ? [] : {});

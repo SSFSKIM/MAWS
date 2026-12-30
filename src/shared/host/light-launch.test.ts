@@ -468,3 +468,123 @@ it('finds the ask, sheet revision and hand-back whose only references are in the
   expect(before('delivery').flatMap((e) => e.kind === 'tool.use' ? [e.toolUseId] : [])).toEqual(expect.arrayContaining(['sheet', 'revise']));
   expect(before('report').some((e) => e.kind === 'subagent.started')).toBe(true);
 });
+
+describe('no cliff on a first answer', () => {
+  it('reports a thousand running children instead of inventing an end, bounds the witnesses, and advances even through an id larger than the page', () => {
+    const launch = new LightLaunch();
+    const start = ev('turn.started', { userMessageUuid: 'giant' });
+    const agents = Array.from({ length: 1000 }, (_, i) => ev('subagent.started', { taskId: 'agent' + i }));
+    const huge = ev('tool.use', { toolUseId: 'x'.repeat(5000) });
+    const tail = Array.from({ length: 1200 }, () => ev('notice.posted', { text: 'after'.repeat(40) }));
+    launch.push([start, ...agents, huge, ...tail]);
+    const first = launch.first();
+    expect(first.kind).toBe('first');
+    expect(first.short?.work).toBe(1001); // the agents and the call whose id alone wouldn't fit
+    expect(first.bytes).toBeLessThanOrEqual(FIRST_ANSWER_BYTES);
+    expect(launch.tally('L').agents.running).toBe(1000);
+    const witnesses = first.events.filter((e) => e.seq! < first.from!.seq);
+    expect(Buffer.byteLength(JSON.stringify(marksApart(witnesses)))).toBeLessThanOrEqual(128 * 1024);
+    const before = { seq: tail[0]!.seq!, idx: 0 };
+    const crossed = launch.earlier(before, 4096)!;
+    expect(crossed.short.omitted).toBe(1);
+    expect(crossed.from.seq).toBeLessThan(before.seq);
+    expect(Buffer.byteLength(JSON.stringify(marksApart(crossed.events)))).toBeLessThanOrEqual(4096);
+  });
+
+  it('one huge prompt or question changes neither the budget nor the legacy opening', () => {
+    const light = new LightLaunch();
+    const words = '가'.repeat(3_000_000);
+    const ask = ev('tool.use', { toolUseId: 'q', toolName: 'AskUserQuestion', input: { questions: [{ question: words.slice(0, 350_000) }] } });
+    light.push([ev('user.message', { content: words, messageUuid: 'u' }), ev('turn.started', { userMessageUuid: 'u' }), ask]);
+    const first = light.first();
+    expect(first.bytes).toBeLessThanOrEqual(FIRST_ANSWER_BYTES);
+    expect(first.events.map(isLight)).toEqual([true, false, true]);
+    expect(light.opening().events.at(-1)).toEqual(ask);
+  });
+
+  it('cuts a single row at its exact event index and returns every event once on backward pages', () => {
+    const light = new LightLaunch();
+    const events = Array.from({ length: 1500 }, (_, idx) => ev('notice.posted', { seq: 10, id: 'app:L:10:' + idx, text: 'n'.repeat(140) }));
+    light.push(events);
+    const first = light.first();
+    const ids = first.events.map((event) => event.id);
+    let before = first.from!;
+    expect(before.idx).toBeGreaterThan(0);
+    while (before.idx > 0) {
+      const page = light.earlier(before, 4096)!;
+      expect(page.from.idx).toBeLessThan(before.idx);
+      ids.unshift(...page.events.map((event) => event.id));
+      before = page.from;
+    }
+    expect(ids).toEqual(events.map((event) => event.id));
+  });
+});
+
+it('counts blocked calls, not subjects, and a grant is effective only once its prompt starts and is not rewound', () => {
+  const launch = new LightLaunch();
+  const subject = 'echo check';
+  launch.push([ev('turn.started', { userMessageUuid: 'run' })]);
+  for (const toolUseId of ['first', 'second']) launch.push([
+    ev('tool.use', { toolUseId, input: { command: subject } }),
+    ev('tool.result', { toolUseId, denial: 'automode-blocked', isError: true }),
+  ]);
+  launch.push([ev('turn.ended', { userMessageUuids: ['run'] }), ev('user.message', { messageUuid: 'grant', content: 'ok', arrival: [{ class: 'consent', kind: 'command', subject }] })]);
+  expect(launch.tally('L').blocked).toBe(2);
+  launch.push([ev('turn.started', { userMessageUuid: 'grant' })]);
+  expect(launch.tally('L').blocked).toBe(0);
+  launch.push([SessionEventSchema.parse({ ...everyKind().find((e) => e.kind === 'boundary.rewind'), targetMessageUuid: 'grant' })]);
+  expect(launch.tally('L').blocked).toBe(2);
+});
+
+// On the pool: G13_STRESS=1. The same one-turn workload at 3 and 300 MB;
+// count distinct held events read through either the array or the index. A
+// getter also sees reads from references the table took at insertion time.
+it.runIf(process.env.G13_STRESS)('touches the same events in a 3 and a 300 MB turn', () => {
+  const touched = (n: number) => {
+    const launch = new LightLaunch();
+    const body = 'r'.repeat(10_000);
+    launch.push([ev('turn.started', { userMessageUuid: 'one' })]);
+    for (let i = 0; i < n; i++) {
+      const toolUseId = String(i).padStart(8, '0');
+      launch.push([ev('tool.use', { toolUseId }), ev('tool.result', { toolUseId, content: body })]);
+    }
+    const read = new Set<number>();
+    for (const p of (launch as unknown as { held: Indexed[] }).held) {
+      const json = p.json;
+      Object.defineProperty(p, 'json', { get() { read.add(p.order); return json; } });
+    }
+    const opening = launch.first();
+    expect(opening.bytes).toBeLessThanOrEqual(FIRST_ANSWER_BYTES);
+    expect(opening.kind).toBe('first');
+    expect(opening.events[0]?.kind).toBe('turn.started');
+    return read.size;
+  };
+  const small = touched(300);
+  const large = touched(30_000);
+  // Decimal seqs grow by two digits, so a large launch's answer fits
+  // slightly fewer events. It must not read further back.
+  expect(large).toBeLessThanOrEqual(small + 2);
+  expect(large).toBeGreaterThan(small * 0.9);
+}, 60_000);
+
+it('uses the smallest form only under pressure: a normal task snapshot that fits is not a list of zero agents', () => {
+  const tasks = Array.from({ length: 70 }, (_, i) => ({ taskId: 'agent-' + i, description: 'Review the change', taskType: 'local_agent', ambient: false }));
+  const snapshot = SessionEventSchema.parse({ ...everyKind().find((e) => e.kind === 'tasks.snapshot'), seq: ev('session.state').seq, tasks });
+  const launch = new LightLaunch();
+  launch.push([snapshot]);
+  expect(launch.first().events[0]).toEqual(snapshot);
+  const tail = Array.from({ length: 2000 }, () => ev('notice.posted'));
+  launch.push(tail);
+  expect(launch.first().events[0]).toEqual(snapshot);
+  const tiny = launch.earlier({ seq: tail[0]!.seq!, idx: 0 }, 4096)!;
+  expect(tiny.beginning).toBe(true);
+  expect(isLight(tiny.events[0]!)).toBe(true);
+});
+
+it('a smallest carrier keeps its arrival and its identities, with a cut on just the nested words', () => {
+  const arrival = { class: 'task', taskId: 'agent', toolUseId: 'child', runId: null, outcome: 'completed', summary: 'Done', durationMs: 12, outputFile: null, detail: 'long report '.repeat(400) };
+  const carrier = ev('user.message', { isSynthetic: true, content: 'notice', arrival: [arrival] });
+  const event = smallestOf(carrier)!;
+  expect(event).toMatchObject({ arrival: [{ taskId: 'agent', toolUseId: 'child', summary: 'Done', outcome: 'completed' }], light: [['arrival.0.detail', arrival.detail.length]] });
+  expect(SessionEventSchema.safeParse(isLight(event) ? unmarked(event) : event).success).toBe(true);
+});
