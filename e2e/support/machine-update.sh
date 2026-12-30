@@ -4,6 +4,7 @@
 # what runs there reaches nothing beyond this computer. GitHub's two names lead to a server of the spec's own, and studio.local to its way to the machine.
 #
 #   e2e/support/machine-update.sh [playwright's arguments]
+#   MAWS_MACHINE_JOURNEY=1 runs H4 through the same rig; the first build then predates RW11 (scripts/rw-machines.sh).
 #
 # Needs passwordless sudo (for the namespaces alone), a systemd user manager with lingering, sshd, curl and openssl, and an
 # Xvfb where there is no display. Whatever it starts ends with it: it lives in a process namespace.
@@ -37,21 +38,25 @@ build() { # <older|newer> <commit> <version>
   links "$at"
   sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$3\"/" "$at/package.json"
   ( cd "$at"
-    MAWS_HARNESS=0 MAWS_BUILD_RENDERER=$([ "$1" = newer ] && echo 1 || echo 0) node_modules/.bin/electron-vite build >"$stage/$1.log" 2>&1 || { tail -40 "$stage/$1.log" >&2; exit 1; }
+    NODE_OPTIONS=${NODE_OPTIONS:---max-old-space-size=8192} MAWS_HARNESS=0 MAWS_BUILD_RENDERER=$([ "$1" = newer ] && echo 1 || echo 0) node_modules/.bin/electron-vite build >"$stage/$1.log" 2>&1 || { tail -40 "$stage/$1.log" >&2; exit 1; }
     # each its own build of the terminal service too, which is named by what is in it: the smaller of the two hosts
     host=$(find out/main -maxdepth 1 -name 'index-*.js' -printf '%s %p\n' | sort -n | head -1 | cut -d' ' -f2-)
     printf '\n// %s\n' "$1" >>"$host"
     node scripts/mawsd-pack.mjs --no-build --no-page --out "$stage/packs/$1" >"$stage/$1.pack" )
 }
 head=$(git rev-parse HEAD)
-if [ ! -f "$stage/ready" ] || { [ -z "${MAWS_MACHINE_UPDATE_STAGE:-}" ] && [ "$(cat "$stage/ready")" != "$head" ]; }; then
+older="$head^"
+if [ "${MAWS_MACHINE_JOURNEY:-}" = 1 ]; then
+  older=719452d339a74170194c09192e9a095efa5d5ab1 # RW11's baseline, before a machine could state its parts
+fi
+if [ ! -f "$stage/ready" ] || { [ -z "${MAWS_MACHINE_UPDATE_STAGE:-}" ] && [ "$(cat "$stage/ready")" != "$head $older" ]; }; then
   rm -rf "$stage"
   mkdir -p "$stage"
-  build older "$head^" 1.21.3
+  build older "$older" 1.21.3
   build newer "$head" 1.24.0
   pack=$(cat "$stage/newer.pack")
   tar -czf "$stage/newer.tar.gz" -C "$(dirname "$pack")" "$(basename "$pack")"
-  echo "$head" >"$stage/ready"
+  echo "$head $older" >"$stage/ready"
 fi
 [ -e "$stage/newer/node_modules/.pnpm/node_modules" ] || links "$stage/newer"
 [ "${MAWS_MACHINE_UPDATE_BUILD_ONLY:-}" != 1 ] || exit 0
@@ -65,9 +70,9 @@ for key in host user; do ssh-keygen -q -t ed25519 -N '' -C "$key" -f "$run/ssh/$
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=machine-update' -keyout "$run/ssh/ca.key" -out "$run/ssh/ca.pem" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj '/CN=github.com' -keyout "$run/ssh/github.key" -out "$run/ssh/github.csr" 2>/dev/null
 openssl x509 -req -in "$run/ssh/github.csr" -CA "$run/ssh/ca.pem" -CAkey "$run/ssh/ca.key" -CAcreateserial -days 2 -out "$run/ssh/github.pem" \
-  -extfile <(printf 'subjectAltName=DNS:github.com,DNS:raw.githubusercontent.com') 2>/dev/null
+  -extfile <(printf 'subjectAltName=DNS:github.com,DNS:raw.githubusercontent.com,DNS:api.github.com') 2>/dev/null
 cat /etc/ssl/certs/ca-certificates.crt "$run/ssh/ca.pem" >"$run/etc/certs"
-{ cat /etc/hosts; echo '127.0.0.1 github.com raw.githubusercontent.com studio.local'; } >"$run/etc/hosts"
+{ cat /etc/hosts; echo '127.0.0.1 github.com raw.githubusercontent.com api.github.com studio.local'; } >"$run/etc/hosts"
 : >"$run/ssh/config"
 password=$(openssl rand -hex 8)
 echo "$password" >"$run/ssh/password"
@@ -115,7 +120,12 @@ command -v openbox >/dev/null && [ -n "${DISPLAY:-}" ] && { openbox & sleep 1; }
 # not exec'd: this shell is the system's first process, and takes in those whose parent went, as node wouldn't. An ended
 # supervisor nobody took in would count as one that holds its lock.
 code=0
-node_modules/.bin/playwright test e2e/machine-update.spec.ts "$@" || code=$?
+if [ "${MAWS_MACHINE_JOURNEY:-}" = 1 ]; then
+  set -- e2e/machine-{journey,lifetime,faults,bridge,org}.spec.ts "$@"
+else
+  set -- e2e/machine-update.spec.ts "$@"
+fi
+node_modules/.bin/playwright test "$@" || code=$?
 exit "$code"
 PLAY
 export MAWS_MACHINE_UPDATE_E2E=1 MAWS_MACHINE_UPDATE_STAGE=$stage MAWS_MACHINE_UPDATE_RUN=$run MAWS_MACHINE_UPDATE_CGROUP=$cgroup
