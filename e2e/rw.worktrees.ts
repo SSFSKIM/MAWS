@@ -72,8 +72,15 @@ for (const carrier of ['direct', 'relay'] as const) {
       const del = 'Delete conversation…';
       if (removing) {
         const remove = 'Remove worktree…';
+        let archived = false;
         const open = async () => {
-          const item = await menu(remove);
+          if (archived) {
+            await sidebarOf(page).getByText('Archived sessions…', { exact: true }).click();
+            const list = page.getByRole('list', { name: 'Archived sessions on B' });
+            await quoting(expect(list).toBeVisible({ timeout: 20_000 }), said);
+            await list.getByRole('button', { name: /^Actions for / }).click();
+          }
+          const item = archived ? page.getByRole('menuitem', { name: remove, exact: true }) : await menu(remove);
           await quoting(expect(item).toBeVisible({ timeout: 20_000 }), said);
           await item.click();
           return page.getByRole('dialog', { name: 'Remove worktree on B?' });
@@ -82,7 +89,11 @@ for (const carrier of ['direct', 'relay'] as const) {
         await quoting(expect(held.getByText(/Running here: 1 session/)).toBeVisible({ timeout: 20_000 }), said);
         await expect(held.getByRole('checkbox')).toBeDisabled();
         await held.getByRole('button', { name: 'Cancel' }).click();
-        await b.request('session.stop', { appSessionId: app, reason: 'stop' });
+        if (carrier === 'direct') {
+          await (await menu('Archive')).click();
+          await quoting(expect(row).toBeHidden({ timeout: 30_000 }), said);
+          archived = true;
+        } else await b.request('session.stop', { appSessionId: app, reason: 'stop' });
         const file = join(cwd, 'README.md');
         writeFileSync(file, 'first draft');
         const changed = await open();
@@ -110,7 +121,7 @@ for (const carrier of ['direct', 'relay'] as const) {
         await quoting(expect(fresh).toBeHidden({ timeout: 30_000 }), said);
         expect(existsSync(cwd)).toBe(false);
         expect(await repo.hasBranch('worktree-existing')).toBe(true);
-        expect(await b.request('session.get', { appSessionId: app })).toMatchObject({ archived: false });
+        expect(await b.request('session.get', { appSessionId: app })).toMatchObject({ archived });
         return;
       }
       if (action === 'delete a conversation') {
