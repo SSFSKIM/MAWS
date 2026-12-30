@@ -24,8 +24,8 @@
 // - Input is numbered per pty from zero in an `inputEpoch` minted once per adapter (an app run), so the machine drops a
 //   resend and a new app run under the same device keys is never read as one. What the machine has not yet taken (its
 //   refunds) is held here and sent again from its first offset on the next stream, which also names the end of what was
-//   already sent (`inputSent`): a machine that lost its record of the epoch (its endpoint restarted) drops the resend
-//   below it rather than write it twice, at most once.
+//   already sent (`inputSent`). Resend only if the machine vouches for the epoch; otherwise let go of the whole
+//   batch, since writing just the tail might execute a different command.
 // - Input waits for a machine that doesn't answer for 5 s (`keysKeptMs`), counted from the channel's loss, or from the
 //   machine's last taking of some or the oldest it left untaken where that is earlier. Then all of it the machine hasn't
 //   taken is let go (a part of a command alone would be worse than none): a new stream names the offsets past it, which
@@ -116,7 +116,7 @@ type Pty = {
   inputNext: number;
   held: Uint8Array[];
   heldBytes: number;
-  /** The end of the input handed to a stream in this epoch: an endpoint that lost its record drops what lies below it. */
+  /** High-water mark of input handed to the channel in this epoch, not what waits for stream credit. */
   inputSent: number;
   /** Since when input is held: its oldest, or the machine's last taking of some. */
   heldSince: number | null;
@@ -235,6 +235,16 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
         opened: (opened) => mine() && onOpened(pty, opened),
         data: (offset, bytes) => mine() && onData(pty, offset, bytes),
         going: () => mine() && pty.taking && overdue(pty) && passOver(pty),
+        sending: (end) => {
+          if (!mine() || !pty.taking) return false;
+          if (overdue(pty)) {
+            // Don't re-enter the channel's scheduler from inside its current turn.
+            queueMicrotask(() => mine() && passOver(pty));
+            return false;
+          }
+          pty.inputSent = Math.max(pty.inputSent, end); // a resend may have less credit than its predecessor
+          return true;
+        },
         credit: (bytes) => mine() && taken(pty, bytes),
         closed: (reason) => mine() && onClosed(pty, reason),
       },
@@ -267,11 +277,11 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     pty.check.unref?.();
   }
 
-  function letGo(pty: Pty): void {
+  function letGo(pty: Pty, why = `the machine hasn’t answered for ${deps.timing.keysKeptMs} ms`): void {
     const bytes = pty.heldBytes;
     pty.taking = false;
     dropHeld(pty);
-    if (bytes > 0) log(pty, `${bytes} bytes of input let go: the machine hasn’t answered for ${deps.timing.keysKeptMs} ms`);
+    if (bytes > 0) log(pty, `${bytes} bytes of input let go: ${why}`);
     deps.emit(pty.machine, 'pty.keys', { ptyId: pty.ptyId as PtyId, taken: false, letGo: bytes > 0 });
   }
 
@@ -307,6 +317,10 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   const reopen = (pty: Pty) => open(pty, pty.attach?.from ?? pty.next);
 
   function onOpened(pty: Pty, opened: StreamOpened): void {
+    if (pty.inputNext - pty.heldBytes < pty.inputSent && !opened.pty?.inputKnown) {
+      letGo(pty, 'the machine can’t confirm earlier input');
+      return reopen(pty);
+    }
     pty.live = true;
     const { serial } = pty;
     answered(pty, overdue(pty));
@@ -323,7 +337,6 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     if (pty.attach !== null && ring !== null) Object.assign(pty.attach, { ring, chunks: [], at: ring.ringStart });
     if (pty.heldBytes > 0) {
       pty.stream!.send(concat(pty.held));
-      pty.inputSent = pty.inputNext;
       pty.heldSince = deps.now();
       weigh(pty);
     }
@@ -376,6 +389,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
 
   /** The machine took `bytes` of the held input (written, or dropped as a resend). */
   function taken(pty: Pty, bytes: number): void {
+    if (bytes < pty.heldBytes && overdue(pty)) return passOver(pty);
     let left = Math.min(bytes, pty.heldBytes);
     pty.heldBytes -= left;
     pty.heldSince = pty.heldBytes > 0 ? deps.now() : null;
@@ -399,6 +413,9 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
     pty.closedSince ??= deps.now();
     const usable = !stopped && deps.remote(pty.machine) === pty.link && pty.link.ended() === null;
     switch (reason) {
+      case 'input-unknown':
+        letGo(pty, 'the machine can’t confirm earlier input');
+        return usable ? reopen(pty) : end(pty, reason);
       case 'carrier':
         return usable ? reopen(pty) : end(pty, reason);
       case 'behind':
@@ -562,10 +579,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
         pty.heldBytes += bytes.byteLength;
         pty.inputNext += bytes.byteLength;
         weigh(pty);
-        if (pty.live) {
-          pty.stream!.send(bytes);
-          pty.inputSent = pty.inputNext;
-        }
+        if (pty.live) pty.stream!.send(bytes);
         return ok(undefined);
       }
       case 'pty.resize': {

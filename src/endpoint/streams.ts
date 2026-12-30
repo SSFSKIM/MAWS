@@ -31,7 +31,8 @@
 // inputEpoch)` while a stream holds it and for RESUME_MS after, drops what it already wrote (a resend after a reopen), and
 // forgets an older epoch when a new one opens. An epoch it holds no record of (new, or lost to a restart) starts at the
 // device's `inputSent`, the end of what it already sent: a resend of that is dropped, since nothing here says whether it
-// was written (zero for an app run's first stream).
+// was written (zero for an app run's first stream). RW12: only a known input history earns inputKnown. If a
+// stream starts below an uncertain offset, writing even a fresh suffix is unsafe; the device must skip the batch.
 // Bytes are UTF-8 to `pty.write`'s string, a character split across chunks or reopens written whole. A write the pty host
 // refused closes the stream `unavailable` with the offset short of its chunk, unrefunded, so the reopen's resend is
 // written; one whose outcome is unknown (thrown, timed out, the host gone) closes it `unavailable` with the offset past
@@ -155,9 +156,9 @@ type Ledgered = LedgerRead;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
-/** What the endpoint keeps of one device's input to one pty: the epoch, the next offset, the decoder, the write order. */
-/** `carry`: the bytes of a UTF-8 character the last written chunk began and didn't finish, written with the next. */
-type InputRecord = { epoch: string; next: number; carry: Uint8Array; chain: Promise<void>; holders: number; forget: (() => void) | null };
+/** `carry`: an unfinished UTF-8 character. Before uncertainTo the host cannot vouch for delivery;
+ * keep the fence through repeated, even failed, opens. */
+type InputRecord = { epoch: string; next: number; uncertainTo: number; carry: Uint8Array; chain: Promise<void>; holders: number; forget: (() => void) | null };
 
 /** A failed host answer that may come after the write ran: the request timed out, or the host went away with it. */
 const OUTCOME_UNKNOWN = new Set(['timeout', 'host_unavailable']);
@@ -185,6 +186,7 @@ class PtyStream extends Stream {
     over: (stream: Stream) => void,
     readonly ptyId: string,
     readonly record: InputRecord,
+    private readonly inputFrom: number,
     private readonly host: EndpointServices['dispatch'],
     private readonly log: (line: string) => void,
   ) {
@@ -237,21 +239,25 @@ class PtyStream extends Stream {
       .then(() => this.gate)
       .then(async () => {
         if (this.ended) return;
+        // An earlier write may have failed even after this stream opened. Nor may an older app,
+        // which cannot read inputKnown, run a command's tail without its uncertain prefix.
+        if (this.inputFrom < record.uncertainTo) return this.end('input-unknown');
         const end = m.offset + bytes.byteLength;
         if (m.offset > record.next) return this.end('malformed'); // a gap: bytes the device never sent here
         if (end <= record.next) return; // a resend of what was written
         const { text, carry } = utf8Cut(record.carry, bytes.subarray(record.next - m.offset));
         // the device may have let go of what it sent meanwhile, on a stream opened since: the record never goes back
-        const moved = () => {
+        const moved = (uncertain = false) => {
+          if (uncertain) record.uncertainTo = Math.max(record.uncertainTo, end);
           if (end > record.next) [record.next, record.carry] = [end, carry];
         };
         if (text !== '') {
           const written = await this.host('pty-host', 'pty.write', { ptyId: this.ptyId, data: text }).catch((error: unknown) => {
-            moved();
+            moved(true);
             throw error;
           });
           if (!written.ok) {
-            if (OUTCOME_UNKNOWN.has(written.error.code)) moved();
+            if (OUTCOME_UNKNOWN.has(written.error.code)) moved(true);
             throw new Error(written.error.code);
           }
         }
@@ -710,7 +716,7 @@ export class Streams {
     if (this.#hostCrashed) return refuse('unknown');
     const dispatch = dispatchAs(this.#ctx.dispatch, channel.client);
     const record = this.#input(binding.device, ptyId, inputEpoch, inputFrom, inputSent ?? inputFrom);
-    const stream = new PtyStream(m.id, channel, act, binding, m.credit, this.#windows.get(channel)!, (s) => this.#forget(s), ptyId, record, dispatch, this.#ctx.log);
+    const stream = new PtyStream(m.id, channel, act, binding, m.credit, this.#windows.get(channel)!, (s) => this.#forget(s), ptyId, record, inputFrom, dispatch, this.#ctx.log);
     // Frames from now on are held while the ring is read, then trimmed against it.
     let set = this.#byPty.get(ptyId);
     if (set === undefined) this.#byPty.set(ptyId, (set = new Set()));
@@ -736,7 +742,8 @@ export class Streams {
     const decided = await this.decide(act, binding, who, () => {
       if (placeholder.ended || channel.closed || stream.ended) return false;
       install(stream);
-      stream.open({ pty: { info, ringStart, nextOffset } });
+      const known = inputFrom >= record.uncertainTo && channel.capabilities.includes('rl2.pty-input');
+      stream.open({ pty: { info, ringStart, nextOffset, ...(known && { inputKnown: true }) } });
       // Past the backlog while the ring was read: open and at once `behind`, the device reopening from its offset.
       if (stream.overrun) {
         stream.end('behind');
@@ -808,7 +815,7 @@ export class Streams {
     let record = this.#inputs.get(key);
     if (record === undefined || record.epoch !== epoch) {
       record?.forget?.();
-      record = { epoch, next: inputSent, carry: new Uint8Array(0), chain: Promise.resolve(), holders: 0, forget: null };
+      record = { epoch, next: inputSent, uncertainTo: inputSent, carry: new Uint8Array(0), chain: Promise.resolve(), holders: 0, forget: null };
       this.#inputs.set(key, record);
     } else {
       // A reopen in the same epoch: what the endpoint wrote stands; bytes the device says it won't send again are skipped.

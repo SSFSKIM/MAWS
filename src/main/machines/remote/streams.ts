@@ -67,6 +67,8 @@ export interface StreamSink {
   data(offset: number, bytes: Uint8Array): void;
   /** RW9: a refund lets what waits here go: said before it goes, so a consumer whose bytes are too old by now can close the stream. */
   going?(): void;
+  /** At the channel's first frame, after both credit and pacing. False retires these bytes unsent. */
+  sending?(end: number): boolean;
   /** The endpoint refunded `bytes` of what this side sent: they were taken (written, or dropped as a resend). Said once what waited has gone. */
   credit(bytes: number): void;
   /** Final: the endpoint's close or refusal, `carrier` with its channel, `not-offered`, or the link's end. Never after `close()`. */
@@ -290,9 +292,17 @@ export class StreamTable {
     if (entry.state !== 'opened') return;
     while (entry.outbox.length > 0 && entry.credit > 0 && this.#entries.get(entry.id) === entry) {
       const head = entry.outbox[0];
-      const n = Math.min(head.byteLength, STREAM_CHUNK_BYTES, entry.credit);
+      let n = Math.min(head.byteLength, STREAM_CHUNK_BYTES, entry.credit);
+      // A pty refund must not strand half a character in the endpoint's decoder across a restart.
+      if (entry.request.kind === 'pty' && n < head.byteLength) {
+        while (n > 0 && (head[n] & 0xc0) === 0x80) n--;
+        if (n === 0) return; // wait for credit for a whole character
+      }
       const chunk = head.subarray(0, n);
-      if (!this.#deps.send({ t: 'streamData', id: entry.id, offset: entry.offset, data: toBase64url(chunk) }, sendAs(entry))) return;
+      const as = sendAs(entry);
+      const end = entry.offset + n;
+      if (entry.sink.sending) as.start = () => this.#entries.get(entry.id) === entry && entry.sink.sending!(end);
+      if (!this.#deps.send({ t: 'streamData', id: entry.id, offset: entry.offset, data: toBase64url(chunk) }, as)) return;
       if (n === head.byteLength) entry.outbox.shift();
       else entry.outbox[0] = head.subarray(n);
       entry.offset += n;

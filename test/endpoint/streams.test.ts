@@ -276,8 +276,9 @@ describe('the pty stream', () => {
     await until(() => f.pty.writes.length === 1, 'the first write');
     drop(a);
     // The device resends what it can't know was written, then goes on.
-    const a2 = await openRemote(f, org.a1, org.A);
-    const second = await openPty(a2, action.opId, ptyId, { epoch, inputFrom: 0 });
+    const a2 = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.pty-input'] });
+    const second = await openPty(a2, action.opId, ptyId, { epoch, inputFrom: 0, inputSent: 3 });
+    expect(second.answer).toMatchObject({ pty: { inputKnown: true } });
     await a2.channel.send({ t: 'streamData', id: second.id, offset: 0, data: b64('ls\n') });
     await a2.channel.send({ t: 'streamData', id: second.id, offset: 3, data: b64('pwd\n') });
     await until(() => f.pty.writes.length === 2, 'the next write');
@@ -713,13 +714,12 @@ describe('a write whose outcome is unknown', () => {
       await until(() => closeOf(a, first.id), 'the close');
       expect(closeOf(a, first.id)).toBe('unavailable');
       expect(f.pty.writes.map((w) => w.data)).toEqual(['ls\n']);
-      const second = await openPty(a, action.opId, ptyId, { epoch, inputFrom: 0 });
+      const second = await openPty(a, action.opId, ptyId, { epoch, inputFrom: 0, inputSent: 3 });
       await a.channel.send({ t: 'streamData', id: second.id, offset: 0, data: b64('ls\n') });
       await a.channel.send({ t: 'streamData', id: second.id, offset: 3, data: b64('pwd\n') });
-      await until(() => f.pty.writes.length === 2, 'the next chunk written');
-      await sleep(30);
-      expect(f.pty.writes.map((w) => w.data)).toEqual(['ls\n', 'pwd\n']);
-      expect(closeOf(a, second.id)).toBeUndefined();
+      await until(() => closeOf(a, second.id) || f.pty.writes.length === 2, 'the resend judged');
+      expect(f.pty.writes.map((w) => w.data)).toEqual(['ls\n']);
+      expect(closeOf(a, second.id)).toBe('input-unknown');
     });
   }
 });
@@ -798,16 +798,20 @@ describe('input across an endpoint restart', () => {
     await until(() => f.pty.writes.length === 1, 'the write');
     // The device never saw its refund; mawsd restarts, the pty host, its shell and the op ledger survive.
     const g = await restarted(f);
-    const a2 = await openRemote(g, org.a1, org.A);
+    const a2 = await openRemote(g, org.a1, org.A, { capabilities: ['rl2.pty-input'] });
     const second = await openPty(a2, action.opId, ptyId, { epoch, inputFrom: 0, inputSent: 13 });
     expect(second.answer.t).toBe('streamOpened');
     await a2.channel.send({ t: 'streamData', id: second.id, offset: 0, data: b64('echo command\r') });
     await a2.channel.send({ t: 'streamData', id: second.id, offset: 13, data: b64('ls\r') });
-    await until(() => g.pty.writes.length >= 2, 'the next input written');
-    await sleep(30);
-    expect(g.pty.writes.map((w) => w.data)).toEqual(['echo command\r', 'ls\r']);
-    // The dropped resend is taken all the same: its credit comes back.
-    await until(() => ofStream(a2, second.id).filter((m) => m.t === 'streamCredit').reduce((n, m) => n + (m.bytes as number), 0) === 16, 'both chunks refunded');
+    await until(() => closeOf(a2, second.id) || g.pty.writes.length >= 2, 'the resend judged');
+    expect(g.pty.writes.map((w) => w.data)).toEqual(['echo command\r']);
+    expect(second.answer.pty).not.toHaveProperty('inputKnown', true);
+    // Losing the first open's reply does not restore continuity either.
+    const retry = await openPty(a2, action.opId, ptyId, { epoch, inputFrom: 0, inputSent: 13 });
+    expect(retry.answer.pty).not.toHaveProperty('inputKnown', true);
+    const fresh = await openPty(a2, action.opId, ptyId, { epoch, inputFrom: 13, inputSent: 13 });
+    await a2.channel.send({ t: 'streamData', id: fresh.id, offset: 13, data: b64('ls\r') });
+    await until(() => g.pty.writes.length === 2, 'fresh input after letting go');
     // A new app run's epoch after the restart writes from 0.
     const third = await openPty(a2, action.opId, ptyId, { epoch: id16() });
     await a2.channel.send({ t: 'streamData', id: third.id, offset: 0, data: b64('pwd\r') });

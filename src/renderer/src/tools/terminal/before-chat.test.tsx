@@ -504,12 +504,36 @@ describe('while its machine takes no keys', () => {
     expect(line()).toBeNull();
     keys(false, true);
     expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent. The last ones may not have arrived.');
+    keys(true);
+    const renderer = terminals.get(infoOf(tab)!.id)!.renderer as FakeRenderer;
+    there.write = () => ok();
+    await act(async () => renderer.type('y'));
     keys(false);
     roster('down');
     expect(line()).toBe('Reconnecting to studio… Keys typed now aren’t sent.');
     roster('down', Date.now() - 61_000);
     expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent. See studio');
     keys(true);
+    expect(line()).toBeNull();
+  });
+
+  it('keeps the uncertainty visible after an immediate reopen until the next accepted user input', async () => {
+    choose(TARGET);
+    const tab = newTab();
+    await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
+    const { ptyId } = infoOf(tab)!;
+    const renderer = terminals.get(infoOf(tab)!.id)!.renderer as FakeRenderer;
+    const first = deferred<ReturnType<typeof ok>>();
+    there.write = () => first.promise;
+    renderer.type('a');
+    const keys = (taken: boolean, letGo: boolean) => main!.emit('pty.keys', { ptyId: ptyId!.split('/').at(-1)! as typeof ptyId & string, taken, letGo }, OTHER_MACHINE);
+    act(() => { keys(false, true); keys(true, false); });
+    await act(async () => first.resolve(ok()));
+    expect(line()).toBe('The last keys may not have arrived.');
+    there.write = () => ok();
+    await act(async () => renderer.type('x', false));
+    expect(line()).toBe('The last keys may not have arrived.');
+    await act(async () => renderer.type('y'));
     expect(line()).toBeNull();
   });
 

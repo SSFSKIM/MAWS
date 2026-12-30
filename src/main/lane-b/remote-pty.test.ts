@@ -2,6 +2,8 @@
 // suite (test/lane-b/remote.test.ts) can't time — the backoff of an attach whose stream keeps closing `behind` with
 // nothing said, and the geometry sent again on each stream.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DeviceMessage } from 'org-protocol';
+import { StreamTable } from '../machines/remote/streams';
 import type { CommandName } from '@shared/ipc/schema';
 import { FakeLink, type FakeStream } from '../../../test/lane-b/fake-link';
 import { createRemotePty, REMOTE_PTY_TIMING } from './remote-pty';
@@ -92,6 +94,57 @@ describe('remote terminal streams (P5 O7 M3)', () => {
     expect(l.last().controls).toEqual([{ resize: { cols: 120, rows: 40 } }]);
   });
 
+  it.each(['lost', 'slept'])('does not count a paste still waiting its turn on the paced channel (%s)', async (cut) => {
+    const l = lab();
+    const wire: DeviceMessage[] = [];
+    let start: (() => boolean) | undefined;
+    const table = new StreamTable({
+      current: () => true, peerCapabilities: () => l.link.peers, log: () => {},
+      send: (m, as) => {
+        if (m.t === 'streamData') start = as?.start;
+        wire.push(m);
+        return true;
+      },
+    });
+    l.link.openStream = (request, sink) => table.open(request, sink, null);
+    await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
+    const last = () => wire.filter((m) => m.t === 'streamOpen').at(-1)!;
+    table.receive({ t: 'streamOpened', id: last().id, credit: 1 << 20, pty: { info: INFO, ringStart: 0, nextOffset: 0 } });
+    await l.cmd('pty.write', { ptyId: INFO.ptyId, data: 'x'.repeat(64 * 1024) });
+    if (cut === 'lost') table.onLost();
+    else vi.setSystemTime(Date.now() + 60_000);
+    expect.soft(start?.() ?? true).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last().pty).toMatchObject({ inputFrom: 0, inputSent: 0 });
+    if (cut === 'slept') expect(l.emitted).toContainEqual({ name: 'pty.keys', payload: { ptyId: INFO.ptyId, taken: false, letGo: true } });
+  });
+
+  it.each([0, 2])('counts bytes that left on credit, never the queue; a forgotten epoch cannot write Enter alone (%i bytes refunded)', async (refund) => {
+    const l = lab();
+    const wire: DeviceMessage[] = [];
+    const table = new StreamTable({ current: () => true, peerCapabilities: () => l.link.peers, send: (m, as) => as?.start?.() !== false && (wire.push(m), true), log: () => {} });
+    l.link.openStream = (request, sink) => table.open(request, sink, null);
+    const write = (data: string) => l.cmd('pty.write', { ptyId: INFO.ptyId, data });
+    const last = () => wire.filter((m) => m.t === 'streamOpen').at(-1)!;
+    const opened = (credit: number) => table.receive({ t: 'streamOpened', id: last().id, credit, pty: { info: INFO, ringStart: 0, nextOffset: 0 } });
+    await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
+    opened(6);
+    await write('deploy');
+    await write(' --dry-run');
+    if (refund) table.receive({ t: 'streamCredit', id: last().id, bytes: refund });
+    table.onLost();
+    await write('\r');
+    expect.soft(last().pty).toMatchObject({ inputFrom: refund, inputSent: 6 + refund });
+    const before = wire.length;
+    opened(128); // no proof the machine remembers which bytes it wrote
+    expect(wire.slice(before).filter((m) => m.t === 'streamData')).toEqual([]);
+    expect(l.emitted).toContainEqual({ name: 'pty.keys', payload: { ptyId: INFO.ptyId, taken: false, letGo: true } });
+    expect(last().pty).toMatchObject({ inputFrom: 6 + refund, inputSent: 6 + refund });
+    opened(128);
+    await write('x');
+    expect(wire.at(-1)).toMatchObject({ t: 'streamData', offset: 6 + refund, data: Buffer.from('x').toString('base64url') });
+  });
+
   it('names on each stream the end of the input already sent (`inputSent`), beside its first unrefunded offset', async () => {
     const l = lab();
     await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
@@ -106,7 +159,7 @@ describe('remote terminal streams (P5 O7 M3)', () => {
     await l.cmd('pty.write', { ptyId: 'pty-1', data: 'pwd\r' });
     l.last().sink.closed('carrier');
     expect(l.last().request.pty).toMatchObject({ inputFrom: 3, inputSent: 11 });
-    l.last().sink.opened({ pty: { info: INFO, ringStart: 0, nextOffset: 0 }, credit: 1 << 20 });
+    l.last().sink.opened({ pty: { info: INFO, ringStart: 0, nextOffset: 0, inputKnown: true }, credit: 1 << 20 });
     expect(Buffer.concat(l.last().sent).toString()).toBe('echo hi\rpwd\r');
     l.last().sink.closed('carrier');
     expect(l.last().request.pty).toMatchObject({ inputFrom: 3, inputSent: 15 });
@@ -137,7 +190,7 @@ describe('remote terminal streams (P5 O7 M3)', () => {
   });
 
   describe('input for a machine that doesn’t answer', () => {
-    const OPEN = { pty: { info: INFO, ringStart: 0, nextOffset: 0 }, credit: 1 << 20 };
+    const OPEN = { pty: { info: INFO, ringStart: 0, nextOffset: 0, inputKnown: true as const }, credit: 1 << 20 };
     const typed = (l: ReturnType<typeof lab>, data: string) => l.cmd('pty.write', { ptyId: 'pty-1', data });
     const sent = (l: ReturnType<typeof lab>) => Buffer.concat(l.last().sent).toString();
     const refused = { ok: false, error: { code: 'host_unavailable', issues: { keys: 'not-taken' } } };
@@ -259,6 +312,17 @@ describe('remote terminal streams (P5 O7 M3)', () => {
       l.last().sink.opened(OPEN);
       expect(sent(l)).toBe('');
       expect(said(l)).toEqual(['let go', 'taken']);
+    });
+
+    it('a partial credit after sleep cannot give an old paste another five seconds to run', async () => {
+      const l = await running();
+      await typed(l, 'ab\r');
+      vi.setSystemTime(Date.now() + 60_000);
+      l.last().sink.credit(1);
+      l.last().sink.closed('carrier');
+      l.last().sink.opened(OPEN);
+      expect(sent(l)).toBe('');
+      expect(said(l)).toContain('let go');
     });
 
     it('goes on while the machine takes a long paste piece by piece', async () => {

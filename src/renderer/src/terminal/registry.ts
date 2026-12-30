@@ -64,7 +64,7 @@ export interface TerminalInfo {
   visible: boolean;
   reconnect: 'exact' | 'lossy' | null; // which reattach path ran after a reload; null for a terminal this page spawned
   error: string | null; // why the terminal could not start (spawn or renderer failure), for the tool's bar
-  keysAway: 'none' | 'let-go' | null; // RW9: its machine takes no keys now, and whether it left some of the last unanswered (`pty.keys`)
+  keysAway: 'none' | 'let-go' | 'resumed' | null; // resumed: a dropped batch still needs its notice until the next accepted input
   inputRefusal: ReturnType<typeof inputRefusal>;
 }
 
@@ -284,7 +284,10 @@ export class TerminalRegistry {
     bridge.on('pty.hostState', (state, from) => this.applyHost(state, from.machine));
     bridge.on('pty.keys', ({ ptyId, taken, letGo }) => {
       const entry = this.byPty.get(ptyId);
-      if (entry) this.update(entry, { keysAway: taken ? null : letGo ? 'let-go' : 'none' });
+      if (!entry) return;
+      if (letGo) entry.inputAnswered = ++entry.inputSequence; // a reply for an earlier key cannot clear the notice
+      const uncertain = letGo || entry.info.keysAway === 'let-go' || entry.info.keysAway === 'resumed';
+      this.update(entry, { keysAway: taken ? (uncertain ? 'resumed' : null) : uncertain ? 'let-go' : 'none' });
     });
     bridge.on('layout.selectAll', () => this.selectAllFocused());
     bridge.on('settings.changed', () => this.refreshTheme());
@@ -671,7 +674,8 @@ export class TerminalRegistry {
     }
     if (entry.disposed || entry.info.ptyId !== ptyId || sequence < entry.inputAnswered) return;
     entry.inputAnswered = sequence;
-    if (refusal !== entry.info.inputRefusal) this.update(entry, { inputRefusal: refusal });
+    if (refusal === null && entry.info.keysAway === 'resumed') this.update(entry, { inputRefusal: null, keysAway: null });
+    else if (refusal !== entry.info.inputRefusal) this.update(entry, { inputRefusal: refusal });
   }
 
   private attachRenderer(entry: Entry, renderer: TerminalRenderer): void {

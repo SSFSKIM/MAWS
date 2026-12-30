@@ -207,10 +207,11 @@ export type StreamBrowserOpened = { epoch: string; tabId: string; control: boole
 /** `op`: the authorizing act's opId, for the act open (`pty`, `tcp`); absent for the read open (`http`, `document`, `browser.screencast`). */
 export type StreamOpenMessage = { t: 'streamOpen'; id: string; kind: StreamKind; op?: string; credit: number; pty?: StreamPtyOpen; tcp?: { forward: string }; http?: StreamHttpOpen; document?: StreamDocumentOpen; browser?: StreamBrowserOpen };
 /** `pty.ringStart`: where the output this opening delivers starts, max(from, the ring's start); a value past `from` says
- * the ring moved past it. `credit`: the endpoint's, for the device's bytes. `http` (P5 O7 M5b): the artifact endpoint's
+ * the ring moved past it. `pty.inputKnown` (rl2.pty-input): safe to resume from inputFrom, including resends.
+ * `credit`: the endpoint's, for the device's bytes. `http` (P5 O7 M5b): the artifact endpoint's
  * status and headers; the body follows as `streamData` from offset 0, then `streamClose 'closed'`. `browser` (P5 O17
  * M9a): what a `browser.screencast` open views; its frames follow as `streamData` from offset 0. */
-export type StreamOpenedMessage = { t: 'streamOpened'; id: string; pty?: { info: Record<string, unknown>; ringStart: number; nextOffset: number }; http?: { status: number; headers: Record<string, string> }; browser?: StreamBrowserOpened; credit: number };
+export type StreamOpenedMessage = { t: 'streamOpened'; id: string; pty?: { info: Record<string, unknown>; ringStart: number; nextOffset: number; inputKnown?: true }; http?: { status: number; headers: Record<string, string> }; browser?: StreamBrowserOpened; credit: number };
 export type StreamRefusedMessage = { t: 'streamRefused'; id: string; reason: StreamRefusal };
 /** `offset`: the sender's byte count on this stream (a pty's output: the pty host's; its input: the device's, per epoch) before this chunk. */
 export type StreamDataMessage = { t: 'streamData'; id: string; offset: number; data: string };
@@ -390,7 +391,7 @@ const FROM_ENDPOINT: Record<string, (m: Fields) => boolean> = {
   streamOpened: (m) =>
     isStreamId(m.id) &&
     isPositive(m.credit, STREAM_CREDIT_MAX) &&
-    optional(m.pty, (v) => isObject(v) && isObject(v.info) && isCount(v.ringStart) && isCount(v.nextOffset)) &&
+    optional(m.pty, (v) => isObject(v) && isObject(v.info) && isCount(v.ringStart) && isCount(v.nextOffset) && optional(v.inputKnown, (known) => known === true)) &&
     optional(m.http, isHttpAnswer) &&
     optional(m.browser, (v) => isObject(v) && isText(v.epoch) && isText(v.tabId) && typeof v.control === 'boolean'),
   streamRefused: (m) => isStreamId(m.id) && (STREAM_REFUSALS as readonly string[]).includes(m.reason as string),

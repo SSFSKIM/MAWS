@@ -135,6 +135,16 @@ describe('data', () => {
     expect(h.heard.slice(1)).toEqual([['going', 4], ['credit', 2], ['going', 2]]);
   });
 
+  it('never leaves half a refunded terminal character in an endpoint that could restart', () => {
+    const h = harness();
+    const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);
+    h.table.receive({ t: 'streamOpened', id: s.id, credit: 4 });
+    s.send(new TextEncoder().encode('abcé\r'));
+    expect(h.of('streamData').map((m) => m.data)).toEqual([b64('abc')]);
+    h.table.receive({ t: 'streamCredit', id: s.id, bytes: 3 });
+    expect(h.of('streamData').map((m) => m.data)).toEqual([b64('abc'), b64('é\r')]);
+  });
+
   it('holds controls until the stream opens, then sends them in order', () => {
     const h = harness();
     const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);

@@ -326,9 +326,14 @@ export class FakeLink implements RemoteLink {
   openStream(request: StreamRequest, sink: StreamSink): RemoteStream {
     const entry: FakeStream = { request, sink, closed: null, sent: [], controls: [], credited: 0 };
     this.streams.push(entry);
+    let offset = request.pty?.inputFrom ?? 0;
     return {
       id: `stream-${this.streams.length}`,
-      send: (bytes) => void entry.sent.push(bytes),
+      send: (bytes) => {
+        if (sink.sending?.(offset + bytes.byteLength) === false) return;
+        offset += bytes.byteLength;
+        entry.sent.push(bytes);
+      },
       control: (control) => void entry.controls.push(control),
       credit: (bytes) => void (entry.credited += bytes),
       close: (reason = 'closed') => void (entry.closed = reason),
