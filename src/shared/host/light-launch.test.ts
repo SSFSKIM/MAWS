@@ -10,7 +10,7 @@ import { FIXTURE_PASSES, listJournals, loadJournal } from '../../../test/support
 import { everyKind, launchOf, numbers } from '../../../test/support/launches';
 import { contentOf, openingOf } from '../../../test/support/launch-window';
 import { EVENT_KINDS, SessionEventSchema, type SessionEvent } from '@shared/graph/events';
-import { marksApart, SMALLEST_EVENT_BYTES, smallestOf, isLight, LARGE_HEAD, LIGHT_HEAD, OPENING_MAX_BYTES, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
+import { marksApart, EARLIER_CONTENT_BYTES, FIRST_ANSWER_BYTES, SMALLEST_EVENT_BYTES, smallestOf, isLight, LARGE_HEAD, LIGHT_HEAD, OPENING_MAX_BYTES, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
 import { applyTaskEvents, emptyGraph, type TaskGraph } from '../../renderer/src/tools/agents/model/task-graph';
 import { artifactTitlesOf } from '../../renderer/src/transcript/model/cells';
 import { rowsOf, turnRows, withAllExpanded } from '../../renderer/src/transcript/model/derive';
@@ -313,5 +313,60 @@ describe('first answer', () => {
       expect(Buffer.byteLength(JSON.stringify({ events, light }))).toBeLessThanOrEqual(SMALLEST_EVENT_BYTES);
       if (Buffer.byteLength(JSON.stringify(event)) > SMALLEST_EVENT_BYTES) expect(light).toHaveLength(1);
     }
+  });
+
+  it('cuts by turn, keeps the open things and pages to the start once, including from a sparse copy', () => {
+    const launch = new LightLaunch();
+    const events = [ev('session.state'), ev('turn.started', { userMessageUuid: 'old' }), ev('permission.requested'), ev('subagent.started'), ev('turn.ended', { userMessageUuids: ['old'] })];
+    for (let i = 0; i < 850; ++i) events.push(ev('turn.started', { userMessageUuid: 'u' + i }), ev('notice.posted', { text: 'n'.repeat(155) }), ev('turn.ended', { userMessageUuids: ['u' + i] }));
+    launch.push(events);
+    const first = launch.first();
+    expect(first.kind).toBe('first');
+    expect(first.events.slice(0, 5).map((e) => e.id)).toEqual(events.slice(0, 5).map((e) => e.id));
+    expect(first.events.find((e) => e.seq === first.from!.seq)?.kind).toBe('turn.started');
+    expect(first.bytes).toBeLessThanOrEqual(FIRST_ANSWER_BYTES);
+    expect(first.short).toEqual({});
+    const copy = LightLaunch.of({ ...first, ...marksApart(first.events), launchId: 'launch', build: 'b' });
+    expect(copy.from).toEqual(first.from);
+    expect(copy.first().from).toEqual(first.from);
+    expect(copy.first().events).toEqual(first.events);
+    const through = launch.place;
+    const extra = ev('permission.resolved');
+    launch.push([extra]);
+    expect(launch.first(through)).toMatchObject({ kind: 'after', after: through, events: [extra] });
+    expect(launch.first({ seq: 0, idx: -1 }).kind).toBe('first');
+    let from = first.from!;
+    const kept = first.events.filter((e) => e.seq! >= from.seq);
+    do {
+      const page = launch.earlier(from, EARLIER_CONTENT_BYTES)!;
+      expect(page.from.seq).toBeLessThan(from.seq);
+      from = page.from;
+      kept.unshift(...page.events.filter((e) => e.seq! >= from.seq));
+      if (page.beginning) break;
+    } while (kept.length < events.length);
+    expect(kept.map((e) => e.id)).toEqual(events.map((e) => e.id));
+  });
+});
+
+describe('the witness table', () => {
+  it('tallies by identity even on restart, replaces verdicts, and restores the last surviving prompt', () => {
+    const launch = new LightLaunch();
+    const first = ev('user.message', { messageUuid: 'a', content: 'first' });
+    launch.push([first, ev('turn.started', { userMessageUuid: 'a' }), ev('subagent.started'), ev('subagent.finished', { status: 'failed' }), ev('turn.ended', { userMessageUuids: ['a'] })]);
+    expect(launch.tally('L')).toMatchObject({ agents: { running: 0, failed: 1 }, prompts: 1 });
+    const hidden = ev('user.message', { messageUuid: 'b', content: 'second' });
+    launch.push([hidden, ev('turn.started', { userMessageUuid: 'b' }), ev('subagent.started'),
+      ev('tool.result', { safeguard: 'flagged' }), ev('tool.result', { safeguard: 'not_flagged' }),
+      { ...everyKind().find((e) => e.kind === 'boundary.rewind')!, targetMessageUuid: 'b', seq: hidden.seq! + 6 } as SessionEvent]);
+    expect(launch.tally('L')).toMatchObject({ launchId: 'L', agents: { running: 1, failed: 0 }, reviews: { evaluated: 1, flagged: 0 }, prompts: 1 });
+    const tail = Array.from({ length: 1550 }, () => ev('notice.posted'));
+    launch.push(tail);
+    const answer = launch.first();
+    expect(answer.events.map((e) => e.id)).toContain(first.id);
+    // The agent restarted in the hidden turn. Its history needs that turn, but
+    // the rewind must remain with it; a hidden prompt isn't the last one asked.
+    const { state } = read(answer.events);
+    expect(state.order).toEqual(['turn:a']);
+    expect(state.hidden?.turns).toContain('turn:b');
   });
 });

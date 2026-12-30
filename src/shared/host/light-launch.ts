@@ -14,8 +14,10 @@
 // twice an opening's newest part, and the cut calls still without a result, up to `WAITING_CALLS` newest parts of them.
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventId, ToolUseId } from '@shared/graph/ids';
-import { liveEventIdOf } from '@shared/graph/event-id';
-import { answerOf, isLeftOut, isLight, isUndrawn, LARGE_HEAD, lightOf, type OpeningEvent } from '@shared/graph/light-event';
+import type { LaunchTally, OpeningAnswer, OpeningShort } from '@shared/ipc/schema/session';
+import { LaunchThings, type Indexed } from './launch-things';
+import { beforePlace, liveEventIdOf } from '@shared/graph/event-id';
+import { answerOf, FIRST_ANSWER_BYTES, WITNESS_BYTES, SMALLEST_EVENT_BYTES, marked, marksApart, smallestOf, spelled, isLeftOut, isLight, isUndrawn, LARGE_HEAD, lightOf, type OpeningEvent } from '@shared/graph/light-event';
 
 /** What an opening may carry whole of the newest events that are cut in the light form, by their JSON's UTF-8 bytes. */
 export const NEWEST_BYTES = 128 * 1024;
@@ -44,7 +46,27 @@ interface OpeningPlaces {
 }
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
-interface Held {
+export interface FirstOpening extends Opening {
+  kind: 'whole' | 'after' | 'first';
+  from?: LaunchPlace;
+  after?: LaunchPlace;
+  short?: OpeningShort;
+  olderMessage?: true;
+  olderMessageKnown?: boolean;
+}
+
+export interface LaunchPage {
+  events: OpeningEvent[];
+  from: LaunchPlace;
+  beginning: boolean;
+  short: OpeningShort;
+  lightThrough: number | null;
+  olderMessage?: true;
+}
+
+interface Held extends Indexed {
+  small?: string | null; // only for an oversized light form; null: even its ids don't fit
+  skip?: number; // number of consecutive discarded deltas back through this one
   id: EventId;
   seq: number | null;
   json: string | null; // null: a piece of a block that has since finished
@@ -69,6 +91,30 @@ const blockOf = (event: Event<'assistant.block.delta' | 'assistant.block.complet
 
 export class LightLaunch {
   private held: Held[] = [];
+  private readonly things = new LaunchThings();
+  private order = 0;
+  private base?: Pick<OpeningAnswer, 'from' | 'short' | 'olderMessage' | 'olderMessageKnown'>;
+
+  /** Main's copy starts no earlier than the host's contiguous part; the events
+   * before that are witnesses even if the whole copy would fit in an answer. */
+  static of(answer: OpeningAnswer): LightLaunch {
+    const opening = spelled(answer);
+    const { events, light, from, short, olderMessage, olderMessageKnown } = opening;
+    const copy = new LightLaunch();
+    copy.base = { from, short, olderMessage, olderMessageKnown };
+    copy.push(marked(events, light), opening.lightThrough);
+    copy.last = opening.lastSeq;
+    if (opening.lastIdx !== undefined) copy.lastId = opening.lastIdx === -1 ? null : ('copy:launch:' + opening.lastSeq + ':' + opening.lastIdx) as EventId;
+    return copy;
+  }
+
+  get from(): LaunchPlace | null {
+    return this.base?.from ?? null;
+  }
+
+  tally(launchId: string): LaunchTally {
+    return this.things.tally(launchId);
+  }
   private last = 0; // the seq of the last event passed, one it leaves out included
   private lastId: EventId | null = null;
   private dropped = 0; // the pieces among `held`
@@ -98,7 +144,13 @@ export class LightLaunch {
     const light = isLight(event) ? event : lightOf(event, { calledBy });
     const cut = isLight(light) && !isUndrawn(event);
     const whole = isLight(light) && !old ? newestOf(event) : null; // an undrawn one's size too: `recent` counts what a read carries
-    const held: Held = { id: event.id, seq: event.seq, json: JSON.stringify(light), cut, bytes: whole?.bytes ?? 0 };
+    const json = JSON.stringify(light);
+    const held: Held = { order: this.order++, id: event.id, seq: event.seq, json, cut, bytes: whole?.bytes ?? 0 };
+    if (Buffer.byteLength(json) + 48 > SMALLEST_EVENT_BYTES) {
+      const small = smallestOf(light);
+      held.small = small === null ? null : JSON.stringify(small);
+    }
+    this.things.add(event, held);
     this.held.push(held);
     if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {
       const pieces = this.streaming.get(blockOf(event, event.blockType));
@@ -158,8 +210,12 @@ export class LightLaunch {
   }
 
   private finish(block: string): void {
+    let last: Held | undefined;
     for (const piece of this.streaming.get(block)?.slice(1) ?? []) {
       piece.json = null;
+      piece.small = undefined;
+      piece.skip = last && last.order === piece.order - 1 ? last.skip! + 1 : 1;
+      last = piece;
       this.dropped += 1;
     }
     this.streaming.delete(block);
@@ -242,6 +298,89 @@ export class LightLaunch {
     return after === null ? null : { after, through };
   }
 
+  /** Bounded, with no walk to the start. A resume that would leave a gap is a replacement. */
+  first(after: LaunchPlace | null = null): FirstOpening {
+    const { seq: lastSeq, idx: lastIdx } = this.place;
+    const end = { lastSeq, lastIdx };
+    const newest = this.newestPart();
+    if (after && compare(after, this.place) <= 0 && (!this.from || compare(after, this.from) >= 0)) {
+      const since = this.range(this.held.length, FIRST_ANSWER_BYTES, newest, after);
+      if (since.complete && !since.omitted) return { ...this.tell(since.part, newest), ...end, kind: 'after', after };
+    }
+    const { part, complete, omitted } = this.range(this.held.length, FIRST_ANSWER_BYTES - WITNESS_BYTES, newest);
+    const whole = complete && !this.from;
+    const first = part[0];
+    const carry = whole || !first ? { events: [], short: {} } : this.things.witnesses(part, true, WITNESS_BYTES, cost);
+    const short = { ...carry.short, ...this.base?.short, ...(omitted && { omitted }) };
+    const olderMessage = this.base?.olderMessage || (first && this.things.messageBefore(first));
+    return {
+      ...this.tell(part, newest, carry.events), ...end, kind: whole ? 'whole' : 'first',
+      ...(!whole && { from: first ? placeOf(first) : this.from! }),
+      ...(!whole || omitted ? { short } : {}),
+      olderMessageKnown: !!olderMessage || this.base?.olderMessageKnown === true, ...(olderMessage && { olderMessage: true as const }),
+    };
+  }
+
+  /** The contiguous part stops before this exact place, even inside a journal row.
+   * The stream upgrades light events in this part from its ring or journal. */
+  earlier(before: LaunchPlace, maxBytes: number): LaunchPage | null {
+    let low = 0;
+    for (let high = this.held.length; low < high; ) {
+      const mid = (low + high) >> 1;
+      if (beforePlace(this.held[mid]!, before)) low = mid + 1;
+      else high = mid;
+    }
+    if (before.seq !== 0 && (!this.held[low] || compare(placeOf(this.held[low]!), before) !== 0)) return null;
+    const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES);
+    const witnesses = Math.min(WITNESS_BYTES, Math.floor(budget / 3));
+    const { part, complete, omitted } = this.range(low, budget - witnesses, new Map());
+    const carry = complete ? { events: [], short: {} } : this.things.witnesses(part, false, witnesses, cost);
+    const { events, lightThrough } = this.tell(part, new Map(), carry.events);
+    const first = part[0];
+    return {
+      events, lightThrough, from: first ? placeOf(first) : { seq: 0, idx: -1 }, beginning: complete,
+      short: { ...carry.short, ...(omitted && { omitted }) },
+      ...(first && this.things.messageBefore(first) && { olderMessage: true as const }),
+    };
+  }
+
+  private range(end: number, budget: number, newest: Map<EventId, string>, after?: LaunchPlace): { part: Held[]; complete: boolean; omitted: number } {
+    const part: Held[] = [];
+    let room = budget - 32; // the two arrays, keys and brackets
+    let start = 0;
+    let omitted = 0;
+    for (let i = end - 1; i >= 0; ) {
+      const p = this.held[i]!;
+      i -= p.skip ?? 1;
+      if (!p.json) continue;
+      if ((after && compare(placeOf(p), after) <= 0) || (this.from && beforePlace(p, this.from))) break;
+      const json = newest.get(p.id);
+      const bytes = json ? Buffer.byteLength(json) + 32 : cost(p);
+      if (bytes > room) {
+        if (!after && start > 0) part.length = start;
+        return { part: part.reverse(), complete: false, omitted: part.filter((p) => !small(p)).length };
+      }
+      if (!json && !small(p)) ++omitted;
+      part.push(p);
+      room -= bytes;
+      if (p.start) start = part.length;
+    }
+    return { part: part.reverse(), complete: true, omitted };
+  }
+
+  private tell(part: Held[], newest: Map<EventId, string>, witnesses: Held[] = []): Omit<Opening, 'lastSeq' | 'lastIdx'> {
+    const events: OpeningEvent[] = [];
+    let lightThrough: number | null = null;
+    for (const p of [...witnesses, ...part]) {
+      const json = (events.length >= witnesses.length ? newest.get(p.id) : undefined) ?? small(p);
+      if (!json) continue;
+      const event = JSON.parse(json) as OpeningEvent;
+      if (isLight(event) && !isUndrawn(event)) lightThrough = event.seq;
+      events.push(event);
+    }
+    return { events, lightThrough, bytes: Buffer.byteLength(JSON.stringify(marksApart(events))) };
+  }
+
   private told(after: LaunchPlace | null): OpeningPlaces & { events: string[] } {
     const newest = this.newestPart();
     const isAfter = ({ seq, id }: Held) => after === null || (seq ?? 0) > after.seq || (seq === after.seq && indexOf(id) > after.idx);
@@ -278,3 +417,13 @@ function newestOf(event: OpeningEvent): Newest {
   const json = JSON.stringify(event);
   return { id: event.id, json, bytes: Buffer.byteLength(json) + 1, call: null };
 }
+
+const compare = (a: LaunchPlace, b: LaunchPlace) => a.seq - b.seq || a.idx - b.idx;
+const placeOf = (p: Held): LaunchPlace => ({ seq: p.seq ?? 0, idx: indexOf(p.id) });
+const small = (p: Held) => p.small === undefined ? p.json : p.small;
+// One comma and, on a cut event, the extra bytes of a mark carried apart (at most
+// four decimal places for the event's index within this budget).
+const cost = (p: Held): number => {
+  const json = small(p);
+  return json ? Buffer.byteLength(json) + (p.cut || p.small || json.includes('"light":') ? 24 : 1) : 1;
+};

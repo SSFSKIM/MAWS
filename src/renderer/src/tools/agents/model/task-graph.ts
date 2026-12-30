@@ -1,3 +1,4 @@
+import { handbackOf, textOf } from '@shared/engine/handback';
 // The task graph (C8b execution document, Interfaces *The task graph*): one pure reducer family over the X1 task and
 // subagent events, the status's background-task list and the engine store's sidecars and workflow runs, keyed by task
 // id (an agent's task id and its sidecar's agent id are one string). Immutable by convention: every function returns
@@ -230,11 +231,6 @@ const statusOfPatch = (status: string): TaskStatus | null => {
   return null;
 };
 
-function textOf(content: string | { type: string; [key: string]: unknown }[]): string {
-  if (typeof content === 'string') return content;
-  return content.map((block) => (block.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('');
-}
-
 // `Output is being written to: <path>` in the background Bash tool's result (pass2/per-task-stop-on seq 44): the path
 // runs to the next whitespace and the sentence's own period is dropped.
 function parseOutputPath(resultText: string): string | null {
@@ -386,21 +382,6 @@ function applyEvent(draft: Draft, e: SessionEvent): void {
     default:
       return;
   }
-}
-
-// A background agent's report, as 2.1.283 delivers it to the parent (C8b live acceptance journal, seq 207: a peer user
-// frame, `origin.kind: 'peer'`, `handback: true`): `Another Claude session sent a message:\n<agent-message
-// from="<agent id>">\n[Subagent hand-back] … The report follows:\n` then the report with every line indented two
-// spaces, then `\n</agent-message>` and the engine's trailer. The agent id is the task id (C1 Interfaces).
-const AGENT_MESSAGE = /<agent-message from="([^"]+)">\n([\s\S]*?)\n<\/agent-message>/;
-const HANDBACK_FRAME = /^\[Subagent hand-back\][^\n]*The report follows:\n/;
-
-function handbackOf(content: string | { type: string; [key: string]: unknown }[]): { taskId: TaskId; report: string } | null {
-  const message = AGENT_MESSAGE.exec(textOf(content));
-  const frame = message ? HANDBACK_FRAME.exec(message[2]) : null;
-  if (!message || !frame) return null;
-  const report = message[2].slice(frame[0].length).split('\n').map((line) => line.replace(/^ {2}/, '')).join('\n');
-  return { taskId: message[1] as TaskId, report };
 }
 
 // The engine's pointer in place of a handed-back agent's summary (`task_notification.summary`, 2.1.283's `zTo`: `This
