@@ -33,9 +33,9 @@ export function deskAt(s: Awaited<ReturnType<typeof startScene>>, held: Held, na
     await openSurface(s.page, SURFACES[id]);
     return tool(id);
   };
-  const viewer = () => s.page.locator(`[data-file-viewer][data-path="${at('notes.txt')}"]:visible`).first();
+  const viewer = () => s.page.locator(`[data-file-viewer][data-path=${JSON.stringify(at('notes.txt'))}]:visible`).first();
   const controls = () => viewer().locator('[data-editor-controls]');
-  const row = (file: string) => tool('files').locator(`[role="treeitem"][data-path="${file === '' ? folder : at(file)}"]`);
+  const row = (file: string) => tool('files').locator(`[role="treeitem"]:not([data-changed-row])[data-path=${JSON.stringify(file === '' ? folder : at(file))}]`);
   const commits = (subject: string) => tool('source-control').locator('[data-scm-commit]').filter({ hasText: subject });
   let terminal = '';
   let marks = 0;

@@ -160,7 +160,7 @@ export async function startScene(carrier: 'relay' | 'direct', made: (bHome: stri
       for (const part of name.split('/')) await quoting(sheet.getByRole('list', { name: `Folders on ${B_NAME}` }).getByRole('button', { name: part, exact: true }).click({ timeout: 60_000 }), said);
       await expect(sheet.getByText(`~/${name}`, { exact: true })).toBeVisible({ timeout: 30_000 });
       await sheet.getByRole('button', { name: 'Open', exact: true }).click();
-      await quoting(expect(surface(page, 'files').locator(`[role="treeitem"][data-path="${join(bHome, name)}"]`), 'the folder in Files').toBeVisible({ timeout: 60_000 }), said);
+      await quoting(expect(surface(page, 'files').locator(`[role="treeitem"][data-path=${JSON.stringify(join(bHome, name))}]`), 'the folder in Files').toBeVisible({ timeout: 60_000 }), said);
     },
     write: async (text: string) => {
       await composerOf(page).click();
