@@ -46,7 +46,7 @@ Every act belongs in one of the lists of `src/shared/sessions/waking.ts`, and is
 
 **Deleting from afar.** [binding — ruled 30 December] For who owns both the session and X. A conversation goes to X's Trash and can be put back; where X has none, the dialog says so. A worktree's removal isn't undone: its dialog says what X reads at that moment (files not committed, commits not pushed, another session or a terminal in it), and X refuses when any of it is different as the press arrives. Neither waits for a machine that is away.
 
-**What is picked where.** [binding — else X acts on something else than the person saw] A question that asks for a file, a folder, a repository or a design system is about X. Its picker shows X's, or a file from here goes as its bytes (X10) and X is told where it lies there. A path, a repository or an id of this Mac never crosses as X's own.
+**What is picked where.** [binding — else X acts on something else than the person saw] A question that asks for a file, a folder, a repository or a design system is about X. It offers X's, or a file from here goes as its bytes (X10) and X is told where it lies there, or it offers none and says so. A path, a repository or an id of this Mac never crosses as X's own.
 
 **Older on either side.** Each part has a capability of its own, listed only where X does all of it, its engine host included. Where the host is the older one, the act is refused unrun, with the words for a host that is finishing an update.
 
@@ -74,7 +74,7 @@ Every act belongs in one of the lists of `src/shared/sessions/waking.ts`, and is
 | 17 | Permission mode, rules | done |
 | 19 | A plan's other modes; Clear and implement | **P1** |
 | 20 | Skip, dialogs, forms | done. + *Help* and *Open* of an address on X's own localhost opens this Mac's: **P5**, through the forward |
-| 21 | A MAWS question; an agent's pane | answers done. + its files, repository and design system are this Mac's: **P3**. A pane an agent opens isn't shown here: left, with #435 |
+| 21 | A MAWS question; an agent's pane | answers done. + its files, repository and design system were this Mac's: closed with words. Only conversations from before 24 December are asked that way, so X's own aren't built. A pane an agent opens isn't shown here: left, with #435 |
 | 22 | A question sheet over the live link: pasted picture, pictures in its text, recordings | **P3** (#903). + Previous questions: limit by the sheet's own ruling, silent today: "Earlier questions are shown on X" |
 | 23 | Another machine's tasks: a file on an answer; Done on the card in the chat | **P3**, as far as X's sminos takes files; else the limit says so |
 | 24 | Slash commands | done |
@@ -113,7 +113,7 @@ All `direct`, all required. Each stands alone on master and carries its own offe
 
 **P2 · `!`, `#` and further folders.** Row 25. *Acceptance:* output comes back into the conversation as here; an answer lost on the way never runs a command twice; a member with converse and no shell reads why; a note to the person's own memory can't be had by naming its path; a folder outside the home, behind a link or protected is refused, and two added at once are both there. `high`.
 
-**P3 · Pictures and files on questions.** Rows 21, 22, 23. The question's pickers (row 21) go first, before every other part: closed with words at once, then built. *Acceptance:* a picture pasted into an answer over the live link is there when X's agent reads it, once, and stays with the draft when the link goes; a picked file of X's, a dropped one of this Mac's, a repository and a design system each arrive as what was shown. `medium`, `high` for the upload.
+**P3 · Pictures and files on questions.** Rows 22, 23. The pickers of row 21 are closed ahead of it, in a pull request of their own. *Acceptance:* a picture pasted into an answer over the live link is there when X's agent reads it, once, and stays with the draft when the link goes; a file on another machine's task arrives whole or the card says it didn't. `medium`, `high` for the upload.
 
 **P4 · Side threads.** Row 41, under the four bounds ruled in #686 (the pane is a surface that holds a session, by the tab's own path, and lets go). *Acceptance:* a comment and a promoted `/btw` open a thread on X beside the chat; closing, switching and a cut link leave no hold behind; the same thread in a tab and the pane is held once; no path of this Mac's crosses, and the form says what becomes of a picture before the send. `high`.
 
