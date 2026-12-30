@@ -14,7 +14,7 @@ To see it: open a 30 MB conversation on another machine, press a search hit from
 
 - [ ] Baseline measured: opening, live scrolling, a far jump, Find near the beginning, paging back.
 - [x] Architectural review folded (2026-12-30): rights to ended conversations, the window's list, the join and Find's text were tightened, and P8 became conditional.
-- [ ] Read by RW10's coordinator before the build.
+- [x] Read and approved by RW10's coordinator (2026-12-30, at `d9c6bfd5f1`).
 - [ ] sminos: what it can prove of a session that ended.
 - [ ] MAWS, the host's half and the client's one way to a place.
 - [ ] MAWS, Find past what is loaded, and ended conversations.
@@ -194,13 +194,13 @@ On hosted machines with synthetic conversations, against a real host process, ov
 4. **History doesn't act.** An old question, permission, plan and queued message in the window take no press by pointer, keyboard or plugin. A question asked now shows on Back to now and is answered in the present. A message sent from the far window arrives in the present. An agent's transcript and a file opened from it, in a fork and in a cleared conversation, show that conversation's and have nothing to press.
 5. **Every row of P2,** each produced for real: rewound, replaced, cleared, an old notification after a clear, sent to the background (before and after it is confirmed), relaunched, forked (a place in the original and one in the fork, on a message both hold), compacted, moved, unknown, cleaned up, in another configuration folder. None shows another message.
 6. **Rights.** For each grade, and for each kind: a member who may only list a session, one whose share ended while a window was open and while an answer was being packed, a session made private meanwhile, also during a first long reading, a search and an agent's transcript, one engine id held by two sessions in turn, another member's terminal session on the same machine. No text, snippet, count or different refusal comes out.
-7. **Ended.** A terminal session and an app session that ended and left every list, with MAWS's own row of each still there, are read to their beginning by their owner. No process of the session starts, and lists, records and rosters are byte-for-byte as before. Each of these is refused, alike and in the same time:
+7. **Ended.** A terminal session and an app session that ended and left every list, with MAWS's own row of each still there, are read to their beginning by their owner, on a machine enrolled in the owner's name and on one that a certificate alone makes theirs (how a Linux host comes in). So are an app session the person removed from their list and one that ended while MAWS wasn't running. No process of the session starts, and lists, records and rosters are byte-for-byte as before. Each of these is refused, alike and in the same time:
    - by the record: another owner's; one naming the machine and another member; a provisional one, made by a real launch for a member whose binding failed; an unreadable one; none where a membership names someone else;
    - by the machine: two owners; a second who left within the kept states; a second who left long ago but was seen by this version; an org's machine, asked by one of its administrators; A's, taken out and enrolled as B's; a second owner seen only in the middle of a catch-up, or in a branch given up; a certificate that adds an owner; an unreadable note; another org;
    - by standing: a member at rest, a session that moved, a former share, an older sminos.
    A session that starts again, or a second owner added, while an answer is being read or packed, sends nothing of it.
 8. **Find.** A word said once near the beginning of 30 MB is found and shown without loading what lies between; a word said often is found the same number of times by asking and by loading everything; one that lies across a cut inside a 9 MB prompt is found once; closing the bar stops it. Typing in a terminal beside it stays within RW7's bound.
-9. **Nothing got slower.** Opening the live conversation, scrolling up in it, streaming, Send and Stop, before and after on the same rig: no median worse by more than the spread between two runs of the same build.
+9. **Nothing got slower.** Opening the live conversation, scrolling up in it, streaming, Send and Stop, before and after on the same rig: no median worse by more than the spread between two runs of the same build. The second judgement's question to sminos is measured on a machine with a few hundred recorded sessions.
 10. **Opening the very long** meets one round trip + 300 ms for ordinary work, or the report says what stands in the way and what it would take.
 11. **Older peers,** each way of P9.
 
