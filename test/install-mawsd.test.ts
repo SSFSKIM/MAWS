@@ -82,8 +82,10 @@ it.each([[true], [false]])('installs without sudo and gives the next command wit
 it('a second run with the right service already active does not restart it or need space for another download', async () => {
   const root = join(home, '.local/share/maws/mawsd');
   mkdirSync(join(root, 'releases'), { recursive: true });
-  symlinkSync(join(home, release), join(root, 'releases', release));
-  symlinkSync('releases/' + release, join(root, 'current'));
+  const rebuild = '0.0.0-01234567-deadbeef';
+  writeFileSync(join(home, release, 'package.json'), JSON.stringify({ mawsd: { sha, release: rebuild } }));
+  symlinkSync(join(home, release), join(root, 'releases', rebuild));
+  symlinkSync('releases/' + rebuild, join(root, 'current'));
   const bin = join(home, '.config/MAWS/mawsd/bin');
   mkdirSync(bin, { recursive: true });
   symlinkSync(join(home, 'wrapper'), join(bin, 'mawsd'));

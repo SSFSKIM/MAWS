@@ -18,4 +18,4 @@ This installs or updates the systemd service for your account without sudo. It n
 
 Compare the **name, ref and key id** with the Mac that made the code. Approve on that Mac only if all three match. Wait for the machine to say it was approved. The Mac adding it checks the connection.
 
-Closing the window on the machine being added or pressing Ctrl-C during the wait doesn’t end enrollment. On a Mac, return to **Settings › Org › Show enrollment…** to check or end it. On Linux, check with `mawsd keys`. To replace an existing enrollment, use **Re-enroll…** on the Mac that made the code and run `mawsd enroll --replace` in a terminal on the machine.
+Closing the window on the machine being added or pressing Ctrl-C during the wait doesn’t end enrollment. On a Mac, return to **Settings › Org › Show enrollment…** to check or end it. On Linux, check with `"${XDG_CONFIG_HOME:-$HOME/.config}/MAWS/mawsd/bin/mawsd" keys`. To replace an existing enrollment, use **Re-enroll…** on the Mac that made the code and run `mawsd enroll --replace` in a terminal on the machine.

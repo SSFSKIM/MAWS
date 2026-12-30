@@ -31,15 +31,17 @@ export const enrollmentRefusals = {
 } as const;
 export type LocalRefusal = keyof typeof enrollmentRefusals;
 export const enrollmentProblems = {
+  writing: 'The key was approved, but MAWS couldn’t save it. Check the space on this machine. MAWS will keep trying.',
   posting: 'MAWS is still trying to send the key. Check the connection if the other Mac doesn’t show it.',
   verification: 'MAWS couldn’t verify the org’s approval. Check the org and the code with an admin.',
 } as const;
+const reason = z.enum(Object.keys(enrollmentRefusals) as LocalRefusal[]);
 const identity = { name: z.string(), ref: z.string(), keyId: z.string() };
 export const LocalEnrollmentSchema = z.discriminatedUnion('state', [
-  z.strictObject({ state: z.literal('empty') }),
-  z.strictObject({ state: z.literal('waiting'), ...identity, canEnd: z.boolean(), problem: z.enum(['posting', 'verification']).optional() }),
-  z.strictObject({ state: z.literal('approved'), ...identity }),
-  z.strictObject({ state: z.literal('refused'), reason: z.enum(Object.keys(enrollmentRefusals) as LocalRefusal[]) }),
+  z.strictObject({ state: z.literal('empty'), refusal: reason.optional() }),
+  z.strictObject({ state: z.literal('waiting'), ...identity, canEnd: z.boolean(), problem: z.enum(['posting', 'verification', 'writing']).optional() }),
+  z.strictObject({ state: z.literal('approved'), ...identity, refusal: reason.optional() }),
+  z.strictObject({ state: z.literal('refused'), reason }),
 ]);
 export type LocalEnrollment = z.infer<typeof LocalEnrollmentSchema>;
 

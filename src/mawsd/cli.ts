@@ -579,8 +579,9 @@ async function followEnrollment(deps: CliDeps, link: MachineLink, sent: HostResp
     shown = line;
     if (deps.now() >= until) return EXIT.notListed;
     await deps.sleep(Math.min(2000, until - deps.now()));
-    const next = read(await link.request('daemon.endpoint', { command: 'local-enrollment', args: ['watch'] }, SYNC_TIMEOUT_MS));
+    const next = read(await link.request('daemon.endpoint', { command: 'local-enrollment', args: ['watch', first.keyId] }, SYNC_TIMEOUT_MS));
     if (next.state === 'refused') return failed(deps, enrollmentRefusals[next.reason]);
+    if (next.state !== 'waiting' && next.refusal) return failed(deps, enrollmentRefusals[next.refusal]);
     if (next.state === 'empty') return failed(deps, enrollmentRefusals.ended);
     if (next.keyId !== first.keyId || next.ref !== first.ref) return failed(deps, enrollmentRefusals.ended);
     status = next;

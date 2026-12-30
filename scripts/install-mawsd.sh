@@ -123,7 +123,8 @@
   # restarts even a matching release to repair an interrupted activation).
   current=$HOME/.local/share/maws/mawsd/current
   node=$current/runtime/bin/node
-  if [ "$(readlink "$current" 2>/dev/null || :)" != "releases/$release" ] ||
+  if [ ! -L "$current" ] || [ ! -x "$node" ] ||
+      ! "$node" -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.exit(p.mawsd?.sha === process.argv[2] ? 0 : 1)' "$current/package.json" "$sha" 2>/dev/null ||
       ! systemctl --user is-active --quiet mawsd.service || ! systemctl --user is-enabled --quiet mawsd.service ||
       [ "$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null || :)" != yes ] || ! running; then
     activate

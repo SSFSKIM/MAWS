@@ -258,6 +258,20 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     expect(copy.endpoint.parts!.state.attempt).toBeNull();
   });
 
+  it('the local prompt sees a definitive refusal after a lost first post, only for that key', async () => {
+    const original = await host();
+    await enrollWhole(original, { name: named() });
+    const copy = await host(original.ref);
+    copy.way.lost = postsKey;
+    const claim = JSON.parse((await copy.endpoint.cli('local-enrollment', ['start'], await start({ name: named() }))).out);
+    expect(claim.problem).toBe('posting');
+    copy.way.lost = nothing;
+    await copy.endpoint.enrollContext().attempt.look();
+    const watch = async (keyId: string) => JSON.parse((await copy.endpoint.cli('local-enrollment', ['watch', keyId])).out);
+    expect(await watch(claim.keyId)).toMatchObject({ state: 'empty', refusal: 'copied' });
+    expect(await watch('other')).toEqual({ state: 'empty' });
+  });
+
   it('the local prompt follows a saved key even if its post lost the answer', async () => {
     const h = await host();
     h.way.deaf = postsKey;
@@ -628,9 +642,14 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     await until(() => running()?.problem, 'the app told');
     expect(running()).toMatchObject({ problem: 'name-retired' });
     await enrollWhole(second, { name: 'gone-2' });
-    // and the computer it belonged to has it again
-    await first.endpoint.unenroll();
-    await enrollWhole(first, { name: 'gone', same: true });
+    // The verified removal retires this machine’s own key. It can now use the window again.
+    const states = (await org.served()).chain;
+    await first.endpoint.parts!.org.adopt(states.filter(s => s.state.version > first.endpoint.parts!.org.head().state.version), []);
+    expect(JSON.parse((await first.endpoint.cli('local-enrollment', [])).out)).toEqual({ state: 'empty' });
+    const again = await first.endpoint.cli('local-enrollment', ['start'], await start({ name: 'gone', same: true }));
+    expect(JSON.parse(again.out)).toMatchObject({ state: 'waiting' });
+    expect(await approve()).toMatchObject({ ok: true });
+    await inForce(first, 'gone');
   });
 
   // Acceptance 8, and the owner's Macs on the day the hub is new and the apps are not

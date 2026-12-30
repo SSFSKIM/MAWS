@@ -465,7 +465,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // The machine being added needn't even be signed in. Never forward a renderer-supplied command or
   // target, and never return the endpoint's free text (including parser diagnostics) to a window.
   registerMainHandler('org.localEnrollment', async (input) => {
-    const args = input.action === 'read' ? [] : input.action === 'end' ? ['end', input.keyId] : [input.action];
+    const args = input.action === 'read' ? [] : input.action === 'start' ? ['start'] : [input.action, input.keyId];
     const request = { command: 'local-enrollment', args, ...(input.action === 'start' && { secret: input.code }) };
     const answer = await hosts.dispatch('machine', 'daemon.endpoint', request);
     return readLocalEnrollment(answer.ok ? answer.value as CommandOutput<'daemon.endpoint'> : { code: 1, out: '' });

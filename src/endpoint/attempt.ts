@@ -81,6 +81,14 @@ export class HeldAttempt {
     this.#seams = seams;
   }
 
+  /** A watcher already comparing this key can learn why it disappeared, not just that it did.
+   * No credential or hub text is kept, and another key’s watcher gets no answer from it. */
+  lastRefusal: { keyId: string; reason: 'ref-taken' | 'name-retired' | 'attempt-ended' | 'attempt-open' | 'key' } | null = null;
+
+  get writing(): boolean {
+    return this.#interrupted || this.held?.taken !== undefined;
+  }
+
   get held(): AttemptFile | null {
     return this.#seams.state.attempt;
   }
@@ -147,7 +155,11 @@ export class HeldAttempt {
     }
     const error = await refusalOf(response);
     // For good: the key or the ref can't be this name's, or the attempt ended. Anything else is asked again.
-    if ((response.status === 409 && error !== 'busy') || response.status === 400 || error === 'attempt-ended') this.#destroy(a);
+    if (this.held?.id === a.id && ((response.status === 409 && error !== 'busy') || response.status === 400 || error === 'attempt-ended')) {
+      const reason = error === 'ref-taken' || error === 'name-retired' || error === 'attempt-ended' || error === 'attempt-open' ? error : 'key';
+      this.lastRefusal = { keyId: a.machineKey.keyId, reason };
+      this.#destroy(a);
+    }
     throw new KeyRefused(response.status, error);
   }
 

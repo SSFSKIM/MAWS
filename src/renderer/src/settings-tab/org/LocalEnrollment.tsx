@@ -40,11 +40,12 @@ export function LocalEnrollment() {
     }
     if (open && waiting !== null && (word.state === 'empty' || word.keyId !== waiting.keyId)) setEnded(true);
     setStanding(word);
-    if (act || phase !== word.state || problem === 'unavailable') setProblem(null);
+    if (word.state !== 'waiting' && word.refusal) setProblem(word.refusal);
+    else if (act || phase !== word.state || problem === 'unavailable') setProblem(null);
   }
 
   // A read overtaken by a press cannot decide it. Closing the sheet stops no work, even during a start.
-  const read = useEffectEvent(() => ask({ action: open && waiting ? 'watch' : 'read' }));
+  const read = useEffectEvent(() => ask(open && waiting ? { action: 'watch', keyId: waiting.keyId } : { action: 'read' }));
   useEffect(() => {
     if (busy || phase === 'approved') return;
     let live = true;
@@ -82,7 +83,10 @@ export function LocalEnrollment() {
       <Setting label={words.label} note={standing === null && problem ? enrollmentRefusals[problem] : words.note}>
         <button type="button" className={TEXT_ACTION} onClick={() => {
           if (standing === null) void ask({ action: 'read' });
-          else setOpen(true);
+          else {
+            setEnded(false);
+            setOpen(true);
+          }
         }}>{standing === null ? words.retry : waiting || busy ? words.show : words.open}</button>
       </Setting>
       {open && (

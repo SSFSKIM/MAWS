@@ -370,9 +370,14 @@ test('the adding Mac offers the command for this build beside the code', async (
         window.webContents.setZoomFactor(2);
       });
       const copy = sheet.getByRole('button', { name: ORG.copyLinux });
-      await copy.scrollIntoViewIfNeeded();
+      await copy.scrollIntoViewIfNeeded({ timeout: 5000 });
       await expect(copy).toBeInViewport();
       await expect(sheet.getByRole('button', { name: ORG.cancelEnrollment })).toBeInViewport();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await app.evaluate(({ BrowserWindow }) => {
+        for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.setZoomFactor(1);
+      });
     } finally {
       await maws.cleanup();
     }

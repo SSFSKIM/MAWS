@@ -79,6 +79,15 @@ function hubReason(error: string, fallback: LocalRefusal): LocalRefusal {
   }
 }
 
+// A legacy key not listed yet and a key that lost its listing both say hub-confirmed. Only a
+// verified head retiring/revoking this very key and no longer listing its ref proves removal.
+function removed(ctx: EnrollContext): boolean {
+  const key = ctx.state.machineKey;
+  if (key === null || !ctx.org.ready || inForce(ctx)) return false;
+  const head = ctx.org.head().state;
+  return head.retired.some(r => r.keyId === key.keyId) || head.revoked.some(r => r.keyId === key.keyId);
+}
+
 /** The comparison on this machine, never its credentials or the enrollment code. Prefer the key waiting
  * beside the one in force. An older hub's unlisted enrollment isn't an attempt we can safely end. */
 function standing(ctx: EnrollContext): LocalEnrollment {
@@ -86,11 +95,12 @@ function standing(ctx: EnrollContext): LocalEnrollment {
   if (state.refusing !== null) return { state: 'refused', reason: 'storage' };
   const a = state.attempt;
   if (a !== null) {
+    if (ctx.attempt.writing) return { state: 'waiting', name: a.name, ref: a.ref, keyId: a.machineKey.keyId, canEnd: false, problem: 'writing' };
     const problem = ctx.attempt.refused !== undefined ? 'verification' : a.posted === undefined ? 'posting' : undefined;
     return { state: 'waiting', name: a.name, ref: a.ref, keyId: a.machineKey.keyId, canEnd: true, problem };
   }
   const e = state.enrolled ? state.enrollment : null;
-  if (e === null || state.machineKey === null) return { state: 'empty' };
+  if (e === null || state.machineKey === null || removed(ctx)) return { state: 'empty' };
   const identity = { name: e.name, ref: e.ref, keyId: state.machineKey.keyId };
   return e.state === 'org-listed' ? { state: 'approved', ...identity } : { state: 'waiting', ...identity, canEnd: false };
 }
@@ -98,18 +108,25 @@ function standing(ctx: EnrollContext): LocalEnrollment {
 /** A window starts only on an empty machine. A stale window must not replace a key or give up another
  * attempt, so compare under the same lock as the write. The terminal keeps enroll's explicit flags. */
 export async function localEnrollment(ctx: EnrollContext, args: readonly string[], secret: string | undefined, prompt?: { name?: string; replace: boolean }): Promise<LocalEnrollment> {
-  if (args.length === 0 && prompt === undefined) return standing(ctx);
+  if (args.length === 0 || args[0] === 'watch') {
+    const read = standing(ctx);
+    const failed = ctx.attempt.lastRefusal;
+    if (failed !== null && failed.keyId === args[1] && (read.state === 'empty' || read.state === 'approved')) read.refusal = hubReason(failed.reason, 'key');
+    return read;
+  }
   try {
     return await ctx.lifecycle(async (): Promise<LocalEnrollment> => {
       if (args[0] === 'end') {
         if (ctx.state.attempt === null || ctx.state.attempt.machineKey.keyId !== args[1]) return { state: 'refused', reason: 'changed' };
+        if (ctx.attempt.writing) return standing(ctx);
         await ctx.attempt.giveUp();
+        if (ctx.attempt.writing) return standing(ctx);
         if (ctx.state.attempt !== null) return { state: 'refused', reason: 'unconfirmed' };
       } else {
         if (prompt === undefined && args[0] !== 'start') return { state: 'refused', reason: 'invalid' };
         if (!secret?.trim()) return { state: 'refused', reason: 'invalid' };
         if (!prompt && ctx.state.attempt !== null) return { state: 'refused', reason: 'changed' };
-        if (!prompt && ctx.state.enrolled) return { state: 'refused', reason: 'already' };
+        if (!prompt && ctx.state.enrolled && !removed(ctx)) return { state: 'refused', reason: 'already' };
         const sent = await enrollWithHub(ctx, { code: secret, ...(prompt ?? { replace: false }), follow: true });
         // The watcher can finish while the key's POST is still on the way back. A replacement
         // that lost then exposes the *old* listed key, which isn't approval of this request.

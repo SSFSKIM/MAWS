@@ -964,7 +964,7 @@ export const commands = {
   'org.localEnrollment': {
     input: z.discriminatedUnion('action', [
       z.strictObject({ action: z.literal('read') }),
-      z.strictObject({ action: z.literal('watch') }),
+      z.strictObject({ action: z.literal('watch'), keyId: z.string().min(1).max(128) }),
       z.strictObject({ action: z.literal('start'), code: z.string().min(1).max(32768) }),
       z.strictObject({ action: z.literal('end'), keyId: z.string().min(1).max(128) }),
     ]),
