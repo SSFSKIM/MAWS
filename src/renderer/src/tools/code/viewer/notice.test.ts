@@ -27,7 +27,7 @@ const studio = (mine: boolean | null) => ({ machine: 'studio', mine });
 
 const held = { machine: 'studio', mine: true, terminal: true } as const; // a session a terminal runs there
 
-type Row = [string, FileFailure, { machine: string | null; mine: boolean | null; terminal?: boolean }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
+type Row = [string, FileFailure, { machine: string | null; mine: boolean | null; terminal?: boolean; away?: string }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
 
 // [what, failure, where, subject, cause, lines, retry]
 const ROWS: Row[] = [
