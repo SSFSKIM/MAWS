@@ -14,7 +14,10 @@ import { applyStart, startOf, useStarts } from '../../stores/starts';
 import { ID, intent, putIntent, resetSetupStore } from '../../test-support/setup-intents';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { docOf, paragraph, textNode } from './doc';
-import { writtenHere } from './drafts';
+import { docOfDraft, writtenHere } from './drafts';
+import { plainTextOf } from './serialize';
+import { UNREAD, type Unread } from './unread';
+import { wordsLeftHere } from '../../lane-b/left-words';
 import { Editor, type EditorHandle } from './Editor';
 
 const APP = at(ID); // P5 O6 M2: the page's id of setup-intents' `ID`
@@ -50,8 +53,44 @@ it('leaves what was written in it, as text, until it is open again or was cleare
   first.unmount();
   expect(writtenHere(APP)).toBe('saved there');
   const second = box();
+  await act(async () => {}); // it has its stored draft
   expect(writtenHere(APP)).toBeNull();
   second.unmount();
+});
+
+it('and while the box open again cannot read its stored draft, with what is typed there since, open or closed', async () => {
+  const fake = fakeClient({ 'session.history.list': () => ({ entries: [] }) });
+  window.maws = fake.client as unknown as PreloadBridge;
+  const handle = createRef<EditorHandle>();
+  let kept: Draft | null | Unread = null;
+  const save = vi.fn(async (draft: Draft | null) => ((kept = draft), true));
+  const box = () => render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} client={fake.client} drafts={{ load: async () => kept, save }} handle={handle} />);
+  const words = () => wordsLeftHere(APP).map(({ text }) => text);
+  const first = box();
+  await act(async () => handle.current!.insertText('saved there'));
+  first.unmount();
+  const stored = kept;
+  kept = UNREAD;
+  for (const typed of ['and', ' this']) {
+    const again = box();
+    await act(async () => {});
+    await act(async () => handle.current!.insertText(typed));
+    expect(words()[0]).toMatch(/^saved there\nand/);
+    again.unmount();
+  }
+  expect(words()).toEqual(['saved there\nand this']);
+  // read at last, with no box open: saved together, and said once
+  vi.useFakeTimers();
+  try {
+    kept = stored;
+    const open = box();
+    open.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(plainTextOf(docOfDraft(kept as Draft | null)!)).toBe('saved there\nand this');
+  expect(words()).toEqual(['saved there\nand this']);
 });
 
 it('confirms closing a persisted attachment-only draft', async () => {

@@ -303,6 +303,7 @@ export class IntentBook {
     const rec = this.#recs.get(id);
     if (rec === undefined || rec.press !== press || (rec.stands !== 'not-sent' && rec.stands !== 'unknown' && rec.stands !== 'asks') || rec.text === null || rec.hidden || rec.boxing !== null || rec.choosing) return { won: false, press: rec?.press ?? 0 };
     rec.doubt ||= rec.stands === 'unknown';
+    delete rec.here; // its machine is one again: this press is kept as any is
     Object.assign(rec, { stands: 'ready', press: rec.press + 1, pressedAt, asking: false, why: null, code: null, attempt: null, run: null, conversation, named: this.deps.way(rec.to).named(), back: false, waitable: false, point: this.deps.waits?.point(rec.to, rows) ?? null } satisfies Partial<Rec>);
     this.#held(rec, client);
     this.#say(rec);
@@ -660,6 +661,7 @@ export class IntentBook {
       return (this.#stand(rec, before), false);
     }
     Object.assign(rec, { wait: { until, ...under, point: rec.point }, goes, stands: 'waits', why: null, code: null, back: false, waitable: false, attempt: null, run: null, tries: 0, nextAt: 0 } satisfies Partial<Rec>);
+    delete rec.here;
     const { wait } = rec;
     try {
       await this.#save(true); // said only once it is there

@@ -92,7 +92,9 @@ export function endGrantsOfRemoved(state: EndpointState, previous: SignedOrgStat
   }
   if (dropped === null) return false;
   // Enrolled anew before it read of its removal: this enrollment is not the one that was dropped, and waits to be listed.
-  if (state.machineKey !== null && dropped.pub === publicOf(state.machineKey.jwk)) state.setRemoved({ version: 1, enrollment: held.enrollment, at: dropped.at, told: false });
+  // One listed under its attempt's key and dropped in the same read never changed over: that is this machine too.
+  const keys = [state.machineKey, state.attempt?.machineKey ?? null].flatMap((key) => (key === null ? [] : [publicOf(key.jwk)]));
+  if (keys.includes(dropped.pub)) state.setRemoved({ version: 1, enrollment: held.enrollment, at: dropped.at, told: false });
   if (state.ledger !== null && Object.keys(state.ledger.grants).length > 0) state.setLedger({ ...state.ledger, grants: {} });
   return true;
 }

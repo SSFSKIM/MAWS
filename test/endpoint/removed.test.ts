@@ -4,11 +4,11 @@
 // ends a grant.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { keyId, signRecord, SIGNING_DOMAINS, type Grant, type OrgState, type Signed, type SignedOrgState } from 'org-protocol';
+import { keyId, publicOf, signRecord, SIGNING_DOMAINS, type Grant, type OrgState, type Signed, type SignedOrgState } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { endGrantsOfRemoved } from '../../src/endpoint/grants';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
-import { EndpointState, type EnrollmentFile } from '../../src/endpoint/state/store';
+import { EndpointState, type AttemptFile, type EnrollmentFile } from '../../src/endpoint/state/store';
 import { iso, newDevice, revokedDevice, successor, transition } from './org-fixtures';
 import { makeOrg, ORG, startEndpoint, stopAll, type Fixture, type Org } from './sub-harness';
 
@@ -77,6 +77,23 @@ describe('a state that lists the machine no more', () => {
     state.setMachineKey({ ...state.machineKey!, jwk: { ...state.machineKey!.jwk, x: jwk.x!, y: jwk.y!, d: jwk.d! } }); // as an app without attempts enrolls it again
     await adopt(f, [await successor(f.chain.at(-1)!, [org.a1], removes(f.ref))]);
     expect([state.ledger!.grants, state.removed]).toEqual([{}, null]);
+  });
+
+  it('its attempt listed and dropped in one read: that is this machine too, though it never changed over', async () => {
+    const f = await startEndpoint(org, started);
+    await grant(f, org.B);
+    const { state } = parts(f);
+    const { privateKey } = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const jwk = await crypto.subtle.exportKey('jwk', privateKey);
+    const key = { ...state.machineKey!, jwk: { ...state.machineKey!.jwk, x: jwk.x!, y: jwk.y!, d: jwk.d! } };
+    vi.spyOn(state, 'attempt', 'get').mockReturnValue({ machineKey: key } as AttemptFile);
+    const listed = await successor(f.chain.at(-1)!, [org.a1], async (s) => {
+      await removes(f.ref)(s);
+      lists(s, f.ref, publicOf(key.jwk));
+    });
+    const dropped = await successor(listed, [org.a1], removes(f.ref));
+    expect(endGrantsOfRemoved(state, f.chain.at(-1)!, [listed, dropped])).toBe(true);
+    expect([state.ledger!.grants, onDisk(dirOf(f), 'removed.json')]).toMatchObject([{}, { at: dropped.state.version, told: false }]);
   });
 
   it('is said to the hub once it is on the disk, and again after the next read where the hub didn’t hear it', async () => {

@@ -1197,7 +1197,7 @@ describe('a file beside the chat as an editor', () => {
     expect([useLayout.getState().shown, useLayout.getState().main.panes[0].activeTabId]).toEqual([other, `session:${B}`]);
 
     // the one shown goes too, and has no words
-    shown(at('app-c'));
+    shown(at('app-c' as AppSessionId));
     const tabs = drop();
     const now = useLayout.getState().shown;
     expect(tabs).toEqual(expect.arrayContaining([[now ?? HOME, `session:${A}`], [now ?? HOME, `session:${B}`]]));

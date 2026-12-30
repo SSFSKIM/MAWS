@@ -430,7 +430,7 @@ export class EditorController {
     // UX wave U4a M3 (decision 13, step 5): a stage is the take-back's to carry forward, never a draft to load. Words
     // typed before it was found wait until it is settled.
     if (isStage(loaded)) {
-      if (this.revision === this.mountedAt) this.takenIn = true;
+      if (this.revision === this.mountedAt) this.hasStored();
       if (!this.stageTold) this.inputs.onStage?.(loaded);
       this.stageTold = true;
       return this.takenIn;
@@ -497,8 +497,14 @@ export class EditorController {
     return true;
   }
 
-  private takeIn(editor: TiptapEditor, stored: ComposerDoc | null): void {
+  /** The box has the stored draft, or a document given in its place: what an earlier box left is no longer all there is. */
+  private hasStored(): void {
     this.takenIn = true;
+    leaveWritten(this.inputs.appSessionId, null);
+  }
+
+  private takeIn(editor: TiptapEditor, stored: ComposerDoc | null): void {
+    this.hasStored();
     if (stored && isEmptyDoc(editor.getJSON())) {
       this.setDoc(stored, { silently: true, caret: null });
       this.inputs.onRestore?.(stored);
@@ -519,7 +525,7 @@ export class EditorController {
 
   // The box was given a document in the stored one's place.
   private supersede(): void {
-    this.takenIn = true;
+    this.hasStored();
     this.unread = false;
     if (this.returning.length > 0) queueMicrotask(() => this.takeReturned()); // RW6: before the document it was given
   }
@@ -684,12 +690,11 @@ export class EditorController {
     const { appSessionId } = this.inputs;
     const off = registerLiveDraft(appSessionId, () => this.loaded || this.revision > 0 ? (this.aside?.flight.doc ?? this.editor?.getJSON()) : undefined);
     boxes.set(appSessionId, this);
-    leaveWritten(appSessionId, null);
     const flight = submissions.get(appSessionId);
     const left = takeLeft(appSessionId);
     this.returning.push(...takeReturned(appSessionId));
     if (flight) {
-      this.takenIn = flight.takenIn;
+      if (flight.takenIn) this.hasStored();
       this.setDoc(flight.doc, { silently: true, caret: null });
       void this.followSubmission(flight);
     } else if (left) {
@@ -723,7 +728,8 @@ export class EditorController {
       if (boxes.get(appSessionId) === this) {
         boxes.delete(appSessionId);
         const left = this.search?.draft ?? this.nav.draft ?? this.editor?.getJSON();
-        leaveWritten(appSessionId, submissions.has(appSessionId) || this.aside !== null || !left ? null : plainTextOf(left)); // one on its way is its line's to say
+        // a box that never had the stored draft leaves what the last one wrote, and its own as `left`
+        if (this.takenIn) leaveWritten(appSessionId, submissions.has(appSessionId) || this.aside !== null || !left ? null : plainTextOf(left)); // one on its way is its line's to say
       }
       this.returning.splice(0).forEach((returned) => leaveReturned(appSessionId, this.drafts, returned));
       stopWaiting(appSessionId, this.waiting);

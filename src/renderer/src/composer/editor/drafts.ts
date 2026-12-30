@@ -147,7 +147,7 @@ export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null
 
 /**
  * RW11 H3: what was written in a session's box as it closed, as text, sent or saved by nobody: its machine may have the draft,
- * and the machine may be gone before the box is back. For this run.
+ * and the machine may be gone before the box is back. For this run, until a box has the stored draft again.
  */
 const writtenIn = new Map<AppSessionId, string>();
 export const writtenHere = (appSessionId: AppSessionId): string | null => writtenIn.get(appSessionId) ?? null;

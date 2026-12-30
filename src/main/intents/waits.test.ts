@@ -1092,6 +1092,31 @@ describe('X is no longer the machine it was', () => {
     expect(reopen(true).said.size).toBe(0);
   });
 
+  it('removed, then enrolled: a message pressed again there, or that waits again, is on the disk as any is', async () => {
+    const { app, machine, disk, reopen, id } = await waiting();
+    machine.loses = 'going';
+    app.back();
+    await pass(1_000);
+    app.down();
+    machine.loses = 'nothing';
+    machine.ledger = 'L2';
+    app.back();
+    await pass(5 * 60_000);
+    app.down();
+    const waits = app.press('waits');
+    await pass(HOUR);
+    await app.book.departed(new Map([[MINI as string, { is: 'removed', name: 'mini' }]]), mark);
+    expect([app.said.get(id)!.stands, app.said.get(waits)!.stands]).toEqual(['unknown', 'not-sent']);
+    expect(app.book.again(id, app.said.get(id)!.press, Date.now(), null, app.page).won).toBe(true);
+    expect(await app.wait(waits, 'waits')).toBe(true);
+    await pass();
+    expect(disk.words.length).toBe(1);
+    app.quit();
+    const next = reopen(true);
+    await pass(10);
+    expect([next.said.get(id)?.stands, next.said.get(waits)?.stands]).toEqual(['unknown', 'out']); // the machine is there: it goes
+  });
+
   it('enrolled again: the words are off the disk, the line says so, and it goes to nobody', async () => {
     const { app, machine, disk, id } = await waiting();
     app.session.set(signedInAs('m1', 'pub-2'));
