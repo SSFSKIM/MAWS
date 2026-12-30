@@ -4701,11 +4701,11 @@ for (const direct of [false, true]) {
         await quoting(expect(silent).toBeVisible({ timeout: 60_000 }), said);
         measured.named = Date.now() - from;
         await menu(a.app, 'attention.next');
-        await expect(page.locator('[data-toast-viewport]').getByText(`${B_NAME} hasn’t reported`).first(), 'the jump key says it').toBeVisible();
+        await expect(page.locator('[data-toast-viewport]').getByText(`Nothing needs you, but ${B_NAME} hasn’t reported.`).first(), 'the jump key says it').toBeVisible();
         await shoot('not-reported');
         await fleetRow(page).click();
         await page.locator('[data-fleet-bar]').filter({ visible: true }).getByRole('button', { name: /^Questions/ }).click();
-        await expect(page.getByText(`${B_NAME} hasn’t reported`).filter({ visible: true }).first()).toBeVisible();
+        await expect(page.getByText('No questions here yet.').filter({ visible: true })).toContainText(`${B_NAME} hasn’t reported, so one may be waiting there.`);
         await expect(page.getByText('No question waits for you.')).toHaveCount(0);
         await shoot('not-reported-questions');
         await backToTabs(page);

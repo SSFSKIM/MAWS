@@ -161,7 +161,7 @@ it('does not say it either while a machine hasn’t reported: it names the machi
   await settle();
   expect(text()).not.toContain('No question waits');
   expect(text()).not.toContain('reported');
-  await waitFor(() => expect(text()).toContain('mini hasn’t reported'), { timeout: 2_500 });
+  await waitFor(() => expect(text()).toContain('No questions here yet. mini hasn’t reported, so one may be waiting there.'), { timeout: 2_500 });
   says();
   expect(text()).not.toContain('reported');
   await settle();
