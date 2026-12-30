@@ -23,7 +23,7 @@ export function eventsOf(state: TranscriptState, message: MessageUuid, block?: n
   const of = (events: readonly SessionEvent[], turn: TurnId | null): HeldEvent[] =>
     events.flatMap((event, i) => {
       const before = events[i - 1];
-      const its = messageOf(event) === message || (event.kind === 'subagent.message' && !('sourceUuid' in event) && ((before !== undefined && messageOf(before) === message) || rowUuidOf(event.id) === message)); // from a machine that doesn't name the row
+      const its = messageOf(event) === message || (event.kind === 'subagent.message' && !('sourceUuid' in event) && ((before !== undefined && messageOf(before) === message) || rowUuidOf(event.id) === message)); // the live stream doesn't name the row
       return its && (block === undefined || (event.kind === 'assistant.block.complete' && event.blockIndex === block)) ? [{ event, turn }] : [];
     });
   const drawn = drawnTurns(state).filter((turn) => state.hidden?.turns.includes(turn) !== true);
