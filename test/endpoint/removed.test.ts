@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { keyId, signRecord, SIGNING_DOMAINS, type Grant, type OrgState, type Signed, type SignedOrgState } from 'org-protocol';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { endGrantsOfRemoved } from '../../src/endpoint/grants';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState, type EnrollmentFile } from '../../src/endpoint/state/store';
@@ -67,6 +67,31 @@ describe('a state that lists the machine no more', () => {
     await adopt(f, [without, again]);
     expect(parts(f).state.ledger).toMatchObject({ grants: {}, highWater: { [org.B]: 1 } });
     expect(parts(f).state.removed).toBeNull(); // the head lists it: not a removed machine, one whose key is another's now
+  });
+
+  it('is said to the hub once it is on the disk, and again after the next read where the hub didn’t hear it', async () => {
+    const f = await startEndpoint(org, started);
+    const without = await successor(f.chain.at(-1)!, [org.a1], removes(f.ref));
+    const said: unknown[] = [];
+    let away = true;
+    const hub = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (init?.method !== 'DELETE') return Response.json({ head: without, transitions: [], certificates: { certs: [], retirements: [] }, chain: [without] });
+      said.push([new URL(String(input)).pathname, onDisk(dirOf(f), 'grants.json')?.grants]);
+      if (away) throw new TypeError('no route');
+      return Response.json({ departed: without.state.version });
+    });
+    try {
+      await f.endpoint.syncNow();
+      await vi.waitFor(() => expect(said).toHaveLength(1));
+      expect(parts(f).state.removed).toMatchObject({ told: false });
+      away = false;
+      await f.endpoint.syncNow();
+      await vi.waitFor(() => expect(parts(f).state.removed).toMatchObject({ told: true }));
+      await f.endpoint.syncNow();
+      expect(said).toEqual([['/machine/enrollment/departure', {}], ['/machine/enrollment/departure', {}]]);
+    } finally {
+      hub.mockRestore();
+    }
   });
 
   it('is read again from the disk, and names the enrollment it ended alone', async () => {

@@ -69,6 +69,7 @@
 // `stop()`, a project sminos opens on the log plane and the end of sminos's connection.
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { MACHINE_DEPARTURE_PATH } from 'desk-hub/protocol';
 import { importSigningKey, isListingGone, machineOwners, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Home } from '@shared/machine/home-folders';
