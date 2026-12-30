@@ -912,7 +912,7 @@ describe('relay composer, the direct tell', () => {
       invoke: async (name: string, input: unknown) => {
         invoked.push([name, input]);
         if (name === 'session.events') return { ok: true, value: { events: [], lastSeq: 0, complete: true } };
-        if (name === 'session.tellAgent') return { ok: true, value: await told };
+        if (name === 'session.tellAgent') return await Promise.resolve(told).then((value) => ({ ok: true, value }), (error: Error) => ({ ok: false, error: { code: 'timeout', message: error.message } }));
         return { ok: false, error: { code: 'internal', message: `unexpected ${name}` } };
       },
       on: () => () => {},
@@ -957,6 +957,28 @@ describe('relay composer, the direct tell', () => {
     await act(async () => answer({ delivered: true }));
     await waitFor(() => expect(line()).toBe('Sent'));
     expect(tellBox().disabled).toBe(false);
+  });
+
+  // RW10 G10: the parent is never offered words that are already on their way to the agent
+  it('keeps its box while a tell is out, though the session enters Plan meanwhile, and turns to the parent after', async () => {
+    let answer: (value: unknown) => void = () => {};
+    told = new Promise((resolve) => (answer = resolve));
+    await mount({ status: withMod(), events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
+    await send('first');
+    act(() => useSessions.getState().applyStatus({ appSessionId: A, status: withMod({ permissionMode: { requested: 'plan', effective: 'plan', refusal: null } }) }, TEST_MACHINE));
+    expect(tellBox().disabled).toBe(true);
+    await act(async () => answer({ delivered: true }));
+    await waitFor(() => expect(screen.getByLabelText(`Relay via ${TITLE}`)).toBeTruthy());
+    expect((screen.getByLabelText(`Relay via ${TITLE}`) as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('says it may have arrived when no answer came, and keeps the words', async () => {
+    told = Promise.reject(new Error('mcp_call unanswered after 8 s'));
+    (told as Promise<unknown>).catch(() => undefined);
+    await mount({ status: withMod(), events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
+    await send('hello');
+    await waitFor(() => expect(line()).toBe('It may have arrived: look here before you send it again'));
+    expect(tellBox().value).toBe('hello');
   });
 
   it('says the engine\'s refusal when one comes, and keeps the draft', async () => {

@@ -147,6 +147,14 @@ describe('fast', () => {
     expect(controls('session.applyFlagSettings')).toEqual([{ appSessionId: 'app-B', settings: { fastMode: false } }]);
   });
 
+  it('applies no setting to a launch that began while the models were read: the widget opens on it', async () => {
+    setStatus({ model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' }, launchId: 'L-before' as never });
+    const deciding = [TYPED_APPLY.fast!(READY, 'off'), TYPED_APPLY.model!(READY, 'sonnet'), TYPED_APPLY.effort!(READY, 'high')];
+    setStatus({ launchId: 'L-after' as never });
+    expect(await Promise.all(deciding)).toEqual([false, false, false]);
+    for (const command of ['session.applyFlagSettings', 'session.setModel', 'session.setEffort']) expect(controls(command)).toEqual([]);
+  });
+
   it('opens instead for /fast on (its lane warning first) and on a model without fast mode', async () => {
     setStatus({ model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' } });
     expect(await TYPED_APPLY.fast!(READY, 'on')).toBe(false);

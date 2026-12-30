@@ -38,7 +38,7 @@ import { endedBindings, liveBindings, type FrameBindings, type LiveReads } from 
 import { sendHumanPrompt, sendWithoutAcquiring } from '../../composer/submit/send-human-prompt';
 import { ENDED, REATTACHING, reattaching, STARTING } from '../../composer/submit/submit-state';
 import { availabilityIn, availabilityRefusal } from '../../sessions/availability';
-import { untilKnown } from '../../lane-b/late-outcome'; // RW6
+import { isUnsure, untilKnown } from '../../lane-b/late-outcome'; // RW6
 import { remoteStandingOf } from '../../lane-b/remote-standing'; // RW10 G10
 import { remoteUnavailableOf } from '../../lane-b/remote-unavailable'; // RW10 G10
 import { READER } from '../../sessions/share/copy'; // board 525
@@ -196,8 +196,10 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
     const named = namesPlanMode(answer);
     if (!remote) return !named || hostAppliesPlanMode(useHosts.getState().supervisor) ? null : PLAN_MODE_WORDS.otherHost;
     if (!managesSession(answer)) return null;
-    if (useSessions.getState().listed.get(appSessionId)?.mine === false) return named ? PLAN_MODE_WORDS.owners : PLAN_CLEARS_OWNERS;
-    return !named || remoteStandingOf(appSessionId)?.capabilities?.includes(RUN_ACTS_CAPABILITY) ? null : PLAN_MODE_WORDS.older;
+    const mine = useSessions.getState().listed.get(appSessionId)?.mine;
+    if (mine === false) return named ? PLAN_MODE_WORDS.owners : PLAN_CLEARS_OWNERS;
+    if (remoteStandingOf(appSessionId)?.capabilities?.includes(RUN_ACTS_CAPABILITY)) return null; // it judges both by whose the session is
+    return named ? PLAN_MODE_WORDS.older : mine === true ? null : PLAN_CLEARS_OWNERS; // an older one would clear it for who may only approve
   };
   const sendRemote = async (content: Parameters<SessionControls['send']>[0], options: Parameters<SessionControls['send']>[1]) => {
     const sendable = capability('send');
@@ -273,7 +275,7 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
       if (!tellable.available) return { state: 'refused', code: 'unsupported', message: tellable.reason };
       // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
       const result = await untilKnown(client, await client.invoke('session.tellAgent', { appSessionId, agentId: agentId as AgentId, text: neutraliseGrant(text) }));
-      if (!result.ok) return { state: 'refused', code: result.error.code, message: result.error.message };
+      if (!result.ok) return isUnsure(result.error) ? { state: 'unknown', why: 'timeout' } : { state: 'refused', code: result.error.code, message: result.error.message };
       return result.value.delivered ? { state: 'done' } : { state: 'refused', code: 'refused', message: result.value.reason };
     },
     stopTask: async (taskId) => controlResultOf(await client.invoke('session.stopTask', { appSessionId, taskId: taskId as TaskId })),

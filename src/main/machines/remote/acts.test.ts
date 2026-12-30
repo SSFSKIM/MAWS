@@ -634,13 +634,12 @@ describe('a request-bound answer', () => {
     executor: 'engine-host',
     requires: BOUND,
   };
-  const CAPABLE = ['rl2.executor.machine', BOUND];
   const ROLLED_BACK = ['rl2.executor.machine'];
 
-  it('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger', async () => {
+  it.each([BOUND, 'rl2.run-acts' /* RW10 G10 */])('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger (%s)', async (requires) => {
     const h = await harness();
-    h.channel.peer = CAPABLE;
-    const handle = h.table.act(ANSWER, null);
+    h.channel.peer = [...ROLLED_BACK, requires];
+    const handle = h.table.act({ ...ANSWER, requires }, null);
     expect(h.acts()).toHaveLength(1);
     h.drop();
     h.channel.peer = ROLLED_BACK;

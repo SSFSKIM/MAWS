@@ -27,7 +27,7 @@ for (const carrier of ['direct', 'relay'] as const) {
     const cwd = join(root, 'checkout');
     for (const dir of [aUserData, cwd]) mkdirSync(dir);
     const journal = new SideJournal(SESSION, cwd, [], 0, {
-      model: 'claude-opus-5-5[1m]',
+      model: 'claude-fable-5-2', // fast in MAWS's own list, which A shows where the replay has none to give
       mcp_servers: [{ name: TELL_MOD, status: 'connected', source: 'plugin' }],
       capabilities: ['interrupt_receipt_v1', 'interrupt_cancel_queued_v1', 'interrupt_send_now_v1', 'msg_lifecycle_v1', CHECKED_CALL_CAPABILITY],
       fast_mode_state: 'off', fast_mode_disabled_reason: null,
@@ -77,7 +77,7 @@ for (const carrier of ['direct', 'relay'] as const) {
       const picture = (what: string) => page.screenshot({ path: join(process.cwd(), 'test-results', 'rw10-g10', `${what}-${theme}.png`) });
 
       await test.step('Fast', async () => {
-        await main(page).getByRole('button', { name: /Select model/ }).click();
+        await main(page).getByRole('button', { name: /^Model / }).click();
         const fast = page.getByRole('switch', { name: 'Fast mode' });
         await quoting(expect(fast).toBeEnabled({ timeout: 30_000 }), said);
         await expect(fast).not.toHaveAttribute('aria-disabled', 'true');
@@ -128,12 +128,18 @@ for (const carrier of ['direct', 'relay'] as const) {
       if (carrier === 'direct') await test.step('B from before: each says to update it, or goes the way it went', async () => {
         await b.restart({ env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.run-acts' } });
         await expect.poll(async () => { const link = await linkOf(page, b.ref); return link?.state === 'up' && link.capabilities?.includes('rl2.run-acts') === false; }, { timeout: 60_000 }).toBe(true);
-        await main(page).getByRole('button', { name: /Select model/ }).click();
+        await main(page).getByRole('button', { name: /^Model / }).click();
         const fast = page.getByRole('switch', { name: 'Fast mode' });
         await quoting(expect(fast).toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 }), said);
         await expect(page.getByText('Can’t change Fast on B yet. Update MAWS on B and try again.').first()).toBeVisible();
         await picture('older');
       });
+    } catch (error) {
+      if (client) {
+        await client.page.screenshot({ path: join(process.cwd(), 'test-results', 'rw10-g10', `failed-${carrier}.png`) }).catch(() => undefined);
+        console.log(await client.page.locator('body').ariaSnapshot().catch(() => ''));
+      }
+      throw error;
     } finally {
       await cleanupAll([() => client?.cleanup(), () => scene?.stop(), () => rmSync(root, { recursive: true, force: true })]);
     }
