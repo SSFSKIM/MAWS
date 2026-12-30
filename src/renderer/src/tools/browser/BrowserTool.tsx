@@ -21,7 +21,7 @@ import { ipc } from '../../ipc/client';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
 import { Standing } from '../../ui/standing';
 import { BROWSER_COPY } from './copy';
-import { chatMachine, openForward, type ForwardTarget } from './forward';
+import { chatMachine } from './forward';
 import { BrowserIcon } from './icons';
 import { browser } from './store';
 import { BrowserView } from './View';
@@ -31,7 +31,6 @@ export interface BrowserParams {
   tabId?: string;
   appSessionId?: AppSessionId; // the session the target or tab belongs to, else the one the tool shows
   requestId?: string; // show_pane's request: the same id from two windows reaches one tab in main
-  forward?: ForwardTarget; // P5 O7 M3: the target is a loopback link of the machine named, opened through a forward
   machine?: MachineRef; // RW9 F5: whose `localhost` the target's tab means, where it isn't the chat's own
 }
 
@@ -55,7 +54,6 @@ export class BrowserHandle {
     if (params?.target !== undefined) {
       const checked = validateBrowserUrl(params.target);
       if (!checked.ok) return;
-      if (params.forward !== undefined) return void openForward(this.client, appSessionId, checked.url, params.forward, params.requestId);
       const request = { appSessionId, url: checked.url, select: true, reuse: 'url' as const, ...chatMachine(appSessionId), ...(params.machine !== undefined && { machine: params.machine }), ...(params.requestId !== undefined && { requestId: params.requestId }) };
       void this.client.invoke('browser.tabs.open', request).then(warnRefused('opening a tab'));
     } else if (params?.tabId !== undefined) {

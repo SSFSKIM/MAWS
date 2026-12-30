@@ -50,6 +50,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer, type Server } from 'node:http';
 import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -747,7 +748,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       expect((await shellsOnB()).map((p) => p.ptyId), 'still the one shell on B').toEqual([shell!.ptyId]);
     });
 
-    await test.step('M3: a dev server in that shell opens from B’s localhost link in A’s browser, forwarded from B', async () => {
+    await test.step('M3: a dev server in that shell opens from B’s localhost link in A’s browser, at its own address and from B', async () => {
       const id = terminal;
       const devServer = join(root, 'dev-server.mjs');
       writeFileSync(devServer, DEV_SERVER);
@@ -763,7 +764,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
         });
       expect(await listening(devPort), 'B’s loopback reaches it').toBe(true);
 
-      // B names it in its reply as the server printed it, and the link opens in the in-app browser through a forward of
+      // B names it in its reply as the server printed it, and the link opens in the in-app browser through
       // B's port (the endpoint connects to B's 127.0.0.1, which the dual-stack listener accepts).
       await composerOf(page).click();
       await page.keyboard.type(LINK_ASK);
@@ -773,22 +774,18 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await link.click();
       const mark = page.locator('[data-browser-view="panel"] [data-browser-chip] [data-forward-mark]');
       await expect(mark, `the browser's tab, marked forwarded\n${mainSaid(page)}\nB's log:\n${bPtyLines()}`).toHaveText(`forwarded from ${B_NAME}`, { timeout: 60_000 });
-      type Tab = { tabId: string; url: string; forward?: { machine: string; port: number; localPort: number } };
-      const forwardedTab = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: app }, b.ref)).tabs.find((t) => t.forward?.port === devPort);
-      await expect.poll(async () => (await forwardedTab()) !== undefined, { timeout: 30_000, message: 'the session’s browser holds the forwarded tab' }).toBe(true);
-      const tab = (await forwardedTab())!;
-      const { machine, localPort } = tab.forward!;
-      expect(machine, 'forwarded from B').toBe(b.ref);
-      expect(localPort, 'a listener of A’s own, not B’s port').not.toBe(devPort);
-      expect(tab.url, 'the page loads from A’s listener').toBe(`http://127.0.0.1:${localPort}/`);
+      type Tab = { tabId: string; url: string; machine?: string };
+      const tabs = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: app }, b.ref)).tabs.map(({ url, machine }) => ({ url, machine }));
+      const home = `http://localhost:${devPort}/`; // every interface of B is named as B's localhost
+      await expect.poll(tabs, { timeout: 30_000, message: 'the session’s browser holds B’s page under its own address' }).toContainEqual({ url: home, machine: b.ref });
 
       // The page is the directory listing B's server sent for the checkout.
       const pageText = () =>
         a!.app.evaluate(async ({ webContents }, origin) => {
           const view = webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin));
           return view ? ((await view.executeJavaScript('document.body ? document.body.innerText : ""')) as string) : null;
-        }, `http://127.0.0.1:${localPort}/`);
-      await expect.poll(pageText, { timeout: 60_000, message: 'the forwarded page shows B’s checkout' }).toContain('Directory listing for /');
+        }, home);
+      await expect.poll(pageText, { timeout: 60_000, message: 'the page shows B’s checkout' }).toContain('Directory listing for /');
       const listed = (await pageText())!;
       for (const name of [NOTES, ON_B, WHILE_CUT]) expect(listed, `the listing names ${name}`).toContain(name);
       // Back in the Terminal tool (the browser may have taken its place): B's server logged the page's request, and ⌃C
@@ -2223,18 +2220,50 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
 });
 
 // RW9 F5: a terminal and its server's page in a folder on B, before any chat runs there (docs/protocol/folder-binding.md,
-// "Terminals" and "Pages"), by each route. The two machines share one loopback in this scene, so the server says what it
-// was asked as: a page that came through B's forward is asked for as `127.0.0.1:<A's listener>`, one that went to "this
-// Mac's own port" as `localhost:<port>`, and that must never be.
+// "Terminals" and "Pages"), by each route. The two machines share one loopback in this scene: B's servers are on its
+// 127.0.0.1, which B asks first, and "this Mac's own" under the same numbers on ::1, which Chromium asks first for
+// `localhost`. A page that didn't come through B would be the latter's, and it must never be asked. While B's servers are
+// stopped it is too, since B then asks ::1.
 const OT_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d2';
 const OT_BRIEF = 'Go on in the folder with the server.';
 const OT_REPLY = 'Going on in the folder on B.';
-const HOST_SERVER = `import { appendFileSync } from 'node:fs';
+const SIGN_IN = 'signin.test';
+// A dev server as one is written for its own machine: the page names `localhost`, its API is on another port and lets that
+// origin alone read it, and a sign-in on another site comes back to `localhost`.
+const HOST_SERVER = `import { createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-const [, , port, asked] = process.argv;
+const [, , port, asked, apiPort, signIn] = process.argv;
+const api = createServer((req, res) => {
+  appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
+  res.setHeader('Access-Control-Allow-Origin', 'http://localhost:' + port);
+  res.end('for ' + req.headers.origin);
+}).listen(Number(apiPort), '127.0.0.1');
+api.on('upgrade', (req, socket) => {
+  appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  const text = Buffer.from('live for ' + req.headers.origin);
+  socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + accept + '\\r\\n\\r\\n');
+  socket.write(Buffer.concat([Buffer.from([0x81, text.length]), text]));
+  socket.on('error', () => {});
+});
 createServer((req, res) => {
   appendFileSync(asked, req.headers.host + ' ' + req.url + '\\n');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  if (req.url === '/front') {
+    return res.end('<title>Front end</title><p id="api"></p><p id="live"></p><a id="sign-in" href="/sign-in">Sign in</a><script>'
+      + 'const say = (id) => (text) => { document.getElementById(id).textContent = text; };'
+      + 'fetch("http://localhost:' + apiPort + '/data").then((r) => r.text()).then((t) => say("api")("API " + t), (e) => say("api")(String(e)));'
+      + 'new WebSocket("ws://localhost:' + apiPort + '/live").onmessage = (m) => say("live")("Socket " + m.data);'
+      + '</script>');
+  }
+  if (req.url === '/sign-in') return res.writeHead(302, { 'Set-Cookie': 'round=trip; Path=/; HttpOnly', Location: signIn }).end();
+  if (req.url === '/form') {
+    let sent = '';
+    req.on('data', (chunk) => { sent += chunk; });
+    return req.on('end', () => res.end('<title>Sent</title><p>Sent ' + req.method + ' ' + req.headers['content-type'] + ' ' + sent.trim() + '</p>'));
+  }
+  if (req.url.startsWith('/back?')) return res.end('<title>Signed in</title><p>Back with ' + (req.headers.cookie ?? 'no cookie') + '</p>');
   res.end('<title>Dev server</title><h1>Served from ' + process.cwd() + '</h1><p>' + req.url + '</p><a id="next" href="http://localhost:' + port + '/next">next</a>');
 }).listen(Number(port), '127.0.0.1', () => console.log('ready at http://localhost:' + port + '/'));
 `;
@@ -2259,6 +2288,13 @@ for (const carrier of ['relay', 'direct'] as const) {
     };
     makeFolder();
     const port = await quietPort();
+    const apiPort = await quietPort();
+    const signInPort = await quietPort();
+    const hostRules = join(root, 'host-rules.cjs');
+    writeFileSync(hostRules, `require('electron').app.commandLine.appendSwitch('host-resolver-rules', 'MAP ${SIGN_IN} 127.0.0.1');\n`);
+    const heres: string[] = []; // what "this Mac's own" servers were asked
+    let here: Server[] = [];
+    let signIn: Server | null = null;
     let scene: RemoteScene | null = null;
     let a: MawsLaunch | null = null;
     try {
@@ -2280,7 +2316,7 @@ for (const carrier of ['relay', 'direct'] as const) {
       const { b } = scene;
       const ways = [scene.aHub, scene.aDirect!];
       const launch = async () => {
-        a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene!.devOrgDir(carrier === 'direct'), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
+        a = await launchMaws({ userData: aUserData, requireFirst: hostRules, env: { MAWS_DEV_ORG: scene!.devOrgDir(carrier === 'direct'), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' } });
         keepMainLines(a);
         await linkIs('up');
         return a.page;
@@ -2301,7 +2337,26 @@ for (const carrier of ['relay', 'direct'] as const) {
           await invoke(page, 'settings.set', { theme });
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           await page.waitForTimeout(300);
+          // the page is a view of its own over the window, which a picture of the window leaves blank: laid where it is
+          const shown = await a!.app.evaluate(async ({ BrowserWindow }) => {
+            for (const window of BrowserWindow.getAllWindows())
+              for (const child of window.contentView.children as Electron.WebContentsView[]) {
+                if (child.webContents === undefined || !/^http:/.test(child.webContents.getURL()) || !child.getVisible()) continue;
+                const image = await child.webContents.capturePage().catch(() => null);
+                if (image !== null && !image.isEmpty()) return { bounds: child.getBounds(), url: image.toDataURL() };
+              }
+            return null;
+          });
+          await page.evaluate((view) => {
+            if (view === null) return;
+            const { x, y, width, height } = view.bounds;
+            const image = Object.assign(document.createElement('img'), { id: 'e2e-page', src: view.url });
+            image.style.cssText = `position:fixed;z-index:1;pointer-events:none;left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
+            document.body.append(image);
+            return image.decode();
+          }, shown);
           await page.screenshot({ path: join(shots, `${name}-${theme}.png`) });
+          await page.evaluate(() => document.getElementById('e2e-page')?.remove());
         }
       };
       const took: Record<string, number> = {};
@@ -2375,7 +2430,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         [took.folderKeyMedian, took.folderKeyP95] = (await echoes(terminal)) as [number, number];
       });
 
-      type Tab = { tabId: string; url: string; machine?: string; suspended: boolean; loadError: unknown; failed: unknown; forward?: { machine: string; port: number; localPort: number } };
+      type Tab = { tabId: string; url: string; title: string; machine?: string; suspended: boolean; loadError: unknown; failed: unknown };
       let owner: { chat: string; machine?: MachineRef } = { chat: (await invoke<{ intents: { appSessionId: string }[] }>(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId };
       const tabNow = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: owner.chat }, owner.machine)).tabs[0];
       const address = () => web().getByRole('combobox', { name: 'Address' });
@@ -2385,19 +2440,38 @@ for (const carrier of ['relay', 'direct'] as const) {
         await page.keyboard.press('Enter');
       };
       // as the person's own act: Back passes over a page that went on by itself
-      const inPage = <T>(script: string) =>
+      const inPage = <T>(script: string, origin = `http://localhost:${port}/`) =>
         a!.app.evaluate(async ({ webContents }, [origin, code]) => {
           const view = webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin));
           return view === undefined ? null : ((await view.executeJavaScript(code, true)) as unknown);
-        }, ['http://127.0.0.1:', script] as const) as Promise<T | null>;
-      const pageSays = (text: string, what: string) => quoting(expect.poll(() => inPage<string>('document.body ? document.body.innerText : ""').catch(() => null), { timeout: 60_000, message: what }).toContain(text), async () => `the tab: ${JSON.stringify(await tabNow())}\n${await said()}`);
+        }, [origin, script] as const) as Promise<T | null>;
+      const pageSays = (text: string, what: string, origin?: string) => quoting(expect.poll(() => inPage<string>('document.body ? document.body.innerText : ""', origin).catch(() => null), { timeout: 60_000, message: what }).toContain(text), async () => `the tab: ${JSON.stringify(await tabNow())}\n${await said()}`);
       const askedAs = () => (existsSync(askedLog) ? readFileSync(askedLog, 'utf8').split('\n').filter(Boolean) : []);
-      const never = () => expect(askedAs().filter((line) => !new RegExp(`^127\\.0\\.0\\.1:(?!${port} )\\d+ `).test(line)), 'nothing asked for “this Mac’s own port”').toEqual([]);
+      const never = () => {
+        expect(heres, 'nothing asked for “this Mac’s own port”').toEqual([]);
+        expect(askedAs().filter((line) => !line.startsWith(`localhost:${port} `) && !line.startsWith(`localhost:${apiPort} `)), 'and B’s servers were asked as they name themselves').toEqual([]);
+      };
       const startServer = async () => {
-        await typeInTerminal(page, terminal, `'${process.execPath}' '${server}' ${port} '${askedLog}'`);
+        await typeInTerminal(page, terminal, `'${process.execPath}' '${server}' ${port} '${askedLog}' ${apiPort} 'http://${SIGN_IN}:${signInPort}/'`);
         await quoting(expect.poll(() => listening(port), { timeout: 60_000, message: 'the server listens on B' }).toBe(true), async () => `${await terminalSaid(page, terminal)}`);
+        for (const own of [port, apiPort]) {
+          const server = createHttpServer((req, res) => {
+            heres.push(`${own} ${req.url}`);
+            res.end('This Mac’s own page');
+          });
+          await new Promise<void>((done, failed) => server.once('error', failed).listen(own, '::1', done));
+          here.push(server);
+        }
+      };
+      const hereStops = () => {
+        for (const server of here) {
+          server.close();
+          server.closeAllConnections();
+        }
+        here = [];
       };
       const stopServer = async () => {
+        hereStops();
         await tool().locator(`[data-terminal-id="${terminal}"] textarea`).focus();
         await page.keyboard.press('Control+C');
         await expect.poll(() => listening(port), { timeout: 30_000 }).toBe(false);
@@ -2412,7 +2486,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await pageSays(`Served from ${folder}`, 'B’s page');
         took.page = Date.now() - from;
         await expect(web().locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`);
-        expect((await tabNow())!.forward).toMatchObject({ machine: b.ref, port });
+        expect(await tabNow()).toMatchObject({ machine: b.ref, url: `http://localhost:${port}/` });
         await picture('2-terminal-page-of-B');
         await inPage('document.getElementById("next").click()');
         await pageSays('/next', 'the page’s own link to localhost');
@@ -2421,6 +2495,96 @@ for (const carrier of ['relay', 'direct'] as const) {
         const before = askedAs().length;
         await web().getByRole('button', { name: 'Reload page' }).click();
         await expect.poll(() => askedAs().length, { timeout: 30_000, message: 'asked again' }).toBeGreaterThan(before);
+        never();
+      });
+
+      await test.step('a front end works as on B: its API on another port, its socket, a sign-in elsewhere that comes back to its cookie, Back and Forward over both', async () => {
+        const elsewhere = `http://${SIGN_IN}:${signInPort}/`;
+        const visits: string[] = [];
+        signIn = createHttpServer((req, res) => {
+          if (req.url === '/favicon.ico') return void res.writeHead(404).end();
+          visits.push(`${req.url} ${req.headers.cookie ?? 'no cookie'}`);
+          if (req.url === '/on') return void res.writeHead(302, { Location: `http://localhost:${port}/back?code=1` }).end();
+          res.setHeader('Set-Cookie', 'who=A; Path=/');
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          const there = `http://localhost:${port}`;
+          res.end(`<title>Sign in</title><p>Who are you?</p><a id="on" href="/on">Go on</a>
+            <button id="pop" style="display:block;width:200px;height:60px" onclick="window.open('${there}/next')">Open</button>
+            <form id="text" method="post" enctype="text/plain" action="${there}/form"><input name="who" value="A"></form>
+            <form id="file" method="post" enctype="multipart/form-data" action="${there}/form"><input type="file" name="made"></form>`);
+        });
+        await new Promise<void>((done) => signIn!.listen(signInPort, '127.0.0.1', done));
+        await goTo(`localhost:${port}/front`);
+        await pageSays(`API for http://localhost:${port}`, 'the API lets its page read it');
+        await pageSays(`Socket live for http://localhost:${port}`, 'and its socket speaks');
+        await picture('11-front-end');
+        await inPage('document.getElementById("sign-in").click()');
+        await pageSays('Who are you?', 'the sign-in, on a site elsewhere', elsewhere);
+        await expect(web().locator('[data-forward-mark]'), 'which is not B’s').toHaveCount(0);
+        await inPage('document.getElementById("on").click()', elsewhere);
+        await pageSays('Back with round=trip', 'back on B’s page, with the cookie it set before');
+        await expect(web().locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`);
+        const go = (name: 'Back' | 'Forward') => web().getByRole('button', { name, exact: true }).click();
+        await go('Back');
+        await pageSays('Who are you?', 'Back to the site', elsewhere);
+        await go('Back');
+        await pageSays(`API for http://localhost:${port}`, 'and to the front end');
+        await go('Forward');
+        await pageSays('Who are you?', 'Forward to the site', elsewhere);
+        await go('Forward');
+        await pageSays('Back with round=trip', 'and to B’s page');
+        await inPage('history.back()');
+        await pageSays('Who are you?', 'the page’s own Back crosses as well', elsewhere);
+        expect(visits.slice(0, 2), 'the site keeps its own cookie and got none of B’s').toEqual(['/ no cookie', '/on who=A']);
+        expect(visits.filter((visit) => visit.includes('round'))).toEqual([]);
+        never();
+      });
+
+      await test.step('between a site and B’s page: a form keeps what it sends or isn’t sent; a pop-up that must leave its opener says so', async () => {
+        const elsewhere = `http://${SIGN_IN}:${signInPort}/`;
+        await inPage('document.getElementById("text").submit()', elsewhere);
+        await pageSays('Sent POST text/plain who=A', 'the form, its method and its type');
+        await goTo(elsewhere);
+        await pageSays('Who are you?', 'the site', elsewhere);
+        await expect.poll(async () => (await tabNow())!.title, { timeout: 30_000 }).toBe('Sign in');
+        await inPage('const files = new DataTransfer(); files.items.add(new File(["made here"], "made.txt")); document.querySelector("#file input").files = files.files; document.getElementById("file").submit()', elsewhere);
+        await quoting(expect(web().getByRole('heading', { name: 'This form was not sent' })).toBeVisible({ timeout: 30_000 }), said);
+        await picture('12-form-not-sent');
+        await web().getByRole('button', { name: 'Back to the form' }).click();
+        await pageSays('Who are you?', 'the form again', elsewhere);
+        expect(askedAs().filter((line) => line.endsWith(' /form')), 'the file’s form reached nobody').toHaveLength(1);
+        await expect.poll(async () => (await tabNow())!.title, { timeout: 30_000 }).toBe('Sign in');
+        // the person's own press, which a page needs before it may open anything; one before the page is painted is dropped
+        const listed = async () => (await invoke<{ tabs: Tab[] }>(page, 'browser.tabs.list', { appSessionId: owner.chat }, owner.machine)).tabs;
+        await expect(async () => {
+          await a!.app.evaluate(async ({ webContents }, origin) => {
+            const site = webContents.getAllWebContents().find((w) => w.getURL().startsWith(origin))!;
+            const { x, y } = (await site.executeJavaScript('(({ x, y }) => ({ x, y }))(document.getElementById("pop").getBoundingClientRect())')) as { x: number; y: number };
+            for (const type of ['mouseDown', 'mouseUp'] as const) site.sendInputEvent({ type, x: Math.round(x) + 20, y: Math.round(y) + 20, button: 'left', clickCount: 1 });
+          }, elsewhere);
+          await expect.poll(async () => (await listed()).length, { timeout: 2_000 }).toBe(2);
+        }).toPass({ timeout: 30_000 });
+        await pageSays('/next', 'B’s page, in a tab of its own');
+        await quoting(expect(web().getByText('This page can’t talk to the page that opened it')).toBeVisible({ timeout: 30_000 }), said);
+        await expect(web().locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`);
+        await picture('13-popup-without-its-opener');
+        const popup = (await listed()).at(-1)!;
+        await invoke(page, 'browser.tabs.close', { tabId: popup.tabId });
+        never();
+        await goTo(`localhost:${port}`);
+        await pageSays(`Served from ${folder}`, 'B’s page');
+        // a site in a tab that never had B's port: what its form sends waits for the person, and goes as it was
+        const { tab: fresh } = await invoke<{ tab: Tab }>(page, 'browser.tabs.open', { appSessionId: owner.chat, url: elsewhere, select: true, machine: b.ref }, owner.machine);
+        await pageSays('Who are you?', 'the site in a new tab', elsewhere);
+        await inPage('document.getElementById("text").submit()', elsewhere);
+        await quoting(expect(web().getByText('The page tried to open this port by itself')).toBeVisible({ timeout: 30_000 }), said);
+        await web().locator('[data-browser-page="forward-failed"]').getByRole('button', { name: 'Open', exact: true }).click();
+        const sent = () => a!.app.evaluate(async ({ webContents }, url) => {
+          const view = webContents.getAllWebContents().find((w) => w.getURL() === url);
+          return view === undefined ? null : ((await view.executeJavaScript('document.body.innerText')) as string);
+        }, `http://localhost:${port}/form`).catch(() => null);
+        await quoting(expect.poll(sent, { timeout: 30_000, message: 'the form after Open' }).toContain('Sent POST text/plain who=A'), said);
+        await invoke(page, 'browser.tabs.close', { tabId: fresh.tabId });
         never();
       });
 
@@ -2581,6 +2745,10 @@ for (const carrier of ['relay', 'direct'] as const) {
         console.log(`[rw9-f5] ${carrier}, ms: ${JSON.stringify(took)}`);
       });
     } finally {
+      for (const server of [...here, signIn as Server | null]) {
+        server?.close();
+        server?.closeAllConnections();
+      }
       await (a as MawsLaunch | null)?.cleanup();
       await scene?.stop();
       rmSync(aUserData, { recursive: true, force: true });

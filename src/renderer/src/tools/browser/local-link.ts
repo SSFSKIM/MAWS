@@ -39,7 +39,7 @@ export function openLinkInApp(appSessionId: AppSessionId, url: string, options?:
   // is on the machine it is set to, whatever its id says.
   const machine = options?.machine ?? (isAddress(appSessionId) ? placeOf(appSessionId).machine : null);
   if (machine === ipc.localMachine && options?.external !== true && isLocalWebLink(url)) {
-    openBrowserUrl(appSessionId, url, undefined, chatMachine(appSessionId).machine === undefined ? undefined : machine);
+    openBrowserUrl(appSessionId, url, chatMachine(appSessionId).machine === undefined ? undefined : machine);
     return true;
   }
   if (machine !== null && machine !== ipc.localMachine) return openForwardedLink(appSessionId, url, machine);

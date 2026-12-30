@@ -4,7 +4,7 @@
 // Chips shrink to a minimum and the strip then scrolls sideways; a suspended tab's chip is muted, a loading one's title
 // shimmers. Closing a chip closes the browser tab (its ×'s tooltip the word Close, its name the tab's: the word cut,
 // T426). P3-G (M2): `trailing` sits at the row's right end (the floating card's pill while the card is closed over this
-// page in the panel). P5 O7 M3: a tab whose page is on a forward's local listener carries the machine's name after its
+// page in the panel). P5 O7 M3: a tab whose page is on another machine carries the machine's name after its
 // title (the word cut, T429: "forwarded from" for a screen reader alone). P5 O17 M10: on another machine's session, the agent's tabs
 // there follow the person's as their own group (`agent`, remote/View.tsx's AgentGroup); a chip of the person's or "+"
 // tells the surface the person's own tabs are shown again (`onLocal`), and while an agent tab is shown no chip of the

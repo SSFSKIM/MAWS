@@ -28,6 +28,7 @@ import { registerSlot, resetSlots } from '../../../app/slots'; // P3-F (F-shell)
 import { browser, connectBrowser, onShowRequest, raiseNotice, resetBrowser } from '../store';
 import { Chrome, type ChromeProps } from './Chrome';
 import { accessibleText } from '../../../test-support/accessible-text';
+import { OTHER_MACHINE } from '../../../../../../test/support/machine';
 import { showing } from '../../../test-support/spaces';
 
 // P5 O6 M2: the page's ids are addresses; main (installFakeMain) is asked and answers with the bare MAIN_A.
@@ -203,6 +204,15 @@ describe('the address field', () => {
     expect(document.activeElement).not.toBe(field());
     expect(field().value).toBe('');
     expect(display()!.textContent).toContain('example.com');
+  });
+
+  // RW9 F5
+  it('asks for the pages of the machine the tab means by localhost', async () => {
+    const user = setup();
+    show({ tab: tab({ machine: OTHER_MACHINE }) });
+    await user.click(field());
+    await user.keyboard('local');
+    await waitFor(() => expect(calls('browser.history.suggest').at(-1)).toEqual({ partition: 'persist:maws-browser', query: 'local', machine: OTHER_MACHINE }));
   });
 
   it('typing lists the typed address, then the partition’s history; the arrows move; Enter runs the row as typed', async () => {

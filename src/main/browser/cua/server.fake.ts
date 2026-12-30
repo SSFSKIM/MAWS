@@ -100,6 +100,7 @@ export class FakeContents extends EventEmitter {
   getURL() {
     return this.url;
   }
+  readonly navigationHistory = { getAllEntries: () => [], getActiveIndex: () => -1 };
   reload() {} // the person's Reload (navigation.ts), whose commit a case raises as the page's event
   close() {
     this.destroyed = true;

@@ -42,7 +42,7 @@ describe('decideWindowOpen: the gate (E4a Design §14, Decision Log 11 and 24)',
 });
 
 describe('attachWindowOpen: the handler on the page', () => {
-  function harness(linkTarget: 'in-app' | 'external' = 'in-app', refuseChild = false, outside?: (entry: TabEntry, url: string) => string | null) {
+  function harness(linkTarget: 'in-app' | 'external' = 'in-app', refuseChild = false, inApp?: (url: string) => boolean) {
     const store = new TabStore({
       emit: () => {},
       createView: (_tab, adopted?) => {
@@ -64,7 +64,7 @@ describe('attachWindowOpen: the handler on the page', () => {
     const seam = { line: vi.fn(), openExternal: vi.fn() };
     const entry = store.entry(store.open({ appSessionId: A, url: 'https://a.test/', select: true, partition: DEFAULT_PARTITION }).tab.tabId) as TabEntry;
     const preferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true };
-    attachWindowOpen(entry, { store, linkTarget: () => linkTarget, seam, childPreferences: preferences, now: () => NOW, ...(outside && { outside }) });
+    attachWindowOpen(entry, { store, linkTarget: () => linkTarget, seam, childPreferences: preferences, now: () => NOW, ...(inApp && { inApp }) });
     const handler = (entry.view!.webContents as unknown as { setWindowOpenHandler: { mock: { calls: [(details: unknown) => Record<string, unknown>][] } } }).setWindowOpenHandler.mock.calls[0]![0];
     const open = (url: string, disposition = 'foreground-tab') => handler({ url, disposition, frameName: '', features: '', referrer: { url: '', policy: 'default' } });
     return { store, entry, seam, open, preferences };
@@ -109,12 +109,11 @@ describe('attachWindowOpen: the handler on the page', () => {
     expect(out.entry.tab.blockedPopups).toBe(0);
   });
 
-  it('hands out another machine’s page by its open port, and opens it in the browser when it has none (RW9 F5)', () => {
-    const out = harness('external', false, (_entry, url) => (url.includes(':5173') ? 'http://127.0.0.1:49001/' : null));
+  it('opens another machine’s page here whatever the setting says: no other program reaches it (RW9 F5)', () => {
+    const out = harness('external', false, (url) => url.includes('localhost'));
     out.entry.input.lastActivationAt = NOW;
-    expect(out.open('http://localhost:5173/')).toEqual({ action: 'deny' });
-    expect(out.seam.openExternal.mock.calls).toEqual([['http://127.0.0.1:49001/']]);
-    expect(out.open('http://localhost:8000/')).toMatchObject({ action: 'allow' });
-    expect(out.seam.openExternal).toHaveBeenCalledTimes(1);
+    expect(out.open('http://localhost:5173/')).toMatchObject({ action: 'allow' });
+    expect(out.open('https://b.test/')).toEqual({ action: 'deny' });
+    expect(out.seam.openExternal.mock.calls).toEqual([['https://b.test/']]);
   });
 });
