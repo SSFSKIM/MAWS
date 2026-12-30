@@ -3,6 +3,11 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { Intent } from '@shared/ipc/schema/intent';
+import { isAddress, machineOf } from '@shared/machine/address';
+import { useSessions } from '../stores/sessions';
+import { isRemoteLaneA, remoteMachineName } from '../lane-a/remote-session';
+import { LANE_A_WORDS } from '../session/controls/lane-a';
+import { attachmentsOf } from '../composer/editor/doc';
 import { giveBackWords, warn } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
@@ -79,19 +84,28 @@ export async function sendMessageAgain(client: MawsBridge, intent: Intent, resum
   const to = intent.to as AppSessionId;
   const pressedAt = Date.now();
   const conversation = conversationOf(to);
+  const go = goOf(client, to, words, intent.after, intent.less);
   const answer = await client.invoke('intent.again', { id: intent.id, press: intent.press, pressedAt, conversation, rows: rowsGiven(to) });
   if (!answer.ok || !answer.value.won) return;
   const { press } = answer.value;
   const again: Intent = { ...intent, press, stands: 'ready', why: null, code: null, asking: false, hold: null, pressedAt, waitable: false, until: null, back: false };
   // unless main's word of the new press came first, which can already be its end
   if (intentOf(intent.id)?.press !== press) applyIntent(again);
-  void pressAgain(client, again, conversation, goOf(client, to, words, intent.after), { back: () => void giveBack(client, intent) }, resume);
+  void pressAgain(client, again, conversation, go, { back: () => void giveBack(client, intent) }, resume);
 }
 
-function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean): Go {
-  if (words.from === 'content') return portSends(client, appSessionId, words.content, words.options);
+function goOf(client: MawsBridge, appSessionId: AppSessionId, words: IntentDoc, after: boolean, less: boolean): Go {
+  // This new press names the terminal shown now, not a launch learned while intent.again was answering.
+  const files = words.from === 'box' ? attachmentsOf(words.doc).length > 0 : typeof words.content !== 'string' && words.content.some((block) => block.type !== 'text');
+  const remote = isAddress(appSessionId) && machineOf(appSessionId) !== client.localMachine;
+  const terminal = isRemoteLaneA(appSessionId);
+  if (remote && (files || less) && !terminal && (less || (!useSessions.getState().listed.has(appSessionId) && !useSessions.getState().records.has(appSessionId)))) {
+    return async () => ({ disposition: 'refused', started: false, reason: LANE_A_WORDS.checkingMedia(remoteMachineName(appSessionId)) });
+  }
+  const shown = remote && (files || less) ? sessionControls(appSessionId, client) : undefined;
+  if (words.from === 'content') return portSends(client, appSessionId, words.content, words.options, shown);
   return (press) => {
-    const controls = sessionControls(appSessionId, client);
+    const controls = shown === undefined ? sessionControls(appSessionId, client) : shown;
     if (controls === null) return Promise.resolve({ disposition: 'refused', started: false, reason: heldWords(appSessionId) });
     const cwd = runsWhere(appSessionId);
     // as it was pressed: a message once, whatever it begins with

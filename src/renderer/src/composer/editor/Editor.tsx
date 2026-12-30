@@ -59,7 +59,8 @@ export interface EditorProps {
   onSuggestionTaken?(): void;
   placeholder?: string | null; // UX wave U4a: the composer's words for the empty box while a turn runs; a suggestion wins
   searchesFiles?: boolean; // P5 O7 M4 (fix wave 1): false, the @-menu offers no files of this Mac
-  uploadsTo?: string | null; // P5 O7 M4: the machine (by name) a lane B session on another machine runs on: its files go up there
+  uploadsTo?: string | null; // a remote destination never takes a local file by path
+  terminalMedia?: ControllerInputs['terminalMedia'];
   marksPress?: boolean; // RW8: words on their way are drawn muted until they are taken or come back (Frame.tsx dims Send with them), and the box takes typing meanwhile
   tellsMods?: boolean; // mod client repair, U4: the session's message box, whose edits its mods hear
   handle?: Ref<EditorHandle>;
@@ -138,6 +139,7 @@ export function Editor(props: EditorProps) {
     onSuggestionTaken: props.onSuggestionTaken,
     placeholder: props.placeholder ?? null, // UX wave U4a
     uploadsTo: props.uploadsTo ?? null, // P5 O7 M4
+    terminalMedia: props.terminalMedia,
     searchesFiles: props.searchesFiles ?? true, // P5 O7 M4 (fix wave 1)
     marksPress: props.marksPress ?? false, // RW8
     tellsMods: props.tellsMods ?? false,

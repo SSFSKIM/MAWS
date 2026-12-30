@@ -117,6 +117,16 @@ describe('a session on another machine with no record', () => {
     useSessions.setState({ records: new Map(), listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', owners: ['member-ana'], mine: false }), appId: REMOTE }]]), member: 'member-me' });
   });
 
+  it('does not send just the words of a restored draft with an upload that a terminal cannot take', async () => {
+    const fake = fakeClient();
+    const controls = port({ disposition: 'sent', started: false });
+    const doc = docOf([paragraph(textNode('read'))], [{ id: 'f', kind: 'file', name: 'notes.txt', data: 'aGk=', mediaType: 'text/plain', bytes: 2, persisted: true }]);
+    const s = serializeDraft(doc, { cwd: '/', sessionId: null });
+    expect(await submitMessage(fake.client, { appSessionId: REMOTE, s, doc, cwd: '/', controls, conversation: null, draft: null, box: { back: vi.fn() } })).toBe(false);
+    expect(controls.send).not.toHaveBeenCalled();
+    expect(toasts()).toContainEqual(expect.stringMatching(/images.*PDFs/));
+  });
+
   // RW6: refused before anything was handed to main, so the words stay in the box and no line is drawn
   it('says why its message can’t go, and leaves the words in the box', async () => {
     const { client, intents } = fakeClient();

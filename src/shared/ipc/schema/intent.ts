@@ -60,7 +60,7 @@ export const IntentSchema = z.strictObject({
 export type Intent = z.infer<typeof IntentSchema>;
 
 /** The commands a person's message goes as. */
-export const INTENT_SENDS = ['session.send', 'session.steer', 'laneA.send', 'laneA.command'] as const;
+export const INTENT_SENDS = ['session.send', 'session.steer', 'laneA.send', 'laneA.command', 'laneA.media'] as const;
 export type IntentSend = (typeof INTENT_SENDS)[number];
 
 /**
@@ -96,6 +96,9 @@ const RowsSchema = z.array(z.string()).max(ROWS_MAX).nullable();
 // `press`: the press the caller was given, by `intent.begin` or `intent.again`. One that is no longer the record's, or was
 // handed over already, changes nothing: each press is one message at most, whichever run of a window comes late.
 const given = { id: IdSchema, press: z.number().int() };
+// A remote terminal's caption, kept in memory before the files can go. Null: the files are the entire message.
+const RemainingSchema = z.strictObject({ text: z.string(), doc: z.unknown() });
+export type Remaining = z.infer<typeof RemainingSchema>;
 
 export const commands = {
   // The press. `files`: some of it goes up by itself first, over operations of its own that outlast a short loss. `draft` is the version these words are, or are about to be, stored under: named here before that save goes
@@ -111,7 +114,7 @@ export const commands = {
   'intent.start': { input: z.strictObject(given), output: z.strictObject({ started: z.boolean() }), owner: 'main' },
   // The message, as the command it is; answers that command's own result at its end, however late. The record says the rest.
   // RW10 G2: `resume`, the person said to start the session a person had stopped on its machine (Resume & send).
-  'intent.send': { input: z.strictObject({ ...given, name: z.enum(INTENT_SENDS), input: z.unknown(), resume: z.literal(true).optional() }), output: CommandResultEnvelopeSchema, owner: 'main' },
+  'intent.send': { input: z.strictObject({ ...given, name: z.enum(INTENT_SENDS), input: z.unknown(), remaining: RemainingSchema.nullable().optional(), resume: z.literal(true).optional() }), output: CommandResultEnvelopeSchema, owner: 'main' },
   // False: it had already gone out; or, with `why`, this Mac couldn't write that down, and the message goes on waiting. One
   // that `waits` is not taken back but stays, `not-sent`, with its words.
   'intent.cancel': { input: z.strictObject(given), output: z.strictObject({ won: z.boolean(), why: z.string().optional() }), owner: 'main' },
@@ -134,7 +137,7 @@ export const commands = {
   // record names another by now. `draft`: the version that holds them instead, or null, said only once the store has
   // answered that this one is gone from it. `stored`: whether the store is known to hold it. And the words: read back from
   // the draft after a quit, or what is left of them once its files are in the session (`less`, from then on).
-  'intent.words': { input: z.strictObject({ id: IdSchema, of: z.string().optional(), draft: z.string().nullable().optional(), stored: z.boolean().optional(), text: z.string().optional(), doc: z.unknown().optional(), less: z.literal(true).optional() }), output: z.void(), owner: 'main' },
+  'intent.words': { input: z.strictObject({ id: IdSchema, of: z.string().optional(), draft: z.string().nullable().optional(), stored: z.boolean().optional(), text: z.string().optional(), doc: z.unknown().optional(), less: z.literal(true).optional(), remaining: RemainingSchema.optional() }), output: z.void(), owner: 'main' },
   'intent.list': { input: z.void(), output: z.strictObject({ intents: z.array(IntentSchema) }), owner: 'main' },
   // RW9 F6: the press of Send in a chat not started yet that is to run on another machine. Joins the start the tab has.
   'intent.startChat': { input: ChatStartInputSchema, output: z.strictObject({ joined: z.boolean() }), owner: 'main' },

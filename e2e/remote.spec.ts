@@ -3484,7 +3484,7 @@ const toastsOf = (page: Page) => page.locator('[data-toast-viewport]');
  * machine's own project takes no row key on A, so the session's row stays under B's machine row however its listing,
  * its record and B's registry entry reach A, and in whichever order they arrive (ticket 644's filing).
  */
-async function laneBOpened(opts: { /** RW10 G2: straight to B, over a pipe a test can cut. */ direct?: boolean; root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true; search?: { terminal: PlaneRow[]; direct: boolean } }, held: Held) {
+async function laneBOpened(opts: { root: string; aUserData: string; journal: SideJournal; first: string; firstReply: string; title: string; open?: boolean; launches?: readonly SideJournal[]; bEnv?: Record<string, string>; transcript?: true; /** RW10 G2: straight to B, over a pipe a test can cut. */ direct?: boolean; search?: { terminal: PlaneRow[]; direct: boolean } }, held: Held) {
   const checkout = join(opts.root, 'b-checkout');
   const journals = join(opts.root, 'journals');
   for (const dir of [checkout, journals]) mkdirSync(dir);
@@ -3525,7 +3525,7 @@ async function laneBOpened(opts: { /** RW10 G2: straight to B, over a pipe a tes
   const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct ?? opts.search?.direct ?? false), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
-  await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up over the relay\n${mainSaid(page)}` }).toBe('up');
+  await expect.poll(async () => (await machineOf(page, b.ref))?.state ?? null, { timeout: 60_000, message: `A's link to B comes up\n${mainSaid(page)}` }).toBe('up');
   const bProject = machineProjectId((await scene.org.chain()).org, B_NAME);
   await scene.sminos.list({ engine, app, owners: [scene.member], project: bProject, title: opts.title, cwd: checkout });
   await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === app), { timeout: 60_000, message: `B's session is a row of A's\n${mainSaid(page)}` }).toBe(true);
@@ -3808,6 +3808,125 @@ for (const carrier of ['relay', 'direct'] as const) {
         await found('Before A dies.');
       });
       console.log(`[rw10-g2] ${carrier}, ms: ${JSON.stringify(took)}`);
+    } finally {
+      held.transcript?.();
+      await held.a?.cleanup();
+      await held.scene?.stop();
+      rmSync(aUserData, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+// RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md, Acceptance 3): B's key is replaced while a chat of
+// MAWS's runs there, a shell of it is open and a session of a terminal is listed. Begun and ended, also over B's restart and a
+// cut of A's way: nothing of it is seen. Begun again and approved: A's link goes once and comes back by itself, to the same
+// running turn and the same shell.
+const REKEY_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000da';
+for (const direct of [false, true]) {
+  test(`B with a new key while it is used, ${direct ? 'straight to it' : 'through the hub'}: an attempt that ends is never noticed, one approved takes A’s link once, and the running turn, the shell and a terminal’s session go on`, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-rekey-')));
+    const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-rekey-'));
+    const held: Held = { scene: null, a: null };
+    try {
+      const journal = new SideJournal(REKEY_SESSION, join(root, 'b-checkout'));
+      journal.turn('Ready for a new key.');
+      journal.stoppedTurn(STOP_DELTAS); // a turn that only a Stop ends
+      const { scene, b, page, turnOver, sendOnB } = await laneBOpened({ root, aUserData, journal, first: 'Get ready.', firstReply: 'Ready for a new key.', title: 'B’s session over a new key', transcript: true, direct }, held);
+      const said = () => `${mainSaid(page)}\nB's log:\n${b.log().slice(-4000)}`;
+      const rows = [terminalRow(1, 'user', 'What changed here?', root), terminalRow(2, 'assistant', PANEL_REPLY, root)];
+      scene.sminos.laneA(PROJECT, { engine: PANEL_TERMINAL.engine, title: PANEL_TERMINAL.title, cwd: root, owners: [scene.member], launch: PANEL_TERMINAL.launch, main: rows, agents: {}, subagents: [] });
+      const linkState = async () => (await machineOf(page, b.ref))?.state ?? null;
+      const keyOnB = async () => (JSON.parse((await b.cli(['endpoint', 'keys', '--json'])).stdout) as { keyId: string; attempt?: { keyId: string } });
+      const enter = (code: string) => b.cli(['enroll', '--replace', '--json'], `${code}\n`);
+
+      await openSurface(page, 'Terminal');
+      const terminal = await shownTerminal(page);
+      const typed = async (mark: string) => {
+        await typeInTerminal(page, terminal, `echo ${mark}-$$-`);
+        let pid = '';
+        await quoting(expect.poll(async () => (pid = new RegExp(`${mark}-(\\d+)-`).exec((await terminalRows(page, terminal)).join(''))?.[1] ?? ''), { timeout: 60_000, message: `the shell answers ${mark}` }).not.toBe(''), () => terminalSaid(page, terminal));
+        return pid;
+      };
+      await expect.poll(async () => (await terminalRows(page, terminal)).some((row) => row.trim() !== ''), { timeout: 60_000 }).toBe(true);
+      const shell = await typed('first');
+      await sendOnB('Count slowly.');
+      await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first(), 'the running turn').toBeVisible({ timeout: 60_000 }), said);
+      const before = (await keyOnB()).keyId;
+
+      // each time A's link to B wasn't up, as A's window hears of it
+      await page.evaluate((ref) => {
+        const seen: string[] = ((window as unknown as { __links: string[] }).__links = []);
+        let last = 'up';
+        const look = async () => {
+          const answer = (await window.maws.invoke('machines.list' as never, undefined as never)) as { ok: boolean; value?: { machines: { ref: string; state: string }[] } };
+          const now = answer.value?.machines.find((m) => m.ref === ref)?.state ?? 'gone';
+          if (now !== last && last === 'up') seen.push(now);
+          last = now;
+          setTimeout(() => void look(), 25);
+        };
+        void look();
+      }, b.ref);
+      const drops = () => page.evaluate(() => (window as unknown as { __links: string[] }).__links.length);
+      // each time it was lost, one that came back before the window was told of it among them
+      const losses = () => (mainLines.get(page) ?? []).filter((line) => line.includes(b.ref) && line.includes('channel was lost')).length;
+      await keepAlerts(page);
+
+      await test.step('begun, and ended after its key was there to compare: nothing is seen of it', async () => {
+        const attempt = await scene.org.replace(B_NAME, enter);
+        expect(attempt.ran.status, `${attempt.ran.stdout}${attempt.ran.stderr}`).toBe(4);
+        expect(await keyOnB()).toMatchObject({ keyId: before, attempt: { keyId: expect.any(String) } });
+        await page.waitForTimeout(5_000);
+        expect(await attempt.end()).toBe('ended');
+        await expect.poll(async () => 'attempt' in (await keyOnB()), { timeout: 30_000, message: `B is told\n${said()}` }).toBe(false);
+        expect((await keyOnB()).keyId).toBe(before);
+        expect(await typed('ended'), 'the same shell').toBe(shell);
+        expect(await turnOver(), 'the turn runs').toBe(false);
+        expect([losses(), await drops()], 'A’s link stood throughout').toEqual([0, 0]);
+      });
+
+      await test.step('B started again and A’s way cut with an attempt under way: B is the machine it was, and the attempt still ends', async () => {
+        const attempt = await scene.org.replace(B_NAME, enter);
+        await b.restart({ between: () => (direct ? undefined : scene.aHub.cut()) });
+        if (!direct) scene.aHub.restore();
+        expect(await keyOnB()).toMatchObject({ keyId: before, attempt: { keyId: expect.any(String) } });
+        await expect.poll(linkState, { timeout: 120_000, message: `A's link again\n${said()}` }).toBe('up');
+        expect(await attempt.end()).toBe('ended');
+        await expect.poll(async () => 'attempt' in (await keyOnB()), { timeout: 30_000 }).toBe(false);
+        expect(await typed('restarted')).toBe(shell);
+        expect(await turnOver(), 'the turn runs').toBe(false);
+      });
+
+      await test.step('approved: A’s link goes once and comes back by itself, under B’s new key', async () => {
+        const attempt = await scene.org.replace(B_NAME, enter);
+        const next = (await keyOnB()).attempt!.keyId;
+        const [from, seen, at] = [losses(), await drops(), Date.now()];
+        const follow = scene.sminos.follows();
+        await attempt.list();
+        await expect.poll(async () => (await keyOnB()).keyId, { timeout: 60_000, message: `B changes over\n${said()}` }).toBe(next);
+        await expect.poll(losses, { timeout: 60_000, message: `A's link ends with the old key\n${said()}` }).toBeGreaterThan(from);
+        await expect.poll(linkState, { timeout: 120_000, message: `A's link under the new key\n${said()}` }).toBe('up');
+        test.info().annotations.push({ type: 'back after', description: `${Date.now() - at} ms from the approval` });
+        await page.waitForTimeout(5_000);
+        expect(losses() - from, 'once').toBe(1);
+        expect((await drops()) - seen, 'and at most once in what the window shows').toBeLessThanOrEqual(1);
+        await follow(); // sminos, on the socket B opened under its new key
+        expect(await typed('rekeyed'), 'the same shell').toBe(shell);
+        await quoting(expect(chatText(page, 'Counting on B: 1, 2,').first()).toBeVisible({ timeout: 60_000 }), said);
+        expect(await turnOver(), 'the turn runs').toBe(false);
+        await expect(primaryOf(page)).toHaveText('Stop', { timeout: 30_000 });
+        await primaryOf(page).click();
+        await expect.poll(turnOver, { timeout: 60_000, message: `the Stop reaches B\n${said()}` }).toBe(true);
+        expect(await alertsSeen(page), 'no error drawn in the pane').toEqual([]);
+      });
+
+      await test.step('a terminal’s session on B opens in A as before', async () => {
+        await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === PANEL_TERMINAL.engine), { timeout: 60_000, message: said() }).toBe(true);
+        const row = sessionRow(page, addressOf(b.ref, PANEL_TERMINAL.engine));
+        await expect(row).toBeVisible({ timeout: 30_000 });
+        await row.click();
+        await quoting(expect(chatText(page, PANEL_REPLY).first(), 'its transcript').toBeVisible({ timeout: 60_000 }), said);
+      });
     } finally {
       held.transcript?.();
       await held.a?.cleanup();

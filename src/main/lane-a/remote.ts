@@ -60,12 +60,15 @@
 //   tells this side (the strip reads `submitted` as queued in the session). RW6: its code is `checking` while the link
 //   asks the machine about it. The lane is the session's, not a watch's: a session whose last watch ended stays held
 //   while a send or an act is still out, or a send settled that no window has seen, so a reopen finds the same lane.
-// - The gaps: `stopTask` and `media` are refused `unsupported` with their reasons (`stop` isn't offered remotely, P5
-//   Decision Log 51; uploads across machines are O7's).
+// - stopTask is not offered remotely (P5 Decision Log 51). A terminal upload uses one bridge operation after
+//   the endpoint has all of its checked parts, fenced to the launch the person saw.
 import { randomUUID } from 'node:crypto';
 import { inputSha256, type JsonValue } from 'desk-hub/protocol';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId } from '@shared/graph/ids';
+import { checkUpload, MEDIA_TOTAL } from '@shared/transfer/media';
+import { TERMINAL_MEDIA_CAPABILITY } from '@shared/ipc/schema/lane-a';
+import { sendParts } from '../machines/remote/send-parts';
 import { GRACE_MS } from '@shared/intent/words'; // RW6
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
@@ -174,7 +177,7 @@ type Watch = {
   ended: boolean;
 };
 type Delivery = LaneADelivery & { settled?: 'unseen' | 'seen' }; // over, and whether a window watched since
-type Send = { key: DeliveryKey; text: string; /** RW6: the person's message it is a go of, which is answered at its end alone. */ attempt?: Attempt; answer: ((output: LaneASendOutput) => void) | null; timer: ReturnType<typeof setTimeout> | null };
+type Send = { key: DeliveryKey; text: string; shown?: string; /** RW6: the person's message it is a go of, which is answered at its end alone. */ attempt?: Attempt; answer: ((output: LaneASendOutput) => void) | null; timer: ReturnType<typeof setTimeout> | null };
 type Session = {
   machine: MachineRef;
   link: RemoteLink;
@@ -191,7 +194,7 @@ type Session = {
   last: string; // the last state sent
 };
 
-const OP_OF: Record<string, string> = { send: 'deliver', interrupt: 'interrupt', model: 'model', command: 'command', btw: 'btw', compact: 'compact', 'stop-agent': 'stop-agent', tell: 'tell' };
+const OP_OF: Record<string, string> = { send: 'deliver', media: 'media', interrupt: 'interrupt', model: 'model', command: 'command', btw: 'btw', compact: 'compact', 'stop-agent': 'stop-agent', tell: 'tell' };
 const record = (value: unknown): Fields | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : null);
 const refused = (code: string, message: string): ControlResult => ({ state: 'refused', code, message });
 const keyOf = (key: DeliveryKey) => `${key.writer}#${key.seq}`;
@@ -206,7 +209,7 @@ const LIVE_LOOK_MS = 100;
 const REVOKED_WORDS = (machine: string) => `${machine} no longer lets you open this session`;
 const NOT_OPEN = 'the session isn’t open here: open it to drive it';
 export const STOP_TASK_GAP = 'a background shell on another machine is stopped there: stopping one from here isn’t offered';
-export const MEDIA_GAP = 'attachments to a session on another machine wait for uploads across machines';
+export const MEDIA_GAP = 'Open the terminal session again before attaching a file.';
 /** 2026-11-06: an endpoint that lists no `rl2.agent-scope` carries no subagent's own transcript. */
 export const AGENT_SCOPE_GAP = (machine: string) => `${machine} can’t show a subagent’s own transcript here yet; update MAWS on ${machine}`;
 const AGENT_READ = 'a read is the session’s: ask it on the session’s own view';
@@ -722,7 +725,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     }
   }
 
-  async function send(s: Session | null, text: string, attempt?: Attempt): Promise<LaneASendOutput> {
+  async function send(s: Session | null, text: string, attempt?: Attempt, shown?: string): Promise<LaneASendOutput> {
     if (text.trimStart().startsWith('/')) return Promise.resolve({ key: null, state: 'refused', reason: 'a slash command goes as a command, not as words', code: 'bad-args' });
     const live = await liveWithin(s, 'send', attempt);
     if (!('s' in live)) {
@@ -734,7 +737,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const key: DeliveryKey = { writer, seq: ++sendSeq };
     session.deliveries.set(keyOf(key), { key, at: new Date(now()).toISOString(), state: 'queued' });
     return new Promise((resolve) => {
-      const entry: Send = { key, text, attempt, answer: resolve, timer: null };
+      const entry: Send = { key, text, attempt, shown, answer: resolve, timer: null };
       if (attempt === undefined) entry.timer = setTimeout(() => {
         entry.timer = null;
         if (entry.answer === null) return;
@@ -758,6 +761,8 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
         if (!('s' in live)) {
           const r = live as Extract<ControlResult, { state: 'refused' }>;
           fate = { state: 'refused', reason: r.message, code: r.code };
+        } else if (head.shown !== undefined && head.shown !== live.launch) {
+          fate = { state: 'refused', reason: 'the terminal session changed', code: 'context' };
         } else {
           const { key } = head;
           const progress = (is: ActProgress) => setDelivery(s, key, { code: is === 'unknown' ? 'checking' : undefined });
@@ -915,6 +920,41 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
 
   // ---- Dispatch ----------------------------------------------------------------------------------------------------------
 
+  async function media(s: Session | null, input: Fields, attempt?: Attempt): Promise<ControlResult> {
+    if (!input.shown) return refused('unsupported', MEDIA_GAP);
+    const live = liveFor(s, 'media');
+    if (!('s' in live)) return live;
+    const { launch, state, s: { link, id } } = live;
+    if (input.shown !== launch || (input.conversation !== undefined && input.conversation !== id)) return refused('context', MEDIA_GAP);
+    if (!state.controls.media?.available) return refused('unsupported', state.controls.media?.reason ?? MEDIA_GAP);
+    if (!peerLists(link, TERMINAL_MEDIA_CAPABILITY)) return refused('unsupported', `Update MAWS on ${link.name} to attach a file.`);
+    const checked = checkUpload(input.files as Parameters<typeof checkUpload>[0]);
+    if (!checked.ok) return refused('bad-args', checked.reason);
+    if (checked.files.reduce((sum, f) => sum + f.bytes.length, 0) > MEDIA_TOTAL) return refused('bad-args', 'Attach at most 36 MB at a time.');
+    const files = checked.files.map(({ name, ext, mediaType, bytes }, index) => ({
+      name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name) ? name : `attachment-${index + 1}.${ext}`,
+      mediaType, bytes: bytes.length,
+    }));
+    const body = Buffer.concat(checked.files.map((f) => f.bytes));
+    const outcome = await sendParts(link, TERMINAL_MEDIA_CAPABILITY, body, now, (part, last) => {
+      // Only the final act can put anything in the session. Its opId, not a prefix's, belongs to the press.
+      const hooks = last ? attempt?.hooks('laneA.media') : undefined;
+      const handle = link.act({
+        action: last ? 'sminos.mediaCommit' : 'endpoint.mediaPart', session: id, context: { lane: 'A', session: id, launch },
+        args: { session: id, files, part }, requires: TERMINAL_MEDIA_CAPABILITY, atOnce: true, sendBy: now() + GRACE_MS,
+        ...hooks,
+        open: () => {
+          const current = liveFor(s, 'media');
+          return (attempt?.open() ?? true) && 's' in current && current.launch === launch && current.state.controls.media?.available === true;
+        },
+      });
+      if (last) attempt?.made(handle);
+      return handle;
+    });
+    if (outcome.state === 'done' && outcome.interrupted) return { state: 'done', result: { ...record(outcome.result), interrupted: true } };
+    return controlOf(outcome, link.name, 'media');
+  }
+
   async function run(link: RemoteLink, name: LaneACommand, input: Fields, ctx: MainContext): Promise<unknown> {
     if (name === 'laneA.list') return { states: [...machineOf(link).values()].map(stateOf).filter((x): x is LaneAState => x !== null) };
     // UX wave U1a: a session machine's endpoint tells its own spine, inside its daemon; it never crosses a link
@@ -949,7 +989,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.read':
         return read(s, String(input.watch), input.kind as ReadKind, record(input.args) ?? undefined);
       case 'laneA.send':
-        return send(s, String(input.text), ctx.attempt);
+        return send(s, String(input.text), ctx.attempt, input.shown as string | undefined);
       case 'laneA.interrupt':
         return interrupt(s, input.presented as LaneAPresentedStop | undefined, ctx.client);
       case 'laneA.answer':
@@ -969,7 +1009,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       case 'laneA.stopTask':
         return refused('unsupported', STOP_TASK_GAP);
       case 'laneA.media':
-        return refused('unsupported', MEDIA_GAP);
+        return media(s, input, ctx.attempt);
     }
   }
 

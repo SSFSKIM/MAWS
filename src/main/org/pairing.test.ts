@@ -122,6 +122,15 @@ class FakeHub implements HubClient {
   mintEnrollment(): never {
     throw new Error('unused');
   }
+  attempts(): never {
+    throw new Error('no attempts here');
+  }
+  attempt(): never {
+    throw new Error('no attempts here');
+  }
+  endAttempt(): never {
+    throw new Error('no attempts here');
+  }
   enrollmentKey(): never {
     throw new Error('unused');
   }

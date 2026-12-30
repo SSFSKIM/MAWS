@@ -12,6 +12,7 @@ import { parseArtifactUrl } from '@shared/artifacts/scheme';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import { MACHINE_CHECK_CALL } from '@shared/machine/says';
 import { STATED_CALL, StatedCallSchema } from '@shared/sessions/waited';
+import { takesMedia } from './media';
 import type { GradeSpec } from '@shared/ipc/grades';
 import { FOLDER_ACTS, FOLDER_ASKS, type FolderAct, type FolderAsk } from '@shared/ipc/schema/folder'; // RW9 F1
 import { TERMINAL_RECORD_COMMANDS } from '@shared/ipc/remote-unavailable';
@@ -417,6 +418,8 @@ export const OFFERS: Offers = {
     'sminos.btw': laneA('act', 'converse'),
     'sminos.tell': laneA('act', 'converse'),
     'sminos.media': laneA('act', 'converse'),
+    'endpoint.mediaPart': { kind: 'act', executor: 'endpoint', target: 'session', grade: 'converse', accepts: takesMedia(false) },
+    'sminos.mediaCommit': { ...laneA('act', 'converse'), accepts: takesMedia(true) },
     'sminos.stop-agent': laneA('act', 'converse'),
     'sminos.decide': laneA('act', 'approve'),
     'sminos.dismiss': laneA('act', 'approve'),

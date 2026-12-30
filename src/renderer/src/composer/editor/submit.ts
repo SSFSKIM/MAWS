@@ -13,6 +13,7 @@ import { toast, useNotices } from '../../stores/notices';
 import { runBash } from '../modes/bash';
 import { appendMemory } from '../modes/memory';
 import { dispatchHumanPrompt, sendErrorWords } from '../submit/send-human-prompt';
+import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { drivenByBridge } from '../../session/controls/controls-for'; // RW6
 import type { SessionControls } from '../../session/controls/types'; // P5 O9 M4
 import { startNoticeId } from '../../sessions/store'; // P2-A
@@ -143,7 +144,10 @@ export const goFromBox = (client: MawsBridge, controls: SessionControls, message
   let { s } = message;
   const attachments = attachmentsOf(doc);
   let uploads: readonly SendUpload[] = [];
-  if (isRemoteLaneB(appSessionId) && planRemoteSend(s.text, attachments).upload.length > 0 && controls.capability('send').available) {
+  // A restored generic upload has no content block. A terminal would silently get just the words.
+  if (isRemoteLaneA(appSessionId)) {
+    if (attachments.some((a) => a.kind === 'file')) return { disposition: 'refused', started: false, reason: LANE_A_WORDS.otherContent };
+  } else if (isRemoteLaneB(appSessionId) && planRemoteSend(s.text, attachments).upload.length > 0 && controls.capability('send').available) {
     const composed = await composeRemoteSend(client, appSessionId, s, attachments, cwd);
     if (!composed.ok) return { disposition: 'refused', started: false, reason: composed.error };
     s = composed.message;

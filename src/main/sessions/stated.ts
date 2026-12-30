@@ -133,10 +133,10 @@ export function createStatedSessions(deps: { remote(machine: MachineRef): Remote
   function tell(machine: MachineRef, session: string): void {
     const entry = machines.get(machine)?.sessions.get(session);
     if (entry === undefined) return;
+    if (entry.stream === null && entry.feed === null) machines.get(machine)!.sessions.delete(session);
     const now = of(machine, session);
     if (now.conversation !== null) conversations.set(nameOf(machine, session), now.conversation);
     const said = JSON.stringify(now);
-    if (entry.stream === null && entry.feed === null) machines.get(machine)!.sessions.delete(session);
     if (said === entry.said) return;
     entry.said = said;
     for (const listener of [...listeners]) listener(machine, session);

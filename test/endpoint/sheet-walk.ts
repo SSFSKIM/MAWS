@@ -266,6 +266,11 @@ function inputFor(name: string, id: string, appId: string): unknown {
     case 'sheet.cardsBody':
       return { session: id, ref: README };
     // the rows whose schema refines past what the sampler reads (a version or a seq, an asset's path, an absolute path)
+    case 'endpoint.mediaPart':
+    case 'sminos.mediaCommit': {
+      const bytes = name === 'endpoint.mediaPart' ? 2 * 1024 ** 2 + 1 : 8;
+      return { session: id, files: [{ name: 'a.png', mediaType: 'image/png', bytes }], part: { id: 'x'.repeat(16), sha256: 'a'.repeat(64), data: 'iVBORw0KGgo=', bytes, offset: 0 } };
+    }
     case 'files.writePart':
     case 'files.writeOutsidePart':
       return { appSessionId: appId, path: '/walk', ...(name === 'files.writeOutsidePart' && { real: '/walk' }), expectedHash: 'a'.repeat(64), part: { id: 'x'.repeat(16), sha256: 'a'.repeat(64), data: 'YQ==', bytes: 1, offset: 0 } };

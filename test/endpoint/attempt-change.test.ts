@@ -1,0 +1,246 @@
+// RW11 H3: the change from the key in force to an attempt's, stopped at every write it makes. Whatever was on disk then, the
+// next start leaves the machine with one identity, whole: the one before, or the attempt's; and never a second key on disk.
+import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { generateSigningKey, keyId, NO_CERTIFICATES, type Grant, type SigningKey, signRecord, SIGNING_DOMAINS } from 'org-protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import { HeldAttempt, listsAttempt, lookEvery } from '../../src/endpoint/attempt';
+import { EndpointOrg } from '../../src/endpoint/org-sync';
+import { EndpointState, type AttemptFile, type OrgFile } from '../../src/endpoint/state/store';
+import { genesis, iso, memberId, newDevice, successor } from './org-fixtures';
+
+const HUB = 'http://127.0.0.1:1';
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+const scratch = () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'attempt-change-'));
+  fs.chmodSync(dir, 0o700);
+  dirs.push(dir);
+  return dir;
+};
+const jwkOf = async (key: SigningKey) => (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey;
+
+/** The endpoint's part around the attempt, on `dir`: nothing is asked of a hub (each call fails). */
+async function machineOn(dir: string) {
+  const state = EndpointState.open(dir);
+  const org = new EndpointOrg(state, { log: () => {} });
+  const switched: string[] = [];
+  const interrupted: string[] = [];
+  const resumed: string[] = [];
+  const attempt = new HeldAttempt({
+    state,
+    org,
+    deps: { fetch: () => Promise.reject(new Error('no hub here')), sleep: async () => {}, now: Date.now },
+    log: () => {},
+    hold: () => () => {},
+    switched: (key, _head, again) => {
+      switched.push(key.pub);
+      if (again) resumed.push(key.pub);
+    },
+    recordsMoved: () => {},
+    interrupted: () => void interrupted.push('interrupted'),
+  });
+  org.onAdopted((change) => attempt.adopted(change.head));
+  await attempt.restore();
+  return { state, org, attempt, switched, interrupted, resumed };
+}
+
+/** A machine in force (`same`: in the org the attempt is of, with a grant; `other`: in another; `none`: not enrolled), an attempt beside it, and the state that lists it. */
+async function scene(kind: 'same' | 'other' | 'none') {
+  const dir = scratch();
+  const [admin, a1, recovery, oldKey, newKey] = [memberId(), await newDevice('a1'), await generateSigningKey(), await generateSigningKey(true), await generateSigningKey(true)];
+  const ref = 'r'.repeat(22);
+  const enter = (pub: string) => (s: { machines: unknown[]; machineNames: unknown[] }) => {
+    s.machines = [{ name: 'studio', ref, pub, owners: [admin] }];
+    s.machineNames = [{ name: 'studio', ref }];
+  };
+  const first = await genesis('acme', admin, a1, recovery);
+  const before = kind === 'same' ? await successor(first, [a1], enter(oldKey.pub)) : first;
+  const listed = await successor(before, [a1], async (s) => {
+    enter(newKey.pub)(s);
+    if (kind === 'same') s.retired.push({ keyId: await keyId(oldKey.pub), pub: oldKey.pub, notAfter: iso(Date.now() + 90_000_000), holder: { machine: ref } });
+  });
+  const pins = { roots: first.state.root.keys, recoveryPub: recovery.pub };
+  const empty = (org: string, pinned: typeof pins): OrgFile => ({ version: 1, org, pinned, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
+  const state = EndpointState.open(dir);
+  const [oldId, newId] = [await keyId(oldKey.pub), await keyId(newKey.pub)];
+  if (kind !== 'none') {
+    const org = kind === 'same' ? 'acme' : 'elsewhere';
+    const grant: Grant = { org, machine: ref as Grant['machine'], machineKey: oldId, member: memberId(), rights: ['shell'], version: 1, issued: iso(Date.now()) };
+    state.setMachineKey({ version: 1, keyId: oldId, jwk: await jwkOf(oldKey), created: iso(Date.now()) });
+    state.setLedger({ version: 1, heldKeys: [oldId], grants: { [grant.member]: await signRecord(SIGNING_DOMAINS.grant, grant, a1.stepUp.privateKey, a1.stepUp.pub) }, highWater: { [grant.member]: 1 } });
+    state.setEnrollment({ version: 1, state: 'org-listed', name: 'studio', ref, org, hub: HUB, enrollment: 'before', credentials: { clientId: 'old', clientSecret: 'old' }, at: iso(Date.now()) });
+    if (kind === 'same') {
+      state.setOrg(empty('acme', pins));
+      await new EndpointOrg(state, { log: () => {} }).adopt([first, before], []);
+    } else {
+      const theirs = await generateSigningKey();
+      const other = await genesis('elsewhere', memberId(), a1, theirs);
+      state.setOrg(empty('elsewhere', { roots: other.state.root.keys, recoveryPub: theirs.pub }));
+      await new EndpointOrg(state, { log: () => {} }).adopt([other], []);
+    }
+    state.claimRecords({ org, hub: HUB, recoveryPub: (state.org as OrgFile).pinned.recoveryPub }, Date.now());
+  }
+  const file: AttemptFile = {
+    version: 1,
+    id: 'attempt',
+    name: 'studio',
+    ref,
+    org: 'acme',
+    hub: HUB,
+    credentials: { clientId: 'new', clientSecret: 'new' },
+    pins,
+    machineKey: { keyId: newId, jwk: await jwkOf(newKey), created: iso(Date.now()) },
+    mac: 'mac',
+    code: 'a'.repeat(64),
+    at: iso(Date.now()),
+    posted: iso(Date.now()),
+    ...(kind === 'same' ? {} : { chain: empty('acme', pins) }),
+  };
+  state.setAttempt(file);
+  return { dir, listed, chain: [first, ...(kind === 'same' ? [before] : [])], oldId, newId, newKey, file };
+}
+
+/** The private keys the directory's own files hold. */
+const keysOnDisk = (dir: string) =>
+  ['machine-key.json', 'attempt.json'].filter((name) => fs.existsSync(join(dir, name))).map((name) => {
+    const value = JSON.parse(fs.readFileSync(join(dir, name), 'utf8')) as { keyId?: string; machineKey?: { keyId: string } };
+    return value.keyId ?? value.machineKey?.keyId;
+  });
+
+const WRITES = ['setOrg', 'setAttempt', 'claimRecords', 'setMachineKey', 'setLedger', 'setEnrollment', 'removeAttempt'] as const;
+
+describe.each(['same', 'other', 'none'] as const)('the change, with %s in force before', (kind) => {
+  /** Runs the change on a fresh scene, stopped before or after its `n`th write; null when it made fewer. */
+  async function stoppedAt(n: number, after: boolean) {
+    const s = await scene(kind);
+    const machine = await machineOn(s.dir);
+    let writes = 0;
+    class Stopped extends Error {}
+    for (const name of WRITES) {
+      const real = (machine.state[name] as (...args: unknown[]) => unknown).bind(machine.state);
+      Object.defineProperty(machine.state, name, {
+        value: (...args: unknown[]) => {
+          if (writes >= n && n > 0) throw new Stopped(); // the process is gone: nothing is written after it
+          writes++;
+          if (writes === n && !after) throw new Stopped();
+          const result = real(...args);
+          if (writes === n) throw new Stopped();
+          return result;
+        },
+      });
+    }
+    if (kind === 'same') await machine.org.adopt([s.listed], []).catch(() => {});
+    else await adoptAside(machine, s).catch(() => {});
+    return n > 0 && writes < n ? null : { ...s, writes };
+  }
+  /** What `#read` does with a page the hub served, for the chain kept in the attempt's file. */
+  async function adoptAside(machine: Awaited<ReturnType<typeof machineOn>>, s: Awaited<ReturnType<typeof scene>>) {
+    const page = { head: s.listed, chain: [...s.chain, s.listed], transitions: [], certificates: NO_CERTIFICATES, more: false };
+    const fetch: typeof globalThis.fetch = async (url) => (String(url).includes('/org/state') ? Response.json(page) : Response.json({ state: 'listed' }));
+    const attempt = new HeldAttempt({ state: machine.state, org: machine.org, deps: { fetch, sleep: async () => {}, now: Date.now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
+    await attempt.restore();
+    await attempt.look();
+    attempt.stop();
+  }
+
+  it('leaves one identity, whole, wherever it stops', { timeout: 60_000 }, async () => {
+    let stops = 0;
+    for (const after of [false, true]) {
+      for (let n = 1; ; n++) {
+        const s = await stoppedAt(n, after);
+        if (s === null) break;
+        stops++;
+        const { state, attempt } = await machineOn(s.dir);
+        attempt.stop();
+        const where = `${after ? 'after' : 'before'} write ${n}`;
+        expect(state.refusing, where).toBeNull();
+        expect(state.stale, where).toBe(false);
+        if (state.attempt === null) {
+          expect(state.enrollment, where).toMatchObject({ enrollment: 'attempt', state: 'org-listed', credentials: { clientId: 'new' } });
+          expect(state.machineKey?.keyId, where).toBe(s.newId);
+          expect(state.org?.head?.state.version, where).toBe(s.listed.state.version);
+          expect(state.ledger?.heldKeys.at(-1), where).toBe(s.newId);
+          expect(Object.keys(state.ledger?.grants ?? {}), where).toHaveLength(kind === 'same' ? 1 : 0);
+          expect(keysOnDisk(s.dir), where).toEqual([s.newId]);
+        } else {
+          // Not begun: the machine is as it was, and the attempt waits.
+          expect(state.attempt.taken, where).toBeUndefined();
+          expect(state.enrollment?.enrollment ?? null, where).toBe(kind === 'none' ? null : 'before');
+          expect(state.machineKey?.keyId ?? null, where).toBe(kind === 'none' ? null : s.oldId);
+          expect(Object.keys(state.ledger?.grants ?? {}), where).toHaveLength(kind === 'none' ? 0 : 1);
+        }
+      }
+    }
+    expect(stops).toBeGreaterThan(10);
+  });
+});
+
+describe('an attempt', () => {
+  it('is taken in the step that adopts the state listing it, and by no other state', async () => {
+    const s = await scene('same');
+    const machine = await machineOn(s.dir);
+    expect(listsAttempt(s.chain[1].state, s.file, s.newKey.pub)).toBe(false);
+    let atAdoption: string | undefined;
+    machine.org.onAdopted(() => (atAdoption = machine.state.machineKey?.keyId));
+    await machine.org.adopt([s.listed], []);
+    expect(atAdoption).toBe(s.newId);
+    expect(machine.switched).toEqual([s.newKey.pub]);
+    expect(machine.state.attempt).toBeNull();
+  });
+
+  it('is never ended by silence, however old; past its time a refused credential ends it', async () => {
+    const s = await scene('none');
+    const state = EndpointState.open(s.dir);
+    let now = Date.now();
+    let answer: () => Promise<Response> = () => Promise.reject(new Error('unreachable'));
+    const org = new EndpointOrg(state, { log: () => {} });
+    const attempt = new HeldAttempt({ state, org, deps: { fetch: () => answer(), sleep: async () => {}, now: () => now }, log: () => {}, hold: () => () => {}, switched: () => {}, recordsMoved: () => {}, interrupted: () => {} });
+    await attempt.restore();
+    now += 40 * 86_400_000;
+    expect(await attempt.look()).toBe('unknown');
+    answer = async () => new Response(null, { status: 503 });
+    expect(await attempt.look()).toBe('unknown');
+    now -= 40 * 86_400_000;
+    answer = async () => Response.json({ error: 'not-enrolled' }, { status: 403 });
+    expect(await attempt.look()).toBe('unknown'); // in its time: a hub rolled back refuses it too
+    now += 26 * 3_600_000;
+    expect(await attempt.look()).toBe('ended');
+    expect(fs.existsSync(join(s.dir, 'attempt.json'))).toBe(false);
+    attempt.stop();
+  });
+
+  it('a write of the change that fails under a running machine: nothing speaks for it until a later look has finished the change', async () => {
+    for (const name of ['setMachineKey', 'setLedger', 'setEnrollment', 'removeAttempt', 'setAttempt'] as const) {
+      const s = await scene('same');
+      const machine = await machineOn(s.dir);
+      const real = (machine.state[name] as (...args: unknown[]) => unknown).bind(machine.state);
+      let full = true;
+      Object.defineProperty(machine.state, name, {
+        value: (...args: unknown[]) => {
+          if (full) throw new Error('no space left on device');
+          return real(...args);
+        },
+      });
+      await machine.org.adopt([s.listed], []);
+      expect([machine.interrupted, machine.switched], name).toEqual([['interrupted'], []]);
+      expect(await machine.attempt.look(), name).toBe('unknown');
+      expect(await machine.attempt.giveUp(), name).toBe('unknown'); // past taking back
+      full = false;
+      expect(await machine.attempt.look(), name).toBe('taken');
+      machine.attempt.stop();
+      expect([machine.interrupted, machine.switched], name).toEqual([['interrupted'], [s.newKey.pub]]);
+      expect(machine.resumed, name).toEqual([s.newKey.pub]); // what follows from the head is done again
+      expect(machine.state.enrollment, name).toMatchObject({ enrollment: 'attempt' });
+      expect(Object.keys(machine.state.ledger!.grants), name).toHaveLength(1);
+      expect(keysOnDisk(s.dir), name).toEqual([s.newId]);
+    }
+  });
+
+  it('is looked at often at first, and seldom later', () => {
+    expect([0, 11, 61].map((m) => lookEvery(m * 60_000))).toEqual([3000, 60_000, 600_000]);
+  });
+});

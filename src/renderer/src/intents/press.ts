@@ -28,11 +28,12 @@ import { lessFiles, wordsIn, type IntentWords } from './words';
 /** One message on its way, as what decides how it goes sees it. */
 export interface Press {
   readonly id: string;
+  readonly less?: boolean; // a new press of the words whose files already went
   readonly conversation: string | null; // the engine session it was pressed in: it goes to no other
   gone(): boolean; // the person took it back, or another press has it: nothing more of it may go
   start(): Promise<boolean>; // before a file goes into the session by itself; false: it was taken back
   left(text: string): void; // its files are in, and gone from the message: this text is left to go
-  send<N extends IntentSend>(name: N, input: CommandInput<N>): Promise<CommandResult<N>>;
+  send<N extends IntentSend>(name: N, input: CommandInput<N>, caption?: string | null): Promise<CommandResult<N>>;
 }
 export type Go = (press: Press) => Promise<HumanPromptResult>;
 
@@ -81,7 +82,7 @@ function takeTurn(to: AppSessionId): { before: Promise<void>; over(): void } {
 
 interface Way { take(): void; taken(): boolean; answer(result: HumanPromptResult, error?: unknown): void }
 
-async function run(client: MawsBridge, one: { id: string; press: number }, input: Pick<PressInput, 'to' | 'conversation' | 'box'> & { resume?: true | undefined }, go: Go, way: Way): Promise<void> {
+async function run(client: MawsBridge, one: { id: string; press: number }, input: Pick<PressInput, 'to' | 'conversation' | 'box'> & { less?: boolean; resume?: true | undefined }, go: Go, way: Way): Promise<void> {
   const { id } = one;
   const turn = takeTurn(input.to);
   let handed = false;
@@ -92,6 +93,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
   const press: Press = {
     id,
     conversation: input.conversation,
+    less: input.less ?? false,
     gone: () => {
       const held = intentOf(id);
       // one that may have arrived before is not dropped when it is taken back: it says so again
@@ -107,13 +109,21 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
       const words = held === undefined ? null : wordsIn(held);
       if (words !== null) void tellWords(client, id, { ...lessFiles(words, text), less: true });
     },
-    async send(name, asked) {
+    async send(name, asked, caption) {
+      // Remote media goes under this press too. Main needs the words before committing, even if this window reloads.
+      const held = intentOf(id);
+      const words = caption == null || held === undefined ? null : wordsIn(held);
+      const remaining = caption == null || words === null ? null : lessFiles(words, caption);
       handed = true;
-      // RW10 G2: the person said to start what was stopped there
-      const sent = client.invoke('intent.send', { ...one, name, input: asked, ...(input.resume && { resume: true as const }) });
-      turn.over();
+      // `resume` (RW10 G2): the person said to start what was stopped there
+      const sent = client.invoke('intent.send', { ...one, name, input: asked, ...(name === 'laneA.media' && { remaining }), ...(input.resume && { resume: true as const }) });
+      if (name !== 'laneA.media') turn.over(); // the caption keeps this turn
       const answered = await sent;
       const result = (answered.ok ? answered.value : answered) as CommandResult<typeof name>;
+      if (name === 'laneA.media' && remaining !== null && result.ok && (result.value as { state?: string }).state === 'done') {
+        handed = false; // the caption has not gone
+        less = true;
+      }
       unknown = unsure(result);
       theirs = reasonIn(result);
       stopped = !result.ok && (result.error.issues as { refusal?: unknown } | null | undefined)?.refusal === STOPPED_THERE;
@@ -221,4 +231,4 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
 
 /** Send again: main gave this window the message as a new press (`intent.again`); its line stands. */
 export const pressAgain = (client: MawsBridge, intent: Intent, conversation: string | null, go: Go, box: PressedBox, resume?: true): Promise<void> =>
-  run(client, { id: intent.id, press: intent.press }, { to: intent.to as AppSessionId, conversation, box, resume }, go, { take: () => {}, taken: () => true, answer: () => {} });
+  run(client, { id: intent.id, press: intent.press }, { to: intent.to as AppSessionId, conversation, box, less: intent.less, resume }, go, { take: () => {}, taken: () => true, answer: () => {} });
