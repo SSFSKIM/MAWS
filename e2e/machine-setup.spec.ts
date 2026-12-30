@@ -626,7 +626,7 @@ test(`a plugin is added on this Mac and ${NAME} on one press, its page says who 
   const has = (side: PluginCliStub, name: string) => side.state().installed.some(({ id }) => id === `${name}@claude-plugins-official`);
   const card = async (within: Locator, name: string) => {
     await within.getByRole('searchbox', { name: 'Search all sources' }).fill(name);
-    const found = within.locator(`[data-catalog-grid] [data-catalog-card="https://github.com/${REPO}#plugins/${name}"]`);
+    const found = within.locator(`[data-catalog-grid] [data-catalog-card][data-install-name="${name}"][data-install-marketplace="claude-plugins-official"]`);
     await expect(found).toBeVisible({ timeout: 60_000 });
     return found;
   };
