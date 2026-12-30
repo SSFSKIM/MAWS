@@ -159,6 +159,7 @@ export interface Settling { id: AttentionId; call: ToolUseId | null; agentId: Ag
  * store, and desk web bundles the rows. */
 export interface AnswerPort {
   send(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<CommandResult<'session.answer'>>; // RW1: `presented`, the event answered
+  latePermission?(item: AttentionItem, answer: Extract<RequestAnswer, { kind: 'permission' }>, presented?: EventId | null): void;
   terminalOnly(item: AttentionItem): boolean; // a request the terminal alone answers now: answered elsewhere puts it back to pending
   reload(item: AttentionItem): void; // RW1: reads the item's request again (`loadRequest` with the card's client)
   // RW1: what a card says of an answer unsettled past ANSWER_CONFIRM_MS, for a lane B session on another machine; null: no such bound
@@ -738,6 +739,11 @@ export function createAttentionStore() {
           } else if (outcome === 'not_pending') {
             if (answerPort.terminalOnly(item)) write(null); // P5 O9 M6: the terminal's to answer, still pending
             else {
+              // RW12: the feed can remove a permission before its losing press
+              // returns. There is then no card left to show the delivery.
+              if (stayed && !owns() && item.kind === 'permission' && answer.kind === 'permission' && !isTerminals(item) && !closed.has(item.id)) {
+                answerPort.latePermission?.(item, answer, presented);
+              }
               // decisions 8a and 8b: the question's or plan's row says so past the card's two seconds, until its own
               // answers or outcome arrive; a receipt already held (a settlement's own words, an answer, a dismissal)
               // says more and stays

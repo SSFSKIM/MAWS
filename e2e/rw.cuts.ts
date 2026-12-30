@@ -88,10 +88,14 @@ async function controls(stage: TwoMachines) {
     // Count a drawn frame, not a hidden text node or merely an IPC refusal.
     const clients = [c.page, stage.page];
     const notices = await Promise.all(clients.map(page => page.evaluateHandle(() => {
-      const witness = { late: false, done: false };
+      const witness = { late: '', done: false };
       const next = () => {
-        witness.late ||= /Answered elsewhere|Not answered:|already answered/i.test(document.body.innerText);
-        if (!witness.done && !witness.late) requestAnimationFrame(next);
+        const visible = document.querySelector<HTMLElement>('[data-region="main"] [data-request-end] [role="status"]');
+        if (visible?.offsetHeight) {
+          const words = visible.innerText.match(/Answered elsewhere(?:: (Allowed|Denied))?/);
+          if (words) witness.late = words[1] ?? 'already answered';
+        }
+        if (!witness.done) requestAnimationFrame(next);
       };
       requestAnimationFrame(next);
       return witness;
@@ -131,9 +135,10 @@ async function controls(stage: TwoMachines) {
       await expect(approve(page)).toHaveCount(0);
       await expect(main(page).getByText('RW settled').last()).toBeVisible(within);
     }
+    const decision = winner === 0 ? 'Allowed' : 'Denied';
+    await expect.configure({ soft: true }).poll(() => notices[1 - winner].evaluate(w => w.late), 'the losing window said which answer won').toBe(decision);
     const told = await Promise.all(notices.map(n => n.evaluate(w => { w.done = true; return w.late; })));
     console.log('RW12 answers:', late ? 'late' : 'race', decisions[0], 'once; other refused', result[1 - winner].refused, 'visible:', told[1 - winner]);
-    expect.soft(told[1 - winner], 'the losing window said that its answer was late').toBe(true);
   });
   const s = await stage.appSession(5);
   await open(stage, s);

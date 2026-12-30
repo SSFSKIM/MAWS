@@ -93,6 +93,7 @@ function scene() {
   events = b.events;
   for (const event of [asked, prompt, second]) requests.set(event.requestId, event);
   return {
+    b,
     question: itemFor(asked as RequestEvent, APP, { summary: 'Which colour?' }),
     prompt: itemFor(prompt as RequestEvent, APP, { summary: 'Bash: make check' }),
     second: itemFor(second as RequestEvent, APP, { summary: 'Bash: make lint' }),
@@ -268,6 +269,28 @@ describe('the call that waits, on its own row', () => {
     await waitFor(() => expect(cell('b1')!.hasAttribute('data-waiting')).toBe(false));
     expect(cell('b1')!.dataset.status).toBe('running');
   });
+});
+
+// RW12: the feed can remove the permission before the second window hears that its press lost.
+it.each(['allow', 'deny', 'unseen'] as const)('keeps a late Deny visible only when it can matter (winner: %s)', async (winner) => {
+  const { b, prompt } = scene();
+  // The transcript may be ahead of the list that still invites this press.
+  if (winner !== 'unseen') {
+    b.emit('permission.resolved', {
+      requestId: request('rp'), toolUseId: tool('b1'), behavior: winner, message: null, updatedInput: null, updatedPermissions: [], resolvedBy: 'user',
+    });
+  }
+  await mount([{ ...prompt, id: at(prompt.id) }]);
+  fireEvent.click(await within(end()!).findByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(answered()).toHaveLength(1));
+  list([]);
+  await waitFor(() => expect(end()).toBeNull());
+  await act(() => fake.reply('session.answer', { outcome: 'not_pending' }));
+  if (winner === 'deny') return expect(end()).toBeNull();
+  await waitFor(() => expect(end()?.querySelector('[data-settling]')?.textContent).toBe(
+    'Bash: make check · Answered elsewhere' + (winner === 'allow' ? ': Allowed' : ''),
+  ));
+  expect(end()?.querySelector('button')).toBeNull();
 });
 
 // Decision 8a: a delivery that ends as answered elsewhere while its item is still listed
