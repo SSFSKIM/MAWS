@@ -207,6 +207,7 @@ for (const carrier of ['direct', 'relay'] as const) {
         await expect(panel().locator('[data-side-chip]')).toHaveCount(2, { timeout: 30_000 });
         await panel().locator(`[data-side-chip="${addressOf(b.ref, thread)}"]`).click();
         await quoting(expect(threadIn(thread).getByText(WHOLE)).toBeVisible({ timeout: 60_000 }), said);
+        await quoting(expect(threadIn(thread).locator('[data-chip="anchor"]').first()).toBeVisible({ timeout: 60_000 }), said); // B's own word, past the copy kept here
         await picture('again');
         await hideSideColumn(page);
         await expect.poll(async () => [await held(thread), await held(taken)], { timeout: LINGER_MS + 20_000 }).toEqual([false, false]);
