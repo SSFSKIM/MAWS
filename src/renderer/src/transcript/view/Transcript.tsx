@@ -134,6 +134,8 @@ export interface TranscriptListHandle {
   // RW10 G13: the row's `edge` put back `y` px under the scroller's top, what is drawn around it measured, before the
   // screen is; false where the list has no such row. Not to be called in a commit
   putBack?(rowId: string, y: number, edge: 'top' | 'bottom'): boolean;
+  /** RW10 G13: what stands over the list in its pane, in px, as the rows were last kept on screen through it (`keepOnScreen`). */
+  above?(): number;
   // UX wave U3b, landing 2 (M7; Interfaces §G): the index in the drawn list of the first row whose box reaches below the
   // pane's top inset, -1 for an empty list; the visible band in viewport coordinates (under the top inset, above the
   // list's bottom edge); and the pixels at the pane's top that an overlay covers, under which a jump to `start` lands
@@ -865,6 +867,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     get scrollElement() {
       return scrollRef.current;
     },
+    above: () => above.current,
     putBack: (rowId, y, edge) => {
       const element = scrollRef.current;
       return element !== null && broughtTo(element, rowId, element.getBoundingClientRect().top + y, edge) !== null;

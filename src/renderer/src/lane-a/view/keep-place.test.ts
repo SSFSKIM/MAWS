@@ -29,6 +29,7 @@ function scene() {
   scroller.append(row);
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 500 }) as DOMRect;
   let height = 50;
+  let above = 0;
   row.getBoundingClientRect = () => ({ top: y, bottom: y + height }) as DOMRect;
   scroller.scrollBy = vi.fn((to: ScrollToOptions) => {
     y -= to.top ?? 0;
@@ -42,13 +43,18 @@ function scene() {
       requestAnimationFrame(() => requestAnimationFrame(() => void (y = 0)));
     });
   });
-  const handle = { scrollElement: scroller, following: false, scrollToEnd: vi.fn(), scrollToIndex } as unknown as TranscriptListHandle;
+  const handle = { scrollElement: scroller, following: false, scrollToEnd: vi.fn(), scrollToIndex, above: () => above } as unknown as TranscriptListHandle;
   const list = { current: handle };
   const initial = rowsOf('time:turn:e1', KEPT);
   const view = renderHook(({ rows, loading, grew, revision }: { rows: Row[]; loading: boolean; grew?: boolean; revision?: number }) => useKeepPlaceThroughOlderRows(list, rows, loading, (id) => rows.findIndex((r) => r.id === id), grew, revision), {
     initialProps: { rows: initial, loading: false } as { rows: Row[]; loading: boolean; grew?: boolean; revision?: number },
   });
-  return { view, initial, row, scroller, handle, at: () => y, moveTo: (to: number) => void (y = to), grow: (to: number) => void (height = to) };
+  return { view, initial, row, scroller, handle, at: () => y, moveTo: (to: number) => void (y = to), grow: (to: number) => void (height = to),
+    // A line over the list comes or goes: the list's top moves, and the list scrolls so that its rows stay on screen
+    line: (to: number) => {
+      y -= to - above;
+      above = to;
+    } };
 }
 
 describe('the reader’s place through an older page', () => {
@@ -103,6 +109,30 @@ describe('the reader’s place through an older page', () => {
     s.view.rerender({ rows: s.initial, loading: false, revision: 1 }); // the source has it; the store installs it later
     s.moveTo(400);
     s.view.rerender({ rows: rowsOf('time:turn:u1', 'user:u1', KEPT), loading: false, revision: 1 });
+    expect(s.at()).toBe(100);
+  });
+
+  it('a line over the list that goes while the place is held leaves the row where it was on screen', async () => {
+    const s = scene();
+    s.line(31); // the link is down
+    s.scroller.dispatchEvent(new Event('scroll'));
+    expect(s.at()).toBe(69);
+    s.view.rerender({ rows: s.initial, loading: false, revision: 1 });
+    s.moveTo(400);
+    s.view.rerender({ rows: rowsOf('user:u1', KEPT), loading: false, revision: 1 }); // up again: the key told anew
+    await frames(1);
+    expect(s.at()).toBe(69);
+    s.line(0);
+    await frames(6);
+    expect(s.at()).toBe(100);
+  });
+
+  it('nor does one that goes between the answer and its rows move it', () => {
+    const s = scene();
+    s.line(31);
+    s.view.rerender({ rows: s.initial, loading: false, revision: 1 });
+    s.line(0);
+    s.view.rerender({ rows: rowsOf('user:u1', KEPT), loading: false, revision: 1 });
     expect(s.at()).toBe(100);
   });
 
