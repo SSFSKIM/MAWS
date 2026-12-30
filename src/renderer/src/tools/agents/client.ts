@@ -71,7 +71,7 @@ function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
       // main holds another machine's; what came since a row of one of this Mac's is less than the launch
       if (afterSeq === null || machineOf(appSessionId) !== bridge.localMachine) {
         let opened: { events: SessionEvent[]; launchId: string } | null = null;
-        if (await openLaunch(bridge, appSessionId, (launch) => (opened = { events: eventsOf(launch), launchId: launch.part?.launchId ?? launch.opening!.launchId })) && opened !== null) return { ...(opened as { events: SessionEvent[]; launchId: string }), lastSeq: null };
+        if (await openLaunch(bridge, appSessionId, (launch) => (opened = { events: eventsOf(launch), launchId: launch.part === undefined ? launch.of.launchId : launch.part.launchId })) && opened !== null) return { ...(opened as { events: SessionEvent[]; launchId: string }), lastSeq: null };
       }
       const read = await readSince(bridge, appSessionId, afterSeq);
       if (read.is !== 'read') throw new Error(read.is === 'failed' ? read.why : 'the session’s launch is gone');

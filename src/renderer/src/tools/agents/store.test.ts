@@ -82,6 +82,16 @@ describe('task graph store', () => {
       expect(entry()).toMatchObject({ phase: 'live', lastSeq: 3 });
     });
 
+    it('starts over from a history that has all of it, where its place is lost and no opening is to be had', async () => {
+      setStatus(live());
+      store.getState().watch(A);
+      await snapshot([event('subagent.started', { taskId: 'gone' }, { seq: 2 })], 2);
+      fake.lost('A');
+      await snapshot([event('subagent.started', { taskId: 'a' }, { seq: 2 })], 5);
+      expect([...graph().tasks.keys()]).toEqual(['a']);
+      expect(entry()).toMatchObject({ phase: 'live', lastSeq: 5 });
+    });
+
     it('keeps its place where a history doesn’t cover what was asked', async () => {
       setStatus(live());
       store.getState().watch(A);
