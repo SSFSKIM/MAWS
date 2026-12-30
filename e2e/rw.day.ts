@@ -211,10 +211,25 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         const old = await status();
         expect(old.state).toBe('ready');
         expect(old.pid).toBeGreaterThan(1);
+        // During adoption an engine can be seen briefly as a foreign holder. A remote viewer
+        // cannot take it over. Press the actual button if it appears, and time that interval.
+        const custody = await page.evaluateHandle(() => {
+          const reading = { start: 0, end: 0, disabled: false, captured: false };
+          const watch = new MutationObserver(() => {
+            const button = [...document.querySelectorAll('button')].find(el => el.textContent === 'Take over here' && el.getClientRects().length > 0);
+            if (button && !reading.start) {
+              reading.start = performance.now();
+              reading.disabled = button.getAttribute('aria-disabled') === 'true';
+              if (reading.disabled) reading.captured = !button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            }
+            if (!button && reading.start && !reading.end) reading.end = performance.now();
+          });
+          watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+          return { reading, stop: () => watch.disconnect() };
+        });
         process.kill(old.pid, 'SIGKILL');
         await expect.poll(async () => { const s = await status(); return s.pid !== old.pid && s.state === 'ready'; }, budget).toBe(true);
         await shoot('06-recovering');
-        console.log('RW_DAY adopted', JSON.stringify(await b.request('daemon.status')).match(/"sessionHosts":.+?"adopted":\d+,"failed":\d+/)?.[0]?.slice(-160));
         await expect.poll(async () => (await b.request<{ appSessionId: string }[]>('engine.sessions')).some(s => s.appSessionId === app.id), budget).toBe(true);
         await expect(main(page).locator('[data-link-phase]:visible')).toHaveCount(0, budget);
         await expect(primary(page)).toHaveText('Stop', budget);
@@ -223,6 +238,13 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         await expect.poll(() => stage.reached(app, 'stop'), budget).toBe(1);
         await expect.poll(() => stage.running(app), budget).toBe(false);
         expect(stage.reached(app, 'launch')).toBe(1);
+        await expect(page.getByRole('button', { name: 'Take over here' })).toHaveCount(0, budget);
+        const held = await custody.evaluate(({ reading, stop }) => { stop(); return reading; });
+        if (held.start) {
+          expect(held).toMatchObject({ disabled: true, captured: true });
+          expect(held.end).toBeGreaterThan(held.start);
+          console.log('RW_DAY takeover disabled and press swallowed for', Math.round(held.end - held.start), 'ms');
+        }
         await shoot('07-engine-back');
 
         await open(terminal);
