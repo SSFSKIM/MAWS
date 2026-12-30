@@ -571,10 +571,10 @@ export async function item8(scene: Scene, report: ItemReport): Promise<void> {
       });
       await report.check('8', 'a spawn by a member without the machine’s `spawn` right', async () => refusedAs(theirs, theirs.device.action({ machine: scene.ref, action: 'sminos.spawn', args: { checkout: scene.laneA.checkout, brief: 'o10-m11: refused' } }), 'grade'));
       await report.check('8', 'the machine’s content-free reads, for any member', async () => {
-        const status = await theirs.call('daemon.status', null);
+        const said = await theirs.call('machine.check', null);
         const listings = await theirs.call('endpoint.listings', {});
-        if (!status.ok || !listings.ok) throw new Error(`daemon.status ${status.ok ? 'ok' : status.code}, endpoint.listings ${listings.ok ? 'ok' : listings.code}`);
-        return 'daemon.status and endpoint.listings answered';
+        if (!said.ok || !listings.ok) throw new Error(`machine.check ${said.ok ? 'ok' : said.code}, endpoint.listings ${listings.ok ? 'ok' : listings.code}`);
+        return 'machine.check and endpoint.listings answered';
       });
     } else for (const check of ['a `view` read on a session the member holds nothing on', 'acts refused below their grades', 'the machine’s reads for any member']) report.add('8', 'skip', check, 'no second member in this run');
     await report.check('8', 'an owner’s spawn needs step-up', async () => {

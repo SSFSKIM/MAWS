@@ -189,7 +189,9 @@ export class Subscription implements StreamSource {
   }
 
   /** RW7 (X6): what opens a view that is not on screen, to its first ready mark, and its state go with the bulk; what happens in it later, and all of one that is, does not. */
+  // RW11 H1: what the machine says of itself fits one frame and goes at once: it waits here, where it can be taken back, and nowhere behind
   get sendAs(): SendAs {
+    if (this.message.feed === 'machine') return { flow: `sub:${this.id}`, as: 'live' };
     return { flow: `sub:${this.id}`, as: this.message.as === 'bulk' && (!this.#opened || this.#out[0]?.message.t === 'snap') ? 'bulk' : 'live', stream: true };
   }
 

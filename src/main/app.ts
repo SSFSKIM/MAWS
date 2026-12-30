@@ -574,7 +574,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     record: recordAct, // RW6
     remote: (ref) => machines.remote(ref),
     onRemote: (listener) => machines.onRemote(listener),
-    emit: (machine, name, payload) => void emitFrom(machine, name, payload),
+    emit: (machine, name, payload) => {
+      emitFrom(machine, name, payload);
+      machines.heard(machine, name, payload); // RW11 H1
+    },
     stated,
     kept,
     artifactMachines, // P5 O7 M5a: which machine an artifact is on, written by the adapter alone
@@ -791,6 +794,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     now: () => Date.now(),
     log: keptLog,
   });
+  machines.followSaid({ bound: (machine) => keptHere.bound(machine), boundAt: (machine) => keptHere.boundAt(machine), onBound: (listener) => keptHere.onChange(listener) }); // RW11 H1
   // RW5: the copies of recent conversations there (src/main/sessions/saved.ts); what waits to be written is, at a quit
   const savedCopies = createSavedCopies({
     kept: keptHere,

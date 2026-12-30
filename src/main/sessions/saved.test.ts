@@ -31,7 +31,7 @@ class Rule {
   kept(disk: KeptDisk): Kept {
     return {
       store: memoryStore(disk)({ stands: this.stands, lost: (header: KeptHeader) => this.losses.tell(header), now: () => Date.now() } as never),
-      under: () => this.under, forWait: () => 'no-copy', stands: this.stands, mine: () => this.mine,
+      under: () => this.under, forWait: () => 'no-copy', stands: this.stands, mine: () => this.mine, bound: () => ({ is: 'unread' }), boundAt: () => null,
       follow: ({ session }) => (this.followed.push(session), () => void this.followed.splice(this.followed.indexOf(session), 1)),
       heard: () => true, onChange: this.changes.on, onLost: this.losses.on, onCleared: this.clears.on, stop() {},
     };
