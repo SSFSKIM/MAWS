@@ -10,7 +10,8 @@ import type { AskCancelReason } from '@shared/maws/ask'; // E1
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools'; // E1
 // E3 start
 import type { Anchor, AnchorKind } from '@shared/anchor/anchor';
-import type { Destination } from '@shared/anchor/message';
+import type { AnchorFrame, Attachment, UserComment } from '@shared/transcript/user-text';
+export type { AnchorFrame, Attachment, UserComment } from '@shared/transcript/user-text';
 import type { AppSessionId } from '@shared/graph/ids';
 // E3 end
 import type { ListingSection } from './agent-listing'; // E7
@@ -42,21 +43,6 @@ export interface ToolClassification {
   startsGroup: boolean; // a new group begins here even though the previous cell was groupable
   safeguard: SafeguardVerdict;
   humanDecision: boolean; // a permission.requested for this tool use was resolved by the human ('user')
-}
-
-// E11 (scale-review C scalpel-2#1): the framing X10's parse took off an anchored prompt besides its anchor: where the
-// comment went (null for a `/btw` promotion, which has no lead) and whether its lead announced a screenshot.
-export interface AnchorFrame {
-  destination: Destination | null;
-  screenshot: boolean;
-}
-
-// UX wave U5a (Interfaces §H, decision 13): one comment of a message that carried several, in the order made; `attachment`
-// is the index in the row's `attachments` of the screenshot its lead announced, when every announced one can be paired
-export interface UserComment {
-  anchor: Anchor;
-  text: string;
-  attachment?: number;
 }
 
 export interface RowBase {
@@ -323,14 +309,6 @@ export interface SheetRowLine {
   outcome: { how: 'answered'; receipt: string; receiptCut?: true } | { how: 'dismissed' } | { how: 'withdrawn' } | null;
 }
 
-export interface Attachment {
-  kind: 'image' | 'file' | 'text';
-  name: string;
-  bytes: number | null;
-  dataUrl: string | null;
-  mediaType: string | null;
-  text: string | null; // the content of a `text` attachment (pasted content, *Pasted content* under Derivation), null otherwise
-}
 export interface ChangedLines {
   added: number;
   removed: number;
