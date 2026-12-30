@@ -20,6 +20,7 @@ export const SIDEBAR = {
   since: (when: string | null) => (when === null ? '' : ` since ${when}`), // after it, of one that has been silent for long
   haveNotReported: (machines: number) => `${machines} machines haven’t reported`,
   updateToHear: (machines: readonly string[]) => `Update MAWS on ${new Intl.ListFormat('en', { type: 'conjunction' }).format(machines)} to see what ${machines.length === 1 ? 'its' : 'their'} terminals ask`,
+  nothingBut: (silent: string, here: boolean) => `Nothing ${here ? 'else needs' : 'needs'} you, but ${silent}.`, // the jump key's, `here` where the session in front waits
   listedSoon: 'Listed when the pointer leaves.', // as long as `nothing`, whose line it takes: no row moves
   reconnecting: 'Reconnecting to this Mac’s sessions…',
   draft: (title: string) => `${title}, not sent yet`, // its row's name
