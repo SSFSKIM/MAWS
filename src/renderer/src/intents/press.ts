@@ -45,6 +45,7 @@ export interface PressedBox {
   back(): void; // takes the words again: a card holds the message, which no line can say
 }
 export interface PressInput {
+  pressedAt?: number;
   id?: string; // RW9 F6: the id its chat's start was written down with; else one of its own
   to: AppSessionId;
   words: IntentWords;
@@ -185,7 +186,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
 /** The person sends these words to the session: `go` says how. */
 export function press(client: MawsBridge, input: PressInput, go: Go): Promise<PressAnswer> {
   const id = input.id ?? crypto.randomUUID();
-  const pressedAt = Date.now();
+  const pressedAt = input.pressedAt ?? Date.now();
   pressHere(id);
   const { to, words, conversation, draft, after = false, files = false } = input;
   const begun = client.invoke('intent.begin', { id, to, pressedAt, conversation, draft: draft?.version ?? null, stored: draft?.stored ?? false, after, files, rows: rowsGiven(to), ...words });

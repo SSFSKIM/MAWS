@@ -16,7 +16,7 @@ import type { HumanPromptOptions } from '../composer/submit/send-human-prompt';
 import { boxWords, withoutFiles, type BoxDoc } from './box-words';
 
 /** How a message from outside a box was sent, less what only its caller holds. */
-export type SentOptions = Omit<HumanPromptOptions, 'press' | 'current' | 'precheck' | 'uploads'>;
+export type SentOptions = Omit<HumanPromptOptions, 'press' | 'pressedAt' | 'current' | 'precheck' | 'uploads'>;
 /** A composer's document; or content some other place sent, sent again as it was. */
 export type IntentDoc = BoxDoc | { from: 'content'; content: SendContent; options: SentOptions };
 export interface IntentWords {

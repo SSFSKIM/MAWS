@@ -154,7 +154,7 @@ export async function sendToSession(appSessionId: AppSessionId, content: SendCon
   const media = typeof content !== 'string' && content.some((block) => block.type !== 'text');
   // Bind remote media before waiting for main or a previous press. A comment may already have waited for its screenshot.
   const bound = shown === undefined && media && isRemoteLaneA(appSessionId) ? sessionControls(appSessionId, client) : shown;
-  const answer = await press(client, { to: appSessionId, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: media && (bound !== undefined || drivenByBridge(appSessionId)) }, portSends(client, appSessionId, content, options, media ? bound : undefined));
+  const answer = await press(client, { to: appSessionId, pressedAt: options.pressedAt, words: contentWords(content, options), conversation: conversationOf(appSessionId), draft: null, after: options.when === 'after', files: media && (bound !== undefined || drivenByBridge(appSessionId)) }, portSends(client, appSessionId, content, options, media ? bound : undefined));
   if (answer.line !== null) return { disposition: 'unconfirmed', started: false, intent: answer.line };
   if (answer.error !== undefined) throw answer.error;
   return answer.result;

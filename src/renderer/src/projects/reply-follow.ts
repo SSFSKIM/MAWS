@@ -5,6 +5,8 @@
 // the machine then says closes it, in its words.
 import { useEffect, useRef, type FocusEvent } from 'react';
 import { create } from 'zustand';
+import { plainWaitedText } from '@shared/sessions/waited';
+import { catchingUpWords } from '@shared/machine/view-words';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
@@ -69,22 +71,22 @@ export function followToReply(id: AppSessionId): () => void {
 /** Whether what the session takes is known here now: `remote.session` has said since it was last followed. */
 const known = (state: ReturnType<typeof remoteLaneBStateOf>): boolean => state !== null && state.stream !== 'opening' && state.stream !== 'ended';
 const heard = (bridge: LaneAState['bridge'] | undefined): boolean => bridge !== undefined && bridge !== 'starting';
-const settled = (id: AppSessionId): boolean =>
-  accessGone(id) !== null || (isRemoteLaneA(id) ? heard(useLaneA.getState().states.get(id)?.bridge) : known(remoteLaneBStateOf(id)) && useSessions.getState().records.has(id));
+// A reopened terminal can report a live bridge just before it vouches for the view. Wait for that
+// same launch to finish catching up, not for an offline machine, a replacement or a refused command.
+const terminalOf = (id: AppSessionId) => useLaneA.getState().states.get(id);
 
 /** Once it is known how the session stands: null; else, in words, that its machine did not say. */
-async function reached(id: AppSessionId): Promise<string | null> {
+async function reached(id: AppSessionId, settled: () => boolean, until: number): Promise<string | null> {
   if (!isRemoteLaneA(id) && !isRemoteLaneB(id)) return null;
-  const until = performance.now() + REACH_MS;
   await Promise.race([saying, new Promise((resolve) => setTimeout(resolve, REACH_MS))]);
-  if (performance.now() < until && settled(id)) return null;
+  if (performance.now() < until && settled()) return null;
   return new Promise((resolve) => {
     const end = (words: string | null) => {
       clearTimeout(timer);
       for (const off of offs) off();
       resolve(words);
     };
-    const look = () => settled(id) && end(null);
+    const look = () => settled() && end(null);
     const timer = setTimeout(() => end(STATUS.notReached(remoteMachineName(id))), Math.max(0, until - performance.now()));
     const offs = [useRemoteLaneB.subscribe(look), useSessions.subscribe(look), useLaneA.subscribe(look)];
   });
@@ -94,11 +96,25 @@ async function reached(id: AppSessionId): Promise<string | null> {
 export async function sendReplyTo(id: AppSessionId, words: string, theirs: () => boolean = () => true): Promise<HumanPromptResult> {
   const done = followToReply(id);
   try {
-    const why = await reached(id);
+    const pressedAt = Date.now();
+    const until = performance.now() + REACH_MS;
+    let launch: string | null = null;
+    const ready = () => {
+      if (accessGone(id) !== null) return true;
+      if (!isRemoteLaneA(id)) return known(remoteLaneBStateOf(id)) && useSessions.getState().records.has(id);
+      const state = terminalOf(id);
+      if (!state || !heard(state.bridge)) return false;
+      if (!state.launch || state.link?.reason !== catchingUpWords(remoteMachineName(id)) || !plainWaitedText(words)) return true;
+      launch ??= state.launch;
+      return launch !== state.launch;
+    };
+    ready(); // capture a launch already shown before yielding to an update
+    const why = await reached(id, ready, until);
     if (why !== null) return { disposition: 'refused', started: false, reason: why };
-    if (!theirs()) return { disposition: 'refused', started: false, reason: STATUS.notSent };
+    const current = () => Date.now() - pressedAt < REACH_MS && performance.now() < until && isRemoteLaneA(id) && terminalOf(id)?.launch === launch;
+    if (!theirs() || (launch !== null && !current())) return { disposition: 'refused', started: false, reason: STATUS.notSent };
     // UX wave U1c: the one-writer rule (shared/engine/grant.ts `neutraliseGrant`), its last step on what goes out
-    return await sendToSession(id, neutraliseGrant(words), { origin: 'reply' });
+    return await sendToSession(id, neutraliseGrant(words), { origin: 'reply', ...(launch !== null && { current, pressedAt }) });
   } finally {
     done();
   }

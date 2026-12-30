@@ -11,6 +11,9 @@ import { ipc } from '../ipc/client';
 import { forgetUnsent } from '../lane-b/access-forget';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { remoteSessionState } from '../lane-b/test-support/remote-session';
+import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
+import { laneAState } from '../lane-a/test-support/lane-a-state';
+import { catchingUpWords } from '@shared/machine/view-words';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
@@ -92,6 +95,34 @@ describe('what is followed for a reply', () => {
     await sent;
     expect(fake.invoked('session.send')).toEqual([]);
     expect(takeReply(A)).toBe('Go on');
+  });
+
+  it.each(['current', 'late', 'replaced'])('a terminal still catching up when Enter was pressed: %s', async (end) => {
+    const id = far('eng-1');
+    useSessions.setState({ listed: new Map([[id, { ...remoteRow(OTHER_MACHINE, 'eng-1', { lane: 'A', availability: 'foreign_held' }), appId: id }]]) });
+    const link = { state: 'up', carrier: 'relay', member: 'member-1', clientClass: 'native-mac', refusal: null } as const;
+    try {
+      applyLaneAState(id, laneAState(id, { link: { ...link, rights: [], reason: catchingUpWords('Studio') } }));
+      writeReply(id, 'Go on');
+      const pressedAt = Date.now();
+      const sent = sendReply(id);
+      await vi.advanceTimersByTimeAsync(end === 'late' ? REACH_MS + 1 : 100);
+      expect(fake.invoked('laneA.send')).toEqual([]);
+      applyLaneAState(id, laneAState(id, { launch: end === 'replaced' ? 'next' : 'launch-1', link: { ...link, rights: [], reason: null } }));
+      await vi.advanceTimersByTimeAsync(100);
+      if (end === 'current') {
+        expect(fake.invoked('intent.begin')).toMatchObject([{ pressedAt }]);
+        expect(fake.invoked('laneA.send')).toMatchObject([{ shown: 'launch-1', text: 'Go on' }]);
+        void fake.reply('laneA.send', { key: 'sent', state: 'entered', uuid: 'entry' });
+      } else {
+        expect(fake.invoked('laneA.send')).toEqual([]);
+      }
+      await vi.advanceTimersByTimeAsync(REACH_MS);
+      await sent;
+      if (end !== 'current') expect(takeReply(id)).toBe('Go on');
+    } finally {
+      resetLaneAStore();
+    }
   });
 
   it('is held until the send has its end', async () => {
