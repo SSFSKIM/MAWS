@@ -23,6 +23,6 @@ export const BothInputSchema = z.strictObject({ machine: MachineRefSchema, quest
 /** `look`: one of them isn't what was shown any more. `key`: the other machine's holds one, so it isn't sent here. */
 export const BothAnswerSchema = z.discriminatedUnion('is', [
   z.strictObject({ is: z.literal('both'), here: z.string(), there: z.string() }),
-  z.strictObject({ is: z.literal('none'), why: z.enum(['look', 'here', 'key', 'too-large', 'unread', 'offline', 'gone']) }),
+  z.strictObject({ is: z.literal('none'), why: z.enum(['look', 'here', 'key', 'key-here', 'too-large', 'unread', 'offline', 'gone']) }),
 ]);
 export type BothAnswer = z.infer<typeof BothAnswerSchema>;

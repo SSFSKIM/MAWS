@@ -15,12 +15,12 @@ export interface PlannedFile { thing: Thing; item: FileItem | null; given: Parti
 
 const EMPTY = createHash('sha256').update('').digest('hex');
 const total = (files: readonly LookFile[]): number => files.reduce((sum, { size }) => sum + size, 0);
-const sent = ({ path, size, program }: LookFile) => ({ path, size, ...(program === true && { program }) });
+const sent = ({ path, size, program, key }: LookFile) => ({ path, size, ...(key === true && { private: true }), ...(program === true && { program }) });
 const checked = (item: unknown): FileItem | null => { const read = FileItemSchema.safeParse(item); return read.success ? read.data : null; };
 /** With all of `files` in it; its bundle is told once it is made, so it stands with a word in its place until then. */
 const put = (thing: { do: 'skill-put' | 'text-put'; id: string; was: string }, files: readonly LookFile[]): FileItem | null => {
   const bundle = total(files) === 0 ? {} : { bundle: { sha256: EMPTY, from: 0 } };
-  return checked(thing.do === 'skill-put' ? { ...thing, files: files.map(sent), ...bundle } : { ...thing, size: files[0]!.size, ...(files[0]!.program === true && { program: true }), ...bundle });
+  return checked(thing.do === 'skill-put' ? { ...thing, files: files.map(sent), ...bundle } : { ...thing, size: files[0]!.size, ...(files[0]!.key === true && { private: true }), ...(files[0]!.program === true && { program: true }), ...bundle });
 };
 
 export function planFiles({ mark, beside, here, there, amounts }: { mark: Marks; beside: Beside; here: Look; there: Look; /** What this Mac's skills that are too large come to. */ amounts: Readonly<Record<string, { files: number; bytes: number }>> }, of?: Thing): PlannedFile[] {

@@ -33,7 +33,7 @@ const Skill = z.string().min(1).max(LOOK_BOUNDS.name).refine((id) => below(id) &
 export const TEXT_FOLDERS = ['rules', 'agents', 'commands', 'output-styles'] as const;
 export const TextIdSchema = z.string().min(1).max(1024).refine((id) => below(id) && (id === 'CLAUDE.md' || (id.endsWith('.md') && parts(id).length > 1 && (TEXT_FOLDERS as readonly string[]).includes(parts(id)[0]!))));
 const Size = z.number().int().nonnegative().max(SKILL_MAX);
-const FileSchema = z.strictObject({ path: z.string().min(1).max(1024).refine(below), size: Size, program: z.literal(true).optional() });
+const FileSchema = z.strictObject({ path: z.string().min(1).max(1024).refine(below), size: Size, program: z.literal(true).optional(), private: z.literal(true).optional() });
 export type SentFile = z.infer<typeof FileSchema>;
 /** Where its bytes are: the bundle by its digest, and the first of them in it. Absent where there are none. */
 const BundleSchema = z.strictObject({ sha256: Digest, from: Size });
@@ -48,7 +48,7 @@ export const FILE_ITEMS = [
     return paths.size === files.length && files.every(({ path }) => parts(path).slice(0, -1).every((_, at, all) => !paths.has(all.slice(0, at + 1).join('/')))) && size <= SKILL_MAX && (bundle === undefined) === (size === 0);
   }),
   z.strictObject({ do: z.literal('skill-remove'), id: Skill, was: Seen }),
-  z.strictObject({ do: z.literal('text-put'), id: TextIdSchema, was: Word, size: Size, program: z.literal(true).optional(), bundle: BundleSchema.optional() }).refine(({ size, bundle }) => (bundle === undefined) === (size === 0)),
+  z.strictObject({ do: z.literal('text-put'), id: TextIdSchema, was: Word, size: Size, program: z.literal(true).optional(), private: z.literal(true).optional(), bundle: BundleSchema.optional() }).refine(({ size, bundle }) => (bundle === undefined) === (size === 0)),
   z.strictObject({ do: z.literal('text-remove'), id: TextIdSchema, was: Seen }),
 ] as const;
 
@@ -63,6 +63,7 @@ export const isFileItem = <T extends { do: string }>(item: T): item is Extract<T
 export const WHY_FILES = [
   'elsewhere', // it lies, or a link leads, where MAWS doesn't write there
   'linked', // a part of the skill that would be changed is a link there
+  'alias', // this volume takes two different names for one entry
   'taken', // something else has its name there
   'disk', // it couldn't be written there, or what is there couldn't be kept
   'here', // it changed on the asking Mac since, so it wasn't sent

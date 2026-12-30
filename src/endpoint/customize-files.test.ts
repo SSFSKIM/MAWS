@@ -1,13 +1,18 @@
 // The bytes of a list's skills and instructions before the list (RW10 G11, P4): when they count, whose they are, and that
 // none stay behind.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { writeFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ItemSchema, type CustomizeArgs, type Item } from '@shared/customized/act';
 import { REMOTE_UPLOAD_PART_BYTES } from '@shared/ipc/schema/files';
 import { CustomizeFiles } from './customize-files';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) };
+});
 
 let dir: string;
 beforeEach(() => {
@@ -64,4 +69,36 @@ it('goes with the list, after a while without one, and at the next start', () =>
   files.take(ME, parts(body)[0]!);
   new CustomizeFiles(() => dir).sweep();
   expect([waiting(), files.of(ME, list(put(body)))]).toEqual([[], null]);
+});
+it('expires unclaimed bytes but keeps a whole list’s bytes through a slow plugin until the list ends', () => {
+  const files = new CustomizeFiles(() => dir);
+  const body = Buffer.from('here');
+  const other = Buffer.from('other');
+  files.take(ME, parts(other)[0]!);
+  expect(files.of(ME, list(put(other), put(body)))).toBeNull();
+  files.take(ME, parts(body)[0]!);
+  const [path] = files.of(ME, list(put(body)))!;
+  vi.advanceTimersByTime(32 * 60_000);
+  expect(waiting()).toHaveLength(1);
+  expect(readFileSync(path!)).toEqual(body);
+  files.over(ME);
+  expect(waiting()).toEqual([]);
+});
+
+it('leaves nothing of a write that failed after creation and never overwrites somebody else’s file', async () => {
+  const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+  const files = new CustomizeFiles(() => dir);
+  const body = Buffer.from('private');
+  vi.mocked(writeFileSync).mockImplementationOnce((path) => {
+    fs.writeFileSync(path, 'part');
+    throw new Error('full');
+  });
+  expect(() => files.take(ME, parts(body)[0]!)).toThrow('full');
+  expect(waiting()).toEqual([]);
+  files.take(ME, parts(body)[0]!);
+  const [path] = files.of(ME, list(put(body)))!;
+  files.over(ME);
+  fs.writeFileSync(path!, 'somebody else');
+  expect(() => files.take(ME, parts(body)[0]!)).toThrow();
+  expect(readFileSync(path!, 'utf8')).toBe('somebody else');
 });

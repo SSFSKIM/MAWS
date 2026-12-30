@@ -605,6 +605,18 @@ describe('skills and instructions', () => {
     expect(await keyed.app.setups.both(MINI, keyed.question, 0)).toEqual({ is: 'none', why: 'gone' });
   });
 
+  it('withholds a local key from both texts and sends it privately only after its own tick', async () => {
+    file('here', 'CLAUDE.md', 'Use ghp_' + 'a1'.repeat(18));
+    file('there', 'CLAUDE.md', 'ordinary');
+    const { machine, app, question } = await start();
+    expect(await app.setups.both(MINI, question, 0)).toEqual({ is: 'none', why: 'key-here' });
+    expect(await app.setups.change(MINI, question, [0])).toEqual({ is: 'refused', why: 'changed' });
+    expect(machine.staged).toEqual([]);
+    machine.ends = [DONE];
+    expect((await app.setups.change(MINI, question, [0], [{ at: 0, name: 'CLAUDE.md' }])).is).not.toBe('refused');
+    expect(machine.asked[0]!.items).toMatchObject([{ do: 'text-put', private: true }]);
+  });
+
   it('of a machine that takes none of these, there are none in its list', async () => {
     file('here', 'CLAUDE.md', 'mine');
     const { app } = await start();

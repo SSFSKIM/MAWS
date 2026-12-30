@@ -1,16 +1,22 @@
 // A skill or an instruction from another machine, put into a real folder (RW10 G11, P4): what is there after it, what of
 // before is kept and where, and what is left alone.
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EndSchema, ItemSchema, type Item } from '@shared/customized/act';
 import { REPLACED_FOLDER, skillWord, textWord, type FileItem } from '@shared/customized/act-files';
 import { marksUnder } from '@shared/customized/marks';
 import { ApplyingFiles, sweepReplaced, type ApplyFilesDeps } from './apply-files';
 import { lookingAt, sentBytes, textOf } from './files';
-import { lookAt } from './look';
+import { Looking, lookAt } from './look';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, rename: vi.fn(fs.rename), cp: vi.fn(fs.cp), rm: vi.fn(fs.rm) };
+});
+afterEach(() => { vi.restoreAllMocks(); vi.mocked(rename).mockReset(); vi.mocked(cp).mockReset(); vi.mocked(rm).mockReset(); });
 
 const KEY = 'a'.repeat(64);
 const mark = marksUnder(KEY);
@@ -179,16 +185,16 @@ it('stops before the new one is in its place, and not after', async () => {
   expect([await text(at('skills/labels/SKILL.md')), await litter(at('skills'))]).toEqual(['# Old\n', []]);
 });
 
-it('puts right what one that ended in the middle left: a skill whose place is empty comes back', async () => {
+it('never claims a sibling by its name or age, or follows links inside it', async () => {
   const old = new Date(Date.now() - 3600_000);
-  const { utimes } = await import('node:fs/promises');
-  await file(at('skills/.maws-abc123/was/labels/SKILL.md'), '# Old\n');
-  await file(at('skills/.maws-abc123/new/labels/SKILL.md'), '# Half\n');
-  await file(at('skills/.maws-now123/new/other/SKILL.md'), '# Of one at work\n');
-  await utimes(at('skills/.maws-abc123'), old, old);
+  await file(at('skills/.maws-abc123/SKILL.md'), 'mine');
+  await file(at('skills/.maws-abc123.tmp'), 'mine');
+  await file(join(home, 'else/notes'), 'mine');
+  await symlink(join(home, 'else'), at('skills/.maws-abc123/was'));
+  for (const name of ['.maws-abc123', '.maws-abc123.tmp']) await utimes(at('skills/' + name), old, old);
   expect(await act(await skill('fresh', 'absent', [['SKILL.md', 'x']]))).toEqual({ is: 'done' });
-  expect(await text(at('skills/labels/SKILL.md'))).toBe('# Old\n');
-  expect(await names(at('skills'))).toEqual(['.maws-now123', 'fresh', 'labels']);
+  expect(await names(at('skills'))).toEqual(['.maws-abc123', '.maws-abc123.tmp', 'fresh']);
+  expect(await text(join(home, 'else/notes'))).toBe('mine');
 });
 
 it('begins nothing of a bundle that ends early, and refuses a path that leads out of the skill', async () => {
@@ -201,11 +207,15 @@ it('begins nothing of a bundle that ends early, and refuses a path that leads ou
   for (const id of ['..', 'a/b', '.', 'synced']) expect(ItemSchema.safeParse({ do: 'skill-put', id, was: 'absent', files: [{ path: 'SKILL.md', size: 0 }] }).success, id).toBe(false);
 });
 
-it('keeps what was replaced for its days', async () => {
+it('expires only what it kept, not somebody else’s folder of the same age and shape', async () => {
   const folder = REPLACED_FOLDER.replace('~', home);
-  for (const name of ['2026-11-20-abcdef', '2026-12-20-abcdef', 'somebody-s']) await file(join(folder, name, 'x.md'), 'x');
-  await sweepReplaced(home, Date.parse('2026-12-31T12:00:00Z'));
-  expect(await names(folder)).toEqual(['2026-12-20-abcdef', 'somebody-s']);
+  await file(at('CLAUDE.md'), 'old');
+  await act(await instruction('CLAUDE.md', (await shown()).text('CLAUDE.md'), 'new'));
+  await file(join(folder, '2026-11-20-abcdef', 'mine'), 'other');
+  await sweepReplaced(home, Date.now() + 28 * 86_400_000);
+  expect(await text((await kept())['CLAUDE.md']!)).toBe('old');
+  await sweepReplaced(home, Date.now() + 32 * 86_400_000);
+  expect(await names(folder)).toEqual(['2026-11-20-abcdef']);
 });
 
 it('reads what goes by the marks it was looked over under, and a text only where no key stands in it', async () => {
@@ -221,4 +231,252 @@ it('reads what goes by the marks it was looked over under, and a text only where
   expect(await textOf(await l(), 'rules/keys.md', 1024)).toEqual({ is: 'key' });
   expect(await textOf(await l(), 'CLAUDE.md', 4)).toEqual({ is: 'too-large' });
   expect(await textOf(await l(), 'rules/none.md', 4)).toEqual({ is: 'absent' });
+});
+it('withholds both the words and the automatic tick for a linked rule whose target is .env', async () => {
+  await file(join(home, '.env'), 'DATA=private');
+  await mkdir(at('rules'));
+  await symlink(join(home, '.env'), at('rules/units.md'));
+  const l = (await lookingAt({ home, folder: at('.'), platform: 'linux' }, KEY))!;
+  expect(await textOf(l, 'rules/units.md', 1024)).toEqual({ is: 'key' });
+});
+
+it('gives keys only owner permissions, including programs, names resolved here and keys marked by the sender', async () => {
+  const token = 'ghp_' + 'a1'.repeat(18);
+  const sent = await skill('labels', 'absent', [['SKILL.md', 'text'], ['.env', 'DATA=mine'], ['run', token, true], ['linked', 'ordinary']]);
+  if (sent.item.do !== 'skill-put') throw new Error();
+  sent.item.files[3] = { ...sent.item.files[3]!, private: true };
+  expect(await act(sent)).toEqual({ is: 'done' });
+  const mode = async (path: string) => (await stat(path)).mode & 0o777;
+  expect(await Promise.all(['.env', 'run', 'linked'].map((name) => mode(at('skills/labels/' + name))))).toEqual([0o600, 0o700, 0o600]);
+  await file(join(home, '.env'), 'old');
+  await symlink(join(home, '.env'), at('CLAUDE.md'));
+  expect(await act(await instruction('CLAUDE.md', (await shown()).text('CLAUDE.md'), 'new'))).toMatchObject({ is: 'done' });
+  expect(await mode(at('CLAUDE.md'))).toBe(0o600);
+});
+
+it.each([['Notes.md', 'notes.md'], ['é', 'e\u0301'], ['Notes/file', 'notes/more']])('refuses %s and %s only when this volume aliases the names', async (old, next) => {
+  await file(at('skills/labels/SKILL.md'), 'labels');
+  await file(at('skills/labels/' + old), 'mine');
+  const alias = await lstat(at('skills/labels/' + next.split('/')[0]!)).then(() => true, () => false);
+  const result = await act(await skill('labels', (await shown()).skill('labels'), [[next, 'incoming']]));
+  expect(result).toEqual(alias ? { is: 'refused', why: 'alias' } : { is: 'done', kept: 'folder' });
+  expect(await text(at('skills/labels/' + old))).toBe('mine');
+  const incoming = await act(await skill('fresh', 'absent', [['SKILL.md', 'x'], [old, 'one'], [next, 'two']]));
+  expect(incoming).toEqual(alias ? { is: 'refused', why: 'alias' } : { is: 'done' });
+});
+
+it.each(['remove', 'add'])('checks the parent of a rule again before %s even with the same state', async (how) => {
+  for (const dir of ['one', 'two']) await file(join(home, dir, 'same.md'), 'same');
+  await symlink(join(home, 'one'), at('rules'));
+  const id = 'rules/same.md';
+  const asked = how === 'remove' ? { item: ItemSchema.parse({ do: 'text-remove', id, was: (await shown()).text(id) }) } : await instruction('rules/new.md', 'absent', 'new');
+  const before = async () => { await rm(at('rules')); await symlink(join(home, 'two'), at('rules')); };
+  expect(await act(asked, { before })).toEqual({ is: 'changed' });
+  expect(await names(join(home, 'one'))).toEqual(['same.md']);
+});
+
+it('reads a removal back instead of claiming success if another copy is already there', async () => {
+  await file(at('CLAUDE.md'), 'old');
+  const item = ItemSchema.parse({ do: 'text-remove', id: 'CLAUDE.md', was: (await shown()).text('CLAUDE.md') });
+  expect(await act({ item }, { keep: async (path) => {
+    await rename(path, join(home, 'saved'));
+    await file(at('CLAUDE.md'), 'other');
+    return 'trash';
+  } })).toMatchObject({ is: 'unknown' });
+  expect(await text(at('CLAUDE.md'))).toBe('other');
+});
+
+it.each(['replace', 'remove'])('takes a stop during the last look before %s', async (how) => {
+  await file(at('CLAUDE.md'), 'old');
+  const was = (await shown()).text('CLAUDE.md');
+  const asked = how === 'remove' ? { item: ItemSchema.parse({ do: 'text-remove', id: 'CLAUDE.md', was }) } : await instruction('CLAUDE.md', was, 'new');
+  let stop = false;
+  const read = Looking.prototype.file;
+  const before = async () => {
+    vi.spyOn(Looking.prototype, 'file').mockImplementationOnce(async function (this: Looking, ...args) {
+      const answer = await read.apply(this, args);
+      stop = true;
+      return answer;
+    });
+  };
+  expect(await act(asked, { before }, () => stop)).toEqual({ is: 'stopped' });
+  expect(await text(at('CLAUDE.md'))).toBe('old');
+});
+
+it('keeps the previous instruction after both retention and rollback fail, even through a link', async () => {
+  const place = join(home, 'dots/rule');
+  await file(place, 'old');
+  await symlink(place, at('CLAUDE.md'));
+  let was = '';
+  const asked = await instruction('CLAUDE.md', (await shown()).text('CLAUDE.md'), 'new');
+  const answer = await act(asked, { keep: async (path) => {
+    was = path;
+    vi.mocked(rename).mockRejectedValueOnce(new Error('cannot restore'));
+    throw new Error('cannot keep');
+  } });
+  expect(answer.is).not.toBe('done');
+  expect(await text(was)).toBe('old');
+  await shown();
+  expect(await text((await kept()).rule!)).toBe('old');
+});
+
+/** The first rename succeeds. Neither the second nor the rollback can be made. */
+async function interrupted(linked: boolean) {
+  const place = linked ? join(home, 'dots/labels') : at('skills/labels');
+  await file(join(place, 'SKILL.md'), 'old');
+  await file(join(place, 'mine'), 'only here');
+  if (linked) {
+    await mkdir(at('skills'));
+    await symlink(place, at('skills/labels'));
+  }
+  const was = (await shown()).skill('labels');
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (to === place) throw new Error('interrupted');
+    await fs.rename(from, to);
+  });
+  const result = await act(await skill('labels', was, [['SKILL.md', 'new']]));
+  vi.mocked(rename).mockReset();
+  expect(result.is).not.toBe('done');
+  expect(await names(dirname(place))).not.toContain('labels');
+  return { place, was };
+}
+
+it('recovers the real folder behind a dangling skill link before the next inventory', async () => {
+  const { place, was } = await interrupted(true);
+  expect((await shown()).skill('labels')).toBe(was);
+  expect(await text(join(place, 'mine'))).toBe('only here');
+  expect(await names(dirname(place))).toEqual(['labels']);
+});
+
+it('recovers before an immediate addition could replace the rest of the old folder', async () => {
+  const { place } = await interrupted(false);
+  expect(await act(await skill('labels', 'absent', [['SKILL.md', 'new']]))).toEqual({ is: 'changed' });
+  expect(await text(join(place, 'mine'))).toBe('only here');
+});
+
+it('will not clean an interrupted workspace with an unexpected entry', async () => {
+  const { place, was } = await interrupted(false);
+  const box = join(dirname(place), (await litter(dirname(place)))[0]!);
+  await file(join(box, 'unrelated'), 'mine');
+  await shown();
+  expect(await text(join(box, 'unrelated'))).toBe('mine');
+  expect(await names(dirname(place))).not.toContain('labels');
+  await rm(join(box, 'unrelated'));
+  expect((await shown()).skill('labels')).toBe(was);
+});
+
+it.each(['linux', 'darwin'] as const)('on %s detaches a whole skill before a cross-volume removal', async (platform) => {
+  const place = at('skills/labels');
+  await file(join(place, 'SKILL.md'), 'labels');
+  await file(join(place, 'mine'), 'only here');
+  const item = ItemSchema.parse({ do: 'skill-remove', id: 'labels', was: (await shown()).skill('labels') });
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  const trash = join(home, platform === 'linux' ? '.local/share/maws/replaced' : '.Trash');
+  let live: boolean | undefined;
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (String(to).startsWith(trash + '/')) {
+      live = await lstat(place).then(() => true, () => false);
+      throw Object.assign(new Error(), { code: 'EXDEV' });
+    }
+    await fs.rename(from, to);
+  });
+  expect(await act({ item }, { platform })).toMatchObject({ is: 'done' });
+  expect(live).toBe(false);
+  const saved = platform === 'linux' ? (await kept()).labels! : join(trash, 'labels');
+  expect(await text(join(saved, 'mine'))).toBe('only here');
+  expect(await names(dirname(place))).toEqual([]);
+});
+
+it('refuses an alias of the skill itself before treating it as an addition', async () => {
+  await file(at('skills/Labels/SKILL.md'), 'mine');
+  const alias = await lstat(at('skills/labels')).then(() => true, () => false);
+  const result = await act(await skill('labels', 'absent', [['SKILL.md', 'incoming']]));
+  expect(result).toEqual(alias ? { is: 'refused', why: 'alias' } : { is: 'done' });
+  expect(await text(at('skills/Labels/SKILL.md'))).toBe('mine');
+});
+
+it('looks while a swap is preparing without reclaiming its workspace', async () => {
+  await file(at('skills/labels/SKILL.md'), 'old');
+  const was = (await shown()).skill('labels');
+  const before = async () => {
+    expect((await shown()).skill('labels')).toBe(was);
+    expect(await litter(at('skills'))).toHaveLength(1);
+  };
+  expect(await act(await skill('labels', was, [['SKILL.md', 'new']]), { before })).toEqual({ is: 'done', kept: 'folder' });
+});
+
+it('does not recover through a link in place of an owned record or backup', async () => {
+  const { place, was } = await interrupted(false);
+  const box = join(dirname(place), (await litter(dirname(place)))[0]!);
+  const record = at((await litter(at('.')))[0]!);
+  for (const entry of [record, join(box, 'was')]) {
+    const saved = join(home, 'saved');
+    await rename(entry, saved);
+    await symlink(saved, entry);
+    await shown();
+    expect(await names(dirname(place))).not.toContain('labels');
+    expect(await readlink(entry)).toBe(saved);
+    await rm(entry);
+    await rename(saved, entry);
+  }
+  expect((await shown()).skill('labels')).toBe(was);
+});
+
+it('a failed cross-volume copy restores the whole skill, not the partial copy', async () => {
+  const place = at('skills/labels');
+  await file(join(place, 'SKILL.md'), 'labels');
+  await file(join(place, 'mine'), 'only here');
+  const item = ItemSchema.parse({ do: 'skill-remove', id: 'labels', was: (await shown()).skill('labels') });
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (String(to).includes('/maws/replaced/')) throw Object.assign(new Error(), { code: 'EXDEV' });
+    await fs.rename(from, to);
+  });
+  vi.mocked(cp).mockImplementationOnce(async (_source, to) => {
+    await file(join(String(to), 'SKILL.md'), 'partial');
+    throw new Error('full');
+  });
+  expect(await act({ item })).toEqual({ is: 'refused', why: 'disk' });
+  expect(await text(join(place, 'mine'))).toBe('only here');
+  expect(await kept()).toEqual({});
+});
+
+it('never brings a partially cleaned cross-volume copy back as a live skill', async () => {
+  const place = at('skills/labels');
+  await file(join(place, 'SKILL.md'), 'labels');
+  await file(join(place, 'mine'), 'only here');
+  const item = ItemSchema.parse({ do: 'skill-remove', id: 'labels', was: (await shown()).skill('labels') });
+  const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    if (String(to).includes('/maws/replaced/')) throw Object.assign(new Error(), { code: 'EXDEV' });
+    await fs.rename(from, to);
+  });
+  vi.mocked(rm).mockImplementation(async (path, options) => {
+    if (String(path).endsWith('/spent')) {
+      await fs.rm(join(String(path), 'mine'));
+      throw new Error('interrupted');
+    }
+    await fs.rm(path, options);
+  });
+  expect(await act({ item })).toEqual({ is: 'done', kept: 'folder' });
+  expect(await litter(at('skills'))).toHaveLength(1);
+  vi.mocked(rm).mockReset();
+  expect((await shown()).skill('labels')).toBe('absent');
+  expect(await text(join((await kept()).labels!, 'mine'))).toBe('only here');
+  expect(await names(at('skills'))).toEqual([]);
+});
+
+it('commits nothing if the record vanished while staging, and leaves a different file in its place', async () => {
+  await file(at('CLAUDE.md'), 'old');
+  let other = '';
+  const before = async () => {
+    other = at((await names(at('.'))).find((name) => name.startsWith('.maws-swap-'))!);
+    await rm(other);
+    await file(other, 'unrelated');
+  };
+  const result = await act(await instruction('CLAUDE.md', (await shown()).text('CLAUDE.md'), 'new'), { before });
+  expect(result.is).not.toBe('done');
+  expect(await text(at('CLAUDE.md'))).toBe('old');
+  expect(await text(other)).toBe('unrelated');
 });

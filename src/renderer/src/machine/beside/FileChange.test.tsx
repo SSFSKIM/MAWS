@@ -99,6 +99,7 @@ it('an instruction can be ticked once both were seen, and a key goes by its own 
   fireEvent.click(sheet.getByRole('checkbox', { name: '.env' }));
   fireEvent.click(sheet.getByRole('button', { name: 'Change studio' }));
   expect(fake.invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q1', ticked: [0, 1, 3], options: [{ at: 0, name: '.env' }] }]);
+  expect([box(/^CLAUDE\.md/), box(/^survey-import/), box(/^\.env/)].map((input) => input.matches(':disabled'))).toEqual([true, true, true]);
   // closed while its files are on their way: nothing is to come of them
   fireEvent.click(sheet.getByRole('button', { name: 'Cancel' }));
   expect(fake.invoked('customization.changing').at(-1)).toEqual({ machine: OTHER_MACHINE, question: 'q1' });
@@ -139,4 +140,24 @@ it('tells what stayed here, where what was there is, and why something wasn’t 
   const of = (why: string) => endOf({ do: 'skill-put', id: 'x', end: { is: 'refused', why: why as never } }, 'studio', 'over').words;
   expect([of('elsewhere'), of('linked'), of('taken')]).toEqual(['A link on studio leads to where MAWS doesn’t write, so it was left', 'A part of it is a link on studio, so it was left', 'studio has something else of that name there']);
   expect(keptOf(over([{ do: 'text-remove', id: 'CLAUDE.md', end: { ...done, kept: 'folder' } }]), 'mini')).toBe('What was removed is in ~/.local/share/maws/replaced on mini for 30 days');
+});
+it('offers to add a missing key file from an otherwise matching skill’s own row', () => {
+  const seen = setups();
+  const skill = seen.skills.rows.find(({ id }) => id === 'tide-tables')!;
+  skill.files.push({ path: '.env', key: true, is: 'absent', newer: null });
+  expect(actsOf(seen, { connectors: false, files: 'studio' }).get('skill tide-tables')?.map(({ thing }) => thing.do)).toEqual(['skill-put', 'skill-remove']);
+});
+
+it('says why the text here is withheld and lets the person choose again after cancelling the touch', async () => {
+  await page();
+  fireEvent.click(within(row('CLAUDE.md')).getByRole('button', { name: 'Use this Mac’s CLAUDE.md' }));
+  await answers('customization.list', { is: 'list', question: 'q4', things: [{ ...THINGS[3]!, at: 0, group: 'asked', ticked: true, options: [{ ...KEY, title: 'CLAUDE.md', name: 'CLAUDE.md' }] }] });
+  await answers('customization.both', { is: 'none', why: 'key-here' });
+  expect(screen.getByText(/this Mac.*key/i)).toBeTruthy();
+  const tick = screen.getByRole('checkbox', { name: 'CLAUDE.md' });
+  fireEvent.click(tick);
+  press('Use on studio');
+  expect(tick.matches(':disabled')).toBe(true);
+  await answers('customization.change', { is: 'refused', why: 'step-up-cancelled' });
+  expect(tick.matches(':disabled')).toBe(false);
 });

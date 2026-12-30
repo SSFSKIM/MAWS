@@ -17,7 +17,10 @@ export function fileActs({ skills, instructions }: Beside, machine: string): [st
     ...(there && is !== 'unknown' ? [act(remove, id, 'Remove…')] : []),
   ];
   return [
-    ...skills.rows.map(({ id, is, there, why }): [string, Offered[]] => [`skill ${id}`, acts('skill-put', 'skill-remove', id, is, there, is === 'unknown' && !there && why?.side === 'here' && why.of === 'too-large')]),
+    ...skills.rows.map(({ id, is, there, why, files }): [string, Offered[]] => [`skill ${id}`, [
+      ...(is === 'same' && files.some((file) => file.key && file.is === 'absent') ? [act('skill-put', id, 'Add key files…')] : []),
+      ...acts('skill-put', 'skill-remove', id, is, there, is === 'unknown' && !there && why?.side === 'here' && why.of === 'too-large'),
+    ]]),
     ...instructions.rows.map(({ id, is, there }): [string, Offered[]] => [`instruction ${id}`, acts('text-put', 'text-remove', id, is, there !== null)]),
   ];
 }
@@ -29,6 +32,7 @@ export const fileName = ({ do: act, id }: Thing): string => (act.startsWith('tex
 export function fileAsked(machine: string, of: Thing, thing: Listed | undefined): { title: string; act: string; lead: string | null; danger: boolean } {
   const name = fileName(of);
   if (of.do === 'skill-remove' || of.do === 'text-remove') return { title: `Remove ${name} from ${machine}`, act: `Remove from ${machine}`, lead: 'This Mac’s stays.', danger: true };
+  if (thing?.file?.kind === 'skill' && thing.file.goes === 0 && thing.file.differ === 0 && thing.options.length > 0 && thing.file.files > thing.options.length) return { title: `Add key files to ${name} on ${machine}`, act: `Add to ${machine}`, lead: null, danger: false };
   if (thing?.file?.both === true || (thing?.file?.differ ?? 0) > 0) return { title: `Use this Mac’s ${name} on ${machine}`, act: `Use on ${machine}`, lead: null, danger: false };
   return { title: `Add ${name} to ${machine}`, act: `Add to ${machine}`, lead: null, danger: false };
 }
@@ -71,6 +75,7 @@ export const BOTH = {
 } as const;
 export function bothWhy(why: Extract<BothAnswer, { is: 'none' }>['why'], machine: string): string {
   switch (why) {
+    case 'key-here': return 'The text on this Mac looks like it holds a key, so it isn’t shown.';
     case 'key': return `What ${machine} has holds a key, so it isn’t shown here. It is kept there if you replace it.`;
     case 'too-large': return `One of the two is too long to be shown here. What ${machine} has is kept there if you replace it.`;
     case 'unread': return `One of the two couldn’t be read as text. What ${machine} has is kept there if you replace it.`;
@@ -81,11 +86,12 @@ export function bothWhy(why: Extract<BothAnswer, { is: 'none' }>['why'], machine
   }
 }
 /** Whether the person has seen what there is to see. */
-export const wasSeen = (answer: BothAnswer): boolean => answer.is === 'both' || ['key', 'too-large', 'unread'].includes(answer.why);
+export const wasSeen = (answer: BothAnswer): boolean => answer.is === 'both' || ['key', 'key-here', 'too-large', 'unread'].includes(answer.why);
 
 export const FILES_REFUSED = (machine: string): Record<(typeof WHY_FILES)[number], string> => ({
   elsewhere: `A link on ${machine} leads to where MAWS doesn’t write, so it was left`,
   linked: `A part of it is a link on ${machine}, so it was left`,
+  alias: `${machine} takes two names for the same file, so it was left`,
   taken: `${machine} has something else of that name there`,
   disk: `It couldn’t be written on ${machine}, or what it had couldn’t be kept. Its disk may be full`,
   here: 'It changed on this Mac since you looked it over, so it wasn’t sent',

@@ -107,7 +107,7 @@ function Question({ machine, name, linux, open, onSet, onSeen, onConfirm, onClos
             {ORDER.map((group) => [group, list.things.filter((each) => each.group === group)] as const).filter(([, things]) => things.length > 0).map(([group, things]) => (
               <section key={group} aria-label={groups[group] || undefined} className="border-t border-border py-2.5">
                 {groups[group] !== '' && <h3 className="m-0 mb-1.5 text-ui-sm font-normal text-fg-muted">{groups[group]}</h3>}
-                <ul className="m-0 list-none p-0">{things.map((each) => <Line key={each.at} thing={each} at={machine} question={list.question} seen={seen.has(each.at)} onSeen={() => onSeen(each.at)} machine={name} linux={linux} alone={of !== null} ticked={ticked.has(each.at)} onTick={() => tick(each.at)} given={given} onGive={(option, value) => give(each.at, option, value)} />)}</ul>
+                <ul className="m-0 list-none p-0">{things.map((each) => <Line sending={sending} key={each.at} thing={each} at={machine} question={list.question} seen={seen.has(each.at)} onSeen={() => onSeen(each.at)} machine={name} linux={linux} alone={of !== null} ticked={ticked.has(each.at)} onTick={() => tick(each.at)} given={given} onGive={(option, value) => give(each.at, option, value)} />)}</ul>
               </section>
             ))}
           </div>
@@ -124,7 +124,7 @@ function Question({ machine, name, linux, open, onSet, onSeen, onConfirm, onClos
   );
 }
 
-function Line({ thing, at, question, seen, onSeen, machine, linux, alone, ticked, onTick, given, onGive }: { at: MachineRef; question: string; seen: boolean; onSeen(): void; linux: boolean; thing: Listed; machine: string; alone: boolean; ticked: boolean; onTick(): void; given: Given; onGive(option: string, value: string | boolean): void }) {
+function Line({ sending, thing, at, question, seen, onSeen, machine, linux, alone, ticked, onTick, given, onGive }: { sending: boolean; at: MachineRef; question: string; seen: boolean; onSeen(): void; linux: boolean; thing: Listed; machine: string; alone: boolean; ticked: boolean; onTick(): void; given: Given; onGive(option: string, value: string | boolean): void }) {
   const { words, runs, label = CHANGE.runs } = lineOf(thing, machine, linux);
   const both = thing.file?.both === true;
   const [shown, setShown] = useState(both && alone); // the one thing that was pressed is there to be read
@@ -132,12 +132,12 @@ function Line({ thing, at, question, seen, onSeen, machine, linux, alone, ticked
   const texts = both && (shown || seen) ? <div hidden={!shown} className={alone ? '' : 'pl-6'}><Both machine={at} name={machine} question={question} at={thing.at} of={nameOf(thing)} seen={onSeen} /></div> : null;
   const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{label}</span> {runs}</>}{see}</span>;
   const can = thing.no === null;
-  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine key={option.name} of={thing} typed={given.get(`${thing.at} address`)?.value || undefined} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
+  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine sending={sending} key={option.name} of={thing} typed={given.get(`${thing.at} address`)?.value || undefined} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
   if (alone) return <li className="py-[3px]">{says}{options}{texts}</li>;
   return (
     <li>
       <label className={`grid grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${can ? '' : 'text-fg-muted'}`}>
-        <input type="checkbox" className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={ticked} disabled={!can || (both && !seen)} title={both && !seen ? BOTH.first : undefined} onChange={onTick} />
+        <input type="checkbox" className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={ticked} disabled={sending || !can || (both && !seen)} title={both && !seen ? BOTH.first : undefined} onChange={onTick} />
         <span className={`truncate ${ticked ? 'text-fg' : 'text-fg-muted'}`} title={thing.id}>{nameOf(thing)}</span>
         {says}
       </label>
@@ -148,7 +148,7 @@ function Line({ thing, at, question, seen, onSeen, machine, linux, alone, ticked
 }
 
 /** One value that doesn't go by itself: a box for this Mac's, a field for a secret, or both. */
-function OptionLine({ of, typed, option, machine, alone, given, onGive }: { of: Listed; typed: string | undefined; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
+function OptionLine({ sending, of, typed, option, machine, alone, given, onGive }: { sending: boolean; of: Listed; typed: string | undefined; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
   const id = useId();
   const mine = given !== undefined && given.value === undefined; // this Mac's, by its tick
   const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, of, typed)}</span>;
@@ -156,7 +156,7 @@ function OptionLine({ of, typed, option, machine, alone, given, onGive }: { of: 
   if (option.address !== undefined) return <Address option={option} machine={machine} value={given?.value ?? ''} onGive={onGive} />;
   if (option.is === 'chosen') return (
     <label className={`grid grid-cols-[14px_minmax(0,126px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${alone ? '' : 'ml-6'}`}>
-      <input type="checkbox" aria-label={option.title} aria-describedby={id} className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={given !== undefined} onChange={(event) => onGive(event.target.checked)} />
+      <input disabled={sending} type="checkbox" aria-label={option.title} aria-describedby={id} className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={given !== undefined} onChange={(event) => onGive(event.target.checked)} />
       <span className="truncate" title={option.name}>{option.title}</span>
       {words}
     </label>
@@ -168,11 +168,11 @@ function OptionLine({ of, typed, option, machine, alone, given, onGive }: { of: 
       <span className="flex min-w-0 flex-col gap-1">
         {option.is === 'either' && (
           <label className="flex items-center gap-2">
-            <input type="checkbox" aria-label={CHANGE.mineOf(option.title)} aria-describedby={id} className={`${CHOICE} m-0 size-3.5`} checked={mine} onChange={(event) => onGive(event.target.checked)} />
+            <input disabled={sending} type="checkbox" aria-label={CHANGE.mineOf(option.title)} aria-describedby={id} className={`${CHOICE} m-0 size-3.5`} checked={mine} onChange={(event) => onGive(event.target.checked)} />
             <span>{CHANGE.mine}</span>
           </label>
         )}
-        {!mine && <input type="password" autoComplete="off" spellCheck={false} aria-label={CHANGE.typed(option.title, machine)} aria-describedby={id} className={FIELD} value={given?.value ?? ''} onChange={(event) => onGive(event.target.value)} />}
+        {!mine && <input disabled={sending} type="password" autoComplete="off" spellCheck={false} aria-label={CHANGE.typed(option.title, machine)} aria-describedby={id} className={FIELD} value={given?.value ?? ''} onChange={(event) => onGive(event.target.value)} />}
         {words}
       </span>
     </div>

@@ -10,7 +10,7 @@ import type { Sends } from './setup-list-files';
 
 export interface SetupFiles {
   /** An instruction of this Mac's as it was shown under `mark`; `here`: it is otherwise by now. */
-  text(folder: string, key: string, id: string, mark: string): Promise<{ text: string } | { why: 'here' | 'too-large' | 'unread' }>;
+  text(folder: string, key: string, id: string, mark: string): Promise<{ text: string } | { why: 'here' | 'key-here' | 'too-large' | 'unread' }>;
   /** What its skills that are too large to go come to. */
   amounts(folder: string, key: string, ids: readonly string[]): Promise<Record<string, { files: number; bytes: number }>>;
   /** Each item with where its bytes are in the bundles; null in place of one whose files changed here since. */
@@ -25,8 +25,10 @@ export function createSetupFiles(home: string, platform: NodeJS.Platform = proce
   return {
     async text(folder, key, id, mark) {
       const l = await at(folder, key);
-      const read = l === null ? null : await textOf(l, id, TEXT_MAX, true);
-      return read?.is === 'text' ? (read.mark === mark ? { text: read.text } : { why: 'here' }) : { why: read?.is === 'too-large' || read?.is === 'unread' ? read.is : 'here' };
+      const read = l === null ? null : await textOf(l, id, TEXT_MAX);
+      if (read?.is === 'text') return read.mark === mark ? { text: read.text } : { why: 'here' };
+      if (read?.is === 'key') return { why: 'key-here' };
+      return { why: read?.is === 'too-large' || read?.is === 'unread' ? read.is : 'here' };
     },
     async amounts(folder, key, ids) {
       const found: Record<string, { files: number; bytes: number }> = {};

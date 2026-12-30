@@ -78,7 +78,7 @@ interface FakeRemote extends RemoteSource {
   set(roster: { ref: MachineRef; name: string; owner?: boolean }[]): void;
   links: Map<MachineRef, FakeLink & { carrierNow: string | null; refusalNow: string | null; carrier(): string | null; refusal(): string | null }>;
 }
-function fakeRemote(initial: { ref: MachineRef; name: string; owner?: boolean }[] = []): FakeRemote {
+function fakeRemote(initial: { ref: MachineRef; name: string; owner?: boolean; mine?: true }[] = []): FakeRemote {
   let roster = initial;
   const listeners = new Set<() => void>();
   const links: FakeRemote['links'] = new Map();

@@ -19,7 +19,7 @@ import { takesAddress } from '@shared/plugins/connector-url';
 export interface OwnConnector { id: string; word: string; entry: McpEntry | null }
 export interface ShownConnectors { key: string; beside: Beside; here: Look; there: Look; own: readonly OwnConnector[]; home: string }
 /** `make`: what is sent with what was ticked or typed, by the options' names; null: something is missing that it can't do without. */
-export interface ConnectorLine { thing: Thing; given: Partial<Listed>; own: Record<string, string>; make(values: Readonly<Record<string, string>>): Item | null }
+export interface ConnectorLine { thing: Thing; given: Partial<Listed>; own: Record<string, string>; make(values: Readonly<Record<string, string>>, typed?: ReadonlySet<string> /* those of them that were typed for the machine */): Item | null }
 
 const ADDRESS = 'address';
 const COMMAND = 'command';
@@ -89,15 +89,15 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
       options.push({ name: nameOf(field, name), title: name, is: elsewhere ? 'typed' : 'either', value: null, required: false, ...(same && other !== undefined && { kept: true as const }) });
     }
     /** What goes of them, and which of the variables were typed for the machine and not this Mac's. */
-    const givenOf = (chosen: Readonly<Record<string, string>>) => {
+    const givenOf = (chosen: Readonly<Record<string, string>>, typed: ReadonlySet<string> = new Set()) => {
       const given = pairs.flatMap(({ name }) => (chosen[nameOf(field, name)] === undefined ? [] : [{ name, value: chosen[nameOf(field, name)]! }]));
-      const literal = given.filter(({ name, value }) => entry.type === 'stdio' && value !== values[nameOf(field, name)]).map(({ name }) => name);
+      const literal = given.filter(({ name }) => entry.type === 'stdio' && typed.has(nameOf(field, name))).map(({ name }) => name);
       return { given, paths: entry.type === 'stdio' ? { home, ...(literal.length > 0 && { literal }) } : {} };
     };
     if (act === 'connector-set') {
       if (options.length === 0) continue; // what differs is set there alone
-      lines.push({ thing, given: { group, ticked: group === 'asked', options, from: theirs!.host }, own: values, make: (chosen) => {
-        const { given, paths } = givenOf(chosen);
+      lines.push({ thing, given: { group, ticked: group === 'asked', options, from: theirs!.host }, own: values, make: (chosen, typed) => {
+        const { given, paths } = givenOf(chosen, typed);
         return given.length === 0 ? null : { do: 'connector-set', id, was, values: given, ...paths };
       } });
       continue;
@@ -111,9 +111,9 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     lines.push({
       thing, own: values,
       given: { group, ticked: group === 'asked' || (act === 'connector-add' && plain && lacks === null), options, lacks, from: entry.type === 'stdio' ? null : plain ? entry.url.replace(/^https:\/\//, '') : mine.host, starts: line === null ? null : plain ? line.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word}'`)).join(' ') : (mine.program ?? 'a program') },
-      make: (chosen) => {
+      make: (chosen, typed) => {
         if (!plain && chosen[entry.type === 'stdio' ? COMMAND : ADDRESS] === undefined) return null;
-        const { given, paths } = givenOf(chosen);
+        const { given, paths } = givenOf(chosen, typed);
         const goes: McpEntry = entry.type === 'stdio' ? { ...entry, env: given } : { ...entry, url: chosen[ADDRESS] ?? entry.url, headers: given };
         const sent = { id, entry: goes, ...paths };
         // by where it leads now that its address is known: also what is set there alone

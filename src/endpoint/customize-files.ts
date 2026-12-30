@@ -16,7 +16,7 @@ import { IncomingParts } from '@shared/transfer/incoming';
 /** From the last one's end to the list: the person confirms it in between. */
 const WAITS_MS = 10 * 60_000;
 type Sender = { member: string; device: string };
-type Held = { of: string; file: string; bytes: number; timer: NodeJS.Timeout };
+type Held = { of: string; file: string; bytes: number; timer: NodeJS.Timeout | null };
 
 export class CustomizeFiles {
   readonly #parts = new IncomingParts(BUNDLE_MAX);
@@ -37,25 +37,41 @@ export class CustomizeFiles {
     if (!Buffer.isBuffer(whole)) return whole;
     const of = JSON.stringify([who.member, who.device]);
     const id = this.#id(who, part.sha256);
-    this.#drop(id);
+    const prior = this.#held.get(id);
+    if (prior !== undefined) {
+      prior.timer?.refresh(); // the same sender and digest, possibly in a list at work
+      return { status: 'staged' };
+    }
     if ([...this.#held.values()].reduce((sum, { bytes }) => sum + bytes, whole.length) > BUNDLES_MAX) throw new Error('this machine is busy with other transfers; try again shortly');
     const file = join(this.#folder(), id);
     fs.mkdirSync(this.#folder(), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(file, whole, { mode: 0o600 });
+    const fd = fs.openSync(file, 'wx', 0o600);
+    try {
+      try { fs.writeFileSync(fd, whole); } finally { fs.closeSync(fd); }
+    } catch (error) {
+      fs.rmSync(file, { force: true });
+      throw error;
+    }
     this.#held.set(id, { of, file, bytes: whole.length, timer: setTimeout(() => this.#drop(id), WAITS_MS).unref() });
     return { status: 'staged' };
   }
 
   /** Where each item's bytes are, or null: not all of them are here. */
   of(who: Sender, items: CustomizeArgs['items']): (string | undefined)[] | null {
+    const claimed = new Set<Held>();
     const files: (string | undefined)[] = [];
     for (const item of items) {
       const bundle = isFileItem(item) && 'bundle' in item ? item.bundle : undefined;
       const held = bundle === undefined ? undefined : this.#held.get(this.#id(who, bundle.sha256));
       const size = !isFileItem(item) ? 0 : item.do === 'skill-put' ? item.files.reduce((sum, file) => sum + file.size, 0) : item.do === 'text-put' ? item.size : 0;
       if (bundle !== undefined && (held === undefined || bundle.from + size > held.bytes || !fs.existsSync(held.file))) return null;
-      held?.timer.refresh();
+      if (held !== undefined) claimed.add(held);
       files.push(held?.file);
+    }
+    // Only a complete list takes them. A plugin ahead of them may take much longer than the wait for a list.
+    for (const held of claimed) {
+      if (held.timer !== null) clearTimeout(held.timer);
+      held.timer = null;
     }
     return files;
   }
@@ -73,7 +89,7 @@ export class CustomizeFiles {
   #drop(id: string): void {
     const held = this.#held.get(id);
     if (held === undefined) return;
-    clearTimeout(held.timer);
+    if (held.timer !== null) clearTimeout(held.timer);
     this.#held.delete(id);
     fs.rmSync(held.file, { force: true });
   }

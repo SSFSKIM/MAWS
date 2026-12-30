@@ -61,29 +61,32 @@ export async function bytesOf(real: string, max: number): Promise<{ bytes: Buffe
 }
 
 /** The bytes of what goes, each as it was looked over; null: one of them is otherwise by now, or gone. */
-export async function sentBytes(l: Looking, thing: { is: 'skill' | 'text'; id: string }, files: readonly Pick<LookFile, 'path' | 'mark'>[]): Promise<Buffer[] | null> {
+export async function sentBytes(l: Looking, thing: { is: 'skill' | 'text'; id: string }, files: readonly Pick<LookFile, 'path' | 'mark' | 'key'>[]): Promise<Buffer[] | null> {
   const from = thing.is === 'text' ? null : await l.place(join(l.root, 'skills', thing.id));
-  if (from !== null && typeof from === 'string') return null;
+  if (typeof from === 'string' || (thing.is === 'skill' && from === null)) return null;
   const all: Buffer[] = [];
-  for (const { path, mark } of files) {
+  for (const { path, mark, key } of files) {
     const at = await l.place(from === null ? join(l.root, thing.id) : join(from.real, path), true);
-    const read = at === null || typeof at === 'string' ? null : await bytesOf(at.real, FILES_BOUND.skill);
+    if (at === null || typeof at === 'string') return null;
+    const read = await bytesOf(at.real, FILES_BOUND.skill);
     if (read === null || (thing.is === 'text' ? textMark(l.mark, thing.id, read.sha256, read.program) : skillFileMark(l.mark, thing.id, path, read.sha256, read.program)) !== mark) return null;
+    // A link can change its target without changing a byte. Only an individually ticked file may hold a key.
+    if (!key && (isKeyFile(path) || isKeyFile(at.real) || holdsKeyForm(read.bytes.toString('utf8')))) return null;
     all.push(read.bytes);
   }
   return all;
 }
 
-/** An instruction's words to be read by the person. `key`: a whole key stands in it, which its own Mac shows all the same (`own`). */
-export async function textOf(l: Looking, id: string, max: number, own = false): Promise<{ is: 'text'; text: string; mark: string } | { is: 'absent' | 'key' | 'too-large' | 'unread' }> {
+/** An instruction's words to be read by the person. `key`: neither side sends it to the window. */
+export async function textOf(l: Looking, id: string, max: number): Promise<{ is: 'text'; text: string; mark: string } | { is: 'absent' | 'key' | 'too-large' | 'unread' }> {
   const at = await l.place(join(l.root, id), true);
   if (at === null) return { is: 'absent' };
   if (typeof at === 'string') return { is: 'unread' };
   const read = await bytesOf(at.real, FILES_BOUND.skill);
   if (read === null) return { is: 'unread' };
-  if (read.bytes.length > max) return { is: 'too-large' };
   const text = read.bytes.toString('utf8');
-  if (!own && (isKeyFile(id) || holdsKeyForm(text))) return { is: 'key' };
+  if (isKeyFile(id) || isKeyFile(at.real) || holdsKeyForm(text)) return { is: 'key' };
+  if (read.bytes.length > max) return { is: 'too-large' };
   return text.includes('\0') || text.includes('�') ? { is: 'unread' } : { is: 'text', text, mark: textMark(l.mark, id, read.sha256, read.program) };
 }
 
