@@ -4,12 +4,14 @@
 import { useEffect, useState } from 'react';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { ForeignHolder, SessionRecord } from '@shared/graph/session';
-import type { ArchiveOutcome, DeleteOutcome } from '@shared/ipc/schema/session';
+import type { ArchiveOutcome, DeleteOutcome, DeleteShown } from '@shared/ipc/schema/session';
 import type { FirstMessage, ForkTarget } from '@shared/sessions/intent';
 import type { StartOutcome } from '@shared/sessions/setup';
 import type { ResubmitProvider } from '../composer/resubmit-seam';
 import { failureWords } from '@shared/ipc/remote-unavailable';
+import { undeliveredWhy, wakingWords } from '@shared/sessions/waking'; // RW10 G10
 import { ipc } from '../ipc/client';
+import { untilKnown } from '../lane-b/late-outcome';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // the UX wave, U9
 import { askBeforeRemoval } from '../shell/removal';
 import { useLayout } from '../stores/layout';
@@ -24,7 +26,7 @@ import { confirm } from './dialogs'; // W7
 import { resumeSession } from './setup-actions'; // W7
 import { displayTitle } from './title';
 import { terminals } from '../terminal/registry';
-import { isAddress, machineOf } from '@shared/machine/address';
+import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 
 const fail = (text: string) => toast({ level: 'danger', text, actions: [], dismissible: true });
 
@@ -72,27 +74,39 @@ export type DeleteAnswer = DeleteOutcome | { status: 'error'; error: string } | 
 // `session.delete`: whole or not at all, once what is unsaved in its space was asked about (session tabs, Binding 2), while
 // its files can still be written. A delete that finished drops the session's space and any interrupted-delete note; one that
 // stopped half-way leaves its manifest, which the session's tab offers to finish.
-export async function deleteSession(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteAnswer> {
+export async function deleteSession(appSessionId: AppSessionId, stopIfLive: boolean, shown?: DeleteShown): Promise<DeleteAnswer> {
   const removal = await askBeforeRemoval(appSessionId);
   if (removal === null) return { status: 'kept' };
   try {
-    return await deleteNow(appSessionId, stopIfLive);
+    return await deleteNow(appSessionId, stopIfLive, shown);
   } finally {
     removal.end();
   }
 }
 
-async function deleteNow(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteAnswer> {
-  const result = await ipc.invoke('session.delete', { appSessionId, stopIfLive });
+async function deleteNow(appSessionId: AppSessionId, stopIfLive: boolean, shown?: DeleteShown): Promise<DeleteAnswer> {
+  const result = await untilKnown(ipc, await ipc.invoke('session.delete', { appSessionId, stopIfLive, ...(shown && { shown }) }));
   if (!result.ok) return { status: 'error', error: result.error.message };
   if (result.value.status === 'deleted') {
+    if (shown) useSessions.getState().noteArchived(appSessionId); // hide a listing still on its way out
     useLayout.getState().dropSession(appSessionId);
     useSetup.getState().setDeletion(appSessionId, null);
   } else if (result.value.status === 'partial') {
+    if (shown) return { status: 'error', error: interruptedDeleteWords(result.value, machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)) };
     const manifests = await ipc.invoke('session.deletions.list', undefined);
     if (manifests.ok) useSetup.getState().applyDeletions(manifests.value.manifests);
   }
   return result.value;
+}
+
+function interruptedDeleteWords({ trashed, failed }: Extract<DeleteOutcome, { status: 'partial' }>, machine?: string): string {
+  const next = machine ? `Finish deleting it on ${machine}.` : 'Choose “Finish deleting” to try again.';
+  if (!failed.path) {
+    const moved = trashed.length ? 'The conversation is in the Trash.' : 'There were no files to move.';
+    return `${moved} MAWS couldn’t remove the session (${failed.error}). ${next}`;
+  }
+  const progress = trashed.length ? `Moved ${trashed.length}` : 'Nothing was moved';
+  return `${progress} to the Trash; ${failed.path} could not be moved (${failed.error}). ${next}`;
 }
 
 export function deleteOutcomeWords(outcome: DeleteAnswer): string | null {
@@ -107,7 +121,7 @@ export function deleteOutcomeWords(outcome: DeleteAnswer): string | null {
     case 'stop_unconfirmed':
       return 'The session has not exited yet; try again in a moment';
     case 'partial':
-      return `Moved ${outcome.trashed.length} to the Trash; ${outcome.failed.path} could not be moved (${outcome.failed.error}). Finish deleting to move the rest.`;
+      return interruptedDeleteWords(outcome);
     case 'error':
       return outcome.error;
   }
@@ -150,6 +164,19 @@ async function forkThere(
   } finally {
     useNotices.getState().dismiss(notice);
   }
+}
+
+/**
+ * RW10 G10: a side thread opened on another machine, by what that machine answered. Nothing of it is taken up here but its
+ * address: its setup is that machine's, and its record comes once main follows it. An end asked for later (`remote.outcome`)
+ * names the thread as its machine does.
+ */
+export function adoptThere(source: AppSessionId, outcome: StartOutcome): { ok: true; appSessionId: AppSessionId } | { ok: false; error: string } {
+  const machine = machineOf(source);
+  const thread = outcome.appSessionId as AppSessionId;
+  if (outcome.status === 'starting') return { ok: true, appSessionId: isAddress(thread) ? thread : addressOf(machine, thread) };
+  const why = outcome.status === 'invalid' || outcome.status === 'refused' ? outcome.message : wakingWords(undeliveredWhy(outcome.status), machineName(useMachines.getState().machines, machine, ipc.localMachine));
+  return { ok: false, error: failureWords('side.thread.open', why) };
 }
 
 // A start outcome that started nothing, in words.

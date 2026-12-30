@@ -74,6 +74,19 @@ describe('a released member across a restart (MAWS #974)', () => {
     expect(disk.listed.get(APP)).toMatchObject({ session: APP, lane: 'B', state: 'stopped' });
   });
 
+  it.each([true, false])('a stale member cannot relist a deleted conversation after restart (member present at deletion: %s)', async (present) => {
+    const disk = freshDisk();
+    const before = start(disk, { live: { [ENG]: APP } });
+    await before.members.member(memberFrame(ENG, { state: 'idle' }));
+    expect(disk.listed.has(APP)).toBe(true);
+    await (present ? before : start(disk)).members.recordRemoved(APP);
+    const after = start(disk);
+    after.members.welcome();
+    await after.members.member(memberFrame(ENG));
+    await after.members.restated();
+    expect(disk.listed.has(APP)).toBe(false);
+  });
+
   it('keeps one engine session per app session: after a `/clear`, the older one is not joined by the kept join', async () => {
     const disk = freshDisk();
     const NEW = 'f1be24ad-29cd-46ce-a59a-cf9764256091';

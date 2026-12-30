@@ -355,6 +355,8 @@
 "commands.session.update.input":[".appSessionId AppSessionId"],
 "commands.session.update.output":[".appId AppSessionId",".lineage.parentAppSessionId AppSessionId",".projectId ProjectId"],
 "commands.session.visible.output":[".sessions[] AppSessionId"],
+"commands.session.worktree.preview.input":[".appSessionId AppSessionId"],
+"commands.session.worktree.remove.input":[".appSessionId AppSessionId"],
 "commands.sheet.list.output":[".sessions[].appSessionId AppSessionId"],
 "commands.sheet.session.output":[".placement.appSessionId AppSessionId"],
 "commands.side.question.clear.input":[".appSessionId AppSessionId"],

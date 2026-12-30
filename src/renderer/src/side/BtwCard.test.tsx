@@ -9,7 +9,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OperationEvent } from '@shared/engine/operations';
 import type { AppSessionId } from '@shared/graph/ids';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { SideExchange } from '@shared/side/question';
@@ -257,6 +256,11 @@ describe('the /btw card', () => {
     await userEvent.type(field(), 'Now fix it.');
     await userEvent.click(within(card()!).getByRole('button', { name: 'Continue as thread' }));
     expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: A_ID, from: { kind: 'btw', exchanges: [{ question: 'What word?', response: 'ZEBRA' }], text: 'Now fix it.' } }]);
+    // what is typed while the thread opens stays: only the words that went with it go
+    await userEvent.type(field(), ' And test it.');
+    await act(() => fake.reply('side.thread.open', { status: 'starting', appSessionId: 'thread-1' }));
+    await act(() => fake.reply('session.intent.get', null));
+    expect(field().value).toBe('Now fix it. And test it.');
     await userEvent.click(within(card()!).getByRole('button', { name: 'Clear' }));
     expect(fake.invoked('side.question.clear')).toEqual([{ appSessionId: A_ID }]);
   });
@@ -298,7 +302,8 @@ describe('the /btw card for a session on another machine', () => {
 
   // moved from side/BtwView-remote.test.tsx
   // the word cut (P408, P409): a greyed reason keeps the keyboard ("Every hidden fact has an owner that takes keyboard focus")
-  it('greys Continue as thread with the declared reason, and Clear once the machine was heard not offering it', async () => {
+  it('greys Continue as thread on a machine whose build opens none (RW10 G10), and Clear once the machine was heard not offering it', async () => {
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay', capabilities: ['rl2.session-acts'] }]);
     remoteListing([exchange({}), exchange({ id: 'op-2', question: 'Again?', state: 'failed', response: null, error: 'The side question failed' })]);
     act(() => openBtwCard(R));
     render(<BtwCard appSessionId={R} />);
@@ -306,7 +311,7 @@ describe('the /btw card for a session on another machine', () => {
     const promote = within(card()!).getByRole('button', { name: 'Continue as thread' });
     expect(promote).toHaveProperty('disabled', false);
     expect(promote.getAttribute('aria-disabled')).toBe('true');
-    expect(descriptionOf(promote)).toBe(REMOTE_UNAVAILABLE['side.thread.open']);
+    expect(descriptionOf(promote)).toBe('Can’t open a side thread on mini yet. Update MAWS on mini and try again.');
     await userEvent.click(promote);
     expect(fake.invoked('side.thread.open')).toEqual([]);
     const clear = within(card()!).getByRole('button', { name: 'Clear' });

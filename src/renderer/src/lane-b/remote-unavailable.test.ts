@@ -8,7 +8,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { REMOTE_UNAVAILABLE, SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
 import { remoteRow } from '../../../../test/support/builders';
@@ -62,11 +62,12 @@ describe('remoteUnavailableOf', () => {
   it('greys a lane A session on an RL2 machine too: its adapter takes only laneA.*, the rest reach the machine as lane B’s', () => {
     const A = addressOf(OTHER_MACHINE, 'app-a' as AppSessionId);
     useSessions.setState({ listed: new Map([[A, { ...remoteRow(OTHER_MACHINE, 'app-a', { lane: 'A' }), appId: A }]]), listedMachines: new Set([OTHER_MACHINE]) });
-    expect(remoteUnavailableOf(A, 'session.delete')).toBe(REMOTE_UNAVAILABLE['session.delete']);
+    const route = 'The route is switched on mini: the session starts again for it.';
+    expect(remoteUnavailableOf(A, 'session.stop')).toBe(route);
     heardRefusal('session.mcpReconnect', NOT_OFFERED, OTHER_MACHINE, TEST_MACHINE);
     expect(remoteUnavailableOf(A, 'session.mcpReconnect')).toBe(REMOTE_SURFACE_WORDS.notOffered('mini'));
-    const { result } = renderHook(() => useRemoteUnavailable(A, 'session.delete'));
-    expect(result.current).toBe(REMOTE_UNAVAILABLE['session.delete']);
+    const { result } = renderHook(() => useRemoteUnavailable(A, 'session.stop'));
+    expect(result.current).toBe(route);
   });
 
   it('greys nothing for a session whose machine’s sessions take the manager’s path (no RL2 rows cover it)', () => {

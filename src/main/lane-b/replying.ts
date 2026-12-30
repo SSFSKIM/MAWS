@@ -3,6 +3,9 @@
 // (./remote-interest.ts) from when the field has the keyboard until its message has gone, and as long after as any closed
 // tab's. No row is followed for being on screen: a window names no more than it writes to, and all of them together hold
 // REPLIES_MAX, the newest. Following starts no engine: that is a Send's.
+//
+// RW10 G10: the side threads a window draws beside their chats are named the same way (`remote.showing`), each window's own
+// for as long as it draws them, with no bound over all windows: what is on screen is followed, as a tab is.
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 
 export const REPLIES_MAX = 2;
@@ -12,7 +15,8 @@ export interface Replying {
   now(): readonly string[];
 }
 
-export function createReplying(moved: () => void): Replying {
+/** What the windows name now, `most` of it over all of them. */
+export function createReplying(moved: () => void, most: number = REPLIES_MAX): Replying {
   const windows = new Map<ClientId, readonly string[]>(); // the window that wrote last, last
   const known = new Set<ClientId>();
   return {
@@ -30,6 +34,6 @@ export function createReplying(moved: () => void): Replying {
       }
       moved();
     },
-    now: () => [...new Set([...windows.values()].flat().reverse())].slice(0, REPLIES_MAX),
+    now: () => [...new Set([...windows.values()].flat().reverse())].slice(0, most),
   };
 }

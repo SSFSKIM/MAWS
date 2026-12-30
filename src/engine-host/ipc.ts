@@ -823,10 +823,14 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const page = (await stream?.recent(maxBytes)) ?? null;
     return { recent: page === null ? null : { launchId: stream!.launchId, page } };
   });
-  handle('session.stop', async ({ appSessionId, reason, ifIdle, unlessWorking }) => {
+  handle('session.stop', async ({ appSessionId, reason, ifIdle, unlessWorking, shown }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)
     await prestarts.endFor(appSessionId as AppSessionId, `session.stop (${reason ?? 'stop'})`); // ticket 851, M2: then as for no row
     const session = sessionOf(appSessionId);
+    if (shown !== undefined) {
+      const now = session.status();
+      if (now.launchId !== shown.launch || now.engineSessionId !== shown.conversation || now.process === 'exited') return { exited: false, code: null, signal: null, skipped: true as const };
+    }
     // W7: the yield's stop, decided against the process as it is now, with no await between the check and the stop
     if ((ifIdle === true && !canYield(session.status())) || (unlessWorking === true && !table.onlyWaits(session))) return { exited: false, code: null, signal: null, skipped: true as const };
     if (reason === 'archive') table.retired(appSessionId as AppSessionId); // MAWS #974: a mark in flight is ended once it lands

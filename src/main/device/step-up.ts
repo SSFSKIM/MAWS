@@ -16,7 +16,7 @@
 // in, and gets back only the signed state.
 //
 // Two acts are signed without asking (P5 O7 M10 B, the owner's ruling "Not on my machines"; the UX wave, U9 M2, its
-// extension to a fork): a `session.spawn` or a `session.fork` on a machine whose owners, in the org state main holds,
+// extension to a fork): one of `OWN_STARTS` (a spawn, a fork, a side thread) on a machine whose owners, in the org state main holds,
 // include the member this step-up key belongs to (`signsUnasked`). Its signature is the one a confirmed act gets, so the
 // machines that verify it, and the ownership proof a spawn makes (attest.ts's `SPAWN_ACTIONS`, which a fork is not in),
 // don't change. The exemption is judged here, on the action as built, and on nothing a caller says.
@@ -36,6 +36,7 @@
 // signed, and `live` is read once after a yes. It is neither an org state nor an act, so it goes through neither of
 // their signers, and only the record domains (`RECORD_DOMAINS`) are signed here.
 import { systemPreferences, type SystemPreferences } from 'electron';
+import { OWN_STARTS } from '@shared/sessions/waking';
 import { json, shown } from './prompt-text';
 import {
   base64urlEncode,
@@ -99,11 +100,8 @@ export function promptTouchIDConfirmation(prefs: Pick<SystemPreferences, 'prompt
 /** The org view main holds for this device's session (`SignedIn.view`), read at each signature: null while signed out. */
 export type HeldOrgView = () => Pick<OrgView, 'head' | 'certificates'> | null;
 
-/** The action names signed without a prompt, and only on an owned machine (see `signsUnasked`). */
-const OWNED_STARTS: ReadonlySet<string> = new Set(['session.spawn', 'session.fork']);
-
 /**
- * Whether `action` is signed without asking the person (P5 O7 M10 B; U9 M2): a `session.spawn` or a `session.fork` on a
+ * Whether `action` is signed without asking the person (P5 O7 M10 B; U9 M2): one of `OWN_STARTS` on a
  * machine whose owners in the held head include the member this step-up key belongs to. The trust boundary sits here:
  * - `action` is the private canonical copy main built from typed fields, the very object that is sealed and signed, so
  *   the name and machine judged are the ones signed; nothing else a request carries (a flag, a claim in its args) is read.
@@ -116,7 +114,7 @@ const OWNED_STARTS: ReadonlySet<string> = new Set(['session.spawn', 'session.for
  *   an error) asks.
  */
 async function signsUnasked(action: Action, held: HeldOrgView | undefined, pub: string, now: Date): Promise<boolean> {
-  if (!OWNED_STARTS.has(action.action) || action.session !== undefined || action.context !== undefined || action.requestDigest !== undefined) return false;
+  if (!OWN_STARTS.has(action.action) || action.session !== undefined || action.context !== undefined || action.requestDigest !== undefined) return false;
   try {
     const view = held?.() ?? null;
     if (view === null) return false;
@@ -370,6 +368,8 @@ function sentenceOf(action: string): string | null {
       return 'Run a shell command on';
     case 'session.memoryAppend':
       return 'Add a note to user memory on';
+    case 'side.thread.open':
+      return 'Open a side thread on';
     case 'session.projects.addFolder':
       return 'Add a project folder on';
     case 'session.projects.link':

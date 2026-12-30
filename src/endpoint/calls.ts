@@ -597,7 +597,7 @@ export class Calls {
     else if (m.name === 'ownerChannel.folds' && row?.executor === 'machine') {
       const conversation = decision.target?.session;
       run = conversation === undefined ? Promise.resolve({ ok: false, code: 'unavailable' }) : this.#forward(dispatch, 'machine', { ...m, input: { ...(m.input as object), conversation } });
-    } else if (m.name === 'session.fates' && row?.executor === 'machine') run = this.#fates(dispatch, channel.member, m, decision);
+    } else if ((m.name === 'session.fates' || m.name === 'session.worktree.preview' || m.name === 'session.deletions.preview') && row?.executor === 'machine') run = this.#ownerRead(dispatch, channel.member, m, decision);
     else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, channel.member, m, decision.target.session, decision);
     else if (m.name === 'session.get' || m.name === 'session.terminalRecord') run = this.#forward(dispatch, 'machine', m).then((result) => this.#recordOf(channel.member, result, decision));
     else if (m.name === 'session.recentContent' && row?.executor === 'engine-host') run = this.ctx.opened(channel, (m.input as { appSessionId: string }).appSessionId).then((went) => (went ? this.#forward(dispatch, 'engine-host', m) : { ok: true, output: { recent: null } })); // RW5
@@ -958,7 +958,7 @@ export class Calls {
   }
 
   /** RW10 G7: read and answered only while the asker owns the session, and only for the engine session that was judged. */
-  async #fates(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, { target }: Granted): Promise<Result | Step> {
+  async #ownerRead(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, { target }: Granted): Promise<Result | Step> {
     const ranks = await this.ctx.ranks(member);
     const refusal = (): Result | null => {
       if (!ranks.current()) throw new DecisionMoved();
@@ -967,7 +967,9 @@ export class Calls {
     const refused = refusal();
     if (refused !== null) return refused;
     const result = await this.#forward(dispatch, 'machine', m);
-    const other = result.ok && isObject(result.output) && result.output.session !== target?.session;
+    const output = result.ok && isObject(result.output) ? result.output : null;
+    const named = m.name === 'session.fates' ? output?.session : m.name === 'session.worktree.preview' ? output?.conversation : isObject(output?.shown) ? output.shown.conversation : null;
+    const other = result.ok && named !== target?.session;
     return () => refusal() ?? (other ? { ok: false, code: 'unavailable' } : result);
   }
 

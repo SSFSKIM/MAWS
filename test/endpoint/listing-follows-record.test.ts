@@ -111,6 +111,14 @@ function hubListing(f: Fixture, app: AppSessionId): Signed<Listing> | null {
   return (JSON.parse(fs.readFileSync(path, 'utf8')) as ListingsFile)[app]?.record ?? null;
 }
 
+it('a deleted record takes both listings, even while the member report stands', async () => {
+  const { f, h, app, b } = await machine();
+  await until(() => said(hubListing(f, app)) !== null, 'the listing');
+  expect(await channelListing(b, app)).not.toBeNull();
+  h.index.sessions.remove(app);
+  await expect.poll(() => surfaces(f, b, app), { timeout: FOLLOWS_WITHIN_MS, interval: 100 }).toEqual({ channel: 'withdrawn', hub: 'withdrawn' });
+});
+
 /** What a listing says, for comparing: withdrawn, or listed with its title; null for no listing at all. */
 const said = (record: Signed<Listing> | null) => (record === null ? null : isListingGone(record.body) ? 'withdrawn' : { title: record.body.fields.title });
 

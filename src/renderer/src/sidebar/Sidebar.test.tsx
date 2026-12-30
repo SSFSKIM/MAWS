@@ -854,6 +854,7 @@ describe('listed rows from another machine', () => {
     ]);
   const expandAll = () => opened(ORG);
   beforeEach(() => {
+    window.maws = fakeClient({ 'session.get': () => null }).client as unknown as PreloadBridge;
     useAttention.setState({ loaded: true });
     roster('up');
   });
@@ -887,7 +888,7 @@ describe('listed rows from another machine', () => {
     };
     const greyed = (item: HTMLElement) => item.hasAttribute('data-disabled') || item.getAttribute('aria-disabled') === 'true';
     beforeEach(() => {
-      for (const id of ['rename', 'fork', 'forkToWorktree', 'archive'] as const) offs.push(registerSessionAction(id, vi.fn()));
+      for (const id of ['rename', 'fork', 'forkToWorktree', 'archive', 'deleteConversation'] as const) offs.push(registerSessionAction(id, vi.fn()));
       offs.push(registerRemoteOpener('B', vi.fn())); // the chain merge: a listing's opens (U7a) take lane B's opener
     });
     afterEach(async () => {
@@ -895,6 +896,21 @@ describe('listed rows from another machine', () => {
       if (screen.queryByRole('menu') === null) return;
       fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    });
+
+    it('an unopened worktree row reads its own machine and names the update needed for removal', async () => {
+      studioIs({ capabilities: ['rl2.session-acts'], owner: true });
+      fill([listedOn('b1', { title: 'Studio build' })]);
+      useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
+      const fake = fakeClient({ 'session.get': () => record('b1' as AppSessionId, { worktree: { path: '/studio/notes', branch: 'notes' } }) });
+      window.maws = fake.client as unknown as PreloadBridge;
+      expandAll();
+      render(<Sidebar />);
+      await menuOf('Studio build');
+      const remove = await screen.findByRole('menuitem', { name: 'Remove worktree…' });
+      expect(greyed(remove)).toBe(true);
+      expect(accessibleDescription(remove)).toContain('Update MAWS on Studio');
+      expect(fake.machines('session.get')).toEqual([OTHER_MACHINE]);
     });
 
     it('draws each disabled with the update sentence on a machine whose build doesn’t list the capability (A14)', async () => {
@@ -915,6 +931,7 @@ describe('listed rows from another machine', () => {
         ['Rename…', true, 'Can’t rename on Studio yet. Update MAWS on Studio and try again.'],
         ['Fork', true, 'Can’t fork on Studio yet. Update MAWS on Studio and try again.'],
         ['Fork to a new worktree…', true, 'Can’t fork to a new worktree on Studio yet. Update MAWS on Studio and try again.'],
+        ['Delete conversation…', true, 'Can’t delete a conversation on Studio yet. Update MAWS on Studio and try again.'],
       ]);
       expect(items.filter((m) => m.hasAttribute('data-disabled')).map(accessibleText)).toEqual(['Open in (the folder is on Studio)']);
     });

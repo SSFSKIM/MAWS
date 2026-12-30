@@ -1,6 +1,8 @@
 // Main's remote lane B adapter over a fake link (P5 O7 M2, "Acts", "Outcomes as results", "Reads", "Subscriptions follow
 // the tabs"; Interfaces §J): the router's names it takes, the two act shapes, the resume behind an act on a session with
 // no status, sends one at a time under the pending bound, the substitutes for two reads the pane makes, and the tabs.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { SessionEvent } from '@shared/graph/events';
@@ -19,6 +21,8 @@ import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { CallResult } from '../machines/remote/link';
 import { AGENT_TOO_LARGE, createRemoteLaneB, routeLaneB, type RemoteLaneB } from './remote';
+import { PICTURES_TOO_LARGE } from './remote-side'; // RW10 G10
+import { tempDir } from '../../../test/support/index-fixture';
 import { createKeptSessions } from '../sessions/kept';
 import { startNotifier } from '../attention/notifier';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
@@ -40,7 +44,7 @@ const tabsOf = (...apps: string[]) => {
 };
 const permission: SessionEvent = { id: `${APP}:L1:3:0`, sessionId: `eng-${APP}`, at: '2026-10-31T00:00:00.000Z', seq: 3, agentId: null, parentToolUseId: null, kind: 'permission.requested', requestId: 'req-1', toolUseId: 'tu-1', toolName: 'Bash', displayName: null, input: { command: 'ls' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null } as unknown as SessionEvent;
 
-function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
+function lab(options: { kept?: true; pictures?: string; tabs?: string[]; timing?: Parameters<typeof createRemoteLaneB>[0]['timing']; others?: string[]; record?: (input: Record<string, unknown>) => CallResult; owns?: boolean | null; standing?: (machine: MachineRef, session: string) => Promise<'live' | 'stopped' | 'ended' | 'unknown'> } = {}) {
   const link = new FakeLink();
   let links: Map<MachineRef, FakeLink> = new Map([[MINI, link]]);
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();
@@ -61,6 +65,7 @@ function lab(options: { kept?: true; tabs?: string[]; timing?: Parameters<typeof
     },
     othersOf: (machine, session) => machine === MINI && options.others?.includes(session) === true, // board #525
     ...(options.owns !== undefined && { owns: () => options.owns! }), // the UX wave (U6f): whether the person owns the machine
+    ...(options.pictures !== undefined && { pictures: options.pictures }), // RW10 G10
     ...(options.kept && { kept: createKeptSessions({ remote: (m) => links.get(m) ?? null }) }), // RW5
     ...(options.standing !== undefined && { standing: options.standing }), // Peers: a thread's standing, read for the resume
     stated: { streamed: () => {}, fed: () => {}, atLast: (_machine: unknown, _session: unknown, given: (row: string | null) => boolean) => (given('last') ? { name: 'last', mark: 'm' } : null) } as never, // RW10 G2: the conversation stands at row `last`
@@ -1238,6 +1243,17 @@ describe('the checkout and the spawn (M4)', () => {
   }
   const running = { ...record(APP), holder: { kind: 'self' as const } };
 
+  it('retires an open session at the local revision when its checkout feed says it was removed', async () => {
+    const { l, feed } = await idleFollowed();
+    const removed = () => l.emitted.filter((e) => e.name === 'session.removed');
+    const earlier = l.emitted.filter((e) => e.name === 'session.changed').at(-1)!.payload as { revision: number };
+    feed.sink.event({ epoch: 'checkout:boot', seq: 1 }, { name: 'session.removed', payload: { appSessionId: 'other', revision: 4 } });
+    expect(removed()).toEqual([]);
+    feed.sink.event({ epoch: 'checkout:boot', seq: 2 }, { name: 'session.removed', payload: { appSessionId: APP, revision: 5 } });
+    expect(removed()).toMatchObject([{ payload: { appSessionId: APP } }]);
+    expect((removed()[0].payload as { revision: number }).revision).toBeGreaterThan(earlier.revision);
+  });
+
   it('takes a start record that comes while a try is out once that try ends, and only once', async () => {
     const { streams, stream, feed } = await idleFollowed();
     feed.sink.event({ epoch: 'checkout:boot', seq: 1 }, { name: 'session.changed', payload: { record: running, cause: 'live', revision: 2 } });
@@ -1970,6 +1986,50 @@ describe('the git reads (`rl2.git-reads`)', () => {
 // fork in place is a `machine` act, signed before its first copy goes, carrying the capability, made from a tab or with
 // none, and not through the spawn table: two forks from one tab are two forks. Its answer is waited for within the fork's
 // command budget on the machine, past the pending bound; a machine's `ceiling` refusal of it names the mode it refused.
+describe('a remote deletion', () => {
+  it('allows a full worktree scan, then asks for the same removal’s late answer instead of sending it twice', async () => {
+    const l = lab({ tabs: [] });
+    const shown = { conversation: 'c', path: '/checkout', branch: 'topic', head: 'abc', dirty: 1, ignored: 0, unpushed: 1, other: 0, running: 0, terminals: 0, locked: false, stamp: 'a'.repeat(64) };
+    const request = { appSessionId: APP, shown, discard: true };
+    const call = vi.spyOn(l.link, 'call');
+    l.link.relink(['rl2.executor.machine']);
+    expect(await l.cmd('session.worktree.preview', { appSessionId: APP })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(await l.cmd('session.worktree.remove', request)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on mini/i) } });
+    expect(call).not.toHaveBeenCalled();
+    expect(l.link.acts).toHaveLength(0);
+    l.link.relink(['rl2.executor.machine', 'rl2.remove-worktree']);
+    Object.assign(l.link, { budgets: { 'session.worktree.preview': 140_000, 'session.worktree.remove': 200_000 } });
+    l.link.answers.set('session.worktree.preview', () => ({ ok: true, output: shown }));
+    expect(await l.cmd('session.worktree.preview', { appSessionId: APP })).toEqual({ ok: true, value: shown });
+    expect(call).toHaveBeenCalledWith('session.worktree.preview', { appSessionId: APP }, { timeoutMs: 141_000, oneChannel: true });
+    l.link.onAct = (act) => act.move('accepted');
+    const removing = l.cmd('session.worktree.remove', request);
+    let answered = false;
+    void removing.then(() => (answered = true));
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(answered).toBe(false);
+    await vi.advanceTimersByTimeAsync(61_000);
+    const late = await removing;
+    expect(late).toMatchObject({ ok: false, error: { issues: { pending: expect.any(String) } } });
+    const end = l.adapter.outcome((late as unknown as { error: { issues: { pending: string } } }).error.issues.pending);
+    l.link.acts[0].settle({ state: 'done', result: { removed: true } });
+    expect(await end).toEqual({ ok: true, value: { removed: true } });
+    expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'session.worktree.remove', args: request, requires: 'rl2.remove-worktree', atOnce: true, executor: 'machine' }]);
+  });
+
+  it('goes at once, with the preview intact, or not at all on an older machine', async () => {
+    const l = lab({ tabs: [] });
+    const request = { appSessionId: APP, stopIfLive: true, shown: { conversation: 'c', launch: 'l' } };
+    l.link.relink(['rl2.executor.machine']);
+    expect(await l.cmd('session.delete', request)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/update MAWS on mini/i) } });
+    expect(l.link.acts).toHaveLength(0);
+    l.link.relink(['rl2.executor.machine', 'rl2.delete-conversation']);
+    l.link.onAct = settleWith({ state: 'done', result: { status: 'deleted', trashed: [] } });
+    expect(await l.cmd('session.delete', request)).toMatchObject({ ok: true });
+    expect(l.link.acts.map((a) => a.request)).toMatchObject([{ action: 'session.delete', args: request, requires: 'rl2.delete-conversation', atOnce: true, executor: 'machine' }]);
+  });
+});
+
 describe('the fork (`rl2.session-acts`)', () => {
   const SESSION_ACTS = ['rl2.executor.machine', 'rl2.session-acts'];
   const FORK = { appSessionId: APP, target: { kind: 'inPlace' }, message: { content: 'go on', display: 'go on' }, rewindTo: 'u-1' };
@@ -2020,6 +2080,90 @@ describe('the fork (`rl2.session-acts`)', () => {
     l.link.relink(SESSION_ACTS);
     l.link.onAct = settleWith({ state: 'failed', error: { code: 'internal', message: 'the source’s permission mode bypassPermissions is above this machine’s ceiling', issues: { refusal: 'ceiling', mode: 'bypassPermissions' } } });
     expect(await l.cmd('session.fork', FORK)).toEqual({ ok: false, error: { code: 'internal', message: 'Not forked: mini doesn’t start sessions in bypassPermissions from another machine', issues: { refusal: 'ceiling' } } });
+  });
+});
+
+// RW10 G10, P4: a side thread is one operation, on the channel it was pressed on or not at all, and its comments' pictures
+// go in it as their bytes: nothing this Mac's disk names crosses.
+describe('the side thread (`rl2.side-threads`)', () => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const THREADS = ['rl2.executor.machine', 'rl2.side-threads'];
+  const STARTING = { status: 'starting', appSessionId: 'thread-1' };
+  const BTW = { appSessionId: APP, from: { kind: 'btw', exchanges: [{ id: 'q1', question: 'Why?', answer: 'Because.' }], text: null } };
+  const anchor = (path?: string) => ({ kind: 'browser-element', locator: '#save', label: 'button “Save”', ...(path !== undefined && { screenshot: { path, width: 1, height: 1 } }) });
+  let userData: ReturnType<typeof tempDir>;
+  beforeEach(() => void (userData = tempDir('maws-user-data-')));
+  afterEach(() => userData.dispose());
+  const crop = (name: string, bytes: Buffer = PNG) => {
+    writeFileSync(join(userData.path, name), bytes);
+    return join(userData.path, name);
+  };
+  const comment = (path: string | null, text = 'Primary, please.') => ({ anchor: anchor(path ?? undefined), text, screenshot: path === null ? null : { path, width: 1, height: 1 } });
+  const open = (...comments: ReturnType<typeof comment>[]) => ({ appSessionId: APP, from: { kind: 'comment', ...comments[0]!, ...(comments.length > 1 && { more: comments.slice(1) }) } });
+  const threads = () => {
+    const l = lab({ tabs: [APP], pictures: userData.path });
+    l.link.relink(THREADS);
+    return l;
+  };
+
+  it('goes at once, stepped up, each screenshot as its bytes and no path of this Mac’s', async () => {
+    const l = threads();
+    l.link.onAct = settleWith({ state: 'done', result: STARTING });
+    expect(await l.cmd('side.thread.open', open(comment(crop('a.png')), comment(null, 'Grey.'), comment(crop('c.png'), 'Wider.')))).toEqual({ ok: true, value: STARTING });
+    const picture = { mediaType: 'image/png', data: PNG.toString('base64') };
+    const there = (text: string, seen: boolean) => ({ anchor: anchor(), text, screenshot: null, ...(seen && { picture }) });
+    const args = { appSessionId: APP, from: { kind: 'comment', ...there('Primary, please.', true), more: [there('Grey.', false), there('Wider.', true)] } };
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'side.thread.open', args, executor: 'machine', sendBy: expect.any(Number), atOnce: true, stepUp: 'required', requires: 'rl2.side-threads' }]);
+    expect(JSON.stringify(l.link.acts[0]!.request)).not.toContain(userData.path);
+    expect(l.base).toEqual([]);
+  });
+
+  it('sends nothing for a picture that can’t be read here, or for pictures too large to go together', async () => {
+    const l = threads();
+    expect(await l.cmd('side.thread.open', open(comment(null), comment('/etc/hosts')))).toMatchObject({ ok: false, error: { code: 'invalid_input', message: 'screenshot: not under an allowed root', issues: [{ path: ['from', 'more', 0, 'screenshot'] }] } });
+    const large = crop('large.png', Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)]));
+    expect(await l.cmd('side.thread.open', open(comment(large), comment(large)))).toMatchObject({ ok: false, error: { code: 'invalid_input', message: PICTURES_TOO_LARGE } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('goes on the connection it was pressed on, or not at all: one lost while the pictures are read starts nothing on the next', async () => {
+    const l = threads();
+    const opening = l.cmd('side.thread.open', open(comment(crop('a.png'))));
+    l.link.lose();
+    l.link.relink(THREADS);
+    expect(await opening).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
+    l.link.lose();
+    expect(await l.cmd('side.thread.open', BTW)).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('is answered at the bound with the name its end is asked by, and the end is that one operation’s', async () => {
+    const l = threads();
+    l.link.onAct = (act) => act.move('accepted');
+    const opening = l.cmd('side.thread.open', BTW);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const pending = (await opening) as { error: { issues: { pending: string } } };
+    expect(pending).toMatchObject({ ok: false, error: { code: 'timeout' } });
+    const end = l.adapter.outcome(pending.error.issues.pending);
+    l.link.acts[0]!.settle({ state: 'done', result: STARTING });
+    expect(await end).toEqual({ ok: true, value: STARTING });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it('is refused by an older machine before anything goes', async () => {
+    const l = threads();
+    l.link.relink(['rl2.executor.machine', 'rl2.session-acts']);
+    expect(await l.cmd('side.thread.open', BTW)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('draws the comment’s picture from this Mac, whether or not the machine is there', async () => {
+    const l = threads();
+    l.link.lose();
+    const preview = (path: string) => l.cmd('side.screenshot.preview', { appSessionId: APP, screenshot: { path, width: 1, height: 1 } });
+    expect(await preview(crop('a.png'))).toEqual({ ok: true, value: { dataUrl: `data:image/png;base64,${PNG.toString('base64')}` } });
+    expect(await preview('/etc/hosts')).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(l.base).toEqual([]);
   });
 });
 
