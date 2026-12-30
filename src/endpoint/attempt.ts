@@ -157,8 +157,7 @@ export class HeldAttempt {
     // For good: the key or the ref can't be this name's, or the attempt ended. Anything else is asked again.
     if (this.held?.id === a.id && ((response.status === 409 && error !== 'busy') || response.status === 400 || error === 'attempt-ended')) {
       const reason = error === 'ref-taken' || error === 'name-retired' || error === 'attempt-ended' || error === 'attempt-open' ? error : 'key';
-      this.lastRefusal = { keyId: a.machineKey.keyId, reason };
-      this.#destroy(a);
+      if (this.#destroy(a)) this.lastRefusal = { keyId: a.machineKey.keyId, reason };
     }
     throw new KeyRefused(response.status, error);
   }
@@ -320,17 +319,19 @@ export class HeldAttempt {
     }
   }
 
-  #ended(a: AttemptFile, tell = false): 'ended' {
-    this.#destroy(a);
+  #ended(a: AttemptFile, tell = false): 'ended' | 'unknown' {
+    if (this.held?.id === a.id && !this.#destroy(a)) return 'unknown';
     this.#seams.log(`endpoint: the attempt to enroll as ${a.name} in ${a.org} ended; its key is destroyed${this.#seams.state.enrolled ? ', and the machine is as it was' : ''}`);
     if (tell) void this.#end(a, true).catch(() => {});
     return 'ended';
   }
 
-  #destroy(a: AttemptFile): void {
-    if (this.held?.id !== a.id) return;
+  /** Destroys it, unless the change to it has begun: its file is then all that can finish that, whatever the hub says since. */
+  #destroy(a: AttemptFile): boolean {
+    if (this.held?.id !== a.id || this.writing) return false;
     this.#seams.state.removeAttempt();
     this.#forget();
+    return true;
   }
 
   #forget(): void {
