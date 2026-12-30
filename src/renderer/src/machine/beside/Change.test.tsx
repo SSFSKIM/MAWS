@@ -115,7 +115,7 @@ describe('the whole list', () => {
     expect(head()).toBe('studio differs from this Mac in 13 things');
     expect(screen.getByText(/^1 of 2 things were done at/)).toBeTruthy();
     expect(screen.getByText('studio can’t read its repository. It needs access of its own')).toBeTruthy();
-    expect(document.querySelector('[data-machine-part="done"]')!.textContent).toBe('Donecode-review and tile-core. tile-core came with it');
+    expect(document.querySelector('[data-machine-part="done"]')!.textContent).toBe('Donecode-review. tile-core came along');
   });
 
   it('that isn’t confirmed sends nothing and stays open; one that is refused is told on the page', async () => {

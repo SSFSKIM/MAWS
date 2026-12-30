@@ -50,7 +50,7 @@ export const CHANGE = {
   readOf: (name: string) => `Read the command of ${name}`,
   typed: (title: string, machine: string) => `${title}, for ${machine}`,
   command: (machine: string) => `Its marketplace asks to run this on ${machine}:`,
-  done: (names: string[], also: string[]) => `${named(names)}${also.length === 0 ? '' : `. ${named(also)} came with ${names.length - also.length === 1 ? 'it' : 'them'}`}`,
+  done: (names: string[], also: string[]) => [named(names), also.length === 0 ? '' : `${named(also)} came along`].filter(Boolean).join('. '),
   parts: { undone: 'Not done', yours: 'Left to you', done: 'Done', unknown: 'Not known' },
 } as const;
 

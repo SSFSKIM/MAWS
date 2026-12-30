@@ -91,7 +91,8 @@ export function CameOfIt({ changing, name, begin, fills }: { changing: Changing;
     if (command !== undefined) return { label: CHANGE.read, name: CHANGE.readOf(nameOf(thing)), go: () => begin({ do: thing.do, id: thing.id }, command.sha256) };
     return thing.end?.is === 'done' && fills(thing.id) ? { label: CHANGE.fill, name: CHANGE.fillOf(nameOf(thing)), go: () => begin({ do: 'plugin-set', id: thing.id }) } : null;
   };
-  const done = [...of('done').map(({ thing }) => nameOf(thing)), ...changing.also.map((id) => nameOf({ do: 'plugin-add', id }))];
+  const done = of('done').map(({ thing }) => nameOf(thing));
+  const also = changing.also.map((id) => nameOf({ do: 'plugin-add', id }));
   return (
     <>
       {(['undone', 'yours', 'unknown'] as const).map((part) => of(part).length > 0 && (
@@ -112,7 +113,7 @@ export function CameOfIt({ changing, name, begin, fills }: { changing: Changing;
           </ul>
         </Part>
       ))}
-      {done.length > 0 && <Part label={CHANGE.parts.done} name="done"><p className="m-0 px-2 py-[5px] text-ui-sm leading-5 text-fg-muted">{CHANGE.done(done, changing.also.map((id) => nameOf({ do: 'plugin-add', id })))}</p></Part>}
+      {done.length + also.length > 0 && <Part label={CHANGE.parts.done} name="done"><p className="m-0 px-2 py-[5px] text-ui-sm leading-5 text-fg-muted">{CHANGE.done(done, also)}</p></Part>}
     </>
   );
 }

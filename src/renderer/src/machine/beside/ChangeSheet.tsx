@@ -82,7 +82,7 @@ function Question({ name, open, onSet, onConfirm, onClose }: { name: string; ope
         <div id={about}>
           {note !== null && <p role="alert" className="m-0 mb-3 text-fg">{note}</p>}
           {lead !== null && <p className="m-0 mb-3 text-fg-muted">{lead}</p>}
-          <div className="max-h-[52vh] overflow-y-auto">
+          <div className="-mx-1 max-h-[52vh] overflow-y-auto px-1">
             {ORDER.map((group) => [group, list.things.filter((each) => each.group === group)] as const).filter(([, things]) => things.length > 0).map(([group, things]) => (
               <section key={group} aria-label={groups[group] || undefined} className="border-t border-border py-2.5">
                 {groups[group] !== '' && <h3 className="m-0 mb-1.5 text-ui-sm font-normal text-fg-muted">{groups[group]}</h3>}
@@ -127,7 +127,7 @@ function OptionLine({ option, machine, alone, given, onGive }: { option: Option;
   const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine)}</span>;
   const grid = `grid items-baseline gap-x-2.5 py-1 ${alone ? 'grid-cols-[minmax(0,150px)_minmax(0,1fr)]' : 'grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)]'}`;
   if (option.is === 'chosen') return (
-    <label className={alone ? 'grid grid-cols-[14px_minmax(0,136px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1' : `${grid} ml-6`}>
+    <label className={`grid grid-cols-[14px_minmax(0,126px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${alone ? '' : 'ml-6'}`}>
       <input type="checkbox" aria-label={option.title} aria-describedby={id} className={`${CHOICE} relative top-[2px] m-0 size-3.5`} checked={given !== undefined} onChange={(event) => onGive(event.target.checked)} />
       <span className="truncate" title={option.name}>{option.title}</span>
       {words}

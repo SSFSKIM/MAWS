@@ -72,7 +72,7 @@ async function counted(target: string, count: Count): Promise<LoopbackPipe> {
 }
 
 interface Stage { here: PluginCliStub; there: PluginCliStub; scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
-async function stage(direct: boolean, without?: string, made: (here: StubState, there: StubState) => void = () => {}): Promise<Stage> {
+async function stage(direct: boolean, without?: string, made: (here: StubState, there: StubState) => void = () => {}, own: Files = {}): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-setup-')));
   const home = realpathSync(mkdtempSync('/tmp/mstp-'));
   const claude = join(home, '.claude');
@@ -98,7 +98,7 @@ async function stage(direct: boolean, without?: string, made: (here: StubState, 
     });
     undo.push(() => scene.stop());
     await scene.b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' }, sessions: { archiveInactiveDays: 7 } } });
-    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin, MAWS_E2E_STEP_UP: 'accept' }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, HERE) });
+    const a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(direct), MAWS_MACHINE_NAME: 'A', MAWS_E2E_ENGINE_BIN: here.bin, MAWS_E2E_STEP_UP: 'accept' }, prepare: ({ claudeConfigDir }) => write(claudeConfigDir, { ...HERE, ...own }) });
     a.page.setDefaultTimeout(30_000);
     undo.push(() => a.cleanup());
     await expect.poll(async () => value(await invoke(a.page, 'machines.list', undefined)).machines.find((m) => m.ref === scene.b.ref)?.state ?? null, { timeout: 60_000, message: `the link to ${NAME}\n${scene.b.log().slice(-3000)}` }).toBe('up');
@@ -236,7 +236,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
     here.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
     there.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
     there.marketplaces[0]!.plugins.find(({ name }) => name === 'code-review')!.version = '1.4.0';
-  });
+  }, { 'settings.json': { ...(HERE['settings.json'] as object), pluginConfigs: { 'map-review@cartographers': { options: { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook` } } } } });
   const { page, scene, there } = s;
   const sheet = (name: string) => page.getByRole('dialog', { name });
   const mutations = () => stubCalls(there).filter(([kind, verb, more]) => kind === 'plugin' && (verb === 'marketplace' ? more !== 'list' : verb !== 'list')).map((argv) => argv.filter((word) => !word.startsWith('-') && word !== 'user').slice(1).join(' '));
@@ -275,7 +275,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       scene.aHub.restore();
       await expect(setup(page)).toContainText('All 3 things were done at', { timeout: 120_000 });
       test.info().annotations.push({ type: 'figure', description: `three things with a cut of the link took ${Date.now() - at} ms` });
-      await expect(part(page, 'done')).toContainText('tile-core came with');
+      await expect(part(page, 'done')).toContainText('code-review and sketch-kit. tile-core came along');
       await picture(page, 'came-of-it');
     });
 
@@ -291,6 +291,9 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       await expect(list, 'what is left is the one that may be a key').toContainText(`Nothing goes to ${NAME}.`, { timeout: 60_000 });
       await expect(list.getByRole('button', { name: `Change ${NAME}` })).toBeDisabled();
       await list.getByRole('checkbox', { name: 'map-review' }).check();
+      await expect(list.getByRole('button', { name: `Change ${NAME}` }), 'its box alone sends nothing').toBeDisabled();
+      await list.getByRole('checkbox', { name: 'Hook' }).check();
+      await expect(list.getByRole('button', { name: `Change ${NAME}` })).toBeEnabled();
       await picture(page, 'may-be-a-key');
       await list.getByRole('button', { name: 'Cancel' }).click();
     });
