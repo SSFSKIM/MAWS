@@ -73,6 +73,10 @@ link.write(b'{"t":"restated"}\n')
 elapsed = []
 while (line := link.read_line(30)) is not None:
     frame = json.loads(line)
+    if frame["t"] == "ownerships?":
+        answer = {"t": "ownerships", "id": frame["id"], "held": records.ownerships(frame["sessions"]),
+                  "otherStores": len(sminos.engine_dirs_whole()) > 1}
+        link.write((json.dumps(answer) + "\n").encode())
     if frame["t"] == "ownership?":
         start = time.perf_counter()
         statement = records.ownership(frame["session"])

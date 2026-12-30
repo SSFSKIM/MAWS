@@ -113,11 +113,13 @@ describe('the seam’s life', () => {
     const says = () => [endpoint.s.engineHostLists(ENGINE_PLACES_CAPABILITY), endpoint.s.engineHostOffers(ENGINE_PLACES_CAPABILITY)];
     expect(daemon.hosts.parked('engine-host')).toBe(true);
     expect(says()).toEqual([false, true]);
+    expect(endpoint.s.engineParked?.()).toBe(true);
     expect(endpoint.s.engineHostOffers('engine.places.ended')).toBe(true);
     expect(endpoint.s.engineHostOffers('engine.none-such')).toBe(false);
     scene.engineSpawn = { capabilities: [ATTACHMENT_CAPABILITY] }; // an older one, met by the request that would have woken this build's
     await endpoint.s.dispatch('engine-host', 'engine.ping', undefined);
     expect(says()).toEqual([false, false]);
+    expect(endpoint.s.engineParked?.()).toBe(false);
   });
 
   it('its parts (RW11 H1): looked at without a host started, and told once the engine host’s ends for good', async () => {

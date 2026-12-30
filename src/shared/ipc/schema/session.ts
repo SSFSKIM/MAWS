@@ -437,6 +437,7 @@ export type SessionChangeCause = (typeof SESSION_CHANGE_CAUSES)[number];
 const appSession = z.strictObject({ appSessionId: AppSessionIdSchema });
 /** The most hits `session.search` answers (title matches first). */
 export const SESSION_SEARCH_LIMIT = 50;
+export const SEARCH_ENDED_CAPABILITY = 'rl2.search-ended';
 export const SEARCH_PLACES_CAPABILITY = 'rl2.search-places';
 /**
  * P5 O7 M6: the most sessions `session.search`'s `sessions` may name. The endpoint names the sessions a remote member
@@ -451,14 +452,14 @@ const c4Commands = {
       query: z.string().max(1000), sessions: z.array(AppSessionIdSchema).max(SESSION_SEARCH_SESSIONS_MAX).optional(), terminal: z.literal(true).optional(),
       within: z.array(z.strictObject({ app: z.string().max(512), session: z.string().max(512).nullable() })).max(20 * SESSION_SEARCH_SESSIONS_MAX).optional(),
       // G5: ask for a place with each text hit. For a pre-upgrade index, repeat the search with that hit's opaque key to locate it.
-      places: z.literal(true).optional(), locate: z.string().max(64).optional(),
+      ended: z.literal(true).optional(), places: z.literal(true).optional(), locate: z.string().max(64).optional(),
     }),
     output: z.strictObject({
       hits: z.array(z.strictObject({
         appSessionId: AppSessionIdSchema, snippet: z.string().nullable(), lane: z.literal('A').optional(), sessionId: SessionIdSchema.nullable().optional(),
-        place: PlaceSchema.optional(), locate: z.string().max(64).optional(),
+        ended: z.literal(true).optional(), lastAt: z.string().max(64).optional(), title: z.string().max(512).optional(), place: PlaceSchema.optional(), locate: z.string().max(64).optional(),
       })),
-      indexing: z.boolean(), incomplete: z.boolean(),
+      indexing: z.boolean(), incomplete: z.boolean(), ended: z.enum(['filling', 'partial', 'complete']).optional(),
     }),
     owner: 'machine',
   },
