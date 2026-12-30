@@ -64,6 +64,8 @@ export interface RemoteTerminals {
    * has just subscribed; undefined for a session that is not one of these.
    */
   held(machine: MachineRef, session: string): SessionRecord | null | undefined;
+  /** A draft uses the terminal's address even before the index record arrives. */
+  terminal(machine: MachineRef, session: string): boolean;
   /** A window's request as its machine is asked it: about `P` where it named an `E` the record serves. */
   inward(machine: MachineRef, name: CommandName, input: unknown, ctx: MainContext): { input: unknown; ctx: MainContext };
   /** The machine's answer, or event, as the window has it: about `E` where it named its `P`. */
@@ -281,6 +283,9 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
       if (entry === undefined) return deps.laneOf(machine, session) === 'A' ? null : undefined;
       tell(entry);
       return said(entry);
+    },
+    terminal(machine, session) {
+      return deps.laneOf(machine, session) === 'A' || terminals.has(keyOf(machine, session));
     },
     inward(machine, name, input, ctx) {
       if (!hasPairs(machine) || !servedByTerminalRecord(name)) return { input, ctx };

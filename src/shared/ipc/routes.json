@@ -516,6 +516,8 @@
   "session.projects.resolve",
   "session.replay.start",
   "session.revealPath",
+  "session.terminalDraft.get",
+  "session.terminalDraft.set",
   "session.terminalRecord",
   "session.trust.check",
   "settings.reveal",

@@ -179,6 +179,7 @@ export const ENDPOINT_CAPABILITIES = [
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.
   'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
+  'rl2.terminal-tools', // RW10 G9: TERMINAL_TOOLS_CAPABILITY
   // RW10 G7 (docs/doperpowers/specs/2026-12-30-rw10-g7-message-fate-design.md): a session's owner reads what became of the
   // messages it sent (`session.fates`), and hears that it changed on the session's `checkout` feed where the device listed
   // it too (`Endpoint.fatesListed`).

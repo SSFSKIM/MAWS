@@ -112,6 +112,9 @@ export const SEND_NOW_CAPABILITY = 'rl2.send-now';
  * (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md).
  */
 export const TERMINAL_RECORDS_CAPABILITY = 'rl2.terminal-records';
+/** RW10 G9: read and conditionally write a member's terminal draft; relay a dismissal where sminos offers it too. */
+export const TERMINAL_TOOLS_CAPABILITY = 'rl2.terminal-tools';
+export const TERMINAL_UPLOAD_GAP = 'Attachments to a session on another machine wait for uploads across machines';
 /**
  * The commands such an endpoint serves by that record's app session id, for a caller the terminal session's own record
  * admits (src/endpoint/offers.ts' TERMINAL_ROWS): each is answered by the machine's services or its stores. One that
@@ -177,6 +180,8 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'git.changesSince': 'rl2.git-reads',
   // UX wave U6f (§C): the open, the chooser's listing, the pick and the save of a file outside a session's folders there
   ...(Object.fromEntries(OUTSIDE_ACTS.map((name) => [name, OUTSIDE_FILES_CAPABILITY])) as Record<(typeof OUTSIDE_ACTS)[number], string>),
+  'session.terminalDraft.get': TERMINAL_TOOLS_CAPABILITY,
+  'session.terminalDraft.set': TERMINAL_TOOLS_CAPABILITY,
   'session.terminalRecord': TERMINAL_RECORDS_CAPABILITY, // main's own read (src/main/lane-b/remote-terminal.ts)
   'session.fates': FATES_CAPABILITY, // RW10 G7: a read, so no ACT_WORDS row
   // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): a session's

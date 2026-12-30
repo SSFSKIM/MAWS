@@ -13,6 +13,7 @@ import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { heardReaderRows, resetReaderRows } from '../lane-b/reader-rows';
 import { REMOTE_DRAFT_RETRY_MS, saveRemoteDraftOnce, unsavedRemoteDraft } from '../lane-b/remote-drafts';
 import { resetRemoteLaneBStore, useRemoteLaneB } from '../lane-b/remote-session';
+import { leaveRl2, overRl2 } from '../test-support/code-disk';
 import { resetCatalogStore } from '../stores/catalog';
 import { resetComposerStore } from '../stores/composer';
 import { attachedIn, attachOf, draftStore, heldSends, holdsOnce, mountComposer, NOT_OFFERED, settle, textOf, TIMEOUT, type DraftStoreFake } from '../test-support/attach';
@@ -180,6 +181,27 @@ describe('a send that outlives its composer, on another machine', () => {
 
 // The branch panel's fix wave, G1 (scalpel-2#5): a box over the link says its save was kept only once the machine took it.
 describe('a box over the link that saves at once', () => {
+  it('a covered terminal waits for the machine’s save and reports a refused write', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    resetRemoteLaneBStore();
+    overRl2(R, {}, 'A');
+    try {
+      const store = over();
+      const box = mountComposer(R, store.client, { overLink: true, covered: true });
+      await box.restored();
+      store.hold(SET);
+      const a = attach(store);
+      await waitFor(() => expect(store.held(SET)).toHaveLength(1));
+      await settle();
+      expect(a.said).toBeNull();
+      await store.held(SET)[0]!.answer({ ok: false, error: { code: 'host_unavailable', message: 'the machine is offline' } });
+      expect(await a.done).toEqual(unconfirmed);
+      box.unmount();
+    } finally {
+      leaveRl2();
+    }
+  });
+
   it.each(['takes it', 'does not take it'] as const)('says nothing before the machine answers, then what its read back holds (the machine %s)', async (machine) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {}); // the queue says a save was not kept, as it does
     const store = over();
