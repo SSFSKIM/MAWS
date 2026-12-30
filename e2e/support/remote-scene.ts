@@ -253,7 +253,7 @@ export async function startRemoteScene(opts: {
       rl10Path, userData: daemon.userData, sminosHome: daemon.sminosHome,
       claudeConfigDir: daemon.claudeConfigDir, machine: name, member: org.admin.member,
     });
-    const attachFake = () => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name);
+    const attachFake = (open?: 'open') => elsewhere?.sminos ? elsewhere.sminos(rl10Path) : startFakeSminos(scratch, JSON.parse(readFileSync(rl10Path, 'utf8')) as { socket: string; token: string }, name, open);
     let fake = producer ? undefined : await attachFake();
     const plane = (): FakeSminos => {
       if (!fake) throw new Error('fake plane not available with X2');
@@ -314,8 +314,8 @@ export async function startRemoteScene(opts: {
     const listingsPath = join(dirname(rl10Path), 'listings.json');
     const kept = (): Kept => JSON.parse(read(listingsPath) ?? '{}') as Kept;
     const restartDaemon = daemon.restart.bind(daemon);
-    /** sminos as it follows an endpoint that closed its socket and opened another: from what stands now, and then done. */
-    const follows = () => {
+    /** sminos as it follows an endpoint that closed its socket and opened another: from what stands now, and then done. `whole`: with what it holds in its restatement, as sminos does, so that nothing listed is withdrawn on the way. */
+    const follows = (whole?: 'whole') => {
       const before = read(rl10Path);
       const restated = [...listedA.map((held) => held.session.engine), ...[...listedB.values()].map((session) => session.app)];
       const listedBefore = kept();
@@ -339,12 +339,13 @@ export async function startRemoteScene(opts: {
           return;
         }
         fake?.close();
-        fake = await attachFake();
+        fake = await attachFake(whole && 'open');
         for (const held of listedA) {
           plane().project(held.project, [held.session.cwd]);
           held.plane = plane().laneA(held.project, held.session);
         }
         for (const session of listedB.values()) await listOnB(session);
+        if (whole) return plane().restated();
         // The restatement's frames are sends: B has taken them once its own listing of each session is signed again since
         // the restart, under the owners it named before (the new sminos's empty restatement withdrew each first)
         const unlisted = () => {
@@ -391,7 +392,7 @@ export async function startRemoteScene(opts: {
             presence: (record) => held.plane.presence(record),
           };
         },
-        follows,
+        follows: () => follows('whole'),
         said: () => producer ? 'X2' : plane().said(),
       },
       devOrgDir,

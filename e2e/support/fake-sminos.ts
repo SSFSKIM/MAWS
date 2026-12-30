@@ -66,6 +66,8 @@ export interface FakeSminos {
   gone(engine: string): void;
   /** A terminal session of the machine's, listed and served on the session plane (2026-11-06). */
   laneA(project: string, session: LaneASession): LaneAPlane;
+  /** Ends a restatement left open (`open`): the endpoint withdraws the listings it left out, and no other. */
+  restated(): void;
   /** What the endpoint wrote, for a failure to quote. */
   said(): string;
   close(): void;
@@ -73,16 +75,16 @@ export interface FakeSminos {
 
 /**
  * sminos connected to the endpoint whose `rl10.json` is `info` (`{socket, token}`) as machine `machine`, welcomed, its
- * restatement closed with no session yet. The bundle is written under `scratch`.
+ * restatement closed with no session yet, or left `open` for what it holds, as sminos restates. The bundle is written under `scratch`.
  */
-export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string): Promise<FakeSminos> {
+export async function startFakeSminos(scratch: string, info: { socket: string; token: string }, machine: string, open?: 'open'): Promise<FakeSminos> {
   const outfile = join(scratch, 'fake-sminos.cjs');
   await build({ entryPoints: [FAKE_SMINOS], outfile, bundle: true, format: 'cjs', platform: 'node', target: 'node22', logLevel: 'error', alias: { '@shared': join(REPO_ROOT, 'src/shared') } });
   const { FakeSminos } = createRequire(__filename)(outfile) as FakeSminosModule;
   const s = await FakeSminos.open(info.socket);
   s.send(helloFrame(info.token, 'e2e-remote'));
   await expect.poll(() => s.received.some((frame) => frame.t === 'welcome'), { timeout: 15_000, message: 'the endpoint’s welcome' }).toBe(true);
-  s.send(restatedFrame());
+  if (open === undefined) s.send(restatedFrame());
   const present = new Set<string>();
   // The lane A plane: each session's transcripts, the upstreams open on them, and the frames read so far.
   const sessions = new Map<string, { project: string; spec: LaneASession; presence: Record<string, unknown> }>();
@@ -147,6 +149,7 @@ export async function startFakeSminos(scratch: string, info: { socket: string; t
         },
       };
     },
+    restated: () => s.send(restatedFrame()),
     said: () => s.received.map((frame) => JSON.stringify(frame).slice(0, 300)).join('\n'),
     close: () => {
       clearInterval(pumping);
