@@ -127,7 +127,8 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
   };
   // what this surface can send from here, now or later
   const sends = resend === undefined || (resend !== null && plain !== null);
-  const buttons = lineButtons(line, line.waitable && sends && waitedText(line) !== null)
+  const wait = !line.waitable ? 'main' : !sends ? 'surface' : waitedText(line) === null ? 'not-plain-text' : 'offered';
+  const buttons = lineButtons(line, wait === 'offered')
     .map((button) => (button === 'edit' && boxless ? 'dismiss' : button))
     .filter((button) => (button !== 'again' && button !== 'resume' && button !== 'send') || sends)
     .filter((button) => button !== 'cancel' || !tooLate);
@@ -148,6 +149,7 @@ function Line({ line, client, give, resend, boxless }: { line: Intent; client: M
       ref={row}
       data-intent={line.id}
       data-stands={line.stands}
+      data-wait={wait}
       data-open={open}
       tabIndex={0}
       onKeyDown={(event) => {
