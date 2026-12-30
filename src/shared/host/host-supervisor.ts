@@ -238,7 +238,28 @@ export interface HostSupervisor {
   // old host's exit (its link's loss), at a successor's welcome, and at a failed ask's recycle.
   handoverState(owner: HostOwner): EngineHandoverState | null;
   onHandover(owner: HostOwner, listener: (state: EngineHandoverState | null, ended?: HandoverEnded) => void): () => void; // #473: `ended` with a drain's end
+  // RW11 H5 (docs/doperpowers/specs/2026-12-30-rw11-h5-restart-update-design.md): what a press on another machine's page
+  // does to a part, and all of it. Never `restartSupervisor`: that one kills a host that holds the lock without an answer
+  // and ends another build's engine host with its sessions; nothing here can do either.
+  // - one that hit its crash limit, or gave up, is started, its crashes counted from the beginning;
+  // - an engine host that serves is served until its first quiet status, as an update's is, and asked to hand over then, if
+  //   `look` still finds that a successor could take its sessions up;
+  // - a pty host that serves is asked to exit, if the look agrees: nothing new reaches it from the look's beginning on
+  //   (held, and the next service's to answer), the look's own asks alone; one that refuses this build is asked on its
+  //   refused connection, with no look, since nothing can be asked of it.
+  // Everything else is left as it is, `nothing`: a host that rests or is on its way, one whose place is held without an
+  // answer, an engine host that refuses this build.
+  renew<O extends keyof RenewLook>(owner: O, look: RenewLook[O]): Promise<Renewed>;
+  renewing(owner: HostOwner): boolean; // from the press until another process serves, the host rests or it gave up
 }
+
+export interface RenewLook {
+  'engine-host': () => boolean;
+  // answered with what is looked at in the step of the exit itself; a rejection leaves the host as it is
+  'pty-host': (ask: (name: CommandName, input: unknown) => Promise<CommandResult<CommandName>>) => Promise<() => boolean>;
+}
+// `older`: it lists no handover. `changed`: the look didn't agree, or the host left under it.
+export type Renewed = 'taken' | 'busy' | 'older' | 'changed' | 'nothing';
 
 export const REQUEST_TIMEOUT_MS = 10_000;
 // The engine host's commands whose work grows with the store, with their own budgets (HostSpec.requestBudgetsMs) on every
@@ -270,6 +291,9 @@ export const HANDOVER_SENT_WAIT_MS = 5_000;
 // (test/endpoint/drain-replies.test.ts).
 export const DRAIN_REPLIES: ReadonlySet<string> = new Set(['maws.pane.answer', 'maws.artifact.captured', 'maws.artifact.exported', 'maws.artifact.datasetRefreshed', 'artifacts.datasetRefreshRequest']);
 const HANDOVER_SENT_POLL_MS = 10;
+// RW11 H5: how often a host that is to hand over at its next quiet moment is asked whether it has come: it says so by
+// itself on a link that carries its events, and an older host's carries none while no app is attached
+const RENEW_ASK_MS = 5_000;
 
 interface Pending {
   name: string;
@@ -345,6 +369,12 @@ interface Host {
   verdictWait: object | null; // #473: a gone relayed host's verdict, waiting for the relay's end report (relayedVerdict)
   drainMet: StartedAtKey | null; // fix wave 3b: the last process met with its drain armed already (its lines logged once); its incarnation, not its pid (the panel fix's merge)
   handoverListeners: Set<(state: EngineHandoverState | null, ended?: HandoverEnded) => void>;
+  // RW11 H5 start
+  otherBuild: boolean; // the served host's update is pending, whatever a press adds to it
+  renewal: { of: StartedAtKey | null } | null; // a press under way, and the process it is about (null: one that is to start)
+  room: { of: StartedAtKey; look: () => boolean } | null; // what a handover of that process waits for besides quiet, once a press asked it
+  withheld: boolean; // a pty host looked at, or asked to exit: requests wait for whichever serves next
+  // RW11 H5 end
 }
 
 export function createHostSupervisor(options: HostSupervisorOptions): HostSupervisor {
@@ -423,6 +453,10 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
       relayed: false,
       verdictWait: null,
       drainMet: null,
+      otherBuild: false, // RW11 H5
+      renewal: null,
+      room: null,
+      withheld: false,
     };
     // E10: a detached host's transport, reporting into the same state, ladder and requests as a utility host's
     if (host.spec.transport === 'detached') {
@@ -462,6 +496,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     if (next.state !== 'crashed') clearReason(host); // E10: a reason is a crashed host's
     host.state = { ...next, revision: host.state.revision + 1 };
     if (next.state === 'crashed') failHeld(host, 'is crashed'); // E10: a held request fails only on crashed or stop()
+    if (next.state === 'crashed') renewed(host); // RW11 H5
     for (const listener of host.listeners) listener(host.state);
     if (next.state === 'ready' || next.state === 'crashed') settle(host); // P5 O2 M3: a recycle's end
   }
@@ -470,6 +505,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
   function park(host: Host, parked: boolean): void {
     if (host.parked === parked) return;
     host.parked = parked;
+    if (parked) renewed(host); // RW11 H5
     options.onParked?.(host.owner, parked);
   }
 
@@ -478,6 +514,11 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     const waiting = [...host.settled];
     host.settled.clear();
     for (const resolve of waiting) resolve();
+  }
+
+  // RW11 H5: a press is over: another process serves, the host rests, or it gave up
+  function renewed(host: Host): void {
+    [host.renewal, host.withheld] = [null, false];
   }
 
   function launch(host: Host): void {
@@ -748,6 +789,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     };
     // P5 O2 M3: a deliberate exit parks an on-demand host, unless a request is already held for it
     const deliberate = () => {
+      ptysGone(host); // RW11 H5: a pty host asked to exit with shells in it (`renew`) tells each one's end before it goes; one it didn't get to is told here
       if (host.spec.onDemand && !holdsAny(host)) {
         park(host, true);
         settle(host); // P5 O2 M5: a recycle of a host asked to exit ends here
@@ -760,7 +802,12 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
         if (stopped) return link.close();
         park(host, false); // P5 O2 M3: an adoption, or a launch, reached it
         host.verdictWait = null; // #473: a welcome supersedes a verdict still waited for
-        host.updatePending = facts?.updatePending === true; // P5 O16 M3c fix wave 2
+        host.otherBuild = facts?.updatePending === true;
+        // RW11 H5: a press is about one process: reached again it is still to hand over, another one was never asked
+        if (host.renewal?.of !== startedAtKey(welcome.pid, welcome.startedAt)) renewed(host);
+        if (host.room?.of !== startedAtKey(welcome.pid, welcome.startedAt)) host.room = null;
+        host.withheld = false;
+        host.updatePending = host.otherBuild || (host.renewal !== null && host.owner === 'engine-host'); // P5 O16 M3c fix wave 2
         setHandover(host, null); // a successor's welcome, or the same host's again (its wait re-read from its next status)
         host.port = link;
         host.draining = null; // P5 O16 M3b fix wave 1: the successor's link (the old one closed before it)
@@ -801,6 +848,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
         host.settleFirstLaunch();
         if (external(host)) readyIfAsked(host); // P5 O2 M3
         else sayReady(host, link);
+        if (host.renewal !== null) askQuiet(host, host.renewal); // RW11 H5
       },
       disconnected() {
         if (stopped) return;
@@ -941,15 +989,62 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     if (status.holder?.handover === 'draining' && !host.relayed && host.transport) return takeBack(host, startedAtKey(status.pid, status.startedAt), { inFlight: inFlight ?? 0, ...(tool !== undefined && { tool }) });
     if (!host.updatePending) return;
     if (inFlight !== undefined && inFlight > 0) {
+      if (!host.otherBuild) return; // RW11 H5: a press's wait: no update is under way, so none is told
       if (host.handover === null) console.log(`[hosts] ${host.owner} pid ${status.pid}, of another build, hands over once its ${inFlight} calls in flight${tool ? ` (${tool})` : ''} finish; serving it meanwhile`);
       return setHandover(host, { state: 'waiting', inFlight, ...(tool !== undefined && { tool }) });
     }
+    // RW11 H5: a successor that can't write may end sessions that run well, so without room nothing is handed over: the
+    // press is over, and an update that waited besides it waits for the next status, and for room
+    if (host.room !== null && !host.room.look()) {
+      console.error(`[hosts] ${host.owner} pid ${status.pid} is quiet, but a successor could not write; serving it on`);
+      host.renewal = null;
+      host.updatePending = host.otherBuild;
+      return setHandover(host, null);
+    }
     host.updatePending = false;
-    console.log(`[hosts] ${host.owner} pid ${status.pid}, of another build, is quiet; asking it to hand its sessions over`);
+    console.log(`[hosts] ${host.owner} pid ${status.pid}, ${host.otherBuild ? 'of another build' : 'to be renewed'}, is quiet; asking it to hand its sessions over`);
     void api.handover(host.owner, HANDOVER_GRACE_MS).then((answer) => {
-      if (!answer.ok) console.error(`[hosts] ${host.owner} pid ${status.pid} did not hand over: ${answer.error.message}`);
+      if (answer.ok) return;
+      host.renewal = null; // RW11 H5: served on; its fault stands, so it can be pressed again
+      console.error(`[hosts] ${host.owner} pid ${status.pid} did not hand over: ${answer.error.message}`);
     });
   }
+
+  // RW11 H5 start: a press (`renew`)
+  function askQuiet(host: Host, renewal: NonNullable<Host['renewal']>): void {
+    const port = host.port;
+    if (host.renewal !== renewal || !host.updatePending || !port) return; // over, asked to hand over, or reconnecting (asked again then)
+    void dispatch(host.owner, 'host.supervisorStatus', undefined).then((answer) => {
+      if (host.renewal !== renewal || host.port !== port) return;
+      if (answer.ok) heardStatus(host, answer.value as SupervisorStatus, port);
+      setTimeout(() => askQuiet(host, renewal), RENEW_ASK_MS).unref?.();
+    });
+  }
+
+  async function exitLooked(host: Host, transport: DetachedTransport, look: RenewLook['pty-host']): Promise<Renewed> {
+    const port = host.port;
+    const renewal = (host.renewal = { of: host.welcome && startedAtKey(host.welcome.pid, host.welcome.startedAt) });
+    const here = () => host.renewal === renewal && host.port === port && !stopped;
+    host.withheld = true;
+    let agrees: () => boolean = () => false;
+    // what was sent before the look may still open or end a terminal: its answer first
+    await sentAnswered(host, HANDOVER_SENT_WAIT_MS);
+    if (here() && ![...host.pending.values()].some((pending) => pending.sent)) {
+      try {
+        agrees = await look((name, input) => request(host.owner, name, input, null, null, undefined, true));
+      } catch (error) {
+        console.error(`[hosts] what runs in ${host.owner} could not be looked at; leaving it as it is`, error);
+      }
+    }
+    // the exit is written in the step the look agrees in; what it holds back from here is the next service's
+    if (here() && agrees() && transport.exit('now')) return 'taken';
+    if (here()) {
+      renewed(host);
+      sendHeld(host);
+    } else if (host.renewal === renewal) host.renewal = null;
+    return 'changed';
+  }
+  // RW11 H5 end
 
   // Fix wave 3 (P2), 3b: a served host met with its drain armed already, asked again (its drain is armed once) with grace
   // 0. A host that never answers cycles (the ask fails, the link recycles, it is met again): logged once per process.
@@ -1201,7 +1296,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     typeof client === 'string' || client === null ? { forwardedClient: client, forwardedRef: null } : { forwardedClient: client.id, forwardedRef: client };
 
   // A request, held while the host starts or restarts; `raw` answers a forwarded one as received (P5 O2 M3).
-  function request(owner: HostOwner, name: string, input: unknown, client: ClientRef | null, forwarded: { client: string | ClientRef | null; raw: (response: HostResponse) => void } | null, budget?: number): Promise<CommandResult<CommandName>> {
+  function request(owner: HostOwner, name: string, input: unknown, client: ClientRef | null, forwarded: { client: string | ClientRef | null; raw: (response: HostResponse) => void } | null, budget?: number, looking = false): Promise<CommandResult<CommandName>> {
     const host = hosts[owner];
     if (!host) return Promise.resolve({ ok: false, error: ipcError('host_unavailable', `no ${owner} host runs in this process; cannot answer ${name}`) }); // P5 O1 M5
     const budgetMs = budget ?? host.spec.requestBudgetsMs?.[name] ?? REQUEST_TIMEOUT_MS;
@@ -1239,6 +1334,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
       host.pending.set(id, pending);
       if (completion && 'link' in completion) send(host, pending, completion.link); // P5 O16 M3b fix wave 2
       else if (issuer !== null) return; // its raiser, reconnected to: sent on its fresh link, failed if it is gone
+      else if (host.port && host.withheld && !looking) return; // RW11 H5: the next service's to answer
       else if (host.port) send(host, pending);
       else if (drainStop && 'link' in drainStop) send(host, pending, drainStop.link); // fix wave 2: a deliberate stop reaches the host that still owns the drain
       else if (host.parked) launch(host); // P5 O2 M3: a request wakes a parked host
@@ -1452,6 +1548,33 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
       handoverListeners.add(listener);
       return () => handoverListeners.delete(listener);
     },
+    // RW11 H5
+    renew(owner, look) {
+      const host = hostOf(owner);
+      const transport = host.transport;
+      if (stopped || host.quitting || !transport) return Promise.resolve('nothing');
+      if (host.renewal !== null) return Promise.resolve('busy');
+      if (host.state.state === 'crashed') {
+        const refusing = host.reason === 'incompatible' && owner === 'pty-host';
+        if (host.reason !== null && !refusing) return Promise.resolve('nothing');
+        host.exits = [];
+        host.renewal = { of: null };
+        transition(host, { state: 'restarting', pid: null, restarts: host.state.restarts });
+        if (refusing) transport.replaceIncompatible();
+        else transport.launch();
+        return Promise.resolve('taken');
+      }
+      if (host.state.state !== 'ready' || !host.port || !host.welcome) return Promise.resolve('nothing');
+      if (owner === 'pty-host') return exitLooked(host, transport, look as RenewLook['pty-host']);
+      if (!host.peer?.capabilities.includes(HOLDER_CAPABILITY)) return Promise.resolve('older');
+      const of = startedAtKey(host.welcome.pid, host.welcome.startedAt);
+      host.renewal = { of };
+      host.room = { of, look: look as RenewLook['engine-host'] };
+      host.updatePending = true;
+      askQuiet(host, host.renewal);
+      return Promise.resolve('taken');
+    },
+    renewing: (owner) => (hosts[owner]?.renewal ?? null) !== null,
   };
   return api;
 }
