@@ -15,7 +15,8 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { attachmentsOf, docOf, paragraph, textNode, type Attachment, type ComposerDoc } from '../composer/editor/doc';
 import { draftOf, registerLiveDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { forgetSubmissions, STORED_LOOK_MS } from '../composer/editor/controller';
-import { folderStandingOf } from '../ipc/place';
+import { folderStandingOf, forgetFolders } from '../ipc/place';
+import { openChosenFolder } from './chosen-folder';
 import { loadRemoteDraft, unsavedRemoteDraft } from '../lane-b/remote-drafts';
 import { applyRemoteSession, resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { isStarting, useComposerStore } from '../stores/composer';
@@ -102,6 +103,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   kept.length = 0;
   resetSetupStore();
+  forgetFolders();
   resetIntents();
   resetStarts();
   resetRemoteSpawn();
@@ -128,6 +130,54 @@ afterEach(async () => {
 });
 
 describe('the press', () => {
+  const chosen: SpawnTarget = { machine: OTHER_MACHINE, name: 'mini', checkout: '/srv/site', key: null };
+  function sendWhileOpening() {
+    useRemoteSpawn.setState({ chosen: new Map([[TAB, chosen]]) });
+    void openChosenFolder(TAB, {}, fake.client);
+    void press({ target: chosen });
+  }
+
+  it('waits visibly for the first open and uses that answer for the same press', async () => {
+    sendWhileOpening();
+    await pass();
+    expect(startOf(TAB)?.stands).toBe('going');
+    expect(main.input).toBeNull();
+    await reply('folder.open', { ...target.folder, status: 'open', name: 'site', repository: null, tools: true });
+    expect(fake.invoked('folder.entry')).toEqual([{ binding: 'f1.x' }]);
+    expect(main.input!.spawn.folder).toBe('w.w');
+    expect(main.order).toEqual(['entry', 'start']);
+  });
+
+  it('still starts by path when the machine confirms this person may only start a chat', async () => {
+    sendWhileOpening();
+    await pass();
+    expect(main.input).toBeNull();
+    await reply('folder.open', { status: 'refused', reason: 'owners-only' });
+    expect(main.input!.spawn.checkout).toBe(chosen.checkout);
+    expect(main.input!.spawn.folder).toBeUndefined();
+  });
+
+  it.each(['slow', 'unreached', 'changed'])('keeps the words and a late answer starts nothing: %s', async (why) => {
+    sendWhileOpening();
+    if (why === 'unreached') void fake.fail('folder.open');
+    if (why === 'changed') useRemoteSpawn.setState({ chosen: new Map([[TAB, { ...chosen, checkout: '/srv/other' }]]) });
+    await pass(5_100);
+    expect(startOf(TAB)).toMatchObject({ stands: 'not-started' });
+    expect(isStarting(useComposerStore.getState(), TAB)).toBe(false);
+    expect(JSON.stringify(kept)).toContain('build it');
+    if (why !== 'unreached') await reply('folder.open', { ...target.folder, status: 'open', name: 'site', repository: null, tools: true });
+    expect(main.input).toBeNull();
+  });
+
+  it('another window opening a replacement at the same path cannot answer the pending Send', async () => {
+    sendWhileOpening();
+    useRemoteSpawn.setState({ chosen: new Map([[TAB, { ...target, folder: { ...target.folder!, id: 'different', binding: 'f1.different' } }]]) });
+    await pass();
+    await reply('folder.open', { ...target.folder, status: 'open', name: 'site', repository: null, tools: true });
+    expect(main.input).toBeNull();
+    expect(startOf(TAB)?.stands).toBe('not-started');
+  });
+
   it('says so in its own step, holds the box, and starts in the folder its machine gave a word for, the message left out', async () => {
     void press();
     expect(startOf(TAB)).toMatchObject({ stands: 'going', name: 'mini' });

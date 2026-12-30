@@ -41,9 +41,10 @@ export async function openChosenFolder(tab: AppSessionId, { quiet, open, take }:
   const was = folderStandingOf(tab);
   const { folder, checkout } = target;
   const same = folder !== undefined && (quiet === true || !(was?.at === 'refused' && TAKES_THE_PATH.has(was.reason))); // it asks after the folder it holds
-  if (quiet !== true) sayFolder(tab, target, { at: 'opening' });
   const ask = (input: CommandInput<'folder.open'>) => client.invoke('folder.open', input, { machine: target.machine }).catch(() => null);
-  let result = await ask(same && open !== true && take !== true ? { binding: folder.binding } : { path: folder?.path ?? checkout, ...(open === true && { open }) });
+  const answer = ask(same && open !== true && take !== true ? { binding: folder.binding } : { path: folder?.path ?? checkout, ...(open === true && { open }) });
+  if (quiet !== true) sayFolder(tab, target, { at: 'opening', answer });
+  let result = await answer;
   // a protected folder, and one whose repository changed (`take`), is opened by its path alone; another one there now is said by the one it holds, and not taken
   if (same && (open === true || take === true) && result?.ok === true && result.value.status === 'open' && result.value.id !== folder.id) result = await ask({ binding: folder.binding });
   const now = useRemoteSpawn.getState().chosen.get(tab);

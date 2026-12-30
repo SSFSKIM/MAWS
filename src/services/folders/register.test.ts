@@ -203,6 +203,28 @@ describe('a save', () => {
     expect(readFileSync(at(), 'utf8')).toBe('hello\n');
   });
 
+  it.each(['above', 'below'])('a session saving an edit begun in a subfolder refuses its replacement with identical bytes and the same checkout %s it', async (where) => {
+    mkdirSync(join(where === 'above' ? home : join(site, 'src'), '.git'));
+    const path = join(site, 'src', 'notes.txt');
+    writeFileSync(path, 'hello\n');
+    const { binding } = await open(site);
+    const read = await ask('folder.read', { binding, path, hash: true });
+    const input = { appSessionId: 'A' as AppSessionId, path, expectedHash: sha('hello\n'), checkout: read.checkout as string, content: 'mine\n' };
+    const inner = await open(join(site, 'src'));
+    const fromInside = async () => (await ask('folder.read', { binding: inner.binding, path })).checkout;
+    expect(await fromInside()).toBe(read.checkout);
+    swap();
+    // Even keeping the file and its immediate parent doesn't keep the folder the person opened.
+    rmSync(join(site, 'src'), { recursive: true });
+    renameSync(join(site + '.was', 'src'), join(site, 'src'));
+    expect(await fromInside()).not.toBe(read.checkout);
+    await expect(files.write(input)).rejects.toThrow(FILES_MOVED);
+    expect(readFileSync(path, 'utf8')).toBe('hello\n');
+    renameSync(join(site, 'src'), join(site + '.was', 'src'));
+    swap();
+    expect(await files.write(input)).toMatchObject({ status: 'ok' });
+  });
+
   it('into a repository in the folder that was replaced there fails as moved', async () => {
     const repo = join(site, 'src');
     mkdirSync(join(repo, '.git'));

@@ -301,7 +301,7 @@ describe('Customize › Discover, Show: Plugins', () => {
     await waitFor(() => expect(sheet().querySelector('[data-on-line]')!.textContent).toContain('/srv/maws-discover-test'));
     expect(invoked('customization.list')).toEqual([expect.objectContaining({ machine: OTHER_MACHINE, of: { do: 'plugin-add', id: 'hooked@maws-discover-test' }, catalog: hooked.id })]);
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Add to 2 machines' }));
-    await waitFor(() => expect(document.querySelector('[data-sent-to="This Mac"]')!.textContent).toContain('done'));
+    await waitFor(() => expect(document.querySelector('[data-sent-to="This Mac"]')!.textContent).toBe('This Macadded'));
     expect(invoked('plugins.install')).toHaveLength(1);
     expect(invoked('customization.change')).toEqual([{ machine: OTHER_MACHINE, question: 'q1', ticked: [0] }]);
     expect(document.querySelector('[data-sent-to="studio"]')!.textContent).toContain('isn’t known');

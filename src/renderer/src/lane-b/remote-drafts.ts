@@ -87,7 +87,7 @@ function keptFiles(draft: Draft, left: readonly Withheld[] = []): ReadonlySet<st
   return new Set([...files, ...left].map(({ id }) => id));
 }
 const there = new Map<AppSessionId, Kept>();
-/** The version this window's text started from, by its `updatedAt` (null: no document); absent: no box took one in, and the first read decides. */
+/** The version this window's text started from, by its `updatedAt` (null: no document); absent: no box took one in, so a save can only replace none. */
 const bases = new Map<AppSessionId, string | null>();
 /** This window's saves sent since one was last taken, by `updatedAt` (null: a clear): each may have landed unheard. */
 const unsure = new Map<AppSessionId, Set<string | null>>();
@@ -240,7 +240,7 @@ function endApart(client: MawsBridge, appSessionId: AppSessionId): void {
 function startedFrom(appSessionId: AppSessionId, kept: Kept): boolean {
   const base = bases.get(appSessionId);
   const version = kept.none ? null : kept.revision;
-  return base === undefined || base === version || unsure.get(appSessionId)?.has(version) === true;
+  return (base ?? null) === version || unsure.get(appSessionId)?.has(version) === true;
 }
 
 /** Whether this window holds words of the session that must not go over the draft kept there, as last read. */
@@ -552,7 +552,6 @@ async function saveOnce(client: MawsBridge, appSessionId: AppSessionId, draft: D
       there.delete(appSessionId);
       return draft === null ? { ok: true, value: undefined } : { apart: kept };
     }
-    if (!bases.has(appSessionId)) bases.set(appSessionId, kept.none ? null : kept.revision);
     if (!startedFrom(appSessionId, kept)) {
       if (known !== undefined) {
         there.delete(appSessionId); // as some earlier read found it: read now

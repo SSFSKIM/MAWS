@@ -7,7 +7,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { Draft } from '@shared/ipc/schema/session';
 import { whenKept } from '../../lane-b/remote-drafts';
 import { attachmentsOf, docOf, paragraph, type ComposerDoc } from './doc';
-import { docOfDraft, draftOf, hasWords, leaveWritten } from './drafts';
+import { docOfDraft, draftOf, draftRevision, hasWords, leaveWritten } from './drafts';
 import { plainTextOf } from './serialize';
 import { UNREAD, type Unread } from './unread';
 
@@ -112,7 +112,7 @@ function answered(id: AppSessionId, reader: Reader, loaded: Draft | null | Unrea
       // a message's files come back whole, and files alone bring no empty line with them
       const content = all.filter(hasWords).flatMap((doc) => doc.content ?? []);
       const doc = docOf(content.length > 0 ? content : [paragraph()], all.flatMap(attachmentsOf));
-      const draft = draftOf(doc, new Date().toISOString(), { whole: back.length > 0 });
+      const draft = draftOf(doc, draftRevision(), { whole: back.length > 0 });
       leaveWritten(id, plainTextOf(doc)); // RW11 H3: as the box that closed would have
       void reader.port.save(draft);
       if (draft !== null) untilKept(id, draft.updatedAt, held); // the port's own answer may say only that it took the save in hand

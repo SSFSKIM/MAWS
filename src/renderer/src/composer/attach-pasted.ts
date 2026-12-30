@@ -41,7 +41,7 @@ import { recordOfDraft } from '../stores/intents';
 import { useSessions } from '../stores/sessions';
 import { submissionOf, watchAcceptedSends, type EditorHandle } from './editor/controller';
 import type { ComposerDoc } from './editor/doc';
-import { docOfDraft, draftOf } from './editor/drafts';
+import { docOfDraft, draftOf, draftRevision } from './editor/drafts';
 import { appendPasted, holdsBlock, type AttachedBlock } from './editor/pasted-block';
 
 /** The store's rounds in one hand-over, each a read and at most one write; then one last read. */
@@ -121,13 +121,6 @@ function readRefusal(result: CommandResult<CommandName>): AttachRefusal {
 // What one read of the round answered: the document the machine (or this Mac's store) keeps, by which a write is
 // accounted for; the document to keep, which the round looks for the block in and appends to; the revision to name.
 type Read = { ok: true; kept: unknown; keep: unknown; apart: boolean; revision: string | null } | { ok: false; result: CommandResult<CommandName> };
-
-// Each write's own stamp, later than the one before, so two writes of one hand-over never share a revision.
-let lastStamp = 0;
-function stamp(): string {
-  lastStamp = Math.max(Date.now(), lastStamp + 1);
-  return new Date(lastStamp).toISOString();
-}
 
 class HandOver {
   private readonly overLink: boolean;
@@ -285,7 +278,7 @@ class HandOver {
     const keeps = holdsBlock(read.keep, this.block.id);
     if (keeps && holdsBlock(read.kept, this.block.id)) return { kind: 'added' };
     const replaces = this.overLink ? read.revision : (read.revision ?? DRAFT_CLAIM);
-    const draft = draftOf(keeps ? (read.keep as ComposerDoc) : appendPasted(read.keep, this.block), stamp());
+    const draft = draftOf(keeps ? (read.keep as ComposerDoc) : appendPasted(read.keep, this.block), draftRevision());
     if (read.apart) {
       void saveRemoteDraft(this.client, this.session, draft, () => {}); // held in this window, that draft whole there
       return this.refuse('unsaved');
