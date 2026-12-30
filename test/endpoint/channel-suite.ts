@@ -37,7 +37,8 @@ export type SuiteContext = {
   next(edit: (s: OrgState) => void | Promise<void>, after?: SignedOrgState): Promise<SignedOrgState>;
   /** Publishes the next state to the hub (whose notice brings it to the endpoint). */
   publish(state: SignedOrgState): Promise<void>;
-  /** From the next channel on, the endpoint lists these capabilities (null: its own), by the handshake of today's build or of RL2 1.47's. */
+  /** The names this build's endpoint lists; from the next channel on it lists these instead (null: its own again), by the handshake of today's build or of RL2 1.47's. */
+  own(): readonly string[];
   lists(names: readonly string[] | null, build?: 'today' | 'older'): void;
 };
 
@@ -127,9 +128,11 @@ export function channelSuite(name: string, context: () => SuiteContext): void {
         return channel.peer.capabilities;
       };
       try {
-        ctx.lists(eighty('m'));
-        expect(await reads(today, eighty('d'))).toEqual(eighty('m'));
-        expect(await reads(older, ['d.0'])).toEqual(eighty('m').slice(0, 64));
+        // The names it has, and those still to come: an older app reads the first 64 of them.
+        const names = [...ctx.own(), ...eighty('m')];
+        ctx.lists(names);
+        expect(await reads(today, eighty('d'))).toEqual(names);
+        expect(await reads(older, ['d.0'])).toEqual(names.slice(0, 64));
         ctx.lists(['m.0'], 'older');
         expect(await reads(today, eighty('d'))).toEqual(['m.0']);
       } finally {

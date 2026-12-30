@@ -10,7 +10,7 @@ const CLOSED = `
   agent-scope artifact-undelete artifacts asset-holds attempt browser-screencast bytes call-session channel
   client-port engine-models events-budget executor.machine executor.pty-host fates feeds first-answer folder-terminals
   folders folders.git folders.start folders.trust folders.write git-reads ledger-names light-opening
-  machine-says outside-files paced places places.ended places.find pong-clock pressed-wakes project-acts read-open
+  machine-restart machine-says outside-files paced places places.ended places.find pong-clock pressed-wakes project-acts read-open
   ready-mark removal request-bound-answer results run-acts save-parts search-ended search-places send-now
   session-acts sheet sheet-cards spawn-home speculative-acquire stated store-question store-task streams
   summaries terminal-media terminal-records terminal-requests terminal-tools turn-bound-stop upload-blocks

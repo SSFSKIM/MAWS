@@ -140,6 +140,7 @@ const base = (): Omit<SuiteContext, 'carrier' | 'dial'> => ({
   chain: () => [...chain],
   next,
   publish,
+  own: () => says.own,
   lists(names, build = 'today') {
     says.names.splice(0, Infinity, ...(names ?? says.own));
     says.older = build === 'older';
