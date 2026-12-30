@@ -942,6 +942,18 @@ describe('renew', () => {
       expect([fake.exits, after.exits, spawn.mock.calls.length, supervisor.facts('pty-host').reason]).toEqual([['now'], [], 0, 'incompatible']);
     });
 
+    it('one that refuses this build and doesn’t go is left alone from then on: no try of it finds it to be asked again', async () => {
+      const { fake, supervisor } = await ptyHost({ protocol: SOCKET_PROTOCOL + 1, counts: { liveSessions: 2, rows: 2 }, onExitNow: () => {} });
+      await until(() => state(supervisor, 'pty-host') === 'crashed');
+      await expect(supervisor.renew('pty-host', vi.fn(), holderOf(fake))).resolves.toBe('taken');
+      await until(() => state(supervisor, 'pty-host') === 'crashed', TIMING.startTimeoutMs * 3);
+      const reasons = new Set<unknown>();
+      for (const end = Date.now() + TIMING.startTimeoutMs * 2 + TIMING.waitRetryMs * 4; Date.now() < end; await sleep(20)) if (state(supervisor, 'pty-host') === 'crashed') reasons.add(supervisor.facts('pty-host').reason);
+      expect([[...reasons], fake.exits, processes.kills]).toEqual([['held_lock'], ['now'], []]);
+      await fake.die();
+      await until(() => state(supervisor, 'pty-host') === 'ready', 5_000);
+    });
+
     it('an exit that never comes ends the press after a while: read as a host that doesn’t answer, given nothing, not killed', async () => {
       const { fake, supervisor, spawns } = await ptyHost({ onExitNow: () => {} });
       await spawnOn(supervisor);
