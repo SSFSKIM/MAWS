@@ -176,6 +176,15 @@ describe('a first enrollment', () => {
     await end(copy.id);
   });
 
+  it('listed by a hub rolled back, which knows no attempts, it is listed once the hub knows them again', async () => {
+    const m = await enrolled('rolled');
+    await hub.backdate({ attempt: { id: m.enrollment, unlisted: true, ends: new Date(Date.now() - 1).toISOString() } });
+    await hub.evict('Registry', ORG);
+    expect(await row('rolled')).toMatchObject({ state: 'active', enrollment: m.enrollment, key: { listed: true } });
+    expect(await view(m.enrollment)).toMatchObject({ state: 'listed' });
+    expect((await self(m)).status).toBe(200);
+  });
+
   it('ends by its own time, exactly, and only then', async () => {
     const made = await attempt('late');
     const m = await enrollV2(made.code, 'late');

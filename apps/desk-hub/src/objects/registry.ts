@@ -327,6 +327,9 @@ export class Registry extends DurableObject<Env> {
       stored: (_before, next) => this.listAttempts(next),
     });
     this.records = new OrgRecords(ctx.storage, this.chain);
+    // A hub rolled back for a while took states without knowing attempts: one whose key the head lists is listed.
+    const head = this.chain.head();
+    if (head && this.attempts.live().length > 0) ctx.storage.transactionSync(() => this.listAttempts(head.state));
     this.sessionPolicies = new Policies(ctx.storage);
     this.storePushes = new StorePushes(
       ctx.storage,
