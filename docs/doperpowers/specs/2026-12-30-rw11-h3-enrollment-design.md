@@ -181,7 +181,7 @@ A fresh identity for a copied profile; a shown label beside a bound name; replac
 
 ## Progress
 
-- [ ] M1
+- [x] M1, on branch `rw11-h3`
 - [ ] M2
 
 ## Outcomes & Retrospective
