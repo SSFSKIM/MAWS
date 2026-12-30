@@ -113,12 +113,29 @@ test('RW8: the journey', async () => {
       }
       await stage.rest();
     };
-    /** The session on screen, its newest work read, its controls right and no word of a lost link. */
-    const current = async (s: Session, page: Page = stage.page) => {
+    /** The parked view in the transfer step must not scroll to its end until its place is checked. */
+    const controls = async (s: Session, page: Page = stage.page) => {
       await expect(main(page).locator(`[data-composer="${s.address}"]:visible`)).toBeVisible();
       await expect(main(page).locator('[data-link-phase]:visible')).toHaveCount(0);
       await expect(message(page)).toBeEditable();
       await expect(primary(page)).toHaveAttribute('data-submit-state', /send|stop/);
+    };
+    /** Match the newest text-bearing record by identity too: a terminal's input
+     * repeats an old row's words, and the replay engine often repeats its reply. */
+    const current = async (s: Session, page: Page = stage.page) => {
+      await controls(s, page);
+      const list = main(page).locator('[data-transcript-scroller]:visible').first();
+      await expect(main(page).locator('.transcript-saved:visible')).toHaveCount(0);
+      const newest = stage.history(s).reverse().flatMap(row => {
+        const content = row.message?.content;
+        if (row.type === 'user' && typeof content === 'string') return [{ id: 'user:' + row.uuid, text: content }];
+        if (row.type !== 'assistant' || !Array.isArray(content) || content[0]?.type !== 'text') return [];
+        return [{ id: 'text:' + row.message?.id + ':0', text: String(content[0].text) }];
+      })[0];
+      if (!newest) throw new Error('B has no text in its conversation');
+      const row = list.locator(`[data-row-id="${newest.id}"]`);
+      await expect(row).toContainText(newest.text.trim(), { timeout: 30_000 });
+      await expect(row).toBeVisible();
     };
     /** The conversation on screen, read down to its end. */
     const toEnd = async () => {
@@ -339,7 +356,7 @@ test('RW8: the journey', async () => {
           await stage.work(one);
           await expect(primary(stage.page)).toHaveText('Stop');
           await sleep(1_500);
-          const stops = lane === 'app' ? stage.reached(one, 'stop') : 0;
+          const stops = await stage.observeAction(one, 'stop');
           route.dropReplies();
           s.did();
           await primary(stage.page).click();
@@ -349,14 +366,14 @@ test('RW8: the journey', async () => {
           await current(one);
           await sleep(3_000);
           await s.when('the button changes', 'button', (v) => !/^stop “Stop”/.test(String(v)));
-          if (lane === 'app') s.is('Stops that reached B’s engine', stage.reached(one, 'stop') - stops, 1);
+          s.is('Stops that reached B’s turn', await stops(), 1);
           s.is('B’s turn runs', await stage.running(one), false);
         });
         await step('answer a request, and the link is lost before B’s answer comes', lane, async (s) => {
           await stage.ask(one);
           await expect(approve(stage.page)).toBeVisible();
           await sleep(500);
-          const answers = lane === 'app' ? stage.reached(one, 'settled') : 0;
+          const answers = await stage.observeAction(one, 'answer');
           route.slowReplies(400); // so that the reply is still on its way when the link goes; an older machine's answer reads the request first
           s.did();
           await approve(stage.page).click();
@@ -364,11 +381,11 @@ test('RW8: the journey', async () => {
           s.note('B had it after ms', s.since() - 2_000);
           await stage.linkUp();
           await expect(card(stage.page)).toHaveCount(0);
-          await current(one);
           await stage.atRest(one);
+          await current(one);
           await sleep(3_000);
           await s.when('the card goes', 'cards', (v) => v === 0);
-          if (lane === 'app') s.is('answers that reached B’s engine', stage.reached(one, 'settled') - answers, 1);
+          s.is('answers consumed on B', await answers(), 1);
           s.is('requests waiting on B', await stage.waits(one), 0);
         });
 
@@ -400,20 +417,21 @@ test('RW8: the journey', async () => {
             await open(one, s.did);
             // B keeps the draft, so it can come after the rows
             const draft = expect.poll(() => message(stage.page).textContent().catch(() => ''), { timeout: 30_000, intervals: [30] }).toBe('half a thought').then(() => s.note('the draft in the box after ms', s.since()), () => undefined);
-            await current(one);
+            await controls(one);
             await s.when('rows', 'session', (v) => v === one.address);
             await draft;
-            s.note('current after ms', s.since());
+            s.note('controls after ms', s.since());
             await sleep(1_500);
             const now = await place();
             s.is('the row the person was on', now[0], was[0]);
             s.is('moved by at most 4 px', Math.abs(now[1] - was[1]) <= 4, true);
             await expect(message(stage.page)).toHaveText('half a thought');
           } finally {
-            // a link that came back may have taken the relay though this setting is the direct way: its own choice, and the same shape
-            await finish().catch((error: Error) => { if (setting.name !== 'direct' || !error.message.includes('bypassed shaped carrier')) throw error; });
+            await finish();
           }
           s.note('transfer over after ms', s.since());
+          await toEnd();
+          await current(one);
           await stage.tidy();
           await message(stage.page).click();
           await stage.page.keyboard.press('ControlOrMeta+A');
@@ -574,7 +592,7 @@ test('RW8: the journey', async () => {
           await stage.linkUp();
           s.note('link up after ms', s.since());
           await open(one);
-          await current(one);
+          await controls(one);
           await expect(line()).toHaveCount(0);
           await expect(message(stage.page)).toHaveText('');
           await stage.atRest(one);
@@ -582,6 +600,7 @@ test('RW8: the journey', async () => {
           await stage.tidy();
           s.is('in B’s conversation', stage.entered(one, stage.words(one, text)) - had, 1);
           await toEnd(); // a kept copy brings back the place of its last writing, up to a minute before the end
+          await current(one);
           await expect(inConversation(stage.words(one, text).slice(0, 60)).last()).toBeVisible();
         });
       }

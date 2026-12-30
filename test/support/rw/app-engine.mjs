@@ -298,6 +298,28 @@ function command(frame) {
     trace('burst-finished');
     return;
   }
+  if (fixture && instruction === 'copy') {
+    // As permission-roundtrip's denied Bash call (145). No command runs. Each place that must disappear
+    // from a saved conversation has its own witness; only the description and surrounding prose may stay.
+    const id = 'toolu_' + randomUUID();
+    const input = { command: 'echo RW12omitCommand', description: 'Inspect the sample', nested: [{ value: 'RW12omitInput' }] };
+    const use = emit(47, 'permission-roundtrip');
+    use.message.id = message;
+    Object.assign(use.message.content[0], { id, input });
+    use.wire_tool_inputs = { [id]: input };
+    persist(use);
+    write(use);
+    const denied = emit(145, 'permission-roundtrip');
+    Object.assign(denied.message.content[0], { tool_use_id: id, content: 'Permission denied: RW12omitResult' });
+    denied.tool_result_meta[0].id = id;
+    denied.tool_use_result = { details: [{ output: 'RW12omitDetails' }] };
+    persist(denied);
+    write(denied);
+    message = 'msg_' + randomUUID();
+    const reply = 'The sample was refused.\n\n~~~\nRW12omitFence\nsecond line\n~~~\n\nRW12retainedReply';
+    textBlock(reply);
+    return finish(reply);
+  }
   if (fixture && instruction === 'seed') {
     const long=Number(size)===32768;
     if (long ? staged!==ordinal : Number(size)!==32) throw new Error('unstaged seed');
@@ -321,11 +343,12 @@ function input(frame) {
   }
   if (frame.type === 'control_response' && request && frame.response?.request_id === request) {
     const { barrier } = armed();
-    trace('answer', { barrier });
-    if (frame.response.response?.behavior !== 'allow') return;
+    const decision = frame.response.response?.behavior;
+    trace('answer', { barrier, decision });
+    if (decision !== 'allow' && decision !== 'deny') return;
     trace('admit', { barrier });
     const result = emit(53, 'permission-roundtrip');
-    Object.assign(result.message.content[0], { tool_use_id: tool, content: 'RW allowed' });
+    Object.assign(result.message.content[0], { tool_use_id: tool, content: decision === 'allow' ? 'RW allowed' : 'RW denied', is_error: decision === 'deny' });
     persist(result);
     write(result);
     trace('settled', { barrier });

@@ -3,7 +3,8 @@
 // stand-in for the terminal; app sessions from the real engine host with a stand-in engine. A reaches B through the
 // shaped pipe alone, so a cut is the network's. What B's sessions hold is read from B's own files.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { expect, type Page } from '@playwright/test';
 import { appTrace } from '../../../test/support/rw/app';
@@ -27,6 +28,10 @@ export interface Setting {
   name: string;
   path: 'macos/direct/quick' | 'macos/relay/quick' | 'macos/direct/impaired' | 'macos/relay/impaired';
   clientEnv?: Record<string, string>;
+  independentSecond?: boolean;
+  signedIn?: boolean;
+  hostArgs?: string[];
+  releaseCli?: string;
   oldClient?: boolean;
   oldMachine?: boolean; // B runs the build at RW_OLD_ROOT
   load?: number; // this many busy processes beside everything
@@ -69,7 +74,8 @@ export class TwoMachines {
     this.scene = await startRemoteScene({
       scratch: join(scratch, 'scene'), aUserData: join(scratch, 'p'), secondUserData: join(scratch, 'second'),
       route: this.route, silent: enrollSilent, attach: input.attach,
-      b: { root: '/tmp', buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env } },
+      ...(setting.independentSecond && { independentSecond: true }), ...(setting.signedIn && { signedIn: true }),
+      b: { root: '/tmp', ...(setting.hostArgs && { nodeArgs: setting.hostArgs }), buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env, ...(setting.releaseCli && { MAWS_SMINOS_CLI: setting.releaseCli }) } },
     });
     this.route.bindTarget(this.scene.b.ref);
     if (!this.scene.producer) throw new Error('no terminal producer');
@@ -98,9 +104,12 @@ export class TwoMachines {
     const second = which === 'second';
     const launch = await launchMaws({
       root: this.setting.oldClient ? this.input.oldRoot! : this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
-      requireFirst: join(__dirname, '../../../test/support/rw/watch-main.cjs'),
+      requireFirst: join(__dirname, '../../../test/support/rw', this.setting.signedIn ? 'local-wire.cjs' : 'watch-main.cjs'),
       env: {
         ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
+        ...(process.platform === 'linux' && { MAWS_E2E_FOREGROUND: '1' }),
+        ...(second && this.setting.independentSecond && { MAWS_E2E_STEP_UP: 'accept' }),
+        ...(this.setting.signedIn && !second && { MAWS_DEV_ORG: '', MAWS_E2E_REMOTE_CARRIER: 'relay', MAWS_DEV_STANDIN_USER: this.scene.org.admin.email }),
         ...(!second && this.setting.clientEnv), MAWS_MACHINE_NAME: second ? 'C' : 'A',
       },
     });
@@ -204,15 +213,45 @@ export class TwoMachines {
     }
     return '';
   }
+  /** Completed scratch records only: a read may meet a write. Keep row identity, not
+   * just text: the terminal producer intentionally reuses its first row on Send. */
+  history(s: Session) {
+    return this.#transcript(s).split('\n').slice(0, -1).map((line) => JSON.parse(line) as {
+      uuid: string; type: string; message?: { id?: string; content?: unknown };
+    });
+  }
   /** How often these words stand in B's conversation as a person's. */
   entered(s: Session, text: string): number {
-    return this.#transcript(s).split('\n').slice(0, -1).map((line) => JSON.parse(line) as { type: string; message?: { content?: unknown } })
-      .filter((row) => row.type === 'user' && typeof row.message?.content === 'string' && row.message.content.trim() === text.trim()).length;
+    return this.history(s).filter((row) => row.type === 'user' && row.message?.content === text).length;
   }
   /** Interrupts and answers that reached the engine of an app session since it began. */
   reached(s: Session, kind: 'stop' | 'settled' | 'launch'): number {
     return appTrace(this.scratch, s.engine).filter((event) => event.kind === kind).length;
   }
+  /** X2's summary proves the path but collapses repeated marks. Count its raw
+   * mod observations too, from the trace selected for this turn/request. */
+  async observeAction(s: Session, action: 'stop' | 'answer') {
+    if (s.lane === 'app') {
+      const mark = action === 'stop' ? 'stop' : 'settled';
+      const before = this.reached(s, mark);
+      return async () => this.reached(s, mark) - before;
+    }
+    const barrier = randomUUID().replaceAll('-', '') + ':A/' + action + ':' + this.setting.path + '#' + s.ordinal;
+    const witness = await this.producer.arm(barrier, s.engine, null);
+    const root = dirname(this.producer.cwd);
+    const arm = JSON.parse(readFileSync(join(root, 'arm-' + s.engine), 'utf8')) as { trace: string; request: string };
+    const effect = action === 'stop' ? 'interrupted' : 'answered';
+    return async () => {
+      const result = await witness.finish();
+      expect(result.final.fault).toBeNull();
+      expect(result.executor.result).toBe(action === 'stop' ? 'interrupted' : 'settled');
+      if (action === 'answer') {
+        expect((await this.#terminalOnB(s)).settled).toContainEqual(expect.objectContaining({ request: arm.request, outcome: 'allow' }));
+      }
+      return readFileSync(join(root, arm.trace), 'utf8').split('\n').filter(line => line.split(' ')[1] === effect).length;
+    };
+  }
+
   async #terminalOnB(s: Session): Promise<{ turn: { running: boolean }; pending: unknown[]; settled: { outcome: string }[] }> {
     const { sessions } = await this.b.request<{ sessions: { appId: string; engineSessionId: string | null }[] }>('session.list', {});
     const id = sessions.find((held) => held.engineSessionId === s.engine)?.appId;

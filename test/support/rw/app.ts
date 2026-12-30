@@ -17,6 +17,7 @@ export function appReplay(scratch: string) {
 
 export interface Trace {
   kind: string;
+  decision?: string;
   at: number;
   launch: string;
   barrier?: string;

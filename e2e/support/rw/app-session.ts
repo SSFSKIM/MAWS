@@ -158,7 +158,7 @@ interface Invocation {
 }
 interface GateGlobal { __rwGate: Invocation }
 
-export async function commandGate(n: Native, s: Subject, command: string, mode: 'observe' | 'hold' | 'lose') {
+export async function commandGate(n: Pick<Native, 'app'>, s: Pick<Subject, 'id' | 'address'>, command: string, mode: 'observe' | 'hold' | 'lose') {
   const electron = n.app.app;
   await electron.evaluate(({ ipcMain }, { command, id, address, mode }) => {
     type Response = { ok: boolean; value?: { disposition?: string; outcome?: string; reason?: string }; error?: { message?: string } };
