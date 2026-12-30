@@ -2452,7 +2452,7 @@ process.stdout.write('\\x1b[?2004hReady for input\\r\\n');
         for (const way of ways) way.cut();
         await linkIs('not up');
         await web().getByRole('button', { name: 'Reload page' }).click();
-        await quoting(expect(web().getByText(`${B_NAME} isn’t reachable from this Mac right now`)).toBeVisible({ timeout: 60_000 }), said);
+        await quoting(expect(web().getByText(`${B_NAME} doesn’t answer`)).toBeVisible({ timeout: 60_000 }), said);
         await picture('3-page-while-B-is-away');
         await openSurface(page, 'Terminal');
         await picture('4-terminal-while-B-is-away');
