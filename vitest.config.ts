@@ -48,6 +48,7 @@ const TIMING_NODE_TESTS = [
   'test/services/boundary.test.ts', // P5 O3-C M3: the portability test's pattern, for the services library's boundary (rules A and B)
   'test/sheet/boundary.test.ts', // Question sheet C3: the same pattern, for the sheet's components
   'src/services/spine-root.test.ts', // P5 O3-C M4: a replay played at its fastest and waits on real timers
+  'test/endpoint/attempt.test.ts', // RW11 H3: enrolls beside what is in force, against the same local runner
   'test/endpoint/enroll.test.ts', // P5 O10 M2: enrolls against desk-hub's local runner, a wrangler dev child process
   'test/endpoint/provision.test.ts', // P5 O14 M1: provisions, retires and unenrolls against the same local runner
   'test/endpoint/hub-link.test.ts', // P5 O10 M3: reconnects on the hub link's backoff, timed against a stand-in hub
@@ -95,6 +96,7 @@ const TIMING_NODE_TESTS = [
   'test/lane-a/remote.test.ts', // P5 O9 M9: remote lane A through main's RL2 link against a real endpoint (real sockets, the handshake's WebCrypto)
   'test/lane-b/remote.test.ts', // P5 O7 M2: remote lane B through main's RL2 link against a real endpoint (real sockets, the handshake's WebCrypto)
   'test/machines/remote-link.local.test.ts', // P5 O7 M1: the link over the hub's multiplex (desk-hub's Worker in Miniflare), a relay drop, the switch to direct
+  'test/org/attempt.local.test.ts', // RW11 H3: enrollments broken off by the app, the machine, another administrator and their day, against desk-hub's Worker in Miniflare, a real signer and real endpoints
   'test/org/signer.local.test.ts', // P5 O8 M3: the app as the org's signer against desk-hub's Worker in Miniflare, revocations delivered over O7's link
   'test/org/org-page.local.test.ts', // P5 O8 M4: the Org page's people, devices and machines against desk-hub's Worker in Miniflare and real endpoints: a second member added, paired and removed, a machine enrolled, granted on and dropped, a delegation created through a fake gcloud, renewed and dropped
   'test/org/channel.local.test.ts', // P5 O8 M7: the project channel against desk-hub's Worker in Miniflare: machines' v2 events, a DX1 writer attested, words sent and read back, a real endpoint's and this Mac's to-human entries

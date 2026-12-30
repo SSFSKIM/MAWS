@@ -1,6 +1,7 @@
 // Zod schemas for X3 rows, used only by tests to validate derived rows (C6 execution document,
 // "Interfaces and Dependencies": X3 is TypeScript types because rows never cross a process). Kept beside rows.ts
 // rather than inside it so the types file stays the readable contract.
+import { FATE_STEPS, FATE_WHYS } from '@shared/sessions/fate'; // RW10 G7
 import * as z from 'zod';
 import { DENIAL_KINDS, PLAN_OUTCOMES, SAFEGUARD_VERDICTS } from '@shared/graph/enums';
 import { ContentBlockSchema, QuestionSchema, TokenUsageSchema } from '@shared/graph/events';
@@ -97,9 +98,10 @@ const LineCountsSchema = z.strictObject({ added: z.number().int().nonnegative(),
 const SubagentStatusSchema = z.enum(['started', 'working', 'finished', 'finished_with_errors', 'stopped', 'unknown']);
 const ARRIVAL_CLASSES = ['peer', 'subagent', 'task', 'schedule', 'answer', 'command', 'own', 'wake', 'consent', 'plugin'] as const; // U3: `Arrival['class']`
 // E7 start: a message between sessions (rows.ts's PeerMessage)
-const MessagePartySchema = z.strictObject({ name: z.string(), address: nullable(z.string()), agent: SubagentRefSchema.optional(), delivery: z.enum(['sent', 'held', 'failed', 'unknown']), why: nullable(z.string()) });
+const MessagePartySchema = z.strictObject({ name: z.string(), address: nullable(z.string()), agent: SubagentRefSchema.optional(), delivery: z.enum(['sent', 'kept', 'waiting', 'held', 'failed', 'unknown']), why: nullable(z.string()), machine: z.string().optional(),
+  fate: z.strictObject({ id: z.string(), to: z.string(), step: z.enum(FATE_STEPS), why: z.enum(FATE_WHYS).optional(), at: z.string().optional() }).optional() });
 const PeerMessageSchema = z.strictObject({
-  parties: z.array(MessagePartySchema).optional(), started: z.strictObject({ machine: nullable(z.string()), outcome: z.enum(['started', 'accepted', 'failed', 'unknown']) }).optional(), repaired: z.literal(true).optional(),
+  parties: z.array(MessagePartySchema).optional(), started: z.strictObject({ machine: nullable(z.string()), outcome: z.enum(['started', 'accepted', 'failed', 'unknown']) }).optional(), repaired: z.literal(true).optional(), refs: z.array(z.strictObject({ ref: z.string(), project: z.string() })).optional(),
   sender: nullable(z.strictObject({ name: nullable(z.string()), address: z.string(), session: nullable(z.string()), owners: nullable(z.array(z.string())) /* P5 O15 M2b */ })), recipient: nullable(z.strictObject({ name: nullable(z.string()), address: z.string() })), body: z.string(), preview: z.string(),
   replyTo: nullable(z.string()), toolUseId: nullable(z.string()), messageUuid: nullable(z.string()), result: nullable(z.enum(['pending', 'sent', 'failed', 'unanswered' /* E11 */])), resultText: nullable(z.string()), summary: nullable(z.string()),
 });

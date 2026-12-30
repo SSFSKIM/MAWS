@@ -13,7 +13,8 @@ import { relayedMessageOf } from '@shared/owner/relayed';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
-import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
+import type { FateLookup } from '../transcript/model/fates'; // RW10 G7
+import { applyEvents, createState, replaceEvents /* RW5 */, RECEIPT_APPLIED, withAgents, withFates, withReaderState, withUi, type AgentLookup, type AgentWaits, type ReceiptUndo, type SpillLoad, type TranscriptState, type TranscriptUi, type TurnState } from '../transcript/model/reduce';
 import type { CellId, Row, RowId, TurnId } from '../transcript/model/rows';
 import { nameOfRow } from '../transcript/model/keys';
 import { attachSource, type Attachment } from '../transcript/source/hydrate';
@@ -120,6 +121,9 @@ export interface TranscriptStore {
   // across its restarts and resets, until set again; undefined clears it. `waits`: its agents at work though their own
   // turn is over, which the rows that started them say.
   setAgents(key: string, agents: AgentLookup | undefined, waits?: AgentWaits): void;
+  // RW10 G7: what became of the messages the key's transcript sent, as its session's machine says (view/message-fates.ts);
+  // kept for the key as its agent lookup is.
+  setFates(key: string, fates: FateLookup | undefined): void;
   rows(key: string): Row[];
   lastAssistantLine(key: string): string | null;
   activity(key: string): TurnActivity[]; // what each turn did whatever the reader disclosed (C8's summary); stable while no turn changes
@@ -444,11 +448,14 @@ function fillsAPane(state: TranscriptState): boolean {
 
 export function createTranscriptStore() {
   const attachments = new Map<string, Attached>();
-  const lookups = new Map<string, { agents: AgentLookup | undefined; waits: AgentWaits | undefined }>(); // L197: each key's host agent lookup, applied to every state it starts
+  const lookups = new Map<string, { agents?: AgentLookup; waits?: AgentWaits; fates?: FateLookup /* RW10 G7 */ }>(); // L197: what each key's host knows beside its events, applied to every state it starts
   const fresh = (key: string, agentId: AgentId | null, ui?: TranscriptUi): TranscriptState => {
     const state = createState(null, agentId);
+    return withKnown(key, ui === undefined ? state : { ...state, ui });
+  };
+  const withKnown = (key: string, state: TranscriptState): TranscriptState => {
     const known = lookups.get(key);
-    return withAgents(ui === undefined ? state : { ...state, ui }, known?.agents, known?.waits);
+    return withFates(withAgents(state, known?.agents, known?.waits), known?.fates);
   };
   let nonce = 0;
   const reaching = new Map<string, number>(); // each key's jump into history in progress, by its run
@@ -546,7 +553,7 @@ export function createTranscriptStore() {
           // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
           // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
           const chosen = entry(key)?.state.ui;
-          const drawn = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key)?.agents, lookups.get(key)?.waits);
+          const drawn = withKnown(key, chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')));
           const before = entry(key);
           const state = before === undefined ? drawn : keepFinishedTurnsOpen(before.state, drawn, before.following); // RW5: one that ended while nobody looked, too
           staged = null; // later batches apply to the installed state
@@ -885,10 +892,15 @@ export function createTranscriptStore() {
       },
 
       setAgents(key, agents, waits) {
-        if (agents === undefined && waits === undefined) lookups.delete(key);
-        else lookups.set(key, { agents, waits });
+        lookups.set(key, { ...lookups.get(key), agents, waits });
         const current = entry(key);
         if (current && (current.state.agents !== agents || current.state.waits !== waits)) put(key, { state: withAgents(current.state, agents, waits) });
+      },
+
+      setFates(key, fates) {
+        lookups.set(key, { ...lookups.get(key), fates });
+        const current = entry(key);
+        if (current && current.state.fates !== fates) put(key, { state: withFates(current.state, fates) });
       },
 
       rows: (key) => entry(key)?.rows ?? NO_ROWS,

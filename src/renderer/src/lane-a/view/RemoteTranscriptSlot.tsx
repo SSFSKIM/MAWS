@@ -13,6 +13,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import { ipcRewind } from '../../transcript/source/ipc';
 import { useAgentLookup } from '../../transcript/view/agent-lookup';
+import { useMessageFates } from '../../transcript/view/message-fates'; // RW10 G7
 import { useRegisteredActions } from '../../transcript/view/registry';
 import type { TranscriptActions } from '../../transcript/view/context'; // UX wave U3b
 import { Transcript, type TranscriptListHandle } from '../../transcript/view/Transcript';
@@ -48,6 +49,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   const storeKey = transcript.key;
   const served = useServedNow(appSessionId); // Peers, scalpel-1#1
   useAgentLookup(storeKey, appSessionId);
+  useMessageFates(storeKey, appSessionId); // RW10 G7
   const controls = useSessionControls(appSessionId);
   const kept = useRemoteView(appSessionId)?.kept === true; // RW5, as in TranscriptSlot
   const atRest = kept || turnAtRest(controls?.turn());

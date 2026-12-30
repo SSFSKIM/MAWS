@@ -259,7 +259,7 @@ describe('the picker (§2, §3, A4 to A7)', () => {
 
 describe('the sheet (§4, §11, A9, A22, A30)', () => {
   it('a failed status, on a sheet mounted after the failure: the failed step marked, the earlier ones done, the card on it', () => {
-    const sheet = openSheet(status({ step: 'failed', steps: marks(['done', 'failed', 'waiting', 'waiting', 'waiting', 'waiting']), failure: { reason: 'unsupported', step: 'checking', values: { os: 'FreeBSD', arch: 'amd64' }, technical: 'uname said FreeBSD', left: null } }));
+    const sheet = openSheet(status({ step: 'failed', steps: marks(['done', 'failed', 'waiting', 'waiting', 'waiting', 'waiting']), failure: { reason: 'unsupported', step: 'checking', values: { os: 'FreeBSD', arch: 'amd64' }, technical: 'uname said FreeBSD', left: null, canEnd: [] } }));
     expect(stepStates(sheet).slice(0, 2)).toEqual(['connecting:done', 'checking:failed']);
     const card = sheet.querySelector('li[data-step="checking"] [data-failure="unsupported"]') as HTMLElement;
     expect(within(card).getByText('build-box isn’t supported')).toBeTruthy();
@@ -317,7 +317,7 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect(useDialogs.getState().open).toBeNull());
   });
 
-  const failedRun = (patch: Partial<NonNullable<SshAddStatus>> = {}) => status({ step: 'failed', steps: marks(['failed']), failure: { reason: 'unreachable', step: 'connecting', values: {}, technical: 'unreachable · connecting', left: null }, ...patch });
+  const failedRun = (patch: Partial<NonNullable<SshAddStatus>> = {}) => status({ step: 'failed', steps: marks(['failed']), failure: { reason: 'unreachable', step: 'connecting', values: {}, technical: 'unreachable · connecting', left: null, canEnd: [] }, ...patch });
 
   it('Try again: the old run leaving before main answers keeps the sheet, which moves on to the new run', async () => {
     let answer: (value: unknown) => void = () => {};
@@ -330,6 +330,21 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await act(async () => answer({ ok: true, run: 4 }));
     await waitFor(() => expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step')).toBe('connecting'));
     expect(useDialogs.getState().open?.kind).toBe('sshAdd');
+  });
+
+  it.each([
+    ['another person’s', { by: 'ana@example.com' }, /^ana@example\.com began it\. .+; theirs then stops\.$/],
+    ['the person’s own', { by: 'me@example.com', mine: 'yes' }, /^You began it, here or on another Mac\. .+ You can end it and go on\.$/],
+  ])('an enrollment in the way, %s: a press ends it, and Return alone only one’s own', (_whose, values, words) => {
+    const sheet = openSheet(failedRun({ failure: { reason: 'start-refused', step: 'enrolling', values: { reason: 'held', as: 'mini', ...values }, technical: 'held', left: null, canEnd: ['e1'] } }));
+    expect(within(sheet).getByText(words)).toBeTruthy();
+    const end = within(sheet).getByRole('button', { name: ADD.endAndGoOn });
+    const own = 'mine' in values;
+    expect(document.activeElement === end).toBe(own);
+    fireEvent.submit(end.closest('form')!);
+    expect(sent('ssh.add.start')).toHaveLength(own ? 1 : 0);
+    if (!own) fireEvent.click(end);
+    expect(sent('ssh.add.start')).toMatchObject([{ end: ['e1'] }]);
   });
 
   it('Try again is single-flight, and a Close while it waits closes the sheet and cancels the run started for it', async () => {
@@ -367,7 +382,7 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     const picker = screen.getByRole('dialog', { name: ADD.pickerTitle });
     fireEvent.click((await within(picker).findByText('build-box')).closest('[role="option"]')!);
     await waitFor(() => expect(useDialogs.getState().open).toEqual({ kind: 'sshAdd', chat: null, run: 5 }));
-    act(() => useSshAdd.setState({ status: { ...theirs, step: 'failed', steps: marks(['failed']), failure: { reason: 'auth', step: 'connecting', values: {}, technical: 'auth · connecting', left: null } } }));
+    act(() => useSshAdd.setState({ status: { ...theirs, step: 'failed', steps: marks(['failed']), failure: { reason: 'auth', step: 'connecting', values: {}, technical: 'auth · connecting', left: null, canEnd: [] } } }));
     (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: true, value: { ok: true, run: 6 } });
     fireEvent.click(await screen.findByRole('button', { name: ADD.tryAgain }));
     const starts = () => (window.maws!.invoke as ReturnType<typeof vi.fn>).mock.calls.filter((call) => call[0] === 'ssh.add.start').map((call) => call[1]);
@@ -535,7 +550,7 @@ describe('the failures that give a command (§12)', () => {
       const words = failureWords({ reason: 'linger', values: user === undefined ? {} : { user } }, 'build-box');
       expect(words, String(user)).toEqual({ title: 'mawsd would stop when you log out of build-box', fix: null });
     }
-    render(<FailureCard failure={{ reason: 'linger', step: 'installing', values: { user: 'dev && id' }, technical: 'linger failed', left: null }} host="build-box" />);
+    render(<FailureCard failure={{ reason: 'linger', step: 'installing', values: { user: 'dev && id' }, technical: 'linger failed', left: null, canEnd: [] }} host="build-box" />);
     const card = document.querySelector('[data-failure="linger"]') as HTMLElement;
     expect(within(card).getByText('mawsd would stop when you log out of build-box')).toBeTruthy();
     expect(card.textContent).not.toContain('loginctl');

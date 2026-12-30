@@ -60,6 +60,8 @@ export const DEVICE_CAPABILITIES = [
   // RW6: a session's `checkout` feed says `session.stated`: whose the session is and where an app session's conversation
   // stands (src/shared/sessions/stated.ts), read by one place (src/main/sessions/stated.ts).
   'rl2.stated',
+  // RW10 G7: the same feed says `session.fatesChanged` to the session's owner, on which `session.fates` is read again.
+  'rl2.fates', // FATES_CAPABILITY
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
 export const LEDGER_NAMES_CAPABILITY: Capability = 'rl2.ledger-names';

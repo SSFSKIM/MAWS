@@ -550,6 +550,7 @@ export class Calls {
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
+    else if (m.name === 'session.fates' && row?.executor === 'machine') run = this.#fates(dispatch, channel.member, m, decision);
     else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, m, decision.target.session);
     else if (m.name === 'session.recentContent' && row?.executor === 'engine-host') run = this.ctx.opened(channel, (m.input as { appSessionId: string }).appSessionId).then((went) => (went ? this.#forward(dispatch, 'engine-host', m) : { ok: true, output: { recent: null } })); // RW5
     else if (row?.executor === 'engine-host' || row?.executor === 'machine') run = this.#forward(dispatch, row.executor, m);
@@ -894,6 +895,20 @@ export class Calls {
   async #terminalRecord(dispatch: EndpointServices['dispatch'], m: CallMessage, session: string): Promise<Result> {
     const result = await this.#forward(dispatch, 'machine', m);
     return result.ok && isObject(result.output) && result.output.engineSessionId !== session ? { ok: false, code: 'unavailable' } : result;
+  }
+
+  /** RW10 G7: read and answered only while the asker owns the session, and only for the engine session that was judged. */
+  async #fates(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, { target }: Granted): Promise<Result | Step> {
+    const ranks = await this.ctx.ranks(member);
+    const refusal = (): Result | null => {
+      if (!ranks.current()) throw new DecisionMoved();
+      return target !== undefined && ranks.owns?.({ target } as Placement) === true ? null : { ok: false, code: 'grade' };
+    };
+    const refused = refusal();
+    if (refused !== null) return refused;
+    const result = await this.#forward(dispatch, 'machine', m);
+    const other = result.ok && isObject(result.output) && result.output.session !== target?.session;
+    return () => refusal() ?? (other ? { ok: false, code: 'unavailable' } : result);
   }
 
   /** A read its executor answers raw: the engine host's, or the machine's services', a failure with its message (M8). */
