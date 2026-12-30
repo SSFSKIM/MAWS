@@ -9,7 +9,7 @@ beside=$(mktemp -d "${TMPDIR:-/tmp}/rw-fate.XXXXXX")
 beside=$(cd "$beside" && pwd -P)
 trap 'rm -rf "$beside"' EXIT
 export GIT_TERMINAL_PROMPT=0 RW_SMINOS_ROOT=$beside/sminos RW_FATE_OLD_ROOT=$beside/old
-export RW_SMINOS_PIN=${RW_SMINOS_PIN:-5cfe6bcf14e88d82f928b5322c31e859f946e4e2} RW_SMINOS_OLD_PIN=${RW_SMINOS_OLD_PIN:-b92a1cd3ee6d498b55e0dd96d5b984c24c187ea5}
+export RW_SMINOS_PIN=${RW_SMINOS_PIN:-9a79437be767ad46817100741724c6aba5d0fee8} RW_SMINOS_OLD_PIN=${RW_SMINOS_OLD_PIN:-b92a1cd3ee6d498b55e0dd96d5b984c24c187ea5}
 RW_MAWS_PIN=$(git rev-parse HEAD)
 export RW_MAWS_PIN
 for pair in "$RW_SMINOS_ROOT $RW_SMINOS_PIN" "$RW_FATE_OLD_ROOT $RW_SMINOS_OLD_PIN"; do

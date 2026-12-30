@@ -36,14 +36,14 @@ Checked on doperpowers `b92a1cd3e` and MAWS `b7884c3a7a`. The survey's leads hel
 | `step` | It means | The evidence |
 |---|---|---|
 | `kept` | written on the sender's machine; that it has left isn't confirmed | it stands in the machine's log |
-| `left` | has left the sender's machine; nothing is known since | the hub's own statement of what it holds of this machine's covers it. What the machine handed to its endpoint proves nothing: the endpoint keeps it while the hub is away |
+| `left` | has left the sender's machine; nothing is known since | the hub's own statement of what it holds of this machine's covers it. What the machine handed to its endpoint proves nothing: the endpoint keeps it while the hub is away. The hub says it only as a project is opened, so a sender whose message is still `kept` after 20 s has its machine open the project again to hear it |
 | `there` | on the recipient's machine and not handed over; that passes by itself | that machine says so |
 | `held` | on its machine; waits for something that doesn't pass by itself | that machine says so |
-| `undelivered` | known not to have arrived, and nothing will deliver it any more | the hub withheld it, or that machine gave it up or refused it |
+| `undelivered` | known not to have arrived, and nothing will deliver it any more | the hub withheld it or refused it for its audience, or that machine gave it up or refused it |
 | `handed` | given to the session's process, not yet seen in the conversation | the write to its inbox went through |
 | `entered` | in the conversation | its row in the transcript, or the receipt's admission |
 | `answered` | the recipient wrote to the sender after it had entered | a later message of it to the sender, by the recipient machine's clock |
-| `unknown` | nothing proves any of these | |
+| `unknown` | nothing proves any of these | that machine can't tell whether its hand-over was made; or what was known is past its keeping |
 
 `kept < left < there, held < handed < entered < answered`, and `undelivered` ends it. A later step replaces an earlier one; `there` and `held` may alternate, and a message proven lost goes back from `handed` to `there` while it is owed again. The one other way back is a right that ended or a session that went: whatever was shown before, every surface then answers `kept` or `left`, the same for both, and none keeps the further step it had. `why` is a code. An unknown `why` is drawn as the plain step, an unknown `step` as `unknown`.
 
@@ -64,6 +64,7 @@ What makes each word safe to act on:
 - The sender's machine judges once more each time it answers or tells: could this session send to that one now, by the test a new message has to pass? If not, only what the sender's own side knows is said: `kept`, `left`, or the hub's refusal. A session the sender may not reach, one that closed to them afterwards and one that is gone then answer alike, and like one that never answered: `kept` or `left`, "nothing is known since".
 - The hub's refusal stays what it is, `undelivered` with `not-reachable`, the same for a hidden and a missing session. So there are two answers, and the hub's acceptance decides between them: hidden, closed or missing when the hub judged the message is `not-reachable`; hidden, closed or gone after it had taken it is `left`. Within each the causes read alike.
 - A report carries no code about the session. `held` goes bare. The reason is taken, at the moment it is told, from what the recipient's machine already publishes about the stopped session, and only where both sessions have the same owner. What `say` prints at once for a session known to be held follows the same rule. The codes a report does carry are about the message or the machine: `read-only`, `ended`, `lost`, `failed`.
+- Where another session continues the recipient, each of the two speaks for itself: what one said is told only while the sender could write to that one, and is believed only from a machine that signs for that one.
 - A machine that is silent is said to be silent. No answer names sleep, and none is inferred.
 
 ### How a fate travels
@@ -80,7 +81,7 @@ What makes each word safe to act on:
 - A reader believes it only from the session at that place, or the one that continues it, and only when it is signed by a machine that the hub has taken a snapshot of that session from. The hub binds snapshots to a session's machine and doesn't bind a report, so another machine could else write one under the same session id.
 - It is written for messages of sessions on another machine. Broadcasts, a person's words and a program's notices have none.
 
-**What it costs the shared log.** A step is reported when it has stood: an arrival or an end after 5 s, so that several go in one event; `there`, `held` and `handed` only after 30 s. A message that arrives normally costs one event of about 300 bytes, one that waits costs two or three, and no more than one of each step in a row. Nothing is written while the machine has no link to the hub: what changes meanwhile is told as its last state. At rest there are no wakes and no bytes.
+**What it costs the shared log.** A step is reported when it has stood: an arrival or an end after 5 s, with every arrival since beside it, so that a run of messages costs one event every five seconds; `there`, `held` and `handed` only after 30 s. A message that arrives normally costs one event of about 300 bytes, one that waits costs two or three, and no more than one of each step in a row. Nothing is written while the machine has no link to the hub: what changes meanwhile is told as its last state. At rest there are no wakes and no bytes.
 
 **Weighed.** *The DX4 `delivery` that sminos already sends its endpoint* would need the hub to keep and forward outcomes, which the composite rules out, and a sender that is off would miss them. *A peer call when asked* costs the log nothing but answers only while both are up, which is the case that needs it least. *A mark on the next message back* ("I have seen up to 12") is free, but a session that never answers is the question. *Only failures* would leave "arrived" and "never got there" looking the same, which is the fault.
 
@@ -95,7 +96,7 @@ What makes each word safe to act on:
 
 Where it can't look (the owner turned the arrival check off, no daemon runs, an older copy of sminos on the machine picks the message up), the message is settled as uncertain and not sent anew by itself. The mark is therefore the one that older copies already obey (`pushed` with `sent?` in the delivery record). For a session run by MAWS the receipt is marked handed before the write; its own release and admission settle it as today, and one that is found nowhere under the same conditions as above is handed over again. A run of several messages, which only an operator's `send` makes, is marked at its first; an older copy would hand the rest over again.
 
-A message given up on stays given up: a session that moves to another machine isn't owed it again, since its sender may have been told to send another.
+A message given up on stays given up: a session that moves to another machine isn't owed it again, since its sender may have been told to send another. The same goes for what was still owed or unread when its session ended, if that session comes back; so the sender is told that sending it again reaches it then, and that nothing else will.
 
 *Weighed:* asking the engine whether it has a message would need an answer the engine's inbox doesn't give. An id the engine drops doubles by doesn't exist.
 
@@ -104,7 +105,7 @@ A message given up on stays given up: a session that moves to another machine is
 **[binding wording, except where a review finds clearer]**
 
 - At once, for a session on another machine: `planner: written here, on its way to mini; not known yet whether it arrives`. Once a call, after the recipients: ``note: `sminos fate atlas/51c2a9d0:12` says what became of it; you are told if mini says it did not arrive``. A session known to be held keeps today's sentence.
-- Asked: `sminos fate <project>/<ref>` for one message (a ref can name one in each audience a sender writes under; all of the sender's that it names are given, each with its time and first words, and `--json` has the full position as `id`); `sminos fate` alone for this session's messages of the last day that are neither entered nor answered. One line a recipient: what is known, since when, and, where there is one, what the agent can do next. For example: `planner on mini: left this machine 14:02; nothing is known since. Sent again it may arrive twice.` `--json` gives the fates as above.
+- Asked: `sminos fate <project>/<ref>` for one message (a ref can name one in each audience a sender writes under; all of the sender's that it names are given, each with its time and first words, and `--json` has the full position as `id`); `sminos fate` alone for this session's messages of the last day that are neither entered nor answered, and for those that did not arrive or are held as far back as they are kept, since a notice names only the first of several. It answers for the session it runs in alone. One line a recipient: what is known, since when, and, where there is one, what the agent can do next. For example: `planner on mini: left this machine 14:02; nothing is known since. Sent again it may arrive twice.` `--json` gives the fates as above.
 - Unasked: one notice for each message that is known not to have arrived, or that is held though the sender wasn't told so when it was sent. It goes by the way of today's notice of the hub's refusal, which becomes one of these: to the sender's session while that is live, several in one frame, no answer wanted, waking no one. What couldn't be told within a day is said once in the text sminos writes at the session's next start, for the 14 days the evidence is kept: three lines at most, and `sminos fate` for the rest. A crash at the moment of telling may repeat one notice; none is dropped for it. Arrivals, answers and passing waits are never told unasked.
 - Within one machine `sent` stays; `sminos fate` answers for these too, from the evidence itself.
 
@@ -128,7 +129,7 @@ The words for a person, for every step and code, are one table in `src/shared`, 
 | Older MAWS, newer sminos | The new sentence is one it doesn't know: it shows "not confirmed" with the words |
 | Newer MAWS, older sminos | "recorded (on mini)" is shown as written here, on its way |
 
-Every landing is safe alone. Order: MAWS's reading of today's words, and the hand-over; then sminos's readers; then the reports; then MAWS's later steps.
+Every landing is safe alone. Order: MAWS, which reads both sentences and the listing where there is one; sminos's hand-over; then sminos's readers and reports together, since an older sminos leaves the event unread and nothing else reads it.
 
 ## Acceptance & Verification
 
