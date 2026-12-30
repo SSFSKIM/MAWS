@@ -40,7 +40,7 @@ import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-p
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
 import { MESSAGES, moveAnsweredAside, moveRecordsAside, moveStoreAside, removeMessagesDirectory, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
-import { rememberOwner, type OwnerNote } from './owner-note';
+import { ownerEvidence, rememberOwner, type OwnerNote } from './owner-note';
 import { FleetPaceSchema } from '../fleet/kept';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
@@ -700,10 +700,33 @@ export class EndpointState {
     this.#write(FILES.enrollment, value);
     this.#enrollment = value;
   }
-  setOrg(value: OrgFile, beforePruning?: SignedOrgState[]): void {
+  // open() is synchronous. Finish judging the kept certificates before the
+  // first claim, replacement or unenrollment, including on a first upgrade.
+  #evidence?: { org: OrgFile; enrollment: EnrollmentFile; facts: Awaited<ReturnType<typeof ownerEvidence>> };
+  async checkedOwners() {
+    const { org, enrollment } = this;
+    if (!org?.head || !enrollment) return null;
+    if (this.#evidence?.org === org && this.#evidence.enrollment === enrollment) return this.#evidence.facts;
+    const facts = await ownerEvidence(org, enrollment);
+    if (org !== this.org || enrollment !== this.enrollment) return null;
+    const note = rememberOwner(this.dir, enrollment, org, undefined, facts.claims);
+    if (JSON.stringify(note) !== JSON.stringify(this.#ownerNote)) this.#ownerNote = note;
+    this.#evidence = { org, enrollment, facts };
+    return facts;
+  }
+
+  async adoptOrg(value: OrgFile, beforePruning?: SignedOrgState[]): Promise<void> {
+    const { org, enrollment } = this;
+    await this.checkedOwners();
+    const facts = enrollment && await ownerEvidence(value, enrollment, beforePruning);
+    if (org !== this.org || enrollment !== this.enrollment) throw new Error('enrollment changed while adopting org state');
+    this.setOrg(value, beforePruning, facts?.claims);
+  }
+
+  setOrg(value: OrgFile, beforePruning?: SignedOrgState[], claims?: Awaited<ReturnType<typeof ownerEvidence>>['claims']): void {
     this.#refuseWrites();
     const checked = OrgSchema.parse(value);
-    this.#ownerNote = rememberOwner(this.dir, this.#enrollment, checked, beforePruning);
+    this.#ownerNote = rememberOwner(this.dir, this.#enrollment, checked, beforePruning, claims);
     this.#write(FILES.org, checked);
     this.#org = value;
   }
@@ -875,6 +898,7 @@ export class EndpointState {
    */
   async unenroll(now: number): Promise<{ aside: string; keyIds: string[] }> {
     this.#refuseWrites();
+    await this.checkedOwners();
     // The kept records outlive the enrollment: their marker names its authority, for the next one to compare.
     const authority = this.#authority === null ? this.#enrolledAuthority() : null;
     if (authority !== null) this.#setAuthority(authority);
@@ -885,6 +909,7 @@ export class EndpointState {
     this.#machineKey = null;
     this.#ledger = null;
     this.#enrollment = null;
+    this.#evidence = undefined;
     this.#org = null;
     this.#legacy = null;
     this.#listings = {};

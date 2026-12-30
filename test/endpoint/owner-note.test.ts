@@ -110,6 +110,39 @@ it('an unreadable note fails closed without disabling the endpoint', async () =>
   expect(await alone()).toBe(false);
 });
 
+it.each(['null', 'missing signature', 'wrong signature'])('an unjudged certificate (%s) blocks the claim, never startup or a future good reading', async bad => {
+  const { state, view, cert, two } = await setup([A], 'test', true);
+  const broken = bad === 'null' ? null : bad === 'missing signature' ? { body: cert.body } : { ...cert, sig: { ...cert.sig, value: cert.sig.value.replace(/^./, c => c === 'a' ? 'b' : 'a') } };
+  const sync = (certs: unknown[]) => view.sync(async () => ({ head: two, chain: [], transitions: [], certificates: { certs: certs as typeof cert[], retirements: [] }, more: false }));
+  await sync([broken]);
+  expect((await theirsAlone(state, A, now))()).toBe(false);
+  expect(EndpointState.open(dir).refusing).toBeNull();
+  expect(await alone()).toBe(false);
+  await sync([cert]);
+  expect(await alone()).toBe(true);
+});
+
+it('a malformed entry on disk never prevents opening the endpoint', async () => {
+  const { state } = await setup();
+  writeFileSync(join(dir, 'org.json'), JSON.stringify({ ...state.org, certificates: { certs: [null], retirements: [] } }));
+  expect(EndpointState.open(dir).refusing).toBeNull();
+  expect(await alone()).toBe(false);
+});
+
+it('a certificate that only claims this name cannot permanently record a second owner', async () => {
+  const { view, two, a, cert } = await setup([A], 'test', true);
+  const id = memberId();
+  const other = await generateSigningKey();
+  const three = await successor(two, [a], s => {
+    s.delegations.push({ ...s.delegations[0]!, id, pub: other.pub, owners: [B], prefix: 'other-' });
+  });
+  const falseClaim = { ...cert, body: { ...cert.body, delegation: id, machine: mintRef(id) } };
+  await view.sync(async () => ({ head: three, chain: [three], transitions: [], certificates: { certs: [falseClaim], retirements: [] }, more: false }));
+  expect(await alone()).toBe(false);
+  await view.sync(async () => ({ head: three, chain: [], transitions: [], certificates: { certs: [cert], retirements: [] }, more: false }));
+  expect(await alone()).toBe(true);
+});
+
 it('a second certificate under the same head can take away the claim, and the delegation can add an owner', async () => {
   const { view, two, a, cert, delegation } = await setup([A], 'test', true);
   expect(await alone()).toBe(true);
