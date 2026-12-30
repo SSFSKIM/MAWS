@@ -118,7 +118,7 @@ export class LaunchThings {
   private readonly turns: Turn[] = [];
   private readonly prompts = new Map<string, Indexed>();
   private readonly messages: Indexed[] = [];
-  private readonly statuses = new Map<string, { group: 'agents' | 'tasks'; status: Status }>();
+  private readonly statuses = new Map<string, { group: 'agents' | 'tasks'; status: Status; at: Indexed }>();
   private readonly totals = { agents: counts(), tasks: counts(), reviews: { evaluated: 0, flagged: 0 } };
   private readonly verdicts = new Map<string, string>();
   private readonly ended = new Set<string>();
@@ -154,6 +154,13 @@ export class LaunchThings {
     this.promptCount = 0;
     for (const p of this.prompts.values()) if (visible(p)) ++this.promptCount;
     this.firstMessage = this.messages.find(visible);
+    const asked = this.turns.findLast((turn) => turn.human && !turn.hidden)?.edges[0]?.order ?? -1;
+    for (const [id, { at, status }] of this.statuses) {
+      if (status === 'running') continue;
+      this.set(at, 'work', 't:' + id, at.order < asked);
+      if (at.order >= asked) this.ended.add(id);
+      else this.ended.delete(id);
+    }
   }
 
   // Most references name one place, or two. Don't allocate two growable
@@ -181,7 +188,7 @@ export class LaunchThings {
     const group = agent === undefined ? old!.group : agent ? 'agents' : 'tasks';
     if (old) --this.totals[old.group][old.status];
     ++this.totals[group][status];
-    this.statuses.set(id, { group, status });
+    this.statuses.set(id, { group, status, at });
     this.set(at, 'work', 't:' + id);
     if (status === 'running') this.ended.delete(id);
     else this.ended.add(id);
@@ -217,6 +224,14 @@ export class LaunchThings {
     if (e.parentToolUseId !== null) (p.named ??= []).push('c:' + e.parentToolUseId);
     if (e.agentId !== null) (p.named ??= []).push('t:' + e.agentId);
     if ('parentTaskId' in e && e.parentTaskId) (p.named ??= []).push('t:' + e.parentTaskId);
+    // As the window's currentOrOpen: output between a Stop marker and the
+    // next turn's start is an implicit turn. A steer can land in it too.
+    if (e.parentToolUseId === null && !this.current && (e.kind === 'assistant.block.delta' || e.kind === 'assistant.block.complete' || e.kind === 'tool.use')) {
+      this.current = { edges: [p], human: true };
+      this.turns.push(this.current);
+      this.set(p, 'turns', 'running');
+      p.start = true;
+    }
     if (e.parentToolUseId === null) p.turn = this.current;
     if (e.parentToolUseId === null && e.agentId === null && (
       (e.kind === 'tool.use' && isMessageTool(e.toolName)) || relayedMessageOf(e) ||
@@ -254,6 +269,10 @@ export class LaunchThings {
           this.current.edges.push(p);
           break;
         }
+        // Run order wins over write order: starting a queued prompt after
+        // an intervening turn moves it past any more recent waiting prompts.
+        const intervening = this.turns.at(-1)?.edges[0];
+        if (prompt && intervening && prompt.order < intervening.order) p.initial = intervening;
         const turn: Turn = { edges: [p], human: e.origin === null || e.origin === 'human' || e.origin === 'peer' };
         this.turns.push(turn);
         this.current = p.turn = turn;
@@ -356,7 +375,7 @@ export class LaunchThings {
   }
 
   private user(e: Event<'user.message'>, p: Indexed): void {
-    for (const key of typeof p.keys === 'string' ? [p.keys] : p.keys ?? []) if (key.startsWith('a:') || key.startsWith('s:') || key.startsWith('c:')) this.change(p, 'waits', key, true);
+    for (const key of typeof p.keys === 'string' ? [p.keys] : p.keys ?? []) if (key.startsWith('s:') || key.startsWith('c:')) this.change(p, 'waits', key, true);
     if (e.isSynthetic || e.parentToolUseId !== null || e.bash || e.origin === 'bash_echo' || isLocalCommand(e.origin, e.content)) return;
     if (isInterruptionMarker(e.origin, e.content)) {
       if (this.current) {
@@ -395,7 +414,7 @@ export class LaunchThings {
     if (e.isError || e.parentToolUseId !== null) return;
     if (toolName === 'ListAgents') this.change(use, 'teammates', 'listing');
     if (toolName === 'CronDelete' && typeof object(input).id === 'string') this.change(use, 'jobs', String(object(input).id), true);
-    if (toolName !== SHEET_TOOL && toolName !== 'CronCreate' && toolName !== 'mcp__maws__ask') return;
+    if (toolName !== SHEET_TOOL && toolName !== 'CronCreate') return;
     const text = typeof e.content === 'string' ? e.content : e.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
     if (toolName === 'CronCreate') {
       const id = parseCronResult(text)?.id ?? object(e.structured).id;
@@ -412,10 +431,6 @@ export class LaunchThings {
         this.link(p, sheet(id));
         this.change(use, 'waits', sheet(id), true);
       }
-    } else {
-      try {
-        if (object(JSON.parse(text)).status !== 'asked') this.change(p, 'waits', 'a:' + e.toolUseId, true);
-      } catch { /* Not the ask tool's answer. */ }
     }
   }
 

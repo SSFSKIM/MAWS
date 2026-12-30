@@ -7,7 +7,7 @@ import { serialize } from 'node:v8';
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../../test/support/events';
 import { FIXTURE_PASSES, listJournals, loadJournal } from '../../../test/support/fixtures';
-import { everyKind, launchOf, numbers } from '../../../test/support/launches';
+import { acrossTurns, everyKind, launchOf, numbers } from '../../../test/support/launches';
 import { contentOf, openingOf } from '../../../test/support/launch-window';
 import { EVENT_KINDS, SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import { marksApart, EARLIER_CONTENT_BYTES, FIRST_ANSWER_BYTES, SMALLEST_EVENT_BYTES, smallestOf, isLight, LARGE_HEAD, LIGHT_HEAD, OPENING_MAX_BYTES, spelled, unmarked, type OpeningEvent } from '@shared/graph/light-event';
@@ -18,6 +18,7 @@ import type { Row } from '../../renderer/src/transcript/model/rows';
 import { applyEvents, createState, replaceEvents, runningTurn, type TranscriptState } from '../../renderer/src/transcript/model/reduce';
 import { LaunchPages } from '../../renderer/src/transcript/source/launch';
 import { HistoryPager } from '../../renderer/src/transcript/source/older';
+import { LaunchThings, thingsOf, type Indexed } from './launch-things';
 import { LightLaunch, NEWEST_BYTES, type Opening } from './light-launch';
 import { Normalizer } from '../../engine-host/normalizer';
 
@@ -396,4 +397,74 @@ it('a relayed message before the sparse part puts the whole session in the messa
   const sub = everyKind().find((e) => e.kind === 'subagent.message')!;
   launch.push([{ ...sub, task: 'reviewer', toolName: 'mcp__to-human__message' } as SessionEvent, ...Array.from({ length: 2000 }, () => ev('notice.posted'))]);
   expect(launch.first().olderMessage).toBe(true);
+});
+
+// Mutation run. A page beginning on the right-hand event must contain the
+// left as a witness. These are independently specified pairs across a cut,
+// not a list of keys from the implementation. Remove each relation in turn
+// from the real index and require this same oracle to find a missing witness.
+it('loses a required witness when any relationship rule is taken out', () => {
+  type Kind = SessionEvent['kind'];
+  const examples = new Map(everyKind().map((e) => [e.kind, e]));
+  const sample = (kind: Kind, fields = {}): SessionEvent => SessionEventSchema.parse({ ...examples.get(kind), ...fields });
+  const pairs: [SessionEvent, SessionEvent][] = [];
+  const needs = (before: Kind, later: Kind[], fields = {}) => {
+    for (const kind of later) pairs.push([sample(before), sample(kind, fields)]);
+  };
+  needs('user.message', ['command.lifecycle', 'turn.started', 'turn.ended', 'boundary.rewind']);
+  needs('user.message', ['queue.transition', 'peer.message'], { messageUuid: 'human' });
+  needs('assistant.block.delta', ['assistant.block.complete']);
+  needs('assistant.block.complete', ['boundary.retraction']);
+  needs('tool.use', ['tool.result', 'tool.progress', 'tool.safeguard', 'tool.summary', 'permission.requested']);
+  needs('permission.requested', ['permission.resolved']);
+  needs('plan.requested', ['plan.resolved']);
+  needs('question.requested', ['question.answered']);
+  needs('dialog.requested', ['dialog.resolved']);
+  needs('elicitation.requested', ['elicitation.resolved']);
+  needs('hook.started', ['hook.finished']);
+  needs('hook.callback_requested', ['hook.callback_resolved']);
+  needs('subagent.started', ['subagent.progress', 'subagent.message', 'subagent.finished']);
+  needs('task.started', ['task.updated', 'task.notification', 'workflow.progress', 'tasks.snapshot', 'error.raised']);
+  needs('maws.ask.opened', ['maws.ask.answered']);
+  needs('maws.ask.opened', ['maws.ask.cancelled'], { askId: 'ask' });
+  for (const kind of ['maws.delivery.file', 'maws.pane.shown', 'maws.delivery.artifact', 'maws.browser.action'] as const) pairs.push([sample('tool.use', { toolUseId: 'maws' }), sample(kind)]);
+  needs('side.thread.opened', ['side.thread.summarised']);
+
+  const missing = () => pairs.filter(([left, right]) => {
+    const index = new LaunchThings();
+    const places = [sample('turn.started', { userMessageUuid: 'unrelated' }), left, right].map((event, order) => {
+      const at: Indexed = { id: event.id, seq: event.seq, json: JSON.stringify(event), order };
+      index.add(event, at);
+      return at;
+    });
+    return !index.witnesses([places[2]!], false, 4096, (at) => at.json!.length).events.includes(places[1]!);
+  }).map(([left, right]) => [left.kind, right.kind]);
+  expect(missing()).toEqual([]);
+  for (const kind of EVENT_KINDS) {
+    const rule = thingsOf[kind];
+    if (rule === null) continue;
+    try {
+      Reflect.set(thingsOf, kind, null);
+      expect(missing(), 'undetected missing rule: ' + kind).not.toEqual([]);
+    } finally {
+      Reflect.set(thingsOf, kind, rule);
+    }
+  }
+});
+
+it('finds the ask, sheet revision and hand-back whose only references are in their carriers', () => {
+  const events = acrossTurns();
+  const index = new LaunchThings();
+  const places = events.map((e, order) => {
+    const at: Indexed = { id: e.id, seq: e.seq, json: JSON.stringify(e), order };
+    index.add(e, at);
+    return at;
+  });
+  const before = (uuid: string) => {
+    const at = events.findIndex((e) => e.kind === 'user.message' && e.messageUuid === uuid);
+    return index.witnesses([places[at]!], false, 128 * 1024, (p) => p.json!.length).events.map((p) => events[p.order]!);
+  };
+  expect(before('answer').some((e) => e.kind === 'maws.ask.opened')).toBe(true);
+  expect(before('delivery').flatMap((e) => e.kind === 'tool.use' ? [e.toolUseId] : [])).toEqual(expect.arrayContaining(['sheet', 'revise']));
+  expect(before('report').some((e) => e.kind === 'subagent.started')).toBe(true);
 });

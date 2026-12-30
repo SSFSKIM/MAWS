@@ -577,3 +577,75 @@ export function everyKind(): SessionEvent[] {
     id: `app:launch:${n + 1}:0`, sessionId: 'session', at: new Date(1_800_000_000_000 + n * 200).toISOString(), seq: n + 1, ...MAIN, kind, ...payload,
   }));
 }
+
+// Things that live across several turns, including references carried in text alone.
+export function acrossTurns(): SessionEvent[] {
+  const samples = new Map(everyKind().map((e) => [e.kind, e]));
+  const out: SessionEvent[] = [];
+  let seq = 0;
+  const event = (kind: EventKind, over: Payload = {}, same = false) => {
+    if (!same) seq++;
+    out.push(SessionEventSchema.parse({ ...samples.get(kind), ...over, seq, id: `app:launch:${seq}:${same ? 1 : 0}`, at: new Date(1_800_000_000_000 + out.length * 200).toISOString() }));
+  };
+  const begin = (uuid: string) => {
+    event('user.message', { messageUuid: uuid, content: 'Prompt ' + uuid });
+    event('command.lifecycle', { commandUuid: uuid });
+    event('turn.started', { userMessageUuid: uuid }, true);
+  };
+  const end = (uuid: string) => event('turn.ended', { userMessageUuids: [uuid] });
+  const use = (id: string, toolName: string, input: unknown) => {
+    event('assistant.block.complete', { apiMessageId: id, messageUuid: id + '-use', block: { type: 'tool_use', id, name: toolName, input } });
+    event('tool.use', { toolUseId: id, toolName, input, apiMessageId: id, messageUuid: id + '-use' }, true);
+  };
+  const result = (id: string, content: string, rest = {}) => event('tool.result', { toolUseId: id, content, messageUuid: id + '-result', ...rest });
+  event('session.init');
+  event('plugin.status');
+  event('plugin.panes');
+  begin('one');
+  use('create', 'CronCreate', { cron: '0 * * * *', prompt: 'Check' });
+  result('create', 'Scheduled recurring job job-a (every hour). Session-only (not written to disk, dies when Claude exits).');
+  use('blocked', 'Bash', { command: 'test -f sample' });
+  result('blocked', 'Blocked', { denial: 'automode-blocked', isError: true });
+  use('child', 'Agent', { name: 'reader', description: 'Read', prompt: 'Read' });
+  event('subagent.started', { toolUseId: 'child' });
+  result('child', 'Started');
+  event('peer.message');
+  use('ask', 'mcp__maws__ask', { questions: [], blocking: false });
+  event('maws.ask.opened');
+  result('ask', '{"status":"asked","askId":"ask"}');
+  const entry = { header: 'Which', question: 'Pick', options: [{ label: 'Left' }, { label: 'Right' }] };
+  use('sheet', SHEET, { ask: [entry] });
+  result('sheet', 'Added q1.');
+  use('message', 'mcp__to-human__message', { text: 'I started' });
+  result('message', 'ok');
+  end('one');
+  begin('two');
+  use('revise', SHEET, { ask: [{ ...entry, id: 'q1', question: 'Which now?' }] });
+  result('revise', 'Revised q1 (revision 2).');
+  event('subagent.progress');
+  use('peer-send', 'SendMessage', { to: 'peer', message: 'Hi' });
+  result('peer-send', 'Sent');
+  event('permission.requested');
+  end('two');
+  begin('three');
+  event('permission.resolved');
+  event('subagent.finished');
+  event('user.message', { messageUuid: 'report', origin: 'peer', isSynthetic: true, content: 'Another Claude session sent a message:\n<agent-message from="agent">\n[Subagent hand-back] The report follows:\n  Read the file.\n</agent-message>' });
+  event('user.message', { messageUuid: 'delivery', isSynthetic: true, arrival: [{ class: 'sheet', deliveries: [{ v: 1, keys: ['example1'], answered: [{ id: 'q1', revision: 2, picks: [2], text: 'Right', images: [] }], dismissed: [] }] }] });
+  event('maws.ask.answered');
+  event('user.message', { messageUuid: 'answer', content: askSteerText('ask', [], []) });
+  event('command.lifecycle', { commandUuid: 'answer' });
+  event('plugin.status', { text: 'Updated' });
+  end('three');
+  begin('four');
+  use('send', 'SendMessage', { to: 'reader', message: 'Again' });
+  result('send', 'Sent');
+  event('notice.posted');
+  end('four');
+  begin('five');
+  event('boundary.retraction', { retractedMessageUuids: ['message-use'] });
+  event('boundary.rewind', { targetMessageUuid: 'four' });
+  begin('again');
+  event('assistant.block.complete');
+  return out;
+}
