@@ -324,12 +324,7 @@ export class LightLaunch {
   /** The contiguous part stops before this exact place, even inside a journal row.
    * The stream upgrades light events in this part from its ring or journal. */
   earlier(before: LaunchPlace, maxBytes: number): LaunchPage | null {
-    let low = 0;
-    for (let high = this.held.length; low < high; ) {
-      const mid = (low + high) >> 1;
-      if (beforePlace(this.held[mid]!, before)) low = mid + 1;
-      else high = mid;
-    }
+    const low = this.position(before);
     if (before.seq !== 0 && (!this.held[low] || compare(placeOf(this.held[low]!), before) !== 0)) return null;
     const budget = Math.min(maxBytes, FIRST_ANSWER_BYTES);
     const witnesses = Math.min(WITNESS_BYTES, Math.floor(budget / 3));
@@ -342,6 +337,36 @@ export class LightLaunch {
       short: { ...carry.short, ...(omitted && { omitted }) },
       ...(first && this.things.messageBefore(first) && { olderMessage: true as const }),
     };
+  }
+
+  private position(before: LaunchPlace): number {
+    let low = 0;
+    for (let high = this.held.length; low < high; ) {
+      const mid = (low + high) >> 1;
+      if (beforePlace(this.held[mid]!, before)) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  pageContent(before: LaunchPlace, from: LaunchPlace, room: number): { after: number; through: number; ids: Set<EventId> } | null {
+    const ids = new Set<EventId>();
+    let after = 0;
+    for (let i = this.position(before) - 1; i >= 0; ) {
+      const p = this.held[i]!;
+      i -= p.skip ?? 1;
+      if (beforePlace(p, from)) break;
+      if (!p.json || (!p.cut && p.small === undefined)) continue;
+      const bytes = p.bytes || Buffer.byteLength(p.json) + 1;
+      if (bytes > room) {
+        if (ids.size) break;
+        continue;
+      }
+      ids.add(p.id);
+      room -= bytes;
+      after = Math.max(0, p.seq! - 1);
+    }
+    return ids.size ? { after, through: before.seq, ids } : null;
   }
 
   private range(end: number, budget: number, newest: Map<EventId, string>, after?: LaunchPlace): { part: Held[]; complete: boolean; omitted: number } {
