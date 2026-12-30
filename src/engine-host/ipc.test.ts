@@ -1672,9 +1672,14 @@ describe('a stream’s reads of a session held for adoption (P5 O16 M4)', () => 
 it('first:true does not touch the transcript, binds pages and resumes to the build, and leaves the old ask alone', async () => {
   const appSessionId = 'first' as AppSessionId;
   const seam = 'before' as EventId;
-  const diskSeam = vi.fn(async (_id: AppSessionId, held: () => Promise<readonly string[] | null>) => {
+  let discovered = false;
+  const diskSeam = vi.fn(async (_id: AppSessionId, held: () => Promise<readonly string[] | null>, read?: 'first' | 'older') => {
     expect(await held()).toContain('first-prompt');
-    return seam;
+    if (read === 'first' && !discovered) {
+      discovered = true; // the previous look found no file; this one sees a new one
+      return SEAM_READING;
+    }
+    return discovered ? seam : null;
   });
   let transport!: ScriptedTransport;
   const host = engineHost({
@@ -1699,7 +1704,11 @@ it('first:true does not touch the transcript, binds pages and resumes to the bui
   const ask = { appSessionId, launchId, before: { seq: 0, idx: -1 }, maxBytes: 4096, build: 'build' };
   expect((await host.call('session.earlier', { ...ask, build: 'old' })).page).toBeNull();
   expect((await host.call('session.earlier', { ...ask, launchId: 'other' })).page).toBeNull();
-  expect((await host.call('session.earlier', ask)).page).toMatchObject({ beginning: true, earlier: seam, olderMessage: true, olderMessageKnown: true });
+  expect((await host.call('session.earlier', ask)).page).toMatchObject({ beginning: true, olderMessageKnown: false });
+  expect((await host.call('session.earlier', { ...ask, retry: true })).page).toMatchObject({ beginning: true, earlier: seam, olderMessage: true, olderMessageKnown: true });
+  await host.call('session.opening', { appSessionId, first: true });
+  await host.call('session.earlier', ask);
+  expect(diskSeam.mock.calls.map(([, , read]) => read)).toEqual(['first', 'older', 'first']);
   expect((await host.call('session.opening', { appSessionId })).opening).toMatchObject({ earlier: seam, olderMessage: true, text: expect.any(String) });
   expect((await host.call('session.tally', { appSessionId })).tally).toMatchObject({ launchId });
   transport.exit(0);

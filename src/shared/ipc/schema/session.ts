@@ -232,7 +232,9 @@ const c3Commands = {
   // newest of what an opening leaves light, up to `maxBytes` of it: asked with the opening, before its places are known, so
   // that a short first screen fills with no further exchange. Null where there is none; an older host doesn't know it.
   'session.opening': host(input({ first: z.literal(true).optional(), build: z.string().min(1).optional(), after: LaunchPlaceSchema.extend({ launchId: z.string().min(1) }).optional() }), z.strictObject({ opening: OpeningSchema.nullable() })),
-  'session.earlier': host(input({ launchId: z.string().min(1), build: z.string().min(1), before: LaunchPlaceSchema, maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: EarlierPageSchema.nullable() })),
+  // Only a retry of a seam still being read reuses the previous look. The
+  // first look of each opening must notice a newly written transcript.
+  'session.earlier': host(input({ retry: z.literal(true).optional(), launchId: z.string().min(1), build: z.string().min(1), before: LaunchPlaceSchema, maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: EarlierPageSchema.nullable() })),
   'session.tally': host(input({}), z.strictObject({ tally: LaunchTallySchema.nullable() })),
   'session.content': host(input({ build: z.string().min(1).optional(), launchId: z.string().min(1), after: z.number().int().nonnegative().nullable(), through: z.number().int().positive(), maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ page: ContentPageSchema.nullable() })),
   'session.recentContent': host(input({ maxBytes: z.number().int().min(EVENTS_MIN_BYTES).max(CONTENT_MAX_BYTES) }), z.strictObject({ recent: z.strictObject({ launchId: z.string().min(1), page: ContentPageSchema }).nullable() })),
