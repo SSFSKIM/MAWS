@@ -28,6 +28,7 @@ import {
   type HubHalfResult,
   type OrgPolicySetResult,
   type OrgAttempt,
+  type OrgStatus,
   type PairStartResult,
   type PreviewResult,
   type ProvisioningSecretWrite,
@@ -43,6 +44,7 @@ export interface OrgPageFixtureInstall {
   intercept: typeof interceptCommand;
   /** Stops the production session's `org.changed` forwarding (what `registerOrgHandlers` returns); called once installed. */
   unpublish(): void;
+  changed(status: OrgStatus): void;
 }
 
 type FixtureCommand = Exclude<keyof typeof commands, 'org.rows' | 'org.policy.get' | 'org.projects' | `org.projectActs${string}` | `org.channel.${string}` | `org.store.${string}`>;
@@ -73,6 +75,7 @@ export function readOrgPageFixture(env: Record<string, string | undefined>, pack
       view: OrgViewSchema.nullable(),
       grants: z.record(z.string(), GrantsViewSchema).optional(),
       holdGrantSave: z.literal(true).optional(),
+      showInstallLine: z.literal(true).optional(),
       provisioningSecret: ProvisioningSecretReadingSchema.optional(),
     })
     .safeParse(withOwner(JSON.parse(readFileSync(path, 'utf8'))));
@@ -106,6 +109,7 @@ export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void)
   const unwritten: ProvisioningSecretWrite = { ok: false, reason: 'io', detail };
   const answers: { [N in FixtureCommand]: MainHandler<N> } = {
     'org.status': () => status,
+    'org.localEnrollment': () => ({ state: 'empty' }),
     'org.view': () => view,
     'org.register': () => attempt,
     'org.signIn': () => attempt,
@@ -122,7 +126,14 @@ export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void)
     'org.pair.start': () => pair,
     'org.pair.approve': () => sign,
     'org.pair.cancel': () => {},
-    'org.enroll.start': () => enroll,
+    'org.enroll.start': ({ name }) => {
+      if (!fixture.showInstallLine || status.state !== 'registered') return enroll;
+      // A stand-in of a real code’s length. No secret in the fixture or its pictures.
+      const expires = new Date(Date.now() + 3600_000).toISOString();
+      status.enrolling = { name, expires, generation: 1, replace: null, candidate: null, problem: null, owner: 'sheet', beside: true, ended: null, ender: null, holder: null };
+      deps.changed(status);
+      return { ok: true, code: 'example-only.' + '0123456789abcdef'.repeat(28), expires, generation: 1 };
+    },
     'org.enroll.approve': () => sign,
     'org.enroll.cancel': () => ({ ok: false, reason: 'not-current', detail }),
     'org.enroll.end': () => ({ ok: false, reason: 'refused', detail }),

@@ -183,8 +183,8 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 | G3 | direct | `05234eb630` | #1412; #1427 | in-flight | The list of folders is cut by its reader (`9f0152c652`); the rows next |
 | G4 | spec | `1778c5c78b` | [X9 #1416](https://github.com/SSFSKIM/MAWS/pull/1416); #1430 | in-flight | Places landed (`dff53cce8b`): a jump near the beginning of 30 MB in 0.14–0.16 s, 1.9–2.7 s before. Find and ended conversations next, then G13 |
 | G5 | direct | `dff53cce8b` | #1421; #1429, doperpowers #1106 | in-flight | Search over the listed sessions of every machine landed (`24dadee4f1`). Ended ones next, with G4's door to them |
-| G6 | direct | `05234eb630` | #1405, #1406, #1407, #1411, #1419 | in-flight | Landed: a paste too large is refused in words (`d437b19fa2`); first files go to the folder the chat started in (`896bf022b4`); X10, with results and saves of any size (`a317a173f1`) |
-| G7 | spec | `1778c5c78b` | doperpowers #1102, #1103; #1423 | in-flight | sminos's parts landed (1.160.0, 1.161.0), proved on a hosted Mac too; MAWS's is #1423 |
+| G6 | direct | `05234eb630` | #1405, #1406, #1407, #1411, #1419 | in-flight | Landed: a paste too large is refused in words (`d437b19fa2`); first files go to the folder the chat started in (`896bf022b4`); X10, with results and saves of any size (`a317a173f1`); images and PDFs into a terminal session there (`6fecf0729b`). Left: #1419, a job, a result or a picture read from the conversation it came from, after #1430 |
+| G7 | spec | `1778c5c78b` | #1423; doperpowers #1102, #1103, #1108 | landed | sminos's parts (1.160.0, 1.161.0), MAWS's (`da99581c2d`), both proved on a hosted Mac. doperpowers #1108 mends three rare cuts of a hand-over |
 | G8 | direct | — | — | not-dispatched | G2, G7 |
 | G9 | direct | `05234eb630` | [#1410](https://github.com/SSFSKIM/MAWS/pull/1410); doperpowers #1105 | landed | `537879748`, sminos 1.162.0. Files and pictures into a terminal session are G6's |
 | G10 | decomposing | — | — | not-dispatched | G2, G6 |

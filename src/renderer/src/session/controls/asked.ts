@@ -11,17 +11,20 @@ import type { LaneAAnswerOutput, LaneARaised } from '@shared/ipc/schema/lane-a';
 import { presentedOf, raisedOf, UNHEARD } from '@shared/lane-a/asked';
 import { REQUEST_CHANGED_WORDS } from '@shared/lane-a/presented';
 import { machineOf } from '@shared/machine/address';
+import { silentWords } from '@shared/machine/condition';
+import { linkWordsNow } from '../../app/machine-mark';
 import { pastWindow, RACE } from '../../lane-a/race';
 import { askedOfView, useAttention } from '../../stores/attention';
 import { toldOf, useLaneA } from '../../stores/lane-a';
-import { answered, closed, failed, LANE_A_WORDS, laneAAnswerCapability, type LaneAInputs } from './lane-a';
+import { answered, closed, failed, laneAAnswerCapability, type LaneAInputs } from './lane-a';
 import { UNBOUND_ANSWER, type Capability, type SessionControls } from './types';
 
 const AVAILABLE: Capability = { available: true };
 
 export function unwatchedControls(port: SessionControls, { appSessionId, client, remote }: { appSessionId: AppSessionId; client: MawsBridge; remote: NonNullable<LaneAInputs['remote']> }): SessionControls {
   const { machine } = remote;
-  const away = (): Capability | null => (useAttention.getState().offline.has(machineOf(appSessionId)) ? closed(LANE_A_WORDS.agentOffline(machine)) : null);
+  const at = machineOf(appSessionId);
+  const away = (): Capability | null => (useAttention.getState().offline.has(at) ? closed(linkWordsNow(at, machine) ?? silentWords(machine)) : null);
   const viewOf = (item: AttentionItem) => useAttention.getState().requests.get(item.id) ?? null;
   return {
     ...port,

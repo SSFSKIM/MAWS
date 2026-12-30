@@ -6,7 +6,7 @@
 // on its profile, app A closed with the hub out of its reach and opened again. Nothing is mended by hand at the hub.
 import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
+import { decodeEnrollmentCodeV2, encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
 import { base64urlEncode, keyId, stateHash, verifyPinnedChain, type SignedOrgState } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { readAdminKeys } from '../../apps/desk-hub/deploy/admin-device.ts';
@@ -216,6 +216,104 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
   afterEach(() => {
     for (const w of [aWay, ...hosts.map((h) => h.way)]) Object.assign(w, { lost: nothing, deaf: nothing, gate: null });
     if (running() !== null) cancel();
+  });
+
+  it('the machine shows only the comparison, follows the same key after restart and can end only the one shown', async () => {
+    const h = await host();
+    const name = named();
+    const ask = async (args: string[] = [], code?: string) => {
+      const response = await h.endpoint.cli('local-enrollment', args, code);
+      expect(response.code).toBe(0);
+      return JSON.parse(response.out);
+    };
+    expect(await ask()).toEqual({ state: 'empty' });
+    expect(await ask(['start'], 'bad-secret')).toEqual({ state: 'refused', reason: 'invalid' });
+    const code = await start({ name });
+    const waiting = await ask(['start'], code);
+    const { ref, keyId } = await candidate();
+    expect(waiting).toEqual({ state: 'waiting', name, ref, keyId, canEnd: true, org: (await head()).state.org });
+    await h.restart();
+    expect(await ask()).toEqual(waiting);
+    expect(await ask(['end', 'wrong-key'])).toEqual({ state: 'refused', reason: 'changed' });
+    expect(await ask(['start'], 'other-code')).toEqual({ state: 'refused', reason: 'changed' });
+    expect(await ask()).toEqual(waiting);
+    expect(await ask(['end', keyId])).toEqual({ state: 'empty' });
+    expect(logs.join('')).not.toContain(code);
+    expect(cancel()).toMatchObject({ ok: true });
+    const again = await ask(['start'], await start({ name }));
+    expect(again.keyId).not.toBe(keyId);
+    expect((await approve()).ok).toBe(true);
+    await inForce(h, name);
+    expect(await ask()).toEqual({ state: 'approved', name, ref, keyId: again.keyId, org: (await head()).state.org });
+    expect(await ask(['end', again.keyId])).toEqual({ state: 'refused', reason: 'changed' });
+    expect(await ask(['start'], 'other-code')).toEqual({ state: 'refused', reason: 'already' });
+  });
+
+  it('the local window distinguishes a copied identity from a bad code or a taken name', async () => {
+    const original = await host();
+    await enrollWhole(original, { name: named() });
+    const copy = await host(original.ref);
+    const result = await copy.endpoint.cli('local-enrollment', ['start'], await start({ name: named() }));
+    expect(JSON.parse(result.out)).toEqual({ state: 'refused', reason: 'copied' });
+    expect(copy.endpoint.parts!.state.attempt).toBeNull();
+  });
+
+  it('the local prompt sees a definitive refusal after a lost first post, only for that key', async () => {
+    const original = await host();
+    await enrollWhole(original, { name: named() });
+    const copy = await host(original.ref);
+    copy.way.lost = postsKey;
+    const claim = JSON.parse((await copy.endpoint.cli('local-enrollment', ['start'], await start({ name: named() }))).out);
+    expect(claim.problem).toBe('posting');
+    copy.way.lost = nothing;
+    await copy.endpoint.enrollContext().attempt.look();
+    const watch = async (keyId: string) => JSON.parse((await copy.endpoint.cli('local-enrollment', ['watch', keyId])).out);
+    expect(await watch(claim.keyId)).toMatchObject({ state: 'empty', refusal: 'copied' });
+    expect(await watch('other')).toEqual({ state: 'empty' });
+  });
+
+  it('the local prompt follows a saved key even if its post lost the answer', async () => {
+    const h = await host();
+    h.way.deaf = postsKey;
+    const reply = await h.endpoint.cli('local-enrollment', ['prompt'], await start({ name: named() }));
+    const key = await candidate();
+    expect(JSON.parse(reply.out)).toMatchObject({ state: 'waiting', keyId: key.keyId, problem: 'posting' });
+    h.way.deaf = nothing;
+    await h.endpoint.enrollContext().attempt.look();
+    expect(JSON.parse((await h.endpoint.cli('local-enrollment', [])).out)).toMatchObject({ state: 'waiting', keyId: key.keyId, canEnd: true });
+  });
+
+  it('the local prompt never calls an old key the winner of a replacement whose post returned late', async () => {
+    const h = await host();
+    const name = named();
+    await enrollWhole(h, { name });
+    const request = h.way.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const ctx = h.endpoint.enrollContext();
+    ctx.deps.fetch = async (input, init) => {
+      const response = await request(input, init);
+      if (init?.method === 'POST' && String(input).endsWith('/machine/key')) await gate;
+      return response;
+    };
+    const sent = h.endpoint.cli('local-enrollment', ['prompt', '--replace'], await start({ name, replace: h.ref }));
+    await candidate();
+    cancel();
+    await until(async () => (await attemptAt(h.ref))?.length === 0, 'the end at the hub');
+    // This is the persisted end, as a simultaneous look leaves it before the post returns.
+    ctx.attempt.drop();
+    release();
+    expect(JSON.parse((await sent).out)).toEqual({ state: 'refused', reason: 'ended' });
+  });
+
+  it('a refused chain is visible beside the waiting key, which can still be given up', async () => {
+    const h = await host();
+    const code = decodeEnrollmentCodeV2(await start({ name: named() }));
+    const wrong = encodeEnrollmentCodeV2({ ...code, roots: [base64urlEncode(crypto.getRandomValues(new Uint8Array(16)))] });
+    const claim = JSON.parse((await h.endpoint.cli('local-enrollment', ['start'], wrong)).out);
+    expect(claim.state).toBe('waiting');
+    await h.endpoint.enrollContext().attempt.look();
+    expect(JSON.parse((await h.endpoint.cli('local-enrollment', [])).out)).toMatchObject({ state: 'waiting', problem: 'verification', keyId: claim.keyId, canEnd: true });
   });
 
   // Acceptance 1
@@ -544,9 +642,14 @@ describe('an enrollment that ends, on the local hub', { timeout: 180_000 }, () =
     await until(() => running()?.problem, 'the app told');
     expect(running()).toMatchObject({ problem: 'name-retired' });
     await enrollWhole(second, { name: 'gone-2' });
-    // and the computer it belonged to has it again
-    await first.endpoint.unenroll();
-    await enrollWhole(first, { name: 'gone', same: true });
+    // The verified removal retires this machine’s own key. It can now use the window again.
+    const states = (await org.served()).chain;
+    await first.endpoint.parts!.org.adopt(states.filter(s => s.state.version > first.endpoint.parts!.org.head().state.version), []);
+    expect(JSON.parse((await first.endpoint.cli('local-enrollment', [])).out)).toEqual({ state: 'empty' });
+    const again = await first.endpoint.cli('local-enrollment', ['start'], await start({ name: 'gone', same: true }));
+    expect(JSON.parse(again.out)).toMatchObject({ state: 'waiting' });
+    expect(await approve()).toMatchObject({ ok: true });
+    await inForce(first, 'gone');
   });
 
   // Acceptance 8, and the owner's Macs on the day the hub is new and the apps are not
