@@ -316,6 +316,40 @@ describe('a person asks', () => {
   });
 });
 
+describe('terminals that run on in an older service', () => {
+  const look = (l: Lab, older: boolean) => {
+    l.s.link!.answers.set(MACHINE_CHECK_CALL, () => ({ ok: true, output: { says: l.says(), ...(older && { terminals: { older: true } }) } }));
+    return l.said.check(MINI);
+  };
+
+  it('are told as the last look found them, through the statements between, and are never written down', async () => {
+    const l = lab();
+    l.tell(l.says());
+    expect([l.heard()!.older, l.said.word(MINI)!.older]).toEqual([undefined, null]);
+    await look(l, true);
+    l.tell(l.says());
+    expect([l.heard()!.older, l.said.word(MINI)!.older]).toEqual([true, { is: true, asked: T0 }]);
+    expect(readFileSync(l.file, 'utf8')).not.toContain('"older"');
+    vi.setSystemTime(T0 + 1_000);
+    await look(l, false);
+    expect([l.heard()!.older, l.said.word(MINI)!.older]).toEqual([undefined, { is: false, asked: T0 + 1_000 }]);
+  });
+
+  it('are told while the machine answers alone, and to nobody whose right to manage went', async () => {
+    const l = lab();
+    await look(l, true);
+    l.s.link!.lose();
+    expect(l.heard()).toMatchObject({ live: false });
+    expect(l.heard()!.older).toBeUndefined();
+    l.s.link!.relink();
+    l.tell(l.says());
+    expect(l.heard()!.older).toBe(true);
+    l.tell(l.says({ may: { ...MAY, manage: false } }));
+    l.tell(l.says());
+    expect(l.heard()!.older, 'the right given again brings back no look of before').toBeUndefined();
+  });
+});
+
 describe('its sign-in, as the chats this person has open there met it', () => {
   const record = (observed: 'login' | 'claudeusage') => {
     const payload = { record: sessionRecord('app-1', { gateway: { routed: observed === 'claudeusage', baseUrl: null, autoModeServer: 'unknown', observed: { kind: observed, baseUrl: null } } }), cause: 'live', revision: 1 };

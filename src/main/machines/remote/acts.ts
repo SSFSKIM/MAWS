@@ -210,6 +210,7 @@ const NEVER_FOLLOWS: ReadonlySet<string> = new Set([
   ...['session.interrupt', 'session.stop', 'session.stopTask', 'session.steer.sendNow', 'sminos.interrupt', 'sminos.stop-agent', 'sminos.stop-task'],
   ...['session.answer', 'session.ui.answer', 'maws.ask.answer', 'maws.pane.answer', 'projects.act.answer', 'sheet.put', 'sminos.answer', 'sminos.decide'],
   'session.send.waited',
+  'machine.restart', // RW11 H5: what stops was read before it, and may be other things by now
 ]);
 /**
  * RW6: whether a failure sminos reports may have run all the same: its own word for that (`unconfirmed`), a run its restart

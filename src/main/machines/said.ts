@@ -11,6 +11,8 @@
 //   is bound to anyone or any keys but those of now is not shown, and goes; while that can't be told yet it waits, unshown.
 // - A loss of the right to know takes what was known before anything else is told: a statement without facts, a machine that
 //   says this Mac was removed, one that left the org.
+// - Whether terminals run on there in an older build's service (RW11 H5) comes with a look's answer and beside the
+//   statement, since it tells of terminals: it is held for this run alone, and while this person may manage the machine.
 // - Whether Claude Code's sign-in there works is told between two looks by the chats this person has open there, by the
 //   engine's own mark on a refused request and never by words: for this run, and to nobody else.
 import * as fs from 'node:fs';
@@ -45,9 +47,13 @@ export interface MachineSaidDeps {
   log(line: string): void;
   feedRetryMs?: readonly [number, number];
 }
+/** `older`: what the last look found of an older service that still runs terminals, and when it was asked for; null: none was. */
+export interface MachineWord { mark: MachineSays['mark']; live: boolean; parts: MachineFacts['parts']; older: { is: boolean; asked: number } | null }
 export interface MachinesSaid {
   /** What the machine said, as this person may see it now. */
   of(machine: MachineRef): MachineSaid | undefined;
+  /** The same as the machine gave it, for what this app asked of its parts (./presses.ts); null: nothing this person may be shown. */
+  word(machine: MachineRef): MachineWord | null;
   /** A person asks: one look, or a try of the link and the look once it answers. Whether the machine answered. */
   check(machine: MachineRef): Promise<boolean>;
   /** Every event that a session of another machine says to this app's windows. */
@@ -55,7 +61,7 @@ export interface MachinesSaid {
   stop(): void;
 }
 
-type Held = { under: string; at: number; facts?: MachineFacts; may?: MachineMay; mark?: MachineSays['mark']; ahead: number; live: boolean };
+type Held = { under: string; at: number; facts?: MachineFacts; may?: MachineMay; mark?: MachineSays['mark']; ahead: number; live: boolean; older?: { is: boolean; asked: number } };
 type Following = {
   link: RemoteLink; sub: Subscription | null; again: Retry; refusedOn: readonly string[] | null;
   channel: number; under: string | null | Promise<string | null>;
@@ -156,9 +162,15 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     const none = follows !== undefined && noRight(follows.link);
     const [may, facts] = none ? [one?.may && NO_RIGHT, undefined] : [one?.may, one?.facts];
     const heard = follows?.link.ended() === 'removed' || bound.is !== 'bound' || one === undefined || one.under !== bound.binding || (may === undefined && facts === undefined) ? undefined : { at: iso(one.at), live: one.live && follows !== undefined && follows.link.peerCapabilities() !== null, ...(may !== undefined && { may }), ...(facts !== undefined && { facts }) };
+    if (heard?.live === true && one?.older?.is === true) Object.assign(heard, { older: true });
     const sign = bound.is === 'bound' ? signIn(machine, bound.binding) : undefined;
     if (heard === undefined && check === undefined && sign === undefined) return undefined;
     return { ...(heard !== undefined && { heard }), ...(check !== undefined && { check }), ...(sign !== undefined && { signIn: sign }) } as MachineSaid;
+  }
+  function word(machine: MachineRef): MachineWord | null {
+    const heard = of(machine)?.heard;
+    const { mark, older = null } = held.get(machine) ?? {};
+    return heard?.facts === undefined || mark === undefined ? null : { mark, live: heard.live, parts: heard.facts.parts, older };
   }
   function tell(): void {
     if (stopped) return;
@@ -192,7 +204,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   }
 
   /** Whether it was taken as this machine's word of now, whatever became of what it says. */
-  function take(machine: MachineRef, follows: Following, value: unknown, feed: Subscription | null): boolean | Promise<boolean> {
+  function take(machine: MachineRef, follows: Following, value: unknown, feed: Subscription | null, looked?: Held['older']): boolean | Promise<boolean> {
     const { channel } = follows;
     const says = readSays(value);
     if (says === null) {
@@ -208,11 +220,15 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       if (later) {
         const at = deps.now();
         const ahead = Math.round((says.mark.at - at) / 5_000) * 5_000; // its clock's error, not the way here
-        const next: Held = { under, at, ahead, may: says.may, mark: says.mark, live: feed !== null || was?.live === true, ...(says.facts !== undefined && { facts: byThisClock(says.facts, ahead) }) };
+        const older = !says.may.manage ? undefined : (looked ?? (was?.under === under ? was.older : undefined));
+        const next: Held = { under, at, ahead, may: says.may, mark: says.mark, live: feed !== null || was?.live === true, ...(says.facts !== undefined && { facts: byThisClock(says.facts, ahead) }), ...(older !== undefined && { older }) };
         held.set(machine, next);
         settle(machine, next);
         if (JSON.stringify(next.facts) !== JSON.stringify(was?.facts)) keep(); // before the window hears of it: what it may no longer know is gone
-      } else if (feed !== null) was!.live = true;
+      } else {
+        if (feed !== null) was!.live = true;
+        if (looked !== undefined && was!.may?.manage === true) was!.older = looked; // the feed was before the look's answer with the same word
+      }
       tell();
       return true;
     }));
@@ -226,6 +242,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     if (one === undefined) return;
     const { facts } = one;
     delete one.facts;
+    delete one.older;
     one.may = NO_RIGHT;
     if (facts !== undefined) keep();
   }
@@ -329,10 +346,11 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   async function ask(machine: MachineRef, follows: Following): Promise<boolean> {
     const { channel } = follows;
+    const asked = deps.now();
     follows.checks += 1;
     tell();
     const answer = await follows.link.call(MACHINE_CHECK_CALL, null, { oneChannel: true, timeoutMs: CHECK_MS }).catch(() => null);
-    const taken = answer?.ok === true && isRecord(answer.output) && channel === follows.channel && (await take(machine, follows, answer.output.says, null));
+    const taken = answer?.ok === true && isRecord(answer.output) && channel === follows.channel && (await take(machine, follows, answer.output.says, null, { is: isRecord(answer.output.terminals) && answer.output.terminals.older === true, asked }));
     follows.checks -= 1;
     follows.failed = !taken;
     tell();
@@ -354,6 +372,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   return {
     of,
+    word,
     async check(machine) {
       const follows = followed.get(machine);
       if (follows === undefined || stopped) return false;
