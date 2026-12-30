@@ -146,7 +146,7 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | Part | Base SHA | PR | Status |
 |---|---|---|---|
 | P1 | `97bffafe23` | #1469 | built; IPC 149, RL2 1.61 |
-| P2 | `4610756aee` | — | built, reviewed; IPC 150, RL2 1.62 |
+| P2 | `4610756aee` | #1484 | built, reviewed; IPC 150, RL2 1.62 |
 | P3 | — | — | not begun |
 | P4 | — | — | not begun |
 | P5 | — | — | not begun |
