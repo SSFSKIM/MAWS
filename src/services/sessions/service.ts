@@ -1147,7 +1147,7 @@ export class SessionService {
     } catch (error) {
       if (error instanceof WakeRefused) return { step: 'undelivered', why: error.why };
       this.log(`could not wake ${id}: ${error instanceof Error ? error.message : String(error)}`);
-      return { step: 'undelivered', why: 'failed' };
+      return { step: 'undelivered', why: 'start-failed' };
     }
   };
 
