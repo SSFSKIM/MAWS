@@ -122,7 +122,11 @@ export class Stage {
     }, 25);
     this.#undo.push(() => clearInterval(watching));
     await this.launch();
-    if (second) this.c = await this.#app('c');
+    if (second) {
+      this.c = await this.#app('c');
+      // each in sight: a window that another covers draws no frames, and takes no press before its next one
+      for (const [app, at] of [[this.a, 0], [this.c, 400]] as const) await app.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows().forEach((window) => window.setPosition(to, to)), at);
+    }
   }
 
   get b() { return this.scene.b; }

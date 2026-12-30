@@ -35,6 +35,10 @@ async function journey(options: StageOptions, play: (s: Stage) => Promise<void>)
   } catch (error) {
     console.log(`[machine-restart] ${error instanceof Error ? error.message : String(error)}\n[machine-restart] shown: ${await s.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-restart] held: ${JSON.stringify(await entry(s.page, s.scene).catch(() => null))}\n[machine-restart] chats’ parts: ${s.chatsParts.join(', ')}\n[machine-restart] ${NAME}: ${s.b.log().slice(-8_000)}`);
     await s.page.screenshot({ path: test.info().outputPath('failed.png') }).catch(() => undefined);
+    if (s.c) {
+      console.log(`[machine-restart] the other shows: ${await s.c.page.locator('body').innerText({ timeout: 2_000 }).catch(() => 'nothing')}\n[machine-restart] the other held: ${JSON.stringify((await entry(s.c.page, s.scene).catch(() => null)) ?? null)}`);
+      await s.c.page.screenshot({ path: test.info().outputPath('failed-other.png') }).catch(() => undefined);
+    }
     throw error;
   } finally {
     await test.info().attach('b-mawsd.log', { body: s.b.log(), contentType: 'text/plain' });
