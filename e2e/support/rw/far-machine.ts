@@ -57,7 +57,8 @@ export async function farMachine(config = process.env.MAWS_FAR ?? ''): Promise<F
     close,
     ground,
     async elsewhere(files) {
-      const [hubPort, port] = [await freePort(), await freePort()];
+      const port = await freePort();
+      const hubPort = await freePort(); // the last: macOS gives them in order, and the hub takes the one after its own too
       ways = spawn('ssh', ['-o', 'ExitOnForwardFailure=yes', '-N', '-L', `${port}:127.0.0.1:${port}`, '-R', `${hubPort}:127.0.0.1:${hubPort}`, ...ssh], { stdio: ['ignore', 'ignore', 'inherit'] });
       const bundle = join(REPO_ROOT, 'node_modules/.cache/far-host.cjs');
       await build({
