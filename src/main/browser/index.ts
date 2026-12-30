@@ -29,6 +29,7 @@ import { forwardedTabs, withMachines, type BrowserForwards, type ForwardedTabs }
 import { browserInspector } from './inspect';
 import { attachInputSeams } from './input';
 import { attachKeys, canShowBookmarksBar } from './keys';
+import { isLoopbackLink } from '@shared/machine/loopback-link';
 import { SessionMachines, type EmitFrom } from './machines';
 import { MachineStorage, PARTITION_PREFIX } from './machine-storage';
 import { MemorySampler, unseenSuspendMs } from './memory';
@@ -162,8 +163,8 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     newTabId: e2eTabIds(env, restored.tabs),
     // E4c end
     driven: (tabId) => cua.holds(tabId), // E13: the cap never suspends a tab an agent drives through cua
-    // RW9 F5: a tab of another machine's session means that machine by `localhost`
-    ...(machines && remote && { machineOf: (key: AppSessionId) => (machines.machineOf(key) === remote.local ? undefined : machines.machineOf(key)) }),
+    // A new tab keeps its machine even if its chat starts on another one.
+    ...(machines && { machineOf: (key: AppSessionId) => machines.machineOf(key) }),
     reloadForAgent: (tabId) => navigator.reloadForAgent(tabId), // U12a: show_pane's reload, never the person's input
   });
   const forwarded: ForwardedTabs | null = remote && storages
@@ -193,11 +194,16 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
       console.warn('[browser] visits to a machine’s pages could not be deleted:', error instanceof Error ? error.message : error);
     }
   };
-  storages?.onRetired((partition) => {
-    for (const entry of store.all()) if (entry.storage === partition && entry.view) store.suspend(entry.tab.tabId);
+  storages?.onRetired((partition, machine) => {
+    store.retire(partition, machine);
     forgetVisits(() => data.history.removePartition(partition));
   });
   if (storages) forgetVisits(() => data.history.removeImportedExcept(PARTITION_PREFIX, storages.partitions()));
+  // A forwarded tab restored from before machine storage may still be suspended when
+  // the owner changes. Register its partition now, without opening a view or a port.
+  for (const { machine, url } of restored.tabs) {
+    if (machine !== undefined && machine !== remote?.local && isLoopbackLink(url)) storages?.partitionOf(machine);
+  }
   const stopEnrolled = remote?.onEnrolled((enrolled) => storages!.settle(enrolled));
   // the machine's proxy asks whoever comes to it for its secret: a page's request, and one with no page behind it
   const answerProxy = (event: Electron.Event, _contents: unknown, _details: unknown, asked: Electron.AuthInfo, callback: (username?: string, password?: string) => void) => {

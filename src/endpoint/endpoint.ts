@@ -111,6 +111,8 @@ import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { MachineSaysFeeds } from './machine-says';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
+import { Statements } from './earlier';
+import { theirsAlone } from './whose-session';
 import { ENGINE_PLACES_CAPABILITY, ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
 import { Enrollments, standingOf, type StandingContext } from './standing';
@@ -883,12 +885,14 @@ export class Endpoint implements EndpointModule {
     const recordSource = authorization.records ?? this.rl10.members;
     const sheetBindings = options.sheetBindings ?? NO_SHEET_BINDINGS;
     const ranks = (member: string) => this.authorizer.ranks(member, this.deps.now());
+    const ended = new Statements({ given: () => this.rl10.statesOwners, ask: (session) => this.rl10.ownership(session) }); // RW10 X8
     // N20: an endpoint whose `rl2.sheet` is withheld offers none of the sheet's rows and not its feed, as a build without it
     const offers = this.#withheld.has('rl2.sheet') ? withoutSheet(authorization.offers ?? OFFERS) : authorization.offers;
     const sheetListed = (channel: RemoteChannel) => this.sheetListed(channel);
     const sheetCardsListed = (channel: RemoteChannel) => this.sheetCardsListed(channel);
     let folderAsker: (member: string) => Promise<FolderAsker | null> = () => Promise.resolve(null);
     this.authorizer = new Authorizer({
+      alone: async (member, now) => this.#state ? theirsAlone(this.#state, member, now) : () => false,
       folderAsker: (member) => folderAsker(member).catch(() => null),
       ref: () => this.#services?.machine.ref ?? null,
       org: () => {
@@ -1059,6 +1063,7 @@ export class Endpoint implements EndpointModule {
       recordSource.onChange((target) => {
         this.artifactRanks.dropSession(target);
         this.streams.accessMoved();
+        ended.moved(target.session); // RW10 X8
         this.calls.accessChanged(); // the question sheet's C7: a history read's sheet verdicts taken before it are none
       }),
     );
@@ -1148,7 +1153,8 @@ export class Endpoint implements EndpointModule {
       says: this.says,
       dispatch,
       bounds: this.checkoutBounds,
-      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      ranks: (member, earlier) => this.authorizer.ranks(member, this.deps.now(), earlier),
+      ended,
       artifacts: this.artifactRanks,
       leases: this.leases,
       browser: () => this.#services?.browser ?? null, // P5 O17 M9a: a session's `browser.inventory` feed
@@ -1199,7 +1205,8 @@ export class Endpoint implements EndpointModule {
       machineOwners: () => this.#machineOwners(),
       recordFor: (report) => this.listings.recordFor(report),
       recordSays: (listingId) => this.rl10.members.recordSays(listingId), // U9: a lane B listing follows its record
-      ranks: (member) => this.authorizer.ranks(member, this.deps.now()),
+      ranks: (member, earlier) => this.authorizer.ranks(member, this.deps.now(), earlier),
+      ended,
       sessionSafe,
       leases: this.leases, // P5 O7 M5c
       artifacts: this.artifactRanks,
