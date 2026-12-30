@@ -185,7 +185,7 @@ const GONE = newRef();
 const profiles: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
-  await Promise.all(profiles.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  await Promise.all(profiles.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5 }))); // a cancelled run writes its end after `cancel` returns
 });
 
 type Harness = {
