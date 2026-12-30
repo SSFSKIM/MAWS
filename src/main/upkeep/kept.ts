@@ -45,7 +45,7 @@ export interface KeptUpkeepDeps {
   now(): number;
   log(line: string): void;
 }
-export interface Record_ {
+export interface OpenRecord {
   /** Throws where it can't be written. */
   step(step: Exclude<Step, 'asked' | 'in'>): void;
   /** The run ended after it let go. */
@@ -56,7 +56,7 @@ export interface Record_ {
 export interface KeptUpkeep {
   of(machine: MachineRef): Upkeep | undefined;
   /** Throws where it can't be written. */
-  begin(machine: MachineRef, under: string, asked: Asked): Record_;
+  begin(machine: MachineRef, under: string, asked: Asked): OpenRecord;
   dismiss(machine: MachineRef): void;
   /** What the machines say, or who is here, is another. */
   look(): void;
@@ -103,7 +103,7 @@ export function createKeptUpkeep(deps: KeptUpkeepDeps): KeptUpkeep {
   }
 
   function write(): void {
-    const asked = [...recs.values()].filter(({ settled }) => settled === null).map(({ going: _going, settled: _settled, ...rec }) => rec);
+    const asked = [...recs.values()].filter(({ settled }) => settled === null).map((rec) => RecSchema.strip().parse(rec));
     atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, asked })}\n`);
   }
   function keep(): void {

@@ -22,7 +22,7 @@ import { DEFAULT_LABEL } from '../../mawsd/units/unit';
 import type { Bound } from '../keep/binding';
 import type { RemoteLink } from '../machines/remote/link';
 import type { OrgSession } from '../org/session';
-import { SshTimeout, type SshAsk, type SshFailure, type SshSession, type SshTarget } from '../ssh';
+import type { SshAsk, SshSession, SshTarget } from '../ssh';
 import { remoteCommand } from '../ssh-add/commands';
 import { readAnswer, sendAndInstall, type InstallAnswer } from '../ssh-add/install';
 import { hostText, type LinkRecord, type Links } from '../ssh-add/links';

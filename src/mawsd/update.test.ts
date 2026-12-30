@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { UPDATE_LASTS_MS, UPDATE_ROOM_BYTES, type Confirmed } from '@shared/daemon/confirmed';
+import type { MachineRef } from '@shared/machine/ref';
 import { fakePack, fakeSha, packProgram } from '../../test/support/fake-pack';
 import { FakeManagers } from '../../test/support/fake-units';
 import { MemoryLock } from '../../test/support/memory-lock';
@@ -12,7 +13,7 @@ import { runCli, type CliDeps } from './cli';
 import type { FileLock } from './file-lock';
 import { installDaemon, wrapperPath, type InstallDeps } from './install';
 
-const REF = 'r'.repeat(22);
+const REF = 'r'.repeat(22) as MachineRef;
 const KEY = 'key-of-the-machine';
 const UNIT = 'mawsd.service';
 const [OLD, NEW, THIRD] = ['aaaaaaaa', 'bbbbbbbb', 'cccccccc'] as const;
@@ -89,7 +90,7 @@ describe('what was confirmed is what is there', () => {
 
 describe('another one is refused `changed`, with nothing touched', () => {
   it.each([
-    ['another ref', { ref: 'x'.repeat(22) }, 'ref'],
+    ['another ref', { ref: 'x'.repeat(22) as MachineRef }, 'ref'],
     ['the same ref under another key', { key: 'another' }, 'key'],
     ['another build that runs', { ran: name(THIRD) }, 'build'],
     ['a build where none was', { ran: null }, 'build'],

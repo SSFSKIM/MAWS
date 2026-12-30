@@ -150,7 +150,7 @@ describe('an update', () => {
     ['the machine has another key', (w) => w.host.key('key-of-later'), { why: 'another-key' }],
     ['the same while MAWS is stopped there', (w) => (w.host.set('pid', 0), w.host.key('key-of-later')), { why: 'another-key' }],
     ['another build runs than the one confirmed', (w) => (w.host.release('0.25.5-cccccccccccc-content', 'c'.repeat(40), 150), w.host.runs(42, '0.25.5-cccccccccccc-content')), { why: 'changed', values: { version: '0.25.5', commit: 'cccccccccccc' } }],
-    ['something else runs', (w) => w.host.set('proc/41/environ', '') || (rmSync(join(w.host.root, 'state/proc/41/exe')), w.host.set('proc/41/environ', `MAWS_USER_DATA=${w.host.profile}\0`)), { why: 'changed', values: {} }],
+    ['something else runs', (w) => rmSync(join(w.host.root, 'state/proc/41/exe')), { why: 'changed', values: {} }],
     ['the unit is another profile’s', (w) => w.host.set('environment', 'MAWS_USER_DATA=/srv/other'), { why: 'other-profile', values: { profile: '/srv/other' } }],
   ])('changes nothing where %s', async (_name, make, end) => {
     w = await world();
