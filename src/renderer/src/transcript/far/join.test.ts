@@ -83,7 +83,7 @@ describe('whether the present can take the window’s place', () => {
   it('waits for what the present holds in its light form, and says which', () => {
     const now = from(talk((b) => b.text('m2', 0, 'second')));
     const event = now.turns.get(now.order[1]!)!.events.findLast((one) => one.kind === 'assistant.block.complete')!.id;
-    const light = { ...now, cut: { unread: new Set<EventId>([event]), heads: new Set<EventId>() } };
+    const light = { ...now, cut: { unread: new Set<EventId>([event]), heads: new Set<EventId>(), witnesses: new Set<EventId>() } };
     expect(meetingAt(at('user:u2'), { state: from(talk()) }, light)).toEqual({ is: 'light', events: [event] });
     expect(meet('user:u2', from(talk()), now)).toBe('joined');
   });

@@ -28,6 +28,9 @@ export const HISTORY_OMITTED = (count: number, bytes: number, machine: string): 
   return count === 1 ? `One item (${size}) is too large to show from ${machine}` : `${count} items (${size}) are too large to show from ${machine}`;
 };
 
+// RW10 G13: the same of a launch's own answers, which count what they had no room for and not its size
+export const LAUNCH_OMITTED = (count: number): string => (count === 1 ? 'One item is too large to show' : `${count} items are too large to show`);
+
 export const isHistoryGap = (event: SessionEvent): boolean => event.kind === 'notice.posted' && event.key === HISTORY_GAP_KEY;
 
 /** The gap's event: `bareApp` is the session's bare app id, `tag` what makes this gap's id its own, `text` its words. */

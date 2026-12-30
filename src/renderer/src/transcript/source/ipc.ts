@@ -864,7 +864,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
             opened.push({ answer: { events: part.events, ...(part.earlier !== null && { earlier: part.earlier }), ...(part.olderMessage && { olderMessage: true }) }, app: part.aside, placed: true });
           } else {
             const { opening, rows } = told;
-            const events = launch.opened(opening);
+            const events = launch.opened(told);
             if (events === null) return;
             opened.push({ answer: { events, ...(opening.earlier !== undefined && { earlier: opening.earlier }), ...(opening.olderMessage === true && { olderMessage: true }) }, app: rows });
           }

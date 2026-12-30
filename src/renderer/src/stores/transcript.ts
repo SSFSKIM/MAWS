@@ -216,7 +216,7 @@ export function liveBlockBuffer(entry: TranscriptEntry | undefined, turnId: Turn
 }
 
 /** RW5: the key's rows for what reads a fact of them, those of turns whose content is not here yet among them (`factRows`). */
-export const factRowsOf = (entry: TranscriptEntry | undefined): readonly Row[] | undefined => (entry === undefined ? undefined : entry.state.cut === null ? entry.rows : factRows(entry.state));
+export const factRowsOf = (entry: TranscriptEntry | undefined): readonly Row[] | undefined => (entry === undefined ? undefined : entry.state.cut === null && entry.state.from === undefined ? entry.rows : factRows(entry.state));
 
 // How long a working turn has run: event time up to the latest event, then wall time since it arrived, so a live
 // session and a replay (whose events are old) both tick from what the transcript last heard. With no live process
@@ -1201,7 +1201,7 @@ export function createTranscriptStore() {
           const state = entry(key)?.state;
           const { cut } = state ?? {};
           if (state === undefined || !cut) return [];
-          return typeof what === 'string' ? lightFrom(state, what, true) : what.filter((id) => cut.unread.has(id) || cut.heads.has(id));
+          return typeof what === 'string' ? lightFrom(state, what, true) : what.filter((id) => cut.unread.has(id) || cut.heads.has(id) || cut.witnesses.has(id));
         };
         // While the key is read again its source may know nothing of the rows still drawn: asked once those of the new
         // read are, and again when a new one began meanwhile.

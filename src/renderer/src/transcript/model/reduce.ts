@@ -596,6 +596,9 @@ export function runningTurn(state: TranscriptState): TurnId | null {
   return turn !== undefined && turn.state === 'open' && turn.accepted ? turn.id : null;
 }
 
+// RW10 G13: of a launch held from a place on
+const witnessIn = ({ from }: TranscriptState) => (event: SessionEvent): boolean => from !== undefined && beforePlace(event, from);
+
 export function applyEvents(previous: TranscriptState, events: SessionEvent[]): TranscriptState {
   const batch = new Batch(previous);
   const { state } = batch;
@@ -616,7 +619,7 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
     batch.rederiveWaiting();
     structural = true;
   }
-  state.cut = withCut(state.cut, light);
+  state.cut = withCut(state.cut, light, witnessIn(state));
   if (!structural) shapes.set(state, shapeOf(previous));
   return state;
 }
@@ -668,9 +671,9 @@ export function replaceEvents(previous: TranscriptState, events: readonly Sessio
     if (was.kind === 'user.message' && now.kind === 'user.message') rejoinEnds(batch, was, now);
     if (was.kind === 'subagent.message' && now.kind === 'subagent.message' && now.fromAgentId !== null && state.index.reports.get(now.fromAgentId)?.at === now.at) noteReport(batch, now);
   }
-  const { unread, heads } = previous.cut;
+  const { unread, heads, witnesses } = previous.cut;
   const read = (ids: ReadonlySet<EventId>) => new Set([...ids].filter((id) => !given.has(id)));
-  state.cut = withCut({ unread: read(unread), heads: read(heads) }, [...given.values()].filter((event) => unread.has(event.id) || heads.has(event.id)));
+  state.cut = withCut({ unread: read(unread), heads: read(heads), witnesses: read(witnesses) }, [...given.values()].filter((event) => unread.has(event.id) || heads.has(event.id) || witnesses.has(event.id)), witnessIn(state));
   return state;
 }
 

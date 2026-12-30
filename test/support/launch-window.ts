@@ -185,7 +185,7 @@ export class LaunchWindow {
     let drawn = false;
     await openLaunch(this.#client, this.app as AppSessionId, (launch) => {
       if (run !== this.#run) return;
-      const events = launch.part === undefined ? this.pages.opened(launch.opening) : (this.pages.openedPart(launch.part)?.events ?? null);
+      const events = launch.part === undefined ? this.pages.opened(launch) : (this.pages.openedPart(launch.part)?.events ?? null);
       if (events === null) return;
       drawn = true;
       this.#held = [];

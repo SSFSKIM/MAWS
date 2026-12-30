@@ -22,7 +22,8 @@ function opened(recent: ReadRecent | null = null, launch: SessionEvent[] = [text
   const read = vi.fn<ReadContent>(async ({ after, through }) => ({ events: [...events].filter(([seq]) => seq > after && seq <= through).map(([, event]) => event), lastSeq: through, complete: true }));
   const pages = new LaunchPages(new HistoryPager(() => Promise.reject(new Error('no transcript')), (page) => page, () => {}), read, step, recent);
   const known = (event: SessionEvent) => (events.set(event.seq!, event), event);
-  pages.opened(told(launch.map(known), 'block.text', {}));
+  const opening = told(launch.map(known), 'block.text', {});
+  pages.opened({ opening, rows: [], of: { launchId: opening.launchId, build: null }, revision: 1 });
   return { pages, known, reading: read, whole: () => [...events.values()], ranges: () => read.mock.calls.map(([{ after, through }]) => [after, through]) };
 }
 
