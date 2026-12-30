@@ -1577,6 +1577,67 @@ test('prompt keys: after a chord in the transcript ↓ and ↑ move between mess
   expect(harness.consoleErrors()).toEqual([]);
 });
 
+// RW10 G7: a sent message's row at every step that a listing of what became of it can say, and one to several sessions,
+// closed and opened. Its pictures, light and dark, are in the test's output folder and in the report.
+test('a sent message says what became of it at every step, and one to several says it for each', async ({ harness }, testInfo) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, 'fates/steps');
+  await expect.poll(() => turnIdOf(page, 3).then(() => true, () => false), { message: 'turn 3 released', timeout: 20_000 }).toBe(true);
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll());
+  const show = (turn: number) => page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), turn);
+  const shoot = async (name: string) => {
+    await page.mouse.move(0, 0);
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((value) => void (document.documentElement.dataset.theme = value), theme);
+      await settle(page, 300);
+      const path = testInfo.outputPath(`fates-${name}-${theme}.png`);
+      await page.screenshot({ path, animations: 'disabled', style: '[data-harness-metrics] { visibility: hidden }' });
+      await testInfo.attach(`fates-${name}-${theme}`, { path, contentType: 'image/png' });
+    }
+  };
+  const rows = async (turn: number) => {
+    const sent = page.locator(`[data-turn-id="${await turnIdOf(page, turn)}"] .transcript-peer`);
+    return sent.evaluateAll((all) => all.map((row) => [row.querySelector('.transcript-peer-who')?.textContent ?? '', row.querySelector('.transcript-peer-state')?.textContent ?? null, row.querySelector('.transcript-peer-error')?.textContent ?? null]));
+  };
+
+  await show(1);
+  await expect.poll(() => rows(1)).toEqual([
+    ['planner', 'written here, on its way to garage', null],
+    ['timber', 'on its way to garage', null],
+    ['painter', 'waiting on attic', null],
+    ['roofer', 'held on attic', null],
+    ['gardener', 'handed over', null],
+  ]);
+  await shoot('on-the-way');
+  await show(2);
+  await expect.poll(() => rows(2)).toEqual([
+    ['surveyor', null, null],
+    ['glazier', null, null],
+    ['mason', 'not delivered', 'the session ended first; if it is started again, send the message again'],
+    ['carpenter', 'not delivered', 'cellar takes nothing from other machines'],
+    ['electrician', 'not known', null],
+  ]);
+  await shoot('arrived-or-not');
+
+  const several = page.locator(`[data-turn-id="${await turnIdOf(page, 3)}"] .transcript-peer`);
+  await show(3);
+  await expect(several.locator('.transcript-peer-state')).toHaveText('1 not delivered');
+  await expect(several.locator('.transcript-peer-parties')).toHaveCount(0);
+  await shoot('several-closed');
+  await several.locator('.transcript-peer-more').click();
+  await show(3);
+  await expect(several.locator('.transcript-peer-parties > li')).toHaveText([
+    /planner.*answered$/,
+    /timber.*on its way to garage/,
+    /roofer.*held on attic; it would stop to ask for approval as soon as it starts/,
+    /carpenter.*cellar takes nothing from other machines/,
+    /painter$/,
+  ]);
+  await shoot('several-opened');
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // Every kind of work row on a drawn page: a handful of recordings that hold each kind between them, every turn, run and
 // call in them opened and the list walked a viewport at a time so every row mounts, no row left empty, no console error.
 // What each recording's rows hold is the model's suites' (transcript/model/fixtures.test.ts and journals.test.ts).

@@ -39,3 +39,6 @@ export function parseAddress(written: string): Address {
   const pinned = PINNED.exec(tail);
   return pinned ? { ...address, project, name: pinned[1]!, id: pinned[2]! } : { ...address, project, name: tail || null };
 }
+
+/** The tool that sends to an address: a session sminos listed is named by one of its own (`@planner`), which only its MessageAgent reaches. */
+export const sendingTool = (address: string): 'MessageAgent' | 'SendMessage' => (address.startsWith('@') ? 'MessageAgent' : 'SendMessage');

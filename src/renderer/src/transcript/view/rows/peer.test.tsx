@@ -12,6 +12,9 @@ import { digest, record, status } from '../../../../../../test/support/builders'
 import { fakeClient } from '../../../../../../test/support/fake-client';
 import { at } from '../../../../../../test/support/machine';
 import { useSessions } from '../../../stores/sessions';
+import { useTranscriptStore } from '../../../stores/transcript';
+import { fateLookupOf } from '../../model/fates';
+import { peerRelayKey, useRelays } from '../../../tools/agents/relay-store';
 import { rowsOf, withAllExpanded } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Row } from '../../model/rows';
@@ -29,10 +32,10 @@ const derived = (build: (b: ReturnType<typeof builder>) => void) => {
   build(b);
   return rowsOf(withAllExpanded(applyEvents(createState(null, null), b.events)));
 };
-const inbound = (text = 'hello from B') =>
+const inbound = (text = 'hello from B', from = B) =>
   derived((b) => {
     b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-    b.emit('peer.message', { messageUuid: uuid('p1'), from: B, fromSession: null, fromName: 'repo-b', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true });
+    b.emit('peer.message', { messageUuid: uuid('p1'), from, fromSession: null, fromName: 'repo-b', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true });
   }).find((row): row is Message => row.kind === 'agent_message')!;
 
 // A peerReplies source the test moves by hand, keyed by address.
@@ -129,6 +132,91 @@ describe('a message from another session', () => {
     delete (window as { maws?: unknown }).maws;
   });
 
+  // RW10 G7: the same later steps as the row of the session's own send says
+  it('says what is known of the reply since, forward and back; one that did not arrive after all is failed, its text put back once', () => {
+    live();
+    const { setFates, attach, drop } = useTranscriptStore.getState();
+    void attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) });
+    const known = (...messages: [n: number, step: string, why?: string][]) =>
+      act(() => setFates(A, fateLookupOf(messages.map(([n, step, why]) => ({ id: `m:${n}`, project: 'atlas', ref: `0c0f3f0e:${n}`, at: '2026-12-30T05:01:12.040Z', to: [{ n: 0, session: '7a000001-0000-4000-8000-0000000000a7', alias: 'repo-b', machine: 'mini', step, ...(why !== undefined && { why }) }] })))));
+    const { source, put } = replies();
+    renderRow(inbound('hello', '@repo-b'), { storeKey: A, actions: { ...spyActions(), peerReplies: source } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    const line = () => screen.getByRole('status').textContent;
+    known([11, 'left']);
+    put('@repo-b', { text: 'on it', state: { kind: 'recorded', step: 'kept', machine: 'mini', why: null, refs: [{ ref: '0c0f3f0e:12', project: 'atlas' }] } });
+    expect(line()).toBe('Written here, on its way to mini');
+    known([12, 'there']);
+    expect(line()).toBe('Waiting on mini');
+    known([12, 'held', 'cwd']);
+    expect(line()).toBe('Held on mini: the session’s folder is gone');
+    known([12, 'entered']);
+    expect(line()).toBe('Sent');
+    known([12, 'left']);
+    expect(line()).toBe('On its way to mini');
+    known([12, 'undelivered', 'read-only']);
+    expect(line()).toBe('Reply failed: mini takes nothing from other machines');
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(box.value).toBe('on it');
+    fireEvent.change(box, { target: { value: '' } });
+    known([12, 'undelivered', 'read-only'], [13, 'left']); // another message's step
+    expect(box.value).toBe('');
+    drop(A);
+  });
+
+  // RW10 G7: the machine refused it as it was sent, which only one who may know so is told from then on
+  it('takes back a failure the listing takes back, with the text it put in the box for another try, and not one typed since', () => {
+    live();
+    const { setFates, attach, drop } = useTranscriptStore.getState();
+    void attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) });
+    const known = (step: string, why?: string) =>
+      act(() => setFates(A, fateLookupOf([{ id: 'm:12', project: 'atlas', ref: '0c0f3f0e:12', at: '2026-12-30T05:01:12.040Z', to: [{ n: 0, session: '7a000001-0000-4000-8000-0000000000a7', alias: 'repo-b', step, ...(why !== undefined && { why, machine: 'mini' }) }] }])));
+    const { source, put } = replies();
+    renderRow(inbound('hello', '@repo-b'), { storeKey: A, actions: { ...spyActions(), peerReplies: source } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    const seen = () => [screen.getByRole('status').textContent, (screen.getByRole('textbox') as HTMLTextAreaElement).value];
+    put('@repo-b', { text: 'on it', state: { kind: 'failed', message: 'mini takes nothing from other machines', refs: [{ ref: '0c0f3f0e:12', project: 'atlas' }] } });
+    expect(seen()).toEqual(['Reply failed: mini takes nothing from other machines', 'on it']);
+    known('left');
+    expect(seen()).toEqual(['On its way', '']);
+    known('undelivered', 'read-only');
+    expect(seen()).toEqual(['Reply failed: mini takes nothing from other machines', 'on it']);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'on it, then' } });
+    known('left');
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('on it, then');
+    act(() => drop(A));
+  });
+
+  // RW10 G7: MAWS started again has no relay in its store
+  it('says of the last reply the conversation holds what is known of it, until the box is edited', async () => {
+    live();
+    const peerReplies: PeerReplies = { // as the agent tools give it, whose module takes the whole app with it
+      subscribe: (listener) => useRelays.subscribe(listener),
+      get: (id, address) => useRelays.getState().peers.get(peerRelayKey(id, address)),
+      recall: (id, target, turns) => useRelays.getState().recall(id, { kind: 'peer', ...target }, turns),
+      dismiss: (id, address) => useRelays.getState().dismiss(peerRelayKey(id, address)),
+    };
+    const { setFates, attach, drop } = useTranscriptStore.getState();
+    const b = builder();
+    b.turn('u1', 'Reply to the cross-session message from repo-b (@repo-b) with MessageAgent, to: "@repo-b", sending exactly this text, then continue what you were doing: on it');
+    b.toolUse('m1', 'MessageAgent', { to: '@repo-b', message: 'on it' });
+    b.result('m1', 'recorded 0c0f3f0e:12 in atlas\nrepo-b: recorded (on mini)');
+    b.end(['u1']);
+    await act(() => attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve(b.events) }));
+    renderRow(inbound('hello', '@repo-b'), { storeKey: A, actions: { ...spyActions(), peerReplies } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(screen.getByRole('status').textContent).toBe('Written here, on its way to mini');
+    act(() => setFates(A, fateLookupOf([{ id: 'm:12', project: 'atlas', ref: '0c0f3f0e:12', at: '2026-12-30T05:01:12.040Z', to: [{ n: 0, session: '7a000001-0000-4000-8000-0000000000a7', alias: 'repo-b', step: 'there', machine: 'mini' }] }])));
+    expect(screen.getByRole('status').textContent).toBe('Waiting on mini');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'and more' } });
+    expect(screen.queryByRole('status')).toBeNull();
+    cleanup();
+    renderRow(inbound('hello', '@repo-b'), { storeKey: A, actions: { ...spyActions(), peerReplies } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => drop(A));
+  });
+
   it('walks the ask on the line: asked (and closed meanwhile), replying, replied; a failure puts the text back and an edit clears it', () => {
     live();
     const { source, put } = replies();
@@ -167,6 +255,31 @@ describe('a message from another session', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'on it again' } });
     expect(source.dismiss).toHaveBeenCalledWith(A, B);
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  // RW10 G7: a reply that is only written on this machine is not said to be sent, and one that is held did not fail
+  it.each([
+    [{ kind: 'sent' }, 'Sent', 'Session A replied with MessageAgent'],
+    [{ kind: 'recorded', step: 'kept', machine: 'mini', why: null }, 'Written here, on its way to mini', 'Session A called MessageAgent · not known yet whether it arrives'],
+    [{ kind: 'recorded', step: 'kept', machine: 'mini', why: null, reworded: true }, 'Written here, on its way to mini', 'Session A called MessageAgent, in its own words · not known yet whether it arrives'],
+    [{ kind: 'recorded', step: 'left', machine: 'mini', why: null }, 'On its way to mini', 'Session A called MessageAgent · nothing known since; sent again, it may arrive twice'],
+    [{ kind: 'recorded', step: 'handed', machine: 'mini', why: null }, 'Handed over', 'Session A replied with MessageAgent · not seen in its conversation yet'],
+    [{ kind: 'recorded', step: 'held', machine: 'mini', why: 'the session’s folder is gone' }, 'Held on mini: the session’s folder is gone', 'Session A called MessageAgent'],
+    [{ kind: 'recorded', step: 'unknown', machine: null, why: null }, 'Not known: it may have arrived; sent again, it may arrive twice', 'Session A called MessageAgent'],
+  ] satisfies [PeerReply['state'], string, string][])('says of a reply to a session sminos listed how far it is known to have come: %j', (state, line, how) => {
+    live();
+    const { source, put } = replies();
+    const row = inbound();
+    row.peer = { ...row.peer!, replyTo: '@planner' };
+    const { container } = renderRow(row, { storeKey: A, actions: { ...spyActions(), peerReplies: source } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    put('@planner', { text: 'on it', state });
+    expect(screen.getByRole('status').textContent).toBe(line);
+    expect(accessibleDescription(screen.getByRole('status'))).toBe(how);
+    expect(container.querySelector('[data-failed]')).toBeNull();
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(''); // not handed back for a second send
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'and one more' } });
+    expect(source.dismiss).toHaveBeenCalledWith(A, '@planner');
   });
 
   // E11 W-D (tracker row E7 "paraphrased peer reply reads notSent"): the relay store keeps a failed reply's text, so a
@@ -320,10 +433,46 @@ describe('a message sent to another session, and a subagent’s report', () => {
     expect(drawn(container)).toEqual({ gutter: 'out', who: 'planner and builder', body: 'Freeze the table format.' });
     expect(screen.getByText('1 not delivered').closest<HTMLElement>('.transcript-fact')?.dataset.tone).toBe('bad');
     expect(accessibleDescription(screen.getByText('1 not delivered'))).toBe('its session has ended');
-    expect(screen.queryByRole('list', { name: 'Who got it' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Who it is for' })).toBeNull();
     fireEvent.click(opens()!);
-    const parties = within(screen.getByRole('list', { name: 'Who got it' })).getAllByRole('listitem');
+    const parties = within(screen.getByRole('list', { name: 'Who it is for' })).getAllByRole('listitem');
     expect(parties.map((party) => [party.dataset.delivery, party.textContent])).toEqual([['sent', '✓planner'], ['failed', '✕builderits session has ended']]);
+  });
+
+  // RW10 G7: a message to another machine is only written on this one, which is no failure
+  it('to a session on another machine: says quietly that it is written here, and to several says each one’s own', () => {
+    const rows = derived((b) => {
+      b.turn('u1');
+      b.toolUse('s1', 'MessageAgent', { to: '@planner', message: 'Freeze the table format.' });
+      b.result('s1', 'recorded 77d0e1b2:12 in acme\nplanner: recorded (on mini)');
+      b.toolUse('s2', 'MessageAgent', { to: ['@planner', '@builder'], message: 'Freeze the table format.' });
+      b.result('s2', 'recorded 77d0e1b2:13 in acme\nplanner: recorded (on mini)\nbuilder: sent');
+    }).filter((one): one is Message => one.kind === 'agent_message');
+    renderRow(rows[0]!, { storeKey: A });
+    const state = screen.getByText('written here, on its way to mini');
+    expect(state.closest<HTMLElement>('.transcript-fact')?.dataset.tone).toBeUndefined();
+    expect(accessibleDescription(state)).toBe('not known yet whether it arrives');
+    expect(document.querySelector('.transcript-peer-error')).toBeNull();
+    cleanup();
+    renderRow(rows[1]!, { storeKey: A });
+    expect(screen.getByText('1 only written here')).toBeTruthy();
+    fireEvent.click(opens()!);
+    const parties = within(screen.getByRole('list', { name: 'Who it is for' })).getAllByRole('listitem');
+    expect(parties.map((party) => [party.dataset.delivery, party.textContent])).toEqual([['kept', 'plannerwritten here, on its way to mini; not known yet whether it arrives'], ['sent', '✓builder']]);
+  });
+});
+
+describe('a message to several', () => {
+  it('lists them while it is open, whether or not the closed line has anything to say of them', () => {
+    const [row] = derived((b) => {
+      b.turn('u1');
+      b.toolUse('s1', 'MessageAgent', { to: ['@planner', '@builder'], message: 'Freeze the table format.' });
+      b.result('s1', 'planner: sent\nbuilder: sent');
+    }).filter((one): one is Message => one.kind === 'agent_message');
+    renderRow(row!, { storeKey: A });
+    fireEvent.click(opens()!);
+    const parties = within(screen.getByRole('list', { name: 'Who it is for' })).getAllByRole('listitem');
+    expect(parties.map((party) => party.textContent)).toEqual(['✓planner', '✓builder']);
   });
 });
 
