@@ -972,6 +972,7 @@ test('Find goes on past what is loaded: to a far window, on from its ends, and u
   await places({ up: false });
   await bar.getByRole('button', { name: 'Search earlier messages' }).click();
   await expect(more).toContainText('isn\u2019t answering');
+  expect(await more.locator('.transcript-find-searching').evaluate((element) => element.scrollWidth <= element.clientWidth), 'its sentence is whole').toBe(true);
   await picture('away');
   await places({ up: true, finds: { served: false } });
   await field.fill('gyroscope');
