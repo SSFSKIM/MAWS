@@ -19,7 +19,7 @@ const OPENERS: ReadonlySet<string> = new Set(['open', 'openSync']);
 const READ_FLAGS: ReadonlySet<string> = new Set(['r', 'rs']);
 // Board 940: numeric flags that only read, joined by `|` (the transcript reads open with O_NONBLOCK, so a FIFO under a
 // transcript's name cannot stall them); any other constant, or anything that is not a constant, is not read here.
-const READ_FLAG_CONSTANTS = /^(?:(?:fs\.)?constants\.)?O_(?:RDONLY|NONBLOCK)$/;
+const READ_FLAG_CONSTANTS = /^(?:(?:fs\.)?constants\.)?O_(?:RDONLY|NONBLOCK|NOFOLLOW)$/;
 const FS_MODULE = `(?:node:)?fs(?:/promises)?`;
 const CHILD_PROCESS_MODULE = `(?:node:)?child_process`;
 

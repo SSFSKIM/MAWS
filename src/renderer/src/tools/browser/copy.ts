@@ -183,7 +183,7 @@ export const BROWSER_COPY = {
     unnamed: 'Only localhost, 127.0.0.1 and 0.0.0.0 can be opened from another machine',
     open: 'Open',
     portOf: (port: number, machine: string) => `Port ${port} on ${machine}`,
-    silent: 'Nothing answered on this port. Start the server there, then reload',
+    silent: 'Nothing answered on this port. Reload once its server is running there',
     tryAgain: 'Try again',
   },
   // RW9 F5: a pop-up that went to another machine's page

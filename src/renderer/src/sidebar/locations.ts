@@ -96,8 +96,9 @@ export function locationLines(project: RegistryProject, registry: OrgProjects, v
 }
 
 /**
- * The machines a row's folders are on, as its line says them, one that is away followed by its short words (the card
- * says when it was last heard from); null where they are this Mac's alone (a row names no machine then, T4).
+ * The machines a row's folders are on, one that is away followed by its short words (the card says when it was last
+ * heard from); null where they are this Mac's alone (a row names no machine then, T4). The row's line has their names
+ * alone (`machineNames`): it has no room for a sentence, which stands on the machine's own row.
  */
 export function machinesWords(machines: readonly MachineRef[], view: Pick<LocationView, 'machine'>): string | null {
   if (machines.every((m) => view.machine(m).local)) return null;
@@ -106,6 +107,7 @@ export function machinesWords(machines: readonly MachineRef[], view: Pick<Locati
     return (machine.offline ?? !machine.up) && machine.away != null ? `${machine.name} ${machine.away}` : machine.name;
   }));
 }
+export const machineNames = (machines: readonly MachineRef[], view: Pick<LocationView, 'machine'>): string => REGISTRY.machines(machines.map((ref) => view.machine(ref).name));
 
 /** A held removal's line (§J.3). */
 export const pendingWords = (removal: HeldRemoval, view: Pick<LocationView, 'machine'>): string => REGISTRY.pending(view.machine(removal.machine).name);

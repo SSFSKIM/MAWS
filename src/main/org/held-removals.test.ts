@@ -151,3 +151,20 @@ describe('a held removal', () => {
     expect(h.sent).toHaveLength(1);
   });
 });
+
+// RW11 H3: ../machines/departures.ts tells it.
+it('goes with a machine removed, unsaid, and with one enrolled again, the person told; neither is sent', async () => {
+  const w = await World.make();
+  let h = await start(w);
+  for (const ref of [w.m1.ref, w.m2.ref]) await h.removals.hold({ machine: ref as MachineRef, pid: 'p1' });
+  await h.removals.hold({ machine: 'mref-third-0000001' as MachineRef, pid: 'p1' });
+  const mark = { version: 4, hash: 'h', certified: {} };
+  await h.removals.departures.tell(new Map([[w.m1.ref, { is: 'enrolled', name: 'mini' }], [w.m2.ref, { is: 'removed', name: 'studio' }]]), mark);
+  expect(h.told).toEqual([`${PATH} on mini was not removed: the machine was enrolled again after you asked.`]);
+  for (const ref of [w.m1.ref, w.m2.ref]) await h.linkUp(ref);
+  expect([h.sent, h.removals.list().map((r) => r.machine)]).toEqual([[], ['mref-third-0000001']]);
+  await h.removals.close();
+  running.splice(0);
+  h = await start(w, { files: h.files });
+  expect([await h.removals.departures.mark(), h.removals.list().map((r) => r.machine)]).toEqual([mark, ['mref-third-0000001']]);
+});

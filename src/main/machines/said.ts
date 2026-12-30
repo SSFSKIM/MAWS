@@ -10,7 +10,8 @@
 // - What it says of the parts is kept over a restart, in `machine-said.json`; what this person may do there never is. What
 //   is bound to anyone or any keys but those of now is not shown, and goes; while that can't be told yet it waits, unshown.
 // - A loss of the right to know takes what was known before anything else is told: a statement without facts, a machine that
-//   says this Mac was removed, one that left the org.
+//   says this Mac was removed, one that left the org. One removed or enrolled again while this app was away is told by
+//   ./departures.ts (RW11 H3): only what is of the machine as it stands now is left.
 // - Whether Claude Code's sign-in there works is told between two looks by the chats this person has open there, by the
 //   engine's own mark on a refused request and never by words: for this run, and to nobody else.
 import * as fs from 'node:fs';
@@ -20,6 +21,7 @@ import type { MachineSaid } from '@shared/ipc/schema/machines';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import { MACHINE_CHECK_CALL, MACHINE_SAYS_CAPABILITY, readFacts, readSays, type MachineFacts, type MachineMay, type MachineSays } from '@shared/machine/says';
 import type { Bound } from '../keep/binding';
+import { readMark, type DepartureStore, type Mark } from './departures';
 import type { RemoteLink, Subscription } from './remote/link';
 import { ownerOf, type Retry } from './remote/owner';
 
@@ -52,6 +54,7 @@ export interface MachinesSaid {
   check(machine: MachineRef): Promise<boolean>;
   /** Every event that a session of another machine says to this app's windows. */
   heard(machine: MachineRef, name: EventName, payload: EventPayload<EventName>): void;
+  readonly departures: DepartureStore;
   stop(): void;
 }
 
@@ -81,18 +84,20 @@ function byThisClock(facts: MachineFacts, ahead: number): MachineFacts {
   return { ...facts, parts };
 }
 
-function readKept(file: string, log: (line: string) => void): Map<MachineRef, Held> {
+function readKept(file: string, log: (line: string) => void): { held: Map<MachineRef, Held>; mark: Mark | null } {
   const held = new Map<MachineRef, Held>();
+  let mark: Mark | null = null;
   let text: string;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${file} could not be read (${(error as Error).message}); what the machines said before is not known`);
-    return held;
+    return { held, mark };
   }
   try {
     const data: unknown = JSON.parse(text);
     if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.machines)) throw new Error('not a version 1 list');
+    mark = readMark(data.departures);
     for (const one of data.machines as unknown[]) {
       if (!isRecord(one) || !MachineRefSchema.safeParse(one.ref).success || typeof one.under !== 'string' || typeof one.at !== 'string' || !Number.isFinite(Date.parse(one.at))) continue;
       const facts = readFacts(one.facts);
@@ -101,13 +106,14 @@ function readKept(file: string, log: (line: string) => void): Map<MachineRef, He
   } catch (error) {
     log(`${file} could not be read (${(error as Error).message}); what the machines said before is not known`);
   }
-  return held;
+  return { held, mark };
 }
 
 export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
   const { log } = deps;
   const started = deps.now();
-  const held = readKept(deps.file, log);
+  const { held, mark: read } = readKept(deps.file, log);
+  let mark = read; // RW11 H3: how far of the org's machines this was told, in the same file
   const followed = new Map<MachineRef, Following>();
   const met = new Map<MachineRef, Met>();
   const direct = new Map<string, boolean>(); // by machine and session: whether its requests go to Anthropic by its login
@@ -116,10 +122,11 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
 
   // ---- The file ----
 
-  function keep(): void {
+  function keep(): boolean {
     const machines = [...held].flatMap(([ref, { under, at, facts }]) => (facts === undefined ? [] : [{ ref, under, at: iso(at), facts }]));
     try {
-      atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, machines })}\n`);
+      atomicWriteFileSync(deps.file, `${JSON.stringify({ version: 1, machines, ...(mark !== null && { departures: mark }) })}\n`);
+      return true;
     } catch (error) {
       log(`${deps.file} could not be written: ${(error as Error).message}`);
       // what may no longer be here must not stay for want of a write
@@ -128,6 +135,7 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
       } catch (removal) {
         log(`${deps.file} could not be removed either: ${(removal as Error).message}`);
       }
+      return false;
     }
   }
   function forget(machine: MachineRef): void {
@@ -370,8 +378,28 @@ export function createMachinesSaid(deps: MachineSaidDeps): MachinesSaid {
     deps.onBound(look),
   ];
 
+  const departures: DepartureStore = {
+    name: 'what the machines said',
+    mark: () => mark,
+    tell(told, next) {
+      for (const ref of told.keys() as Iterable<MachineRef>) {
+        const bound = deps.bound(ref);
+        for (const kept of [held, met]) if (bound.is !== 'bound' || kept.get(ref)?.under !== bound.binding) kept.delete(ref); // what it said since is of the machine it is now
+      }
+      const before = mark;
+      mark = next;
+      if (!keep()) {
+        mark = before;
+        tell();
+        throw new Error(`${deps.file} could not be written`);
+      }
+      tell();
+    },
+  };
+
   return {
     of,
+    departures,
     async check(machine) {
       const follows = followed.get(machine);
       if (follows === undefined || stopped) return false;

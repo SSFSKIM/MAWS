@@ -11,22 +11,24 @@
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import type { ProjectRecord } from '@shared/ipc/schema';
+import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
 import { inChatFolder } from '@shared/machine/chat-folder';
 import type { MachineRef } from '@shared/machine/ref';
 import { isTemporaryFolder } from '@shared/machine/temporary-folder';
 import { coversOf, isScript, placeInputOf, placeOf, type Placed, type PlaceInput } from '@shared/triage/place';
+import type { HeldState } from '@shared/triage/facts';
 import type { Covers, Triage } from '@shared/triage/state';
 import type { ReadableStore } from '../app/shown';
 import { kinOf, useFleet, type FleetState } from '../fleet-page/store';
 import { ipc } from '../ipc/client';
-import { issuedAt, lastActivity, seenAt } from '../sessions/activity';
-import { isInBackground, listedStateOf } from '../sessions/listed-state';
+import { lastActivity, listedActivity } from '../sessions/activity';
+import { isInBackground, listedRuns, listedStateOf, saysItWaits } from '../sessions/listed-state';
+import { digestOf, toldOf } from '../sessions/told'; // RW10 G3
 import { useAttention } from '../stores/attention';
 import { isCheckout, machineOfRow, rowOfListed, rowOfRecord, selectOrgIndex, type OrgIndex, type RowKey } from '../stores/org-projects';
-import { useSessions, type ListedSession, type SessionsState } from '../stores/sessions';
-import { heldAs, useShownHolds, type ShownState } from './shown';
+import { selectSeenAt, useSessions, type ListedSession, type SessionsState } from '../stores/sessions';
+import { heldAs, useShownHolds, type Hold, type ShownState } from './shown';
 import { triageOf, useTriage, type TriageState } from './store';
 import { teamsOf, type Standing, type Teamed } from './teams';
 
@@ -44,6 +46,7 @@ export interface Listing {
   id: AppSessionId;
   placed: Placed;
   running: boolean; // known to run a turn or background work
+  unknown: boolean; // nothing here says whether anything of it runs
   activeAt: number;
   askedAt: number; // the person's newest prompt in it, 0 where none is known: what orders sessions at work
   group: GroupKey; // the project it is listed under: its own, or where the person put it
@@ -121,8 +124,8 @@ function groupOfListing({ index, all, classOf }: Filing, listed: ListedSession):
 const later = (...times: (string | null | undefined)[]): string | null => times.reduce<string | null>((a, b) => (b != null && (a === null || Date.parse(b) > Date.parse(a)) ? b : a), null);
 
 /** Whether a turn or background work of the session's runs; null where nothing says. */
-export function runs(state: Pick<SessionsState, 'digests' | 'listed' | 'engine'>, record: SessionRecord): boolean | null {
-  const digest = state.digests.get(record.appId);
+export function runs(state: Pick<SessionsState, 'digests' | 'listed' | 'engine'> & Partial<Pick<SessionsState, 'told'>>, record: SessionRecord): boolean | null {
+  const digest = digestOf(state, record.appId);
   const word = listedStateOf(digest, state.listed.get(record.appId));
   if (word !== null) return word === 'busy' || word === 'waiting';
   switch (digest?.phase) {
@@ -158,36 +161,55 @@ const NO_ITEMS: readonly AttentionItem[] = [];
 function inputOfRecord({ sessions, attention, triage, shown }: Stores, record: SessionRecord): PlaceInput {
   const id = record.appId;
   const hold = shown.holds.get(id);
-  // A terminal's own status is one word, `busy`, for its turn and for the agents the turn left running. Its bridge knows
-  // the turn: with that over, what the session said is its answer, and is not held back while they run.
-  const held = isInBackground(sessions.digests.get(id)) && record.held?.state === 'busy' ? { held: { ...record.held, state: 'shell' as const } } : {};
+  const digest = digestOf(sessions, id);
+  const held = afterItsTurn(digest, record.held);
   const sources = {
-    record: { ...record, ...held, lastSeen: { at: later(record.lastSeen.at, shown.left.get(id), hold?.leftAt == null ? null : new Date(hold.leftAt).toISOString()) } },
+    record: { ...record, ...(held && { held }), lastSeen: { at: later(record.lastSeen.at, ...leftHere(shown, id)) } },
     items: attention.bySession.get(id) ?? NO_ITEMS,
     running: runs(sessions, record),
-    activeAt: finite(lastActivity(record, sessions.digests.get(id), seenAt(sessions.listed.get(id), sessions.turnsSeen.get(id)))),
+    activeAt: finite(lastActivity(record, digest, selectSeenAt(sessions, id))),
     triage: triageOf(triage, id),
   };
   const read = placeInputOf(sources);
-  // Another machine's session open in a tab here has a record and no digest: its listing goes on saying that it waits
+  // Another machine's session open in a tab here may have a record and no digest: its listing goes on saying that it waits
   const listed = sessions.listed.get(id);
-  const said = listed === undefined ? [] : asItem(listed, listedStateOf(sessions.digests.get(id), listed));
-  const input = read.waits.length > 0 || said.length === 0 ? read : { ...read, waits: said };
-  const kept = heldAs(hold, input.addressedAt);
-  return kept === undefined ? input : { ...input, shown: kept };
+  return asShown(listed === undefined ? read : withWait(read, listed, saysItWaits(digest, listed) ? 'waiting' : listedStateOf(digest, listed)), hold);
 }
 
-// Another machine's session that is only listed here: its machine's attention feed, else the listing's own word
-function inputOfListing({ attention, triage }: Pick<Stores, 'attention' | 'triage'>, listed: ListedSession): PlaceInput {
+// A terminal's own status is one word, `busy`, for its turn and for the agents the turn left running. Its bridge knows
+// the turn: with that over, what the session said is its answer, and is not held back while they run.
+const afterItsTurn = (digest: SessionDigest | undefined, held: HeldState | undefined): HeldState | undefined => (isInBackground(digest) && held?.state === 'busy' ? { ...held, state: 'shell' } : held);
+const leftHere = ({ left, holds }: ShownState, id: AppSessionId): (string | null | undefined)[] => {
+  const hold = holds.get(id);
+  return [left.get(id), hold?.leftAt == null ? null : new Date(hold.leftAt).toISOString()];
+};
+const withWait = (read: PlaceInput, listed: ListedSession, word: string | null): PlaceInput => {
+  const said = asItem(listed, word);
+  return read.waits.length > 0 || said.length === 0 ? read : { ...read, waits: said };
+};
+const asShown = (input: PlaceInput, hold: Hold | undefined): PlaceInput => {
+  const kept = heldAs(hold, input.addressedAt);
+  return kept === undefined ? input : { ...input, shown: kept };
+};
+
+// Another machine's session that is only listed here: its machine's attention feed and what the machine told of it (RW10 G3),
+// placed by the rules of any other; where it told nothing, by the listing's own word and time.
+function inputOfListing({ sessions, attention, triage, shown }: Stores, listed: ListedSession): PlaceInput {
+  const id = listed.appId;
+  const told = toldOf(sessions, id);
+  const { person, held: said, reading } = told?.parts ?? { person: null, held: null, reading: null };
+  const digest = digestOf(sessions, id);
+  const held = afterItsTurn(digest, said ?? undefined);
+  const untold = digest === undefined || digest.phase === 'foreign'; // of its turns
+  const process = untold && held !== undefined && held.state !== 'unknown' ? held.state : null;
   const input = placeInputOf({
-    record: { archived: false, pinned: false, unread: false, lastSeen: { at: null } },
-    items: attention.bySession.get(listed.appId) ?? NO_ITEMS,
-    running: listed.state === 'busy' || listed.state === 'waiting',
-    activeAt: finite(issuedAt(listed)),
-    triage: triageOf(triage, listed.appId),
+    record: { archived: false, pinned: false, unread: reading?.unread ?? false, lastSeen: { at: later(reading?.seenAt, ...leftHere(shown, id)) }, ...(person !== null && { person }), ...(held && { held }) },
+    items: attention.bySession.get(id) ?? NO_ITEMS,
+    running: process !== null ? process !== 'idle' : listedRuns(digest, listed),
+    activeAt: finite(listedActivity(listed, sessions.told.get(id))),
+    triage: triageOf(triage, id),
   });
-  const said = asItem(listed);
-  return input.waits.length > 0 ? input : { ...input, waits: said };
+  return asShown(withWait(input, listed, saysItWaits(digest, listed) || (untold && process === null) ? listed.state : null), shown.holds.get(id));
 }
 const finite = (at: number): number | null => (Number.isFinite(at) ? at : null);
 
@@ -214,13 +236,15 @@ const puts = (triage: Triage | null, { place, quiet }: Placed): boolean => !quie
 /** Whether the session waits for the person, whatever its project: it is in the Attention view then. */
 const waitsForThem = ({ place, why }: Placed): boolean => place === 'attention' && why !== 'addressed';
 
+const scriptOf = (sessions: SessionsState, id: AppSessionId): boolean => toldOf(sessions, id)?.parts.person?.script === true;
+
 interface Filed { group: GroupKey; kind: ProjectClass | 'unknown'; script: boolean; mine: boolean }
 function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }: Filed): Listing {
   const placed = placeOf(input, now);
   const put = puts(input.triage, placed);
   const known = placed.place !== 'none';
   return {
-    id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, askedAt: input.promptAt === null ? 0 : Date.parse(input.promptAt) || 0, group, home: group, lead: null, mine,
+    id: '' as AppSessionId, placed, running: input.running === true, unknown: input.running === null, activeAt: input.activeAt ?? 0, askedAt: input.promptAt === null ? 0 : Date.parse(input.promptAt) || 0, group, home: group, lead: null, mine,
     // A scratch or a gone folder's sessions are the person's work as any are: only a project they removed keeps quiet, save
     // for what waits. What they put away is shown whatever its project, and a program's session only for its own waits.
     inAttention: known && mine && (put || (script ? scriptWaits(placed) : waitsForThem(placed) || kind !== 'removed')),
@@ -236,12 +260,12 @@ interface Kept { from: Inputs; alone: Listing; member: Listing; standing: Standi
 const unchanged = (a: Inputs, b: Inputs): boolean => a.length === b.length && a.every((value, at) => value === b[at]);
 /** Whether they say the same of a session. */
 export const samePlace = (a: Listing, b: Listing): boolean =>
-  a.running === b.running && a.activeAt === b.activeAt && a.askedAt === b.askedAt && a.group === b.group && a.home === b.home && a.lead === b.lead && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
+  a.running === b.running && a.unknown === b.unknown && a.activeAt === b.activeAt && a.askedAt === b.askedAt && a.group === b.group && a.home === b.home && a.lead === b.lead && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
   (Object.keys(a.placed) as (keyof Placed)[]).every((key) => a.placed[key] === b.placed[key]);
 
 /** The maps that a session's facts are read from, each by session. */
 type Facts = readonly ReadonlyMap<AppSessionId, unknown>[];
-const factsOf = ({ sessions, attention, triage, shown }: Stores): Facts => [sessions.records, sessions.digests, sessions.listed, sessions.engine, sessions.turnsSeen, attention.bySession, triage.entries, triage.acting, shown.holds, shown.left];
+const factsOf = ({ sessions, attention, triage, shown }: Stores): Facts => [sessions.records, sessions.digests, sessions.listed, sessions.engine, sessions.turnsSeen, sessions.told, attention.bySession, triage.entries, triage.acting, shown.holds, shown.left];
 
 const kept = new Map<AppSessionId, Kept>(); // every session of `memo`'s places, with what each was placed by
 let teams: { of: ReadonlyMap<AppSessionId, Teamed>; from: Inputs } = { of: new Map(), from: [] };
@@ -295,15 +319,15 @@ function derive(at: Stores, filing: Filing, facts: Facts, kin: Inputs, now: numb
     }
     changesAt = sooner(changesAt, entry.changesAt);
   };
-  const about = (id: AppSessionId): Inputs => [filing, attention.bySession.get(id), triage.acting.get(id), triage.entries.get(id), sessions.listed.get(id)];
+  const about = (id: AppSessionId): Inputs => [filing, attention.bySession.get(id), triage.acting.get(id), triage.entries.get(id), sessions.listed.get(id), sessions.told.get(id), shown.holds.get(id), shown.left.get(id)];
   for (const [id, record] of sessions.records) {
     if (record.archived) continue;
-    put(id, () => [...about(id), record, sessions.digests.get(id), sessions.engine.get(id)?.backgroundTasks, shown.holds.get(id), shown.left.get(id), sessions.turnsSeen.get(id)], () =>
+    put(id, () => [...about(id), record, sessions.digests.get(id), sessions.engine.get(id)?.backgroundTasks, sessions.turnsSeen.get(id)], () =>
       [inputOfRecord(at, record), { ...groupOfRecord(filing, sessions, record), script: isScript(record), mine: sessions.listed.get(id)?.mine !== false }]);
   }
   for (const [id, listed] of sessions.listed) {
     if (sessions.records.has(id)) continue; // the record is listed in its place
-    put(id, () => about(id), () => [inputOfListing(at, listed), { ...groupOfListing(filing, listed), script: false, mine: listed.mine }]);
+    put(id, () => about(id), () => [inputOfListing(at, listed), { ...groupOfListing(filing, listed), script: scriptOf(sessions, id), mine: listed.mine }]);
   }
   if (kept.size > count) {
     changed = restood = true;

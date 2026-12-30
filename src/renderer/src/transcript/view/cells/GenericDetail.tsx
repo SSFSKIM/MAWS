@@ -6,7 +6,7 @@ import type { Cell, CellDetail } from '../../model/rows';
 import { Fields, fieldsOf } from './Fields';
 import { RawData, ResultBlocks } from './McpDetail';
 import { isRead, spilledOr, SpillLoader } from './Spill';
-import { Output } from './Truncated';
+import { InlineLog, Output } from './Truncated';
 
 type Generic = Extract<CellDetail, { kind: 'generic' }>;
 
@@ -24,6 +24,7 @@ export function GenericDetail({ cell, detail, rest }: { cell: Cell; detail: Gene
       ) : (
         <ResultBlocks cell={cell} blocks={detail.result as Exclude<Generic['result'], string>} />
       )}
+      {onlyText && detail.truncated && <InlineLog cell={cell} />}
       {detail.spill && <SpillLoader cell={cell} spill={detail.spill} />}
       {rest ?? <RawData id={cell.id} data={{ input: detail.input, result: detail.result, structured: detail.structured }} />}
     </div>

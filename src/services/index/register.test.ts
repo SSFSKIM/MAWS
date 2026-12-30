@@ -51,6 +51,26 @@ describe('main answers the record side of session.* from the index', () => {
     }
   });
 
+  it('gives only the title of this conversation and a first place for title-only matches, including an older index', async () => {
+    const transcriptPath = join(dir.path, 'ended.jsonl');
+    const words = 'its first message';
+    writeFileSync(transcriptPath, JSON.stringify({ type: 'user', uuid: 'earlier', message: { content: words } }));
+    const { size, mtimeMs } = statSync(transcriptPath);
+    const s = summary({ transcriptPath, size, mtimeMs, customTitle: 'Old lighthouse' });
+    const { appId } = index.sessions.upsertFromSummary(s).record;
+    const ask = { query: 'lighthouse', places: true, ended: true, within: [{ app: appId, session: s.sessionId }] };
+    index.sessionSearch.replace(appId, s.sessionId, size, mtimeMs, words);
+    const first = await invoke('session.search', ask);
+    expect(first).toMatchObject({ value: { hits: [{ title: 'Old lighthouse', locate: expect.any(String) }] } });
+    const { locate } = (first.value as { hits: { locate: string }[] }).hits[0]!;
+    const expected = { value: { hits: [{ title: 'Old lighthouse', snippet: null, place: { conversation: s.sessionId, message: 'earlier' } }] } };
+    expect(await invoke('session.search', { ...ask, locate })).toMatchObject(expected);
+    index.sessionSearch.replace(appId, s.sessionId, size, mtimeMs, words, true, null, [[0, 'earlier']]);
+    expect(await invoke('session.search', ask)).toMatchObject(expected);
+    expect(await invoke('session.search', { ...ask, query: 'message' })).toMatchObject({ value: { hits: [{ title: 'Old lighthouse', place: { words: 'message' } }] } });
+    expect(await invoke('session.search', { ...ask, within: [] })).toMatchObject({ value: { hits: [] } });
+  });
+
   it('locates a pre-upgrade hit only on demand, only in that transcript and only while still allowed', async () => {
     const transcriptPath = join(dir.path, 'earlier.jsonl');
     const words = 'an earlier needle';

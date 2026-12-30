@@ -42,7 +42,10 @@ const bounces = () => os.focus.mock.calls.filter(([, mode]) => mode === 'request
 const brought = () => os.focus.mock.calls.filter(([, mode]) => mode === 'bring');
 
 import { fakeSpineView, type FakeSpineView } from '../../../test/support/fake-spine-view';
+import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { UNSAID, type SummaryParts } from '@shared/sessions/summary';
+import type { SummariesChange } from '../lane-b/remote-summaries';
 import { createRemoteAttention, type RemoteAttentionChange } from '../lane-b/remote-attention';
 import { FakeLink } from '../../../test/lane-b/fake-link';
 import { createRemoteQuestions, type RemoteQuestions } from './remote-questions';
@@ -57,7 +60,7 @@ const SETTINGS: Settings = SETTINGS_DEFAULTS_V21;
 
 // P5 O3-C (reader R1): the notifier reads the spine through its view alone
 // `dispatch`: the engine host's answers, read by main's own notification actions over this view (UX wave U1a §H)
-function harness(opts: { focused?: boolean; settings?: Settings; before?: (v: FakeSpineView) => void; actions?: NotificationActions; dispatch?: HostDispatch; remote?: FakeRemote; questions?: RemoteQuestions } = {}) {
+function harness(opts: { focused?: boolean; settings?: Settings; before?: (v: FakeSpineView) => void; actions?: NotificationActions; dispatch?: HostDispatch; remote?: FakeRemote; questions?: RemoteQuestions; mine?: boolean } = {}) {
   const view = fakeSpineView({
     projects: [project('maws', 0, { name: 'MAWS' })],
     records: [record(CHARTER, { projectId: 'maws' as never, title: { text: 'Charter + research', source: 'user' } }), record(LOOSE, { title: { text: 'Terminal workflow notes', source: 'user' } })],
@@ -69,10 +72,19 @@ function harness(opts: { focused?: boolean; settings?: Settings; before?: (v: Fa
   const navigate = vi.fn();
   const failure = vi.fn();
   const remote = opts.remote === undefined ? {} : { remote: opts.remote.view, emitFrom, remoteTitle: (machine: MachineRef, app: string) => opts.remote!.titles.get(`${machine}/${app}`) ?? null, now: () => state.clock, ...(opts.questions !== undefined && { remoteQuestions: opts.questions }) };
+  const turns = new Set<(change: SummariesChange) => void>();
   const actions = opts.actions ?? (opts.dispatch === undefined ? undefined : notificationActions({ local: 'LocalMachineRef0000000' as MachineRef, dispatch: opts.dispatch, view, intents: { begin: ({ id }) => ({ id, joined: false, press: 1 }), end: () => {}, send: (_id, _press, name, input) => opts.dispatch!('engine-host', name, input) } }));
-  const stop = startNotifier(view, { port, actions, failure, isFocused: () => state.focused, isViewing: (id) => state.focused && state.viewing === id, navigate, settings: () => state.settings, emit, ...remote });
+  const stop = startNotifier(view, { port, actions, failure, isFocused: () => state.focused, isViewing: (id) => state.focused && state.viewing === id, navigate, settings: () => state.settings, emit, ...remote, remoteTurns: { onChange: (listener) => (turns.add(listener), () => void turns.delete(listener)) }, isMine: () => opts.mine ?? true });
   const set = (appSessionId: AppSessionId, items: AttentionItem[], silent: AttentionItem['id'][] = []) => view.setAttention(appSessionId, items, silent);
-  return { view, state, emit, emitFrom, navigate, failure, stop, set };
+  const said = new Map<string, SummaryParts>();
+  /** RW10 G3: what another machine's session says of itself now, over what it said last. */
+  const summary = (app: string, over: Partial<SummaryParts>, opening = false) => {
+    const was = said.get(app) ?? null;
+    const is = { ...(was ?? { ...UNSAID, holder: 'self' }), ...over };
+    said.set(app, is);
+    for (const listener of turns) listener({ machine: MINI, opening, moved: [{ app, was, is }] });
+  };
+  return { view, state, emit, emitFrom, navigate, failure, stop, set, summary };
 }
 
 // P5 O7 M6: other machines' attention as remote lane B's feeds hold it (src/main/lane-b/remote-attention.ts)
@@ -916,5 +928,93 @@ describe('a session’s board items', () => {
     r.snapshot([task('app-other', 't7')], other);
     expect(posted()).toHaveLength(0);
     expect(os.badge).toHaveBeenLastCalledWith(null, 2);
+  });
+});
+
+// RW10 G3: the turns of the person's sessions on another machine, by what that machine says of them
+describe('a finished turn on another machine', () => {
+  const APP = 'app-mini';
+  const turn = (phase: 'working' | 'waiting' | 'idle' | 'failed', startedAt: string | null, endedAt: string | null) => ({ turn: { phase, startedAt, endedAt } });
+  const [T1, T2, T3, T4] = ['2026-09-28T09:01:00Z', '2026-09-28T09:02:00Z', '2026-09-28T09:03:00Z', '2026-09-28T09:04:00Z'];
+  const said = (line: string) => ({ says: { activity: null, line } });
+  const lab = (over: Parameters<typeof harness>[0] = {}) => {
+    const r = fakeRemote();
+    r.titles.set(`${MINI}/${APP}`, 'Nightly build');
+    r.snapshot([]);
+    return { r, h: harness({ remote: r, ...over }) };
+  };
+
+  it('is told once, titled by its machine and row, and a press goes to it there', () => {
+    const { h } = lab();
+    h.summary(APP, turn('working', T1, null), true);
+    expect(posted()).toHaveLength(0);
+    h.summary(APP, { ...turn('idle', T1, T2), ...said('Built it.') });
+    h.summary(APP, said('Built it.'));
+    h.summary(APP, turn('idle', T1, T2), true); // the snapshot after a reconnect
+    expect(posted().map((n) => n.options)).toEqual([{ title: 'mini · Nightly build', body: 'Built it.', silent: true }]);
+    posted()[0].fire('click');
+    expect(h.navigate).toHaveBeenCalledExactlyOnceWith({ appSessionId: APP, attentionId: null, source: 'notification' }, MINI);
+  });
+
+  it('is not told of what the first word after a start says, whenever that comes', () => {
+    const { h } = lab();
+    h.state.clock += 60 * 60_000;
+    h.summary(APP, turn('idle', T1, T2), true);
+    h.summary('app-2', turn('idle', T1, T2));
+    expect(posted()).toHaveLength(0);
+  });
+
+  it('that ran while the machine was out of reach, or between two of its words, is told at the next', () => {
+    const { h } = lab();
+    h.summary(APP, turn('working', T1, null), true);
+    h.summary(APP, turn('idle', T1, T2), true);
+    expect(posted()).toHaveLength(1);
+    h.summary(APP, turn('idle', T3, T4));
+    expect(posted()).toHaveLength(2);
+    h.summary(APP, turn('idle', T3, '2026-09-28T09:05:00Z')); // a file read again: no turn began
+    h.summary(APP, turn('failed', T4, '2026-09-28T09:06:00Z')); // told as what needs the person
+    expect(posted()).toHaveLength(2);
+  });
+
+  it('is not told of another person’s session, of one a terminal runs there, or where turns are not asked for', () => {
+    const turns = (h: ReturnType<typeof harness>, over: Partial<SummaryParts> = {}) => {
+      h.summary(APP, { ...turn('working', T1, null), ...over }, true);
+      h.summary(APP, turn('idle', T1, T2));
+    };
+    turns(lab({ mine: false }).h);
+    turns(lab().h, { holder: 'terminal' });
+    turns(lab({ settings: { ...SETTINGS, notifications: { ...SETTINGS.notifications, kinds: { ...SETTINGS.notifications.kinds, turnFinished: false } } } }).h);
+    turns(lab({ settings: { ...SETTINGS, notifications: { ...SETTINGS.notifications, enabled: false } } }).h);
+    expect(posted()).toHaveLength(0);
+  });
+
+  it('says nothing of the session being looked at, and speaks in the app while another is', () => {
+    const { h } = lab({ focused: true });
+    const run = (from: string, to: string) => (h.summary(APP, turn('working', from, null)), h.summary(APP, turn('idle', from, to)));
+    h.state.viewing = addressOf(MINI, APP as AppSessionId);
+    run(T1, T2);
+    expect(h.emitFrom).not.toHaveBeenCalled();
+    h.state.viewing = CHARTER;
+    run(T3, T4);
+    expect(h.emitFrom.mock.calls).toMatchObject([[MINI, 'attention.notified', { appSessionId: APP, attentionId: null, delivery: 'in-app' }]]);
+    expect(posted()).toHaveLength(0);
+  });
+
+  it('of one put away here is told once it says something to the person, and not when they acted meanwhile', () => {
+    const { h } = lab();
+    const key = addressOf(MINI, APP as AppSessionId);
+    const person = (addressed: string | null) => ({ person: { v: 10, promptAt: T1, presentAt: null, addressed: addressed === null ? null : { uuid: 'u' as never, at: addressed }, error: null, unsure: null, script: false } });
+    h.view.putTriage(key, { state: 'completed', at: T1, until: null, covers: COVERS_NOTHING });
+    h.summary(APP, { ...turn('working', T1, null), ...person(null) }, true);
+    h.summary(APP, { ...turn('idle', T1, T2), ...said('Done here.') });
+    expect(posted()).toHaveLength(0);
+    h.summary(APP, person(T2));
+    expect(posted().map((n) => n.options.body)).toEqual(['Done here.']);
+    h.view.putTriage(key, { state: 'completed', at: T3, until: null, covers: { ...COVERS_NOTHING, addressedAt: T2 } });
+    h.summary(APP, turn('working', T3, T2));
+    h.summary(APP, turn('idle', T3, T4));
+    h.view.putTriage(key, { state: 'completed', at: '2026-09-28T09:05:00Z', until: null, covers: { ...COVERS_NOTHING, addressedAt: T4 } });
+    h.summary(APP, person(T4));
+    expect(posted()).toHaveLength(1);
   });
 });

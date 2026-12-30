@@ -35,7 +35,7 @@ import { reasonOf } from './outcome';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
 import { closedByUnseenExit } from './reduce'; // DC9
 import { TOOL_CATEGORIES, type Cell, type ChangedFile, type MessageParty, type Row, type RowId, type SubagentRef, type SubagentStatus, type ToolCategory, type TurnId, type TurnSummary } from './rows';
-import { firstLineOf, previewHidesBody, previewOf } from './rows'; // E7; UX wave U3
+import { firstLineOf, previewHidesBody, previewOf, spillKey } from './rows'; // E7; UX wave U3
 import { needsSeparator, separatorLabel } from './time';
 import { commandLineOf, confirmsSettingChange, isInterruptionMarker, isLocalCommand, localCommandOutput, slashCommandLine, userTextOf, type UserText } from './user-text';
 import { handbackReport, messageText, parsePeerMessage, peerLabel, sendMessageOutcome, sminosFrameOwners } from '@shared/engine/peer-envelope'; // E7; P5 O15 M2b: sminosFrameOwners
@@ -68,7 +68,7 @@ import { denialDisposition, stoppedMember } from './classify';
 import { marksOfText } from './owner-marks'; // P2-C (2026-10-09)
 import { relayedOf } from '@shared/owner/relayed';
 import { messageOfCall } from '@shared/owner/to-human-items'; // P4-R7; P5 O8 M7b: the one extraction, the channel's too
-import { isHistoryGap } from './gap'; // P5 O7 M2
+import { gapReaders, isHistoryGap } from './gap'; // P5 O7 M2
 // E4c end
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
@@ -174,6 +174,17 @@ export function drawnTurns(state: TranscriptState): readonly TurnId[] {
   const edge = edgeOf(state);
   return edge === null ? state.order : state.order.slice(Math.max(edge.loose === null ? edge.turn : edge.turn + 1, 0));
 }
+
+/** A light opening holds facts from before the rows begin. Find and the rows share this cut. */
+const lastUndrawn = (state: TranscriptState | null, turn: TurnState): number =>
+  state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1;
+
+export function drawnEvents(state: TranscriptState, id: TurnId): readonly SessionEvent[] {
+  const turn = state.turns.get(id)!;
+  const cut = lastUndrawn(state, turn);
+  return cut < 0 ? turn.events : turn.events.slice(cut + 1);
+}
+
 /** RW5: the events the state holds light from the turn on, whose content brings its rows; the turn's own alone with `alone`, its heads and its child agents' among them. */
 export function lightFrom(state: TranscriptState, id: TurnId, alone = false): EventId[] {
   const { cut } = state;
@@ -715,7 +726,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   };
 
   // RW5: the last event of the turn whose content has not come; of what the walk made up to it nothing is drawn
-  const cutAt = state?.cut ? turn.events.findLastIndex((event) => state.cut!.unread.has(event.id)) : -1;
+  const cutAt = lastUndrawn(state, turn);
   let unread: { items: number; opening: boolean } | null = null;
   const passed = () => (unread = { items: items.length, opening: user !== null });
 
@@ -1426,7 +1437,7 @@ const receiptFields = (undo: ReceiptUndo) => ({
 function withSpillLoad(cell: Cell, spills: TranscriptUi['spills']): Cell {
   const { detail } = cell;
   if (!('spill' in detail) || detail.spill === null) return cell;
-  const load = spills.get(detail.spill.path);
+  const load = spills.get(spillKey(detail.spill)) ?? spills.get(detail.spill.path); // older path-keyed reader state
   if (!load) return cell;
   return { ...cell, detail: { ...detail, spill: { ...detail.spill, state: load.state, content: load.content } } };
 }
@@ -2019,6 +2030,7 @@ function noticeOf(event: Event<'user.message'>, arrival: Exclude<CarriedArrival,
       return {
         ...base, outcome: arrival.outcome, text: arrival.summary, durationMs: arrival.durationMs, detail: arrival.detail,
         taskId: arrival.taskId as TaskId | null, toolUseId: arrival.toolUseId as ToolUseId | null, outputFile: arrival.outputFile,
+        ...(arrival.outputFile && { conversation: event.sessionId, ...(event.agentId && { outputAgent: event.agentId }) }),
       };
     case 'schedule': {
       const first = arrival.prompt === null ? null : firstLineOf(arrival.prompt);
@@ -2067,6 +2079,7 @@ function olderHostNotice(event: Event<'task.notification'>, turnId: TurnId): Row
   return {
     id: rowId.notice(null, event.id, 0), turnId, at: event.at, kind: 'notice', class: 'task', outcome: event.status, text: event.summary, durationMs: null,
     detail: event.reason, taskId: event.taskId, toolUseId: event.toolUseId, outputFile: event.outputFile,
+    ...(event.outputFile && { conversation: event.sessionId, ...(event.agentId && { outputAgent: event.agentId }) }),
   };
 }
 
@@ -2328,7 +2341,8 @@ const advisedCall = (event: Event<'notice.posted'>): ToolUseId | null => (event.
 
 // P5 O7 M2: the gap bar, where the transcript's source put its event (model/gap.ts).
 function gapRow(event: Event<'notice.posted'>, turnId: TurnId | null): RowOf<'gap'> {
-  return { id: rowId.error(event.id), turnId, at: event.at, kind: 'gap', text: event.text };
+  const open = gapReaders.get(event);
+  return { id: rowId.error(event.id), turnId, at: event.at, kind: 'gap', text: event.text, ...(open && { open }) };
 }
 
 // The engine host's notices about the session's Claude Code: newer than tested (W13), too old for the built-in mod

@@ -118,10 +118,15 @@ export async function importSigningKey(jwk: JsonWebKey, extractable = false): Pr
   if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string' || typeof jwk.d !== 'string') {
     throw new TypeError('a signing key is a private P-256 JWK');
   }
-  const privateKey = await crypto.subtle.importKey('jwk', jwk, CURVE, extractable, ['sign']);
+  return { privateKey: await crypto.subtle.importKey('jwk', jwk, CURVE, extractable, ['sign']), pub: publicOf(jwk) };
+}
+
+/** The public key of a P-256 JWK's point, as a state lists it. */
+export function publicOf(jwk: JsonWebKey): B64 {
+  if (typeof jwk.x !== 'string' || typeof jwk.y !== 'string') throw new TypeError('a P-256 JWK has a point');
   const point = new Uint8Array(POINT_BYTES);
   point[0] = 0x04;
   point.set(base64urlDecode(jwk.x), 1);
   point.set(base64urlDecode(jwk.y), 33);
-  return { privateKey, pub: base64urlEncode(point) };
+  return base64urlEncode(point);
 }

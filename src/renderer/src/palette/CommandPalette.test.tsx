@@ -33,6 +33,7 @@ import { RECENT_MAX } from './recent';
 import { conversationSnippet } from './snippet';
 import { connectTranscriptKeys } from '../transcript/keys'; // UX wave U3b, landing 2 (M7)
 import { registerPaneControls } from '../transcript/view/pane-controls';
+import * as places from '../transcript/far/open';
 import { paneDomId } from '../main/pane-dom';
 
 const file = scenarioFile('nine-sessions');
@@ -253,6 +254,106 @@ describe('conversation search across machines', () => {
     useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
   });
 
+  it('admits ended hits as the machine fills and opens their exact place without a session tab', async () => {
+    const fake = fakeClient();
+    window.maws = fake.client as unknown as PreloadBridge;
+    const open = vi.spyOn(places, 'openPlace').mockImplementation(() => {});
+    const place = { conversation: 'before', message: 'reply', words: 'deploy' };
+    try {
+      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map(m => ({ ...m, capabilities: ['rl2.search-places', 'rl2.search-ended', 'rl2.whose-session'] })));
+      act(() => openConversationSearch('deploy'));
+      render(<CommandPalette />);
+      await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
+      await act(async () => {
+        for (const ended of [undefined, 'filling', 'complete']) await fake.reply('session.search', { hits: [], indexing: false, incomplete: false, ended });
+      });
+      expect(within(dialog()).getByRole('status').textContent).toContain('older conversations on Studio');
+      await vi.waitFor(() => expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, THIRD, OTHER_MACHINE]), { timeout: 2500 });
+      await act(async () => fake.reply('session.search', { hits: [{ appSessionId: 'before', ended: true, title: 'Old lighthouse', lastAt: new Date(Date.now() - 6 * 86400000).toISOString(), snippet: 'deploy here', place }], ended: 'complete', indexing: false, incomplete: false }));
+      expect(options('Studio')[0]).toContain('Ended · 6d');
+      await userEvent.click(within(dialog()).getByText('Old lighthouse'));
+      expect(open).toHaveBeenCalledWith({ machine: OTHER_MACHINE, place, here: false });
+    } finally { open.mockRestore(); }
+  });
+
+  describe('locating a legacy ended hit', () => {
+    const hit = { appSessionId: 'before', ended: true, title: 'Old lighthouse', snippet: 'deploy here' };
+    const place = { conversation: 'before', message: 'reply', words: 'deploy' };
+    const open = vi.fn<typeof places.openPlace>();
+    let fake: ReturnType<typeof fakeClient>;
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const answer = (ended: 'filling' | 'partial' | 'complete', hits: unknown[] = []) => act(async () => {
+      const heard = fake.reply('session.search', { hits, indexing: false, incomplete: false, ended });
+      await vi.advanceTimersByTimeAsync(0);
+      await heard;
+    });
+    const pick = () => fireEvent.click(within(dialog()).getByText(hit.title));
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      fake = fakeClient();
+      window.maws = fake.client as unknown as PreloadBridge;
+      const spy = vi.spyOn(places, 'openPlace').mockImplementation(open.mockClear());
+      offs.push(() => spy.mockRestore());
+      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].filter(m => m.ref !== THIRD).map(m => ({ ...m, capabilities: ['rl2.search-places', 'rl2.search-ended', 'rl2.whose-session'] })));
+      act(() => openConversationSearch('deploy'));
+      render(<CommandPalette />);
+      await advance(150);
+      await answer('complete');
+      await answer('complete', [{ ...hit, locate: 'opaque' }]);
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('keeps finding the selected message while an expired ownership inventory refills', async () => {
+      await advance(61_000);
+      pick();
+      await answer('filling');
+      expect(within(dialog()).getByRole('status').textContent).toContain('Finding this message');
+      await advance(1000);
+      const locate = { query: 'deploy', terminal: true, places: true, ended: true, locate: 'opaque' };
+      expect(fake.invoked('session.search').slice(2)).toEqual([locate, locate]);
+      expect(fake.machines('session.search').slice(2)).toEqual([OTHER_MACHINE, OTHER_MACHINE]);
+      await answer('complete', [{ ...hit, place }]);
+      expect(open).toHaveBeenCalledExactlyOnceWith({ machine: OTHER_MACHINE, place, here: false });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('only calls a settled miss gone, and ignores a retry arriving after the deadline', async () => {
+      pick();
+      await answer('complete');
+      expect(within(dialog()).getByText('This message is no longer here.')).toBeTruthy();
+      pick();
+      await answer('partial');
+      expect(within(dialog()).getByText('Couldn’t open this conversation.')).toBeTruthy();
+      pick();
+      await answer('filling');
+      await advance(10_000);
+      expect(within(dialog()).getByText('Couldn’t open this conversation.')).toBeTruthy();
+      await answer('complete', [{ ...hit, place }]);
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('drops a pending retry on a new pick, and its replacement’s late answer on Escape', async () => {
+      pick();
+      await answer('filling');
+      pick();
+      await advance(1000);
+      expect(fake.pending('session.search')).toBe(1);
+      fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await answer('complete', [{ ...hit, place }]);
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('does not ask again for the old message after a query edit', async () => {
+      pick();
+      await answer('filling');
+      fireEvent.change(within(dialog()).getByRole('combobox'), { target: { value: 'new words' } });
+      await advance(1000);
+      expect(fake.invoked('session.search').slice(3)).toEqual([expect.objectContaining({ query: 'new words' }), expect.objectContaining({ query: 'new words' })]);
+    });
+  });
+
   it('gives a listed terminal a place in Recent, without requesting text', async () => {
     const row = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', title: 'Terminal build' }), appId: onB('term') };
     useSessions.setState({ listed: new Map([[row.appId, row]]) });
@@ -267,12 +368,12 @@ describe('conversation search across machines', () => {
     try {
       const fake = fakeClient();
       const reply = (hits: unknown[], indexing = false, nth = 0) => act(async () => {
-        const heard = fake.reply('session.search', { hits, indexing, incomplete: false }, nth);
+        const heard = fake.reply('session.search', { hits, indexing, incomplete: false, ended: 'complete' }, nth);
         await vi.advanceTimersByTimeAsync(0);
         await heard;
       });
       window.maws = fake.client as unknown as PreloadBridge;
-      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'down' } : { ...m, capabilities: ['rl2.whose-session', 'rl2.search-places'] }));
+      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'down' } : { ...m, capabilities: ['rl2.whose-session', 'rl2.search-places', 'rl2.search-ended'] }));
       act(() => openConversationSearch('deploy'));
       render(<CommandPalette />);
       await act(() => vi.advanceTimersByTimeAsync(150));
@@ -286,7 +387,7 @@ describe('conversation search across machines', () => {
       expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, OTHER_MACHINE]);
       await reply([]);
       expect(within(dialog()).queryByText('Nothing matches')).toBeNull();
-      act(() => useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'up', generation: 2, capabilities: ['rl2.search-places', 'rl2.whose-session'] } : m)));
+      act(() => useMachines.getState().applyRoster([...useMachines.getState().machines.values()].map((m) => m.ref === THIRD ? { ...m, state: 'up', generation: 2, capabilities: ['rl2.search-places', 'rl2.search-ended', 'rl2.whose-session'] } : m)));
       await act(() => vi.advanceTimersByTimeAsync(150));
       expect(fake.machines('session.search')).toEqual([TEST_MACHINE, OTHER_MACHINE, OTHER_MACHINE, THIRD]);
       await reply([]);

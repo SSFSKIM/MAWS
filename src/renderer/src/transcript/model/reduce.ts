@@ -3,6 +3,7 @@
 // turn's `version` bumps on every structural change and derive.ts memoises rows on it. Only events that change what
 // the transcript shows are retained on a turn (the journal keeps the rest, reachable by `seq`); every applied event
 // id lands in `seen`, which is the hydration deduplication and the retraction index.
+import type { TaskEnd } from '@shared/transcript/cells';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, ApiMessageId, EventId, MessageUuid, RequestId, SessionId, TaskId, ToolUseId } from '@shared/graph/ids';
 import type { AppSessionId } from '@shared/graph/ids'; // E3
@@ -94,7 +95,7 @@ export interface TranscriptUi {
   expandedCells: Set<string>;
   revealedBoundaries: Set<RowId>;
   // Additive (M5): what the reader did that X3 rows report, so consumers of `rowsOf` read the truth. By receipt row id,
-  // the undo state (the receipt's `state`, `canUndo`, `canReapply`); by spill path, the loaded result (`Spill.state`,
+  // the undo state (the receipt's `state`, `canUndo`, `canReapply`); by result reference, the loaded spill (`Spill.state`,
   // `content`).
   receipts: Map<RowId, ReceiptUndo>;
   spills: Map<string, SpillLoad>;
@@ -148,6 +149,7 @@ export interface SpillLoad {
   state: Spill['state'];
   content: string | null;
   error: string | null;
+  resume?: false | ((spill: Spill) => Promise<string>) | null; // X10: refused, interrupted, or an ordinary local load
 }
 
 // What a turn did whatever the reader disclosed (the activity projection's per-turn part, model/activity.ts), computed
@@ -233,7 +235,7 @@ export interface TranscriptState {
 
 // Tool rows (spec 2026-12-23): how a background task ended, by its task's id and by the call that started it, from the
 // arrival that told the agent, whatever turn it reached it in; a call not loaded yet finds it when its page comes
-export interface TaskEnd { outcome: 'completed' | 'failed' | 'stopped'; summary: string; detail: string | null; durationMs: number | null; at: string }
+export type { TaskEnd } from '@shared/transcript/cells';
 // What an agent of this session reported when it handed its work back, by its id: the latest stands
 export interface AgentReport { text: string; at: string }
 

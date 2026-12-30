@@ -127,7 +127,7 @@ export const FAILURES: Record<string, Words> = {
   'mac-not-running': { title: (v) => `Open MAWS on ${v.host}, then try again`, fix: null },
   certified: { title: (v) => `${name(v)} is already a machine here`, fix: () => 'It was added through a delegation, which also re-enrolls it.' },
   'other-org': { title: (v) => `${v.host} belongs to another org`, fix: (v) => `It is enrolled in ${v.org ?? ''}. It has to leave that org first, from a Mac signed in there.` },
-  'listed-differs': { title: (v) => `${name(v)} is in your org with another key`, fix: (v) => `If ${v.host} is that machine, remove ${name(v)} under Settings › Org › Machines, then add it again.` },
+  'listed-differs': { title: (v) => `${name(v)} is in your org with another key`, fix: (v) => `If ${v.host} is that machine, drop ${name(v)} under Settings › Org › Machines, then add it again.` },
   'left-enrolled': {
     title: (v) => `${v.host} is enrolled with the hub as ${name(v)}, but your org doesn’t list it`,
     // RW11 H3: ended on the person's press where the hub ends one

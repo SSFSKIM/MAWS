@@ -3,6 +3,8 @@
 // virtualiser keeps its anchor and the reader's expansion state.
 import type { AgentId, ApiMessageId, AppSessionId, EventId, MessageUuid, RequestId, TaskId, ToolUseId } from '@shared/graph/ids';
 import type { CellId, RowId, TurnId } from './rows';
+import { blockIdentity } from '@shared/transcript/keys';
+export * from '@shared/transcript/keys';
 
 // The store's key of a saved copy's transcript (RW5; ../../lane-b/saved-copy.ts). It is no session's: a row under it is
 // given nothing of what the session is, has or waits for now. `savedCopyOf` says whose copy it is, for what names it.
@@ -14,10 +16,6 @@ export const farKeyOf = (n: number): string => `history:${n}`;
 export const isFarKey = (storeKey: string): boolean => storeKey.startsWith('history:');
 
 const row = (id: string) => id as RowId;
-const cell = (id: string) => id as CellId;
-
-// Text and thinking rows key on the block identity, which a live delta already carries (*Streaming*).
-export const blockIdentity = (apiMessageId: ApiMessageId, blockIndex: number) => `${apiMessageId}:${blockIndex}`;
 
 export const turnId = {
   ofMessage: (uuid: MessageUuid) => `turn:${uuid}` as TurnId,
@@ -80,12 +78,6 @@ export const rowId = {
   // or open (`‹ fold to report`, under its last row): two rows, so each keeps its own place in the list
   recordFold: (stretch: string, open: boolean) => row(`record-fold:${open ? 'open' : 'closed'}:${stretch}`),
   modRow: (requestId: string) => row(`mod-row:${requestId}`), // mod client repair, U4: a row a mod placed, by the engine's request id for it
-};
-
-export const cellId = {
-  tool: (toolUse: ToolUseId) => cell(`cell:${toolUse}`),
-  thinking: (apiMessageId: ApiMessageId, blockIndex: number) => cell(`cell:think:${blockIdentity(apiMessageId, blockIndex)}`),
-  reads: (firstToolUse: ToolUseId) => cell(`cell:reads:${firstToolUse}`),
 };
 
 // UX wave U1b (Interfaces §C, decision 1): the transcript's end row, one per transcript, whose id is constant so the

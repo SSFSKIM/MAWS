@@ -17,7 +17,8 @@ import {
   EMPTY_STRIP, LAYOUT_DEFAULTS, tabId as idOf, type ClosedTab, type LayoutRegions, type MainTabRef, type PanelTabRef, type PanelWidths, type Strip, type TabRef, type TabTarget,
 } from '@shared/ipc/schema/layout';
 import type { MachineRef } from '@shared/machine/ref';
-import { machineOf } from '@shared/machine/address';
+import { isAddress, machineOf } from '@shared/machine/address';
+import { machineKey } from '@shared/machine/org-key';
 import { groupOf, sideGroups, surfaceRefs, surfaceScope, surfaceTabs, valuesOf, type ScopeValues, type SideGroup, type SideGroupName, type SideGroups } from '../panel/surface-model';
 import * as model from './layout-model';
 import { groupsAfterMove, liveGroups, placedBelow, renamedIn, repairedScopes, sameRefs, scopePatch, withStacks } from './side-scopes';
@@ -652,5 +653,32 @@ export function withoutSession<S extends Held>(state: S, session: AppSessionId, 
     if (stays.length < refs.length) next = writeSide(next, key, stays);
   }
   next = saved.reduce<S>((s, tab) => (placeOfTab(s, HOME, tab.id) === null ? placed(withSpace(s, HOME), HOME, tab, { place: 'main', index: Number.MAX_SAFE_INTEGER }) : s), next);
+  return settledAll(next);
+}
+
+const sessionIn = (tab: TabRef): AppSessionId | null => ('appSessionId' in tab && tab.kind !== 'file' ? tab.appSessionId : null);
+/** The sessions of a machine that some space, tab or the list of those shown before names. */
+export const sessionsOn = (state: Held, machine: MachineRef): AppSessionId[] =>
+  [...new Set([...spaceKeys(state).flatMap((key) => sessionOfSpace(key) ?? []), ...state.recent, ...heldTabs(state).flatMap(({ tab }) => sessionIn(tab) ?? [])])].filter((id) => machineOf(id) === machine);
+
+/**
+ * RW11 H3: what `withoutSession` leaves of a machine the org removed: in every other space the tabs of its files and pages
+ * and those that show something of its sessions, but the ones `holds` answers for; and its rows' folds.
+ */
+export function withoutMachine<S extends Held>(state: S, machine: MachineRef, holds: (space: SpaceKey, tab: TabRef) => boolean): S {
+  const goes = (key: SpaceKey) => (tab: TabRef): boolean => {
+    const session = sessionIn(tab);
+    return (session === null ? 'machine' in tab && tab.machine === machine : machineOf(session) === machine) && !holds(key, tab);
+  };
+  let next = state;
+  for (const key of spaceKeys(next)) {
+    next = writeMain(next, key, (main) => model.dropTabs(main, goes(key)));
+    const refs = surfaceRefs(next, sessionOfSpace(key));
+    const left = refs.filter((ref) => ref.tab === undefined || !goes(key)(ref.tab));
+    if (left.length < refs.length) next = writeSide(next, key, left);
+  }
+  const { expandedProjects } = next.regions.sidebar;
+  const open = expandedProjects.filter((key) => key !== machineKey(machine) && !(isAddress(key) && machineOf(key) === machine));
+  if (open.length < expandedProjects.length) next = { ...next, regions: { ...next.regions, sidebar: { ...next.regions.sidebar, expandedProjects: open } } };
   return settledAll(next);
 }

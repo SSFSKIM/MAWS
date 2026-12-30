@@ -105,6 +105,18 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
     });
   };
 
+  // xterm takes a new size into its buffer at once and into its screen when it next draws. Out of view, where a tab
+  // still is as it is shown again, that is a frame or more later, and output in between is placed by the old, taller
+  // screen: the view stops short of the end, which xterm takes for a person scrolling up, and it stays there for good.
+  // So a view that was at the end when its size changed goes back to it once the new size is drawn.
+  let following = false;
+  terminal.onRender(() => {
+    if (!following) return;
+    following = false;
+    queueMicrotask(() => terminal.scrollToBottom()); // after the scroll area has the new size too, which this frame gives it next
+  });
+  for (const type of ['wheel', 'keydown'] as const) element.addEventListener(type, () => (following = false), { capture: true, passive: true }); // unless the person scrolled first
+
   let acceleration: Acceleration = 'dom';
   const accelerationListeners = new Set<(a: Acceleration) => void>();
   const setAcceleration = (a: Acceleration) => {
@@ -202,7 +214,11 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
       if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows) || dims.cols < 1 || dims.rows < 1) return null;
       return { cols: dims.cols, rows: dims.rows };
     },
-    resize: (cols, rows) => terminal.resize(cols, rows),
+    resize(cols, rows) {
+      const { viewportY, baseY } = terminal.buffer.active;
+      if (viewportY === baseY) following = true;
+      terminal.resize(cols, rows);
+    },
     focus: () => terminal.focus(),
     blur: () => terminal.blur(),
     clear: () => terminal.clear(),

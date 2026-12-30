@@ -20,6 +20,7 @@ import { pageScenario } from '../test-support/shell-stores';
 import {
   filterProjectList,
   lineageCaption,
+  listedMatcher,
   projectList,
   sessionMatcher,
   type ProjectListInput,
@@ -258,6 +259,13 @@ describe('the session search', () => {
     expect(sessionMatcher('main', new Map())(byCd)).toBe(true); // the record's branch, which the Resume picker shows
     expect(sessionMatcher('w1', new Map())(byCd)).toBe(true); // the working branch, which the sidebar's row shows
     expect(sessionMatcher('feature', new Map())(byCd)).toBe(false);
+  });
+
+  it('finds a session listed on another machine by its title, its project and the branch it told, and by nothing where it told none', () => {
+    const far = { ...remoteRow(OTHER_MACHINE, 'far', { title: 'Sort the invoices' }), appId: there('far') as AppSessionId };
+    const knows = (branch: string | null) => ({ projectName: () => 'Orchard', branch: () => branch });
+    expect(['invoices', 'orch', 'feature/'].map((query) => listedMatcher(query, knows('feature/months'))(far))).toEqual([true, true, true]);
+    expect([listedMatcher('feature', knows(null))(far), listedMatcher('null', knows(null))(far), listedMatcher('orch')(far)]).toEqual([false, false, false]);
   });
 });
 
