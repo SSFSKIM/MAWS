@@ -87,6 +87,9 @@ if wants before || wants old-host || wants old-app; then
 fi
 if wants current; then RW_DAY=current RW_REST=1 plays current -c e2e/rw.config.ts e2e/rw.day.ts; fi
 if wants supervision; then
+  # Hold a stale Stop, answer or dismissal across a precise change of launch or request;
+  # the actual cut/restart scenes below cannot pick that instant deterministically.
+  pnpm exec vitest run --maxWorkers=2 src/main/lane-{a,b}/remote.test.ts test/endpoint/session-acts.test.ts
   RW_DAY=current plays supervision e2e/remote.spec.ts -g 'G1: a terminal|G12: one request|RW10 G[2378]|Find it: both|the right sidebar of B’s terminal'
 fi
 if wants work; then
