@@ -424,7 +424,8 @@ export class PluginsRunner {
     // the owner confirmed a command naming one binary; Settings › Engine may have chosen another since
     if (op && op.binary !== check.path) return { failed: 'spawn_failed', message: `the engine binary changed since the sheet named it (${op.binary} → ${check.path}); open the sheet again` };
     const stdin = op?.stdin ?? null;
-    if (stdin !== null && check.version !== null && (compareVersions(check.version, ADD_JSON_STDIN_VERSION) ?? 0) < 0) return { refused: tooOldForEntry(check.version) };
+    // (a Claude Code without `plugin configure` says so itself)
+    if (stdin !== null && op?.read === null && check.version !== null && (compareVersions(check.version, ADD_JSON_STDIN_VERSION) ?? 0) < 0) return { refused: tooOldForEntry(check.version) };
     const isDirectory = await stat(cwd).then((s) => s.isDirectory(), () => false);
     const afterStat = aborted();
     if (afterStat) return afterStat;

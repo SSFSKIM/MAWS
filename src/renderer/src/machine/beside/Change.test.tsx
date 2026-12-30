@@ -53,6 +53,7 @@ async function page(more: Partial<MachineState> = {}, last: Changing | null = nu
   render(<SetupPage machine={OTHER_MACHINE} />);
   await answers('customization.changing', last);
   await reads();
+  while (fake.pending('customization.changing') > 0) await answers('customization.changing', last); // asked once more by the look
 }
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const row = (name: string) => screen.getByTitle(name).closest('li')!;

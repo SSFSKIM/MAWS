@@ -15,8 +15,8 @@ import { CHANGE, endOf, nameOf, type EndPart } from './change-words';
 
 const ASK_MS = 1_000;
 
-/** `over`: one that went came to its end while this page was open. */
-export function useChanging(machine: MachineRef, able: boolean, over: () => void): { changing: Changing | null; ask(stop?: boolean): Promise<void> } {
+/** `over`: one that went came to its end while this page was open. `look`: when the page's look was made, since the one after a list tells what came with it. */
+export function useChanging(machine: MachineRef, able: boolean, look: string | null, over: () => void): { changing: Changing | null; ask(stop?: boolean): Promise<void> } {
   const [changing, setChanging] = useState<Changing | null>(null);
   const shown = useShown();
   const last = useRef<{ stands: Changing['stands'] | null; over: () => void }>({ stands: null, over });
@@ -42,7 +42,7 @@ export function useChanging(machine: MachineRef, able: boolean, over: () => void
     if (!going) return;
     const timer = setInterval(() => void (asks.current.out === 0 && ask()), ASK_MS);
     return () => clearInterval(timer);
-  }, [able, shown, going, ask]);
+  }, [able, shown, going, look, ask]);
   useEffect(() => {
     const at = asks.current;
     at.heard = 0;

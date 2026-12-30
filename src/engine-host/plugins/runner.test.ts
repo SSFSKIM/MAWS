@@ -187,6 +187,17 @@ describe('PluginsRunner mutations', () => {
     await until(() => reloads.length === 1, 'the reload');
   });
 
+  it('sets a plugin’s options from standard input alone, and tells no word of a refusal', async () => {
+    behave(`cat > "$(dirname "$0")/stdin"\nif grep -q bad "$(dirname "$0")/stdin"; then echo '{"refused": {"message": "PLANTED"}}'; echo PLANTED >&2; exit 1; fi\nprintf '{\\n  "saved": ["region"]\\n}\\n'\n`);
+    const { runner, events } = make();
+    const set = (values: Record<string, string>) => runner.configure('p@m', values, cwd, bin, async () => null, () => {});
+    expect(await set({ region: 'PLANTED-eu' })).toMatchObject({ ok: true });
+    expect([calls(), readFileSync(join(fake, 'stdin'), 'utf8')]).toEqual([['plugin configure p@m --values-stdin --json'], '{"region":"PLANTED-eu"}']);
+    const refused = await set({ region: 'bad' });
+    expect(refused).toMatchObject({ ok: false, error: { failureCode: 'values_refused' } });
+    expect(JSON.stringify([refused, events])).not.toContain('PLANTED');
+  });
+
   it('cancel kills the running CLI and completes it cancelled; a queued one completes cancelled without running', async () => {
     behave('sleep 30\n');
     const { runner, done, events } = make();
