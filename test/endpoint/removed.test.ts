@@ -42,7 +42,7 @@ async function grant(f: Fixture, member: string, version = 1): Promise<Signed<Gr
   expect(out.code, out.out).toBe(0);
   return signed;
 }
-const onDisk = (dir: string, name: string) => (fs.existsSync(join(dir, name)) ? (JSON.parse(fs.readFileSync(join(dir, name), 'utf8')) as Record<string, any>) : null);
+const onDisk = (dir: string, name: string) => (fs.existsSync(join(dir, name)) ? (JSON.parse(fs.readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>) : null);
 const dirOf = (f: Fixture) => f.services.machine.stateDir;
 
 describe('a state that lists the machine no more', () => {
