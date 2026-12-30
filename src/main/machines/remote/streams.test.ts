@@ -121,6 +121,20 @@ describe('data', () => {
     expect(s.queued()).toBe(0);
   });
 
+  it('says that a refund lets what waits go before it goes: a consumer that closes the stream then sends none of it', () => {
+    const h = harness();
+    let late = false;
+    const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, { ...h.sink, going: () => { h.heard.push(['going', s.queued()]); if (late) s.close(); } }, null);
+    h.table.receive({ t: 'streamOpened', id: s.id, credit: 2 });
+    s.send(new TextEncoder().encode('abcdef'));
+    h.table.receive({ t: 'streamCredit', id: s.id, bytes: 2 });
+    expect(h.heard.slice(1)).toEqual([['going', 4], ['credit', 2]]);
+    late = true;
+    h.table.receive({ t: 'streamCredit', id: s.id, bytes: 2 });
+    expect(h.of('streamData').map((m) => m.data)).toEqual([b64('ab'), b64('cd')]);
+    expect(h.heard.slice(1)).toEqual([['going', 4], ['credit', 2], ['going', 2]]);
+  });
+
   it('holds controls until the stream opens, then sends them in order', () => {
     const h = harness();
     const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);

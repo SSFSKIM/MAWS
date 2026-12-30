@@ -65,7 +65,9 @@ export type StreamOpened = Omit<StreamOpenedMessage, 't' | 'id'>;
 export interface StreamSink {
   opened(opened: StreamOpened): void;
   data(offset: number, bytes: Uint8Array): void;
-  /** The endpoint refunded `bytes` of what this side sent: they were taken (written, or dropped as a resend). */
+  /** RW9: a refund lets what waits here go: said before it goes, so a consumer whose bytes are too old by now can close the stream. */
+  going?(): void;
+  /** The endpoint refunded `bytes` of what this side sent: they were taken (written, or dropped as a resend). Said once what waited has gone. */
   credit(bytes: number): void;
   /** Final: the endpoint's close or refusal, `carrier` with its channel, `not-offered`, or the link's end. Never after `close()`. */
   closed(reason: string): void;
@@ -250,6 +252,8 @@ export class StreamTable {
         if (entry.state !== 'opened') return;
         entry.credit = Math.min(entry.credit + message.bytes, STREAM_CREDIT_MAX);
         entry.untaken = Math.max(0, entry.untaken - message.bytes);
+        if (entry.outbox.length > 0) entry.sink.going?.();
+        if (this.#entries.get(entry.id) !== entry) return;
         this.#flush(entry);
         entry.sink.credit(message.bytes);
         return this.#deps.eased?.();

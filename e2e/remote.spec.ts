@@ -2325,6 +2325,8 @@ for (const carrier of ['relay', 'direct'] as const) {
       };
       // ms from a key to the terminal that has it, on the page; a warm-up first
       const echoes = async (id: string, count = 40) => {
+        // a key typed before the shell's prompt is drawn twice, by the terminal and by the shell
+        await quoting(expect.poll(async () => /[$%#>]\s*$/.test((await terminalRows(page, id)).filter((row) => row.trim() !== '').at(-1) ?? ''), { timeout: 30_000, message: 'the shell is at its prompt' }).toBe(true), async () => terminalSaid(page, id));
         const all: number[] = [];
         for (let i = 0; i < count + 5; i++) {
           const before = (await terminalRows(page, id)).join('').split('x').length; // not the length: at a row's end the shell writes a space of its own
@@ -2448,6 +2450,33 @@ for (const carrier of ['relay', 'direct'] as const) {
         await expect.poll(kept, { timeout: 30_000 }).toEqual(['first', 'after-the-cut']);
       });
 
+      // Keys typed in a drop of a moment go once; those of a longer one never do, and the tab says so
+      const dropsLog = join(root, 'drops.log');
+      const drops = async (where: string, shot: string) => {
+        const said5 = tool().getByRole('status', { name: 'keys not sent' });
+        const type = (word: string) => typeInTerminal(page, terminal, `echo ${where}-${word} >> '${dropsLog}'`);
+        const ran = () => (existsSync(dropsLog) ? readFileSync(dropsLog, 'utf8').split('\n').filter((line) => line.startsWith(where)) : []);
+        for (const way of ways) way.cut();
+        await type('short');
+        await page.waitForTimeout(500);
+        for (const way of ways) way.restore();
+        await quoting(expect.poll(ran, { timeout: 30_000 }).toEqual([`${where}-short`]), said);
+        await expect(said5).toHaveCount(0);
+        await linkIs('up');
+        for (const way of ways) way.cut();
+        await type('late');
+        await quoting(expect(said5).toContainText('Keys typed now aren’t sent.', { timeout: 30_000 }), said);
+        await type('never');
+        await picture(shot);
+        for (const way of ways) way.restore();
+        await linkIs('up');
+        await expect(said5).toHaveCount(0);
+        terminal = await shownTerminal(page);
+        await type('after');
+        await quoting(expect.poll(ran, { timeout: 30_000 }).toEqual([`${where}-short`, `${where}-after`]), said);
+      };
+      await test.step('keys typed while B doesn’t answer: within 5 s once, later never, and the tab says so', () => drops('folder', '9-keys-not-sent'));
+
       await test.step('nothing listens: the page says so of B’s port, and never shows this Mac’s', async () => {
         await openSurface(page, 'Browser');
         await web().getByRole('button', { name: 'Reload page' }).click();
@@ -2545,6 +2574,12 @@ for (const carrier of ['relay', 'direct'] as const) {
         await keep(terminal, 'in-the-session');
         await expect.poll(kept, { timeout: 30_000 }).toEqual(['first', 'after-the-cut', 'after-Bs-restart', 'beside-another-folder', 'in-the-session']);
         never();
+      });
+
+      await test.step('the same rule for the session’s terminal, its screen full', async () => {
+        await typeInTerminal(page, terminal, 'seq 1 80');
+        await answers(terminal, '7980', 'a full screen');
+        await drops('session', '10-keys-not-sent-full-screen');
       });
 
       await test.step('the same tool in the session, for its times', async () => {

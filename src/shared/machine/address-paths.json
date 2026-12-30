@@ -383,6 +383,7 @@
 "events.plugins.operation":[".reload.sessions[].appSessionId AppSessionId"],
 "events.pty.data":[".ptyId PtyId"],
 "events.pty.exit":[".ptyId PtyId"],
+"events.pty.keys":[".ptyId PtyId"],
 "events.pulls.tellChanged":[".tells[].appSessionId AppSessionId"],
 "events.remote.attention":[".answerable[] AttentionId",".items[].appSessionId AppSessionId",".items[].id AttentionId",".stored[].row AppSessionId"],
 "events.remote.gap":[".appSessionId AppSessionId"],

@@ -25,6 +25,7 @@ import { fail, installFakeMain, ok } from '../../test-support/code';
 import { leaveRl2, STUDIO } from '../../test-support/code-disk';
 import { A, resetPanelStores, TestHost } from '../../test-support/panel';
 import { TERMINAL } from './copy';
+import { reachesFoot } from './KeysAway';
 import { terminalTool, type TerminalTabState } from './index';
 
 vi.mock('../../terminal/renderer', async (original) => ({ ...(await original<object>()), createRenderer: async (_kind: string, opts: RendererOptions) => new FakeRenderer(opts) }));
@@ -86,6 +87,7 @@ function studio() {
 
 let there: ReturnType<typeof studio>;
 let off: () => void;
+let main: ReturnType<typeof installFakeMain> | undefined; // the first: the page's one registry listens to it from then on
 const roster = (state: 'up' | 'down' = 'up', capabilities: string[] = [FOLDERS_CAPABILITY, FOLDER_TERMINALS_CAPABILITY]) => act(() => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities, state: state === 'up' ? 'up' : 'connecting' } as never)]));
 const choose = (target: SpawnTarget | null) => act(() => useRemoteSpawn.getState().choose(A, target));
 
@@ -97,12 +99,13 @@ beforeEach(() => {
   useSessions.setState({ records: new Map() }); // the chat has not started
   there = studio();
   onThisMac.length = 0;
-  installFakeMain((name, input, target) => {
+  const fake = installFakeMain((name, input, target) => {
     const machine = (typeof target === 'string' ? target : (target as { machine?: MachineRef } | undefined)?.machine) ?? TEST_MACHINE;
     if (name.startsWith('pty.') && machine === TEST_MACHINE) onThisMac.push(name);
     if (name.startsWith('pty.') || name.startsWith('folder.')) return machine === OTHER_MACHINE ? there.answer(name, input ?? {}) : name === 'pty.hostState' ? ok({ state: 'ready', pid: 1, restarts: 0, revision: 1 }) : fail(`${name} asked of this Mac`);
     return ok();
   });
+  main ??= fake;
   roster();
   off = registerPanelTool(terminalTool);
 });
@@ -414,5 +417,36 @@ describe('the chat’s end and its start', () => {
     expect(await runningIn(A)).toEqual({ running: [], unreached: [] }); // no longer the chat's to end
     expect(asked('pty.spawnIn')).toBe(1);
     expect(here()).toEqual([]);
+  });
+});
+
+describe('while its machine takes no keys', () => {
+  const line = () => screen.queryByRole('status', { name: TERMINAL.keysAwayLabel })?.textContent ?? null;
+  const roster = (state: 'up' | 'down', since = Date.now()) => act(() => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { capabilities: [FOLDERS_CAPABILITY, FOLDER_TERMINALS_CAPABILITY], state, since: new Date(since).toISOString() } as never)]));
+
+  it('says so in the words the chat has for the machine, from when main says it until it takes them again', async () => {
+    choose(TARGET);
+    const tab = newTab();
+    await waitFor(() => expect(infoOf(tab)?.status).toBe('running'));
+    const { ptyId } = infoOf(tab)!;
+    const keys = (taken: boolean, letGo = false) => act(() => main!.emit('pty.keys', { ptyId: ptyId!.split('/').at(-1)! as typeof ptyId & string, taken, letGo }, OTHER_MACHINE));
+    expect(line()).toBeNull();
+    keys(false, true);
+    expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent. The last ones may not have arrived.');
+    keys(false);
+    roster('down');
+    expect(line()).toBe('Reconnecting to studio… Keys typed now aren’t sent.');
+    roster('down', Date.now() - 61_000);
+    expect(line()).toBe('studio doesn’t answer. Keys typed now aren’t sent.');
+    keys(true);
+    expect(line()).toBeNull();
+  });
+
+  it('moves the screen up only where it is written down to the line', () => {
+    const screenOf = (written: number, scrolled = 0) => ({ rows: 10, cols: 80, cursorX: 0, cursorY: 0, lineCount: () => 10 + scrolled, line: (row: number) => (row < written ? 'text' : '   ') }) as never;
+    expect(reachesFoot(screenOf(3), 20, 200)).toBe(false);
+    expect(reachesFoot(screenOf(9), 20, 200)).toBe(false);
+    expect(reachesFoot(screenOf(10), 20, 200)).toBe(true);
+    expect(reachesFoot(screenOf(1, 5), 20, 200)).toBe(true);
   });
 });
