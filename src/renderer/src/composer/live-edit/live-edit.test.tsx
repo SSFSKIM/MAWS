@@ -32,7 +32,7 @@ afterEach(() => {
   useSessions.setState({ engine: new Map() });
 });
 
-type Mod = (before: Box, after: Box) => Partial<Answer>;
+type Mod = (before: Box, after: Box) => Partial<Answer> | Promise<Partial<Answer>>;
 async function mount(mod: Mod | null, { doc = null as ComposerDoc | null, delay = 0 } = {}) {
   const told: Record<string, unknown>[] = [];
   const saved: (Draft | null)[] = [];
@@ -44,7 +44,7 @@ async function mount(mod: Mod | null, { doc = null as ComposerDoc | null, delay 
       told.push({ ...input });
       const after = { text: input.text, cursor: input.cursor };
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-      const answer = { ...after, ...(input.by === 'person' ? mod?.(box, after) : {}) };
+      const answer = { ...after, ...(input.by === 'person' ? await mod?.(box, after) : {}) };
       box = { text: answer.text, cursor: answer.cursor };
       return { ok: true, value: { runs: [], superseded: false, unheard: mod === null, ...answer } };
     }),
@@ -125,20 +125,27 @@ describe('a mod’s rewrite of the box', () => {
   });
 
   it('never takes what was typed since: beside it the two stand together, inside it the person’s words stand', async () => {
-    const { editor, type, box, told } = await mount((_b, { text, cursor }) => (text === 'teh' ? { text: 'the', cursor } : {}), { delay: 60 });
+    // Hold each correction until the intervening edit is in the box.
+    const replies: (() => void)[] = [];
+    const { editor, type, box, told } = await mount((_b, { text, cursor }) => {
+      if (text !== 'teh') return {};
+      return new Promise<Partial<Answer>>((resolve) => replies.push(() => resolve({ text: 'the', cursor })));
+    });
     type('t');
-    await wait(200);
+    await waitFor(() => expect(told.at(-1)).toMatchObject({ text: 't' }));
     type('eh');
-    await wait(30);
+    await waitFor(() => expect(replies).toHaveLength(1));
     type(' cat');
     expect(box().text).toBe('teh cat'); // at once
+    await act(async () => replies.shift()!());
     await waitFor(() => expect(box()).toEqual({ text: 'the cat', cursor: 7 }));
     await waitFor(() => expect(told.at(-1)).toMatchObject({ text: 'the cat', by: 'person' }));
 
     act(() => editor.view.dispatch(editor.state.tr.insertText('teh', 1, 8)));
-    await waitFor(() => expect(told.at(-1)).toMatchObject({ text: 'teh' }));
+    await waitFor(() => expect(replies).toHaveLength(1));
     act(() => editor.view.dispatch(editor.state.tr.delete(2, 3))); // the very letters it would change
-    await wait(200);
+    await act(async () => replies.shift()!());
+    await waitFor(() => expect(told.at(-1)).toMatchObject({ text: 'th', by: 'person' }));
     expect(box().text).toBe('th');
   });
 
