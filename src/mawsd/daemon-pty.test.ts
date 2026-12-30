@@ -215,11 +215,12 @@ describe('an older pty host, met after an update', () => {
     const renew = endpoint.s.renew!;
     expect(renew.stands('terminals')).toMatchObject({ otherBuild: true });
     expect(await renew.terminals()).toEqual([{ ptyId: expect.any(String), appSessionId: null, chat: 'chat-before', cwd: expect.any(String) }]);
-    await expect(renew.endTerminals(async () => () => false)).resolves.toBe('changed');
+    const { id } = renew.stands('terminals') as { id: string };
+    await expect(renew.endTerminals(id, async () => () => false)).resolves.toBe('changed');
     expect(host.exits).not.toContain('now');
     let late: Promise<HostResponse> | null = null;
     await expect(
-      renew.endTerminals(async (held) => {
+      renew.endTerminals(id, async (held) => {
         late = endpoint.s.dispatch('pty-host', 'pty.spawn', { appSessionId: 'app-1', label: 'late', cwd: scene.root, cols: 80, rows: 24 });
         expect([held.length, renew.renewing('terminals'), await renew.terminals()]).toEqual([1, true, null]);
         return () => true;
@@ -240,7 +241,8 @@ describe('an older pty host, met after an update', () => {
     const renew = endpoint.s.renew!;
     await until(() => renew.stands('terminals').is === 'refuses', WAIT_MS, 'the wait for it');
     expect(await renew.terminals()).toBeNull();
-    await expect(renew.endTerminals(async () => () => false)).resolves.toBe('taken'); // nothing can be asked of it, so nothing is looked at
+    const { id } = renew.stands('terminals') as { id: string };
+    await expect(renew.endTerminals(id, async () => () => false)).resolves.toBe('taken'); // nothing can be asked of it, so nothing is looked at
     await until(() => host.exits.includes('now') && renew.stands('terminals').is !== 'refuses', WAIT_MS, 'the new one');
     expect(await endpoint.s.dispatch('pty-host', 'pty.spawn', { appSessionId: 'app-1', label: 'late', cwd: scene.root, cols: 80, rows: 24 })).toMatchObject({ ok: true });
     expect(scene.processes.kills).toEqual([]);
