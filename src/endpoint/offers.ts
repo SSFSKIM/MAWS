@@ -454,6 +454,7 @@ export const OFFERS: Offers = {
     // member (as `endpoint.listings`); the answer keeps only the sessions the caller holds the registry's grade (`view`) on.
     'attention.list': eachSession,
     'session.search': eachSession,
+    'attention.request': eachSession, // RW10 G1: a terminal session's alone; one MAWS runs has `session.pendingRequest`
     // P5 O8 M7b: a project's to-human entries (the journal's `channel.history`), each kept for a caller who views its
     // session, ranked lane by lane (channel-view.ts): to-human text is the session's content.
     'channel.history': eachSession,

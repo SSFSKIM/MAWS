@@ -407,7 +407,10 @@ export function createProjectRegistry(deps: ProjectRegistryDeps): ProjectRegistr
     async close() {
       if (closed) return;
       for (const off of unsubscribe) off();
-      for (const watch of watched.values()) watch.off();
+      for (const [ref, watch] of watched) {
+        watch.off();
+        if (watch.up) records.linkSeen(ref); // seen until this Mac's app quit, not since the link came up (RW10 G1)
+      }
       watched.clear();
       await computing;
       closed = true;
