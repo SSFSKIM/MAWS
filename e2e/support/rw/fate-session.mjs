@@ -6,6 +6,8 @@ import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSyn
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import process from 'node:process';
+import { setInterval } from 'node:timers';
 
 const [config, cwd, session, name, state] = process.argv.slice(2);
 const transcript = join(config, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${session}.jsonl`);

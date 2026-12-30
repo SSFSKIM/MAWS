@@ -14,7 +14,7 @@ import { at } from '../../../../../../test/support/machine';
 import { useSessions } from '../../../stores/sessions';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { fateLookupOf } from '../../model/fates';
-import { peerReplies } from '../../../tools/agents/actions';
+import { peerRelayKey, useRelays } from '../../../tools/agents/relay-store';
 import { rowsOf, withAllExpanded } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Row } from '../../model/rows';
@@ -190,6 +190,12 @@ describe('a message from another session', () => {
   // RW10 G7: MAWS started again has no relay in its store
   it('says of the last reply the conversation holds what is known of it, until the box is edited', async () => {
     live();
+    const peerReplies: PeerReplies = { // as the agent tools give it, whose module takes the whole app with it
+      subscribe: (listener) => useRelays.subscribe(listener),
+      get: (id, address) => useRelays.getState().peers.get(peerRelayKey(id, address)),
+      recall: (id, target, turns) => useRelays.getState().recall(id, { kind: 'peer', ...target }, turns),
+      dismiss: (id, address) => useRelays.getState().dismiss(peerRelayKey(id, address)),
+    };
     const { setFates, attach, drop } = useTranscriptStore.getState();
     const b = builder();
     b.turn('u1', 'Reply to the cross-session message from repo-b (@repo-b) with MessageAgent, to: "@repo-b", sending exactly this text, then continue what you were doing: on it');
