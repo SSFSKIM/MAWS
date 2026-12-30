@@ -2522,7 +2522,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await goTo(`localhost:${port}/front`);
         await pageSays(`API for http://localhost:${port}`, 'the API lets its page read it');
         await pageSays(`Socket live for http://localhost:${port}`, 'and its socket speaks');
-        await picture('9-front-end');
+        await picture('11-front-end');
         await inPage('document.getElementById("sign-in").click()');
         await pageSays('Who are you?', 'the sign-in, on a site elsewhere', elsewhere);
         await expect(web().locator('[data-forward-mark]'), 'which is not B’s').toHaveCount(0);
@@ -2554,7 +2554,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await expect.poll(async () => (await tabNow())!.title, { timeout: 30_000 }).toBe('Sign in');
         await inPage('const files = new DataTransfer(); files.items.add(new File(["made here"], "made.txt")); document.querySelector("#file input").files = files.files; document.getElementById("file").submit()', elsewhere);
         await quoting(expect(web().getByRole('heading', { name: 'This form was not sent' })).toBeVisible({ timeout: 30_000 }), said);
-        await picture('10-form-not-sent');
+        await picture('12-form-not-sent');
         await web().getByRole('button', { name: 'Back to the form' }).click();
         await pageSays('Who are you?', 'the form again', elsewhere);
         expect(askedAs().filter((line) => line.endsWith(' /form')), 'the file’s form reached nobody').toHaveLength(1);
@@ -2572,7 +2572,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         await pageSays('/next', 'B’s page, in a tab of its own');
         await quoting(expect(web().getByText('This page can’t talk to the page that opened it')).toBeVisible({ timeout: 30_000 }), said);
         await expect(web().locator('[data-forward-mark]')).toHaveText(`forwarded from ${B_NAME}`);
-        await picture('11-popup-without-its-opener');
+        await picture('13-popup-without-its-opener');
         const popup = (await listed()).at(-1)!;
         await invoke(page, 'browser.tabs.close', { tabId: popup.tabId });
         never();
@@ -2613,6 +2613,33 @@ for (const carrier of ['relay', 'direct'] as const) {
         await keep(terminal, 'after-the-cut');
         await expect.poll(kept, { timeout: 30_000 }).toEqual(['first', 'after-the-cut']);
       });
+
+      // Keys typed in a drop of a moment go once; those of a longer one never do, and the tab says so
+      const dropsLog = join(root, 'drops.log');
+      const drops = async (where: string, shot: string) => {
+        const said5 = tool().getByRole('status', { name: 'keys not sent' });
+        const type = (word: string) => typeInTerminal(page, terminal, `echo ${where}-${word} >> '${dropsLog}'`);
+        const ran = () => (existsSync(dropsLog) ? readFileSync(dropsLog, 'utf8').split('\n').filter((line) => line.startsWith(where)) : []);
+        for (const way of ways) way.cut();
+        await type('short');
+        await page.waitForTimeout(500);
+        for (const way of ways) way.restore();
+        await quoting(expect.poll(ran, { timeout: 30_000 }).toEqual([`${where}-short`]), said);
+        await expect(said5).toHaveCount(0);
+        await linkIs('up');
+        for (const way of ways) way.cut();
+        await type('late');
+        await quoting(expect(said5).toContainText('Keys typed now aren’t sent.', { timeout: 30_000 }), said);
+        await type('never');
+        await picture(shot);
+        for (const way of ways) way.restore();
+        await linkIs('up');
+        await expect(said5).toHaveCount(0);
+        terminal = await shownTerminal(page);
+        await type('after');
+        await quoting(expect.poll(ran, { timeout: 30_000 }).toEqual([`${where}-short`, `${where}-after`]), said);
+      };
+      await test.step('keys typed while B doesn’t answer: within 5 s once, later never, and the tab says so', () => drops('folder', '9-keys-not-sent'));
 
       await test.step('nothing listens: the page says so of B’s port, and never shows this Mac’s', async () => {
         await openSurface(page, 'Browser');
@@ -2711,6 +2738,12 @@ for (const carrier of ['relay', 'direct'] as const) {
         await keep(terminal, 'in-the-session');
         await expect.poll(kept, { timeout: 30_000 }).toEqual(['first', 'after-the-cut', 'after-Bs-restart', 'beside-another-folder', 'in-the-session']);
         never();
+      });
+
+      await test.step('the same rule for the session’s terminal, its screen full', async () => {
+        await typeInTerminal(page, terminal, 'seq 1 80');
+        await answers(terminal, '7980', 'a full screen');
+        await drops('session', '10-keys-not-sent-full-screen');
       });
 
       await test.step('the same tool in the session, for its times', async () => {

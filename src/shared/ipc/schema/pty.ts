@@ -169,4 +169,7 @@ export const events = {
   'pty.data': z.strictObject({ ptyId: PtyIdSchema, offset: Offset, data: z.instanceof(Uint8Array) }),
   // C1's shape; nulls mean the host died (supervisor-emitted).
   'pty.exit': z.strictObject({ ptyId: PtyIdSchema }).extend(PtyExitSchema.shape),
+  // Whether a terminal of another machine takes keys, said as that changes (src/main/lane-b/remote-pty.ts). `letGo`: some
+  // were waiting, and may or may not have arrived. Main's own, to its windows.
+  'pty.keys': z.strictObject({ ptyId: PtyIdSchema, taken: z.boolean(), letGo: z.boolean() }),
 } as const satisfies Record<`pty.${string}`, z.ZodType>;

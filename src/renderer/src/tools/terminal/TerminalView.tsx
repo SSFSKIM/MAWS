@@ -24,6 +24,7 @@ import { GONE, useGone } from '../../sessions/gone-folder';
 import { GoneNotice, OfferButton } from '../../sessions/GoneFolder';
 import { useOffersBeside } from '../../sessions/offered-beside';
 import { useNoTerminal } from './before-chat';
+import { KeysAway } from './KeysAway';
 import { ensureTerminal, hostReadyOf, lookAgain, startIn, takeFocusRequest, type TerminalTabState } from './index';
 
 const bar = 'flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-bg-raised px-2 py-1 text-ui-sm';
@@ -53,6 +54,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const machines = useMachines((s) => s.machines);
+  const [lift, setLift] = useState(0);
   const { setTitle, visible, focusRequest, appSessionId, session } = ctx;
   const title = info?.title ?? null;
   const standing = useSessionStanding(appSessionId, session, TERMINAL.standing);
@@ -219,9 +221,9 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
           </button>
         </div>
       ) : null}
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         {pending === null ? (
-          <div ref={surfaceRef} data-testid="terminal-surface" onContextMenu={openContextMenu} className="absolute inset-0 isolate overflow-hidden bg-[var(--term-bg)] p-1" />
+          <div ref={surfaceRef} data-testid="terminal-surface" onContextMenu={openContextMenu} style={lift > 0 ? { transform: `translateY(-${lift}px)` } : undefined} className="absolute inset-0 isolate overflow-hidden bg-[var(--term-bg)] p-1" />
         ) : (
           <div data-terminal-pending="" className="h-full">
             <Standing state={pending} />
@@ -234,6 +236,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
             <Standing state={before ?? { kind: 'failed', title: TERMINAL.failed, reason: `${info.error.charAt(0).toUpperCase()}${info.error.slice(1)}`, retry: () => respawn(info.id) }} />
           </div>
         ) : null}
+        {info?.status === 'running' && info.keysAway !== null ? <KeysAway info={info} name={remoteName ?? TERMINAL.thisMac} lift={setLift} /> : null}
         {info?.status === 'starting' ? (
           // Over the blank surface rather than a bar above it, so the terminal's size does not change when it goes. The
           // first terminal after launch spends about half a second here while the host captures the login-shell environment.

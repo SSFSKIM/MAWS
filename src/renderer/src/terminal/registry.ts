@@ -60,6 +60,7 @@ export interface TerminalInfo {
   visible: boolean;
   reconnect: 'exact' | 'lossy' | null; // which reattach path ran after a reload; null for a terminal this page spawned
   error: string | null; // why the terminal could not start (spawn or renderer failure), for the tool's bar
+  keysAway: 'none' | 'let-go' | null; // RW9: its machine takes no keys now, and whether it left some of the last unanswered (`pty.keys`)
 }
 
 export interface TerminalHandle {
@@ -181,6 +182,7 @@ class Entry implements TerminalHandle {
       visible: false,
       reconnect: null,
       error: null,
+      keysAway: null,
     };
   }
 
@@ -265,6 +267,10 @@ export class TerminalRegistry {
     bridge.on('pty.data', (event) => this.receive(event));
     bridge.on('pty.exit', (event, from) => this.receiveExit(event, from.machine));
     bridge.on('pty.hostState', (state, from) => this.applyHost(state, from.machine));
+    bridge.on('pty.keys', ({ ptyId, taken, letGo }) => {
+      const entry = this.byPty.get(ptyId);
+      if (entry) this.update(entry, { keysAway: taken ? null : letGo ? 'let-go' : 'none' });
+    });
     bridge.on('layout.selectAll', () => this.selectAllFocused());
     bridge.on('settings.changed', () => this.refreshTheme());
     // C11 start: C11's appearance.monoFont is a `style` override of `--font-mono` on the root, set after settings.changed
@@ -448,7 +454,7 @@ export class TerminalRegistry {
     if (entry.info.ptyId) this.byPty.delete(entry.info.ptyId);
     entry.resetStream();
     entry.renderer?.reset();
-    this.update(entry, { status: 'starting', exit: null, ptyId: null, pid: null, reconnect: null, title: null, error: null });
+    this.update(entry, { status: 'starting', exit: null, ptyId: null, pid: null, reconnect: null, title: null, error: null, keysAway: null });
     if (!entry.renderer && !(await this.startRenderer(entry))) throw new Error(entry.info.error ?? 'the terminal renderer could not start');
     await this.spawn(entry); // the spawn a mounted terminal's first fit already started, or a new one
   }

@@ -23,7 +23,7 @@ import type { CommandName, EventName } from '@shared/ipc/schema';
 // partition of the registry's events, so a new event lands on the side its author chose.
 const LINK_RULES = {
   namespaces: ['session', 'fs', 'laneA', 'channel'], // P5 O9 M2: laneA.changed and laneA.plane name a session; P5 O8 M7b: channel.changed, the machine's journal
-  names: ['attention.changed', 'engine.hostState', 'pty.hostState', 'pty.data', 'pty.exit', 'git.changed', 'files.changed', 'scm.remote.output', 'ownerChannel.changed', 'machineSettings.changed' /* P5 O3-D: the machine's half of the settings */],
+  names: ['attention.changed', 'engine.hostState', 'pty.hostState', 'pty.data', 'pty.exit', 'pty.keys', 'git.changed', 'files.changed', 'scm.remote.output', 'ownerChannel.changed', 'machineSettings.changed' /* P5 O3-D: the machine's half of the settings */],
 };
 const CLIENT_RULES = {
   // `maws.*` are the host-to-app bridges, which the machine's own app answers

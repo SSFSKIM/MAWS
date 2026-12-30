@@ -10,6 +10,7 @@ export const commands = [
 
 export const events = [
   'pty.hostState', 'pty.data', 'pty.exit',
+  'pty.keys', // RW9: whether a terminal of another machine takes keys now (main's adapter says it)
 ] as const;
 
 // P5 O2 M4: only main (and `mawsd`, M5) asks the pty host to capture the login shell again; the renderer never does.
