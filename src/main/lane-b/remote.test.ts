@@ -2665,6 +2665,29 @@ describe('an act pressed on what has ended', () => {
     const args = { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: permission.id };
     const delivered = { state: 'done' as const, result: { outcome: 'delivered' } };
 
+    it.each(['original', 'replacement', 'cut'])('a card answered without a tab: %s', async (condition) => {
+      const l = lab({ tabs: [], timing: { unsubscribeLingerMs: 100 } });
+      l.link.peers.push(...EVERY, WAKES);
+      l.link.onAct = settleWith(delivered);
+      const result = l.cmd('session.answer', args);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(l.link.acts).toEqual([]);
+      if (condition === 'cut') {
+        l.link.lose();
+        l.link.relink([...EVERY, WAKES]);
+        expect(await result).toMatchObject({ ok: false, error: { issues: { refusal: 'offline' } } });
+      } else {
+        await live(l, APP, condition === 'replacement' ? 'L2' : 'L1');
+        if (condition === 'original') {
+          expect(await result).toEqual({ ok: true, value: delivered.result });
+          expect(l.link.acts.map(({ request }) => request)).toMatchObject([{ action: 'session.answer', args: { presentedEventId: permission.id }, context: { launchId: 'L1' } }]);
+        } else expect(await result).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+      if (condition !== 'original') expect(l.link.acts).toEqual([]);
+      expect(l.link.open().filter(s => s.request.session?.id === APP)).toEqual([]);
+    });
+
     it('goes in one exchange, held to the event its card showed', async () => {
       const l = await opened(WAKES);
       l.link.onAct = settleWith(delivered);

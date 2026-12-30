@@ -122,6 +122,7 @@ import type { RequestAnswer } from '@shared/engine/answers';
 import { managesSession, namesPlanMode } from '@shared/sessions/plan-next-mode'; // RW10 G10
 import { validateCommandOutput } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
+import { addressOf } from '@shared/machine/address';
 import { ENGINE_ADD_DIRECTORY_CAPABILITY, ENGINE_COMPOSER_ACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { isUndelivered, isWakingWhy, notPressedWords, PRESSED_WAKES_CAPABILITY, REWIND_ACTS, ENDED_SINCE, STARTED_AGAIN, undeliveredWhy, WENT_ON, WAKES_AT_REST, WAKING_SEND, wakingWords, type PressedOn } from '@shared/sessions/waking'; // RW10 G2
@@ -929,6 +930,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (lane.session.state.record !== null) recordsChanged(); // the Peers spec's M1: its record goes with it
   }
 
+  const answeringCards = new Set<{ address: string }>(); // a card before any tab, only to learn the live launch
   const interest = createRemoteInterest({
     layout: deps.layout,
     local: deps.local,
@@ -936,7 +938,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     isLaneA: (machine, session) => deps.laneOf?.(machine, session) === 'A',
     lingerMs: timing.unsubscribeLingerMs,
     ...(deps.starting !== undefined && { starting: deps.starting }), // RW9 F6
-    ...(deps.showing !== undefined && { showing: deps.showing }), // RW10 G10
+    showing: () => [...(deps.showing?.() ?? []), ...[...answeringCards].map(c => c.address)],
     ...(deps.replying !== undefined && { replying: deps.replying }), // RW10 G3
     open,
     close,
@@ -1802,7 +1804,31 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
     if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2
     if (name !== 'session.addDirectory' && MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
-    const lane = lanesOf(link).get(String(fields.appSessionId));
+    const app = String(fields.appSessionId);
+    const lane = lanesOf(link).get(app);
+    if (name === 'session.answer' && (!lane?.open || !lane.session.state.status)) {
+      // Fleet, a notification or a card can answer before the session has a tab. Follow just long enough
+      // to learn its live launch, on this channel only. engineActOn checks the event shown, never resumes.
+      const offline = () => outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
+      if (link.peerCapabilities() === null) return offline();
+      if (!fields.presentedEventId) return failure('invalid_input', 'Not answered: open the request to review it again', { refusal: 'not-presented' });
+      const until = Math.min(deadline, now() + PRESSED_WAITS_MS);
+      return onThisChannel(link, async (held) => {
+        const card = { address: addressOf(link.machine, app) };
+        answeringCards.add(card);
+        try {
+          interest.refresh();
+          const followed = laneNow(link, app);
+          if (!followed?.open) return offline();
+          await followed.session.whenContext(until, now);
+          if (laneNow(link, app) !== followed || !followed.open) return offline();
+          return engineActOn(link, followed, name, fields, until, { client: ctx.client, shown: ctx.shown }, held);
+        } finally {
+          answeringCards.delete(card);
+          interest.refresh();
+        }
+      }, offline);
+    }
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
     if (name === 'session.interrupt' || name === 'session.tellAgent' || name === 'session.addDirectory' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
