@@ -14,6 +14,8 @@ import { ReplyField } from '../../projects/ReplyField';
 import { useAgents, useTitle, useWhen } from '../../projects/session-words';
 import { placeWords } from '../../sessions/gone-folder';
 import { PRIMARY, SECONDARY } from '../../sessions/ui';
+import { branchName } from '@shared/sessions/branch';
+import { machineOfRow, type RowKey } from '../../stores/org-projects';
 import { useSessions } from '../../stores/sessions';
 import { archive, complete, wake } from '../../triage/acts';
 import { ACT_KEYS, ACT_WORDS } from '../../triage/copy';
@@ -46,7 +48,8 @@ function Status({ listing }: { listing: Listing }) {
   const title = useTitle(id);
   const state = useStateWords(listing);
   const when = useWhen(listing);
-  const project = useGroupNames()(group);
+  const nameOf = useGroupNames();
+  const project = machineOfRow(group as RowKey) === null ? nameOf(group) : null; // of no project: the machine it is listed under is said below
   return (
     <aside
       aria-label={STATUS.region}
@@ -103,9 +106,10 @@ function Facts({ listing }: { listing: Listing }) {
   const mac = useMachineMark(id);
   const branch = useSessions((s) => {
     const record = s.records.get(id);
-    return record === undefined ? null : placeWords(record);
+    const told = s.told.get(id)?.parts.branch ?? null; // RW10 G3
+    return record !== undefined ? placeWords(record) : told === null ? null : branchName(told);
   });
-  const facts = [agents > 0 ? BLOCKS.agents(agents) : SIDE.noSubagents, team, branch, ...channels.map((name) => `# ${name}`), BLOCKS.on(mac.name)];
+  const facts = [agents === null ? SIDE.subagentsUnknown : agents > 0 ? BLOCKS.agents(agents) : SIDE.noSubagents, team, branch, ...channels.map((name) => `# ${name}`), BLOCKS.on(mac.name)];
   return (
     <p data-status-facts="" className="m-0 flex flex-wrap gap-x-3.5 gap-y-1 text-ui-sm text-fg-muted">
       {facts.map((fact, n) => fact !== null && <span key={n} className="[overflow-wrap:anywhere]">{fact}</span>)}

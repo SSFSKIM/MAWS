@@ -3,9 +3,9 @@
 export const SIDE = {
   messages: 'New messages',
   last: 'Its last message',
-  ago: (age: string) => `${age} ago`,
-  readAgo: (age: string) => `${age} ago, read`,
-  elsewhere: 'It runs on another Mac, and messages from there are not listed here yet.',
+  ago: (age: string) => (age === 'now' ? age : `${age} ago`),
+  readAgo: (age: string) => (age === 'now' ? `${age}, read` : `${age} ago, read`),
+  elsewhere: (machine: string) => `It runs on ${machine}, and messages from there are not listed here yet.`,
   unlisted: 'Its messages could not be read. MAWS tries again by itself.',
 
   stands: 'Where the work stands',
@@ -18,4 +18,5 @@ export const SIDE = {
   failed: (why: string) => `It could not be written. ${why}`,
   nothing: 'Nothing is written yet.',
   noSubagents: 'No subagents',
+  subagentsUnknown: 'Subagents not known',
 } as const;

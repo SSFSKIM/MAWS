@@ -20,9 +20,10 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionEvent } from '@shared/graph/events';
 import type { EventPayload, ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import type { OrgMember, OrgProjects, OrgRows, RemoteRow } from '@shared/ipc/schema/org';
-import { addressOf } from '@shared/machine/address';
+import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { issuedAt, lastActivity, seenActivity, seenAt, type ListDigest, type StreamingDigestField } from '../sessions/activity';
+import { lastActivity, listedActivity, seenActivity, seenAt, type ListDigest, type StreamingDigestField } from '../sessions/activity';
+import { recordAsTold, recordUntold, rowDigests, toldAfter, type ToldSessions } from '../sessions/told'; // RW10 G3
 import { orderProjects } from './org-projects';
 import { EMPTY_REGISTRY, registryRecords } from './registry';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
@@ -87,6 +88,12 @@ export interface SessionsState {
   // with other machines' batches only (`connectShell`); a removed record's goes with it.
   turnsSeen: ReadonlyMap<AppSessionId, number>;
   applyTurnsSeen(batch: EventPayload<'session.eventBatch'>): void;
+  // RW10 G3 (../sessions/told.ts; docs/protocol/session-summaries.md): what each session of another machine says of itself,
+  // open here or not, by its machine's summaries feed. A record held of one is written with it, its revision untouched: a
+  // record is kept after its tab closed, and what its machine sends of it while a tab holds it comes over the same link,
+  // so whichever came last is the later word.
+  told: ToldSessions;
+  applyTold(event: EventPayload<'remote.summaries'>): void;
   addUnstarted(appSessionId: AppSessionId, entry: UnstartedSession): void;
   dropUnstarted(appSessionId: AppSessionId): void;
   // The UX wave, U9 (M4, "What this window did shows at once"; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-
@@ -308,6 +315,24 @@ export function createSessionsStore() {
           const latest = Math.max(held, ...events.filter(isTurn).map((event) => Date.parse(event.at)).filter(Number.isFinite));
           if (latest > held) set({ turnsSeen: new Map(get().turnsSeen).set(appSessionId, latest) });
         },
+        told: new Map(),
+        applyTold(event) {
+          const { told, records } = get();
+          const next = toldAfter(told, event, (id) => isAddress(id) && machineOf(id) === event.machine);
+          if (next === told) return;
+          let written: Map<AppSessionId, SessionRecord> | null = null;
+          for (const { appSessionId, ...parts } of event.sessions) {
+            const held = records.get(appSessionId);
+            if (held === undefined) continue;
+            const now = recordAsTold(held, parts);
+            if (!sameValue(held, now)) (written ??= new Map(records)).set(appSessionId, now);
+          }
+          for (const id of told.keys()) {
+            const held = next.has(id) || get().liveWords.has(id) ? undefined : records.get(id); // an open one says all of it itself
+            if (held !== undefined) (written ??= new Map(records)).set(id, recordUntold(held));
+          }
+          set({ told: next, ...(written !== null && { records: written, recordsVersion: get().recordsVersion + 1 }) });
+        },
         applyRows({ machines, rows, members, member }) {
           const listed = new Map<AppSessionId, ListedSession>();
           const acted = new Map(get().acted);
@@ -459,7 +484,8 @@ export function createSessionsStore() {
           p.projectsRevision = -1;
         },
         forgetSessions(machine, of) {
-          const { records, digests, engine, turnsSeen } = get();
+          const { records, digests, engine, turnsSeen, told } = get();
+          if ([...told.keys()].some(of)) set({ told: new Map([...told].filter(([id]) => !of(id))) });
           const removed = [...new Set([...records.keys(), ...digests.keys(), ...engine.keys(), ...turnsSeen.keys()])].filter(of);
           if (removed.length === 0) return;
           const left = new Map(records);
@@ -533,8 +559,8 @@ export function selectHiddenProjects(state: SessionsState): ProjectRecord[] {
 
 // P5 O7 M10 (A): one session's activity this window saw beyond its record (`seenActivity`'s entry: its listing's issue, the
 // turns its stream delivered here), for its row's age; undefined with neither.
-export const selectSeenAt = (state: Pick<SessionsState, 'listed' | 'turnsSeen'>, appSessionId: AppSessionId): number | undefined =>
-  seenAt(state.listed.get(appSessionId), state.turnsSeen.get(appSessionId));
+export const selectSeenAt = (state: Pick<SessionsState, 'listed' | 'turnsSeen' | 'told'>, appSessionId: AppSessionId): number | undefined =>
+  seenAt(state.listed.get(appSessionId), state.turnsSeen.get(appSessionId), state.told.get(appSessionId));
 
 // ---- perf-under-load M7 (board 951; the spec's Design §6, "The quiet shell"): the list's projections -------------------
 //
@@ -555,12 +581,12 @@ export interface ListRecords {
 const STREAMING_DIGEST: ReadonlySet<string> = new Set<StreamingDigestField>(['activity', 'lastAssistantLine', 'context', 'cost', 'childAgents', 'revision']);
 const UPDATED_AT: ReadonlySet<string> = new Set(['updatedAt']);
 
-type ListInputs = Pick<SessionsState, 'records' | 'digests' | 'listed' | 'turnsSeen' | 'projects'>;
+type ListInputs = Pick<SessionsState, 'records' | 'listed' | 'turnsSeen' | 'projects'> & { digests: ReadonlyMap<AppSessionId, SessionDigest> }; // another machine's sessions' among them (`rowDigests`)
 interface ListMemo {
   from: ListInputs;
   out: ListRecords;
   held: Map<AppSessionId, Held>;
-  digests: { from: SessionsState['digests']; out: ReadonlyMap<AppSessionId, ListDigest> } | null;
+  digests: { from: ListInputs['digests']; out: ReadonlyMap<AppSessionId, ListDigest> } | null;
 }
 // A session whose record the list holds as it was: that one, the live one beside it, and what tells them apart, so a
 // record that nobody wrote since is not compared again for another session's
@@ -582,7 +608,8 @@ const hasTurnTimes = (digest: SessionDigest | undefined) => digest !== undefined
 export function selectListRecords(state: SessionsState): ListRecords {
   const key = state.listMemo ?? NO_MEMO;
   const memo = listMemos.get(key);
-  const { records, digests, listed, turnsSeen, projects } = state;
+  const { records, listed, turnsSeen, projects } = state;
+  const digests = rowDigests(state); // RW10 G3
   if (memo && memo.from.records === records && memo.from.digests === digests && memo.from.listed === listed && memo.from.turnsSeen === turnsSeen && memo.from.projects === projects) return memo.out;
   const from = { records, digests, listed, turnsSeen, projects };
   if (memo === undefined || key === NO_MEMO) {
@@ -625,7 +652,7 @@ export function selectListRecords(state: SessionsState): ListRecords {
     }
   }
   if (ranked.length > 0) {
-    const seen = seenActivity(listed, turnsSeen);
+    const seen = seenActivity(listed, turnsSeen, state.told);
     const activityOf = (id: AppSessionId, record: SessionRecord) => lastActivity(record, digests.get(id), seen.get(id));
     // the two highest keys over everything the sidebar ranks, every record as it is now
     let first = { id: null as string | null, at: Number.NEGATIVE_INFINITY };
@@ -637,7 +664,7 @@ export function selectListRecords(state: SessionsState): ListRecords {
       } else if (at > second) second = at;
     };
     for (const [id, record] of records) consider(id, activityOf(id, record));
-    for (const session of listed.values()) if (!records.has(session.appId)) consider(session.appId, issuedAt(session));
+    for (const session of listed.values()) if (!records.has(session.appId)) consider(session.appId, listedActivity(session, state.told.get(session.appId)));
     for (const [id, project] of projects) consider(`project:${id}`, Date.parse(project.createdAt));
     for (const { was, live } of ranked) {
       const othersTop = first.id === was.appId ? second : first.at; // every key but this session's own
@@ -677,16 +704,17 @@ export function selectListDigests(state: SessionsState): ReadonlyMap<AppSessionI
   const key = state.listMemo ?? NO_MEMO;
   selectListRecords(state); // the memo it keeps
   const memo = listMemos.get(key)!;
-  if (memo.digests?.from === state.digests) return memo.digests.out;
+  const digests = rowDigests(state); // RW10 G3
+  if (memo.digests?.from === digests) return memo.digests.out;
   const before = memo.digests?.out;
-  let out: ReadonlyMap<AppSessionId, ListDigest> = state.digests;
+  let out: ReadonlyMap<AppSessionId, ListDigest> = digests;
   if (before !== undefined) {
-    const same = before.size === state.digests.size && [...state.digests].every(([id, digest]) => {
+    const same = before.size === digests.size && [...digests].every(([id, digest]) => {
       const was = before.get(id);
       return was !== undefined && (was === digest || sameValue(was, digest, STREAMING_DIGEST));
     });
     if (same) out = before;
   }
-  memo.digests = { from: state.digests, out };
+  memo.digests = { from: digests, out };
   return out;
 }

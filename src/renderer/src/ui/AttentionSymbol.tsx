@@ -21,6 +21,8 @@ function drawing(char: string, pulse: boolean) {
       return <path d="m3.5 10.3 4.2 4.2 8.8-9" strokeWidth="2.1" />;
     case '○':
       return <circle cx="10" cy="10" r="5.2" strokeWidth="1.8" />;
+    case '◌': // nobody here knows (RW10 G3)
+      return <circle cx="10" cy="10" r="5.2" strokeWidth="1.8" strokeDasharray="2.4 3" />;
     case '●':
       // Working and idle-unread share the plain-text dot. A broken orbit reads even with motion off.
       return pulse ? (

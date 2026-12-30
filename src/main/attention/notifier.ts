@@ -38,6 +38,9 @@
 // no notice at all, in the app or to the system, this Mac's or another machine's: a new blocking task is announced by the
 // asker's mod, and a second notice would tell it twice. Its id is passed over before anything is posted, on this Mac's
 // path and on another machine's, which reads no `silent`. It counts in the badge as any waiting item.
+// RW10 G3: a finished turn of the person's own session on another machine is told by the same rules, from what that machine
+// says of it (`remoteTurns`, ../lane-b/remote-summaries.ts): one MAWS runs there, that this process saw run or that ran
+// whole between two of its words, not put away here. A session's first word tells of no turn, whenever it comes.
 import type { AttentionItem } from '@shared/graph/attention';
 import { questionOfItem } from '@shared/attention/sheet-item'; // C6.2 (Z10)
 import { isNoClient, type ClientPort, type NotificationHandle, type NotifyEvent, type NotifyRequest } from '@shared/client/port';
@@ -52,10 +55,13 @@ import type { EventPayload, NotificationKinds, Settings, SessionDigest } from '@
 import type { AttentionNavigate } from '@shared/ipc/schema/attention';
 import type { MachineRef } from '@shared/machine/ref';
 import { isActionable, waits } from '@shared/attention/kinds';
+import { addressOf } from '@shared/machine/address';
+import type { SummaryParts } from '@shared/sessions/summary';
 import { isAway, placeInputOf } from '@shared/triage/place';
 import { previewLine } from '@shared/owner/preview';
 import type { emit as emitEvent, emitFrom as emitEventFrom } from '../ipc/events';
 import { isGreyed, type RemoteAttention, type RemoteAttentionChange, type RemoteMachineAttention } from '../lane-b/remote-attention';
+import type { RemoteSummaries, SummariesChange } from '../lane-b/remote-summaries';
 import type { NotificationActions, NotificationOffer } from './actions';
 import { createRemoteQuestions, questionOf, type RemoteQuestions } from './remote-questions';
 
@@ -82,6 +88,9 @@ export interface NotifierDeps {
   /** P5 O7 M6: every RL2 machine's attention (remote lane B's), and how its items are told and titled. */
   remote?: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange'>;
   emitFrom?: typeof emitEventFrom;
+  /** RW10 G3: what the sessions of other machines say of themselves; and whether one of them is the person's own. */
+  remoteTurns?: Pick<RemoteSummaries, 'onChange'>;
+  isMine?(machine: MachineRef, app: string): boolean;
   /** The session's listed row's title, if the org rows list one. */
   remoteTitle?(machine: MachineRef, app: string): string | null;
   /** C6.2 (Z8): the sheet questions of other machines accounted for, kept across restarts; in memory without it. */
@@ -129,7 +138,8 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   // `offer`: what a permission's request was read to offer, once read (`checked`)
   const post = (notice: Notice, offer: NotificationOffer | null = null, checked = false) => {
     if (notice.attentionId !== null && isBoardItem(notice.attentionId)) return; // the Task Board's B3 M3: the asker's mod tells it
-    if (notice.remote === undefined && deps.isViewing(notice.appSessionId)) return; // a page viewing a remote session reports none
+    if (notice.remote === undefined && deps.isViewing(notice.appSessionId)) return;
+    if (notice.remote !== undefined && notice.attentionId === null && deps.isViewing(addressOf(notice.remote.machine, notice.appSessionId))) return; // RW10 G3: a page names what it views by its address
     if (deps.isFocused()) { notified(notice, 'in-app'); return; }
     if (notice.attentionId !== null && (isLaneAItem(notice.attentionId) || (isSheetItem(notice.attentionId) && (notice.remote !== undefined || view.record(notice.appSessionId)?.holder.kind !== 'self')))) return; // P5 O9 M6, and a sheet question of a session MAWS does not hold here, another machine's included (C3 M4; C5's F24; C6.2): in-app only
     if (fallback !== null) { fallBack(notice); return; }
@@ -137,7 +147,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     let item: AttentionItem | undefined;
     const buttons = buttonsOf(offer);
     if (notice.remote !== undefined) {
-      if (!remotePending(notice.remote.machine, notice.appSessionId, notice.attentionId)) return;
+      if (notice.attentionId !== null && !remotePending(notice.remote.machine, notice.appSessionId, notice.attentionId)) return;
       request = { title: notice.remote.title, body: previewLine(notice.body, 200) ?? notice.body, silent: !deps.settings().notifications.sound };
     } else {
       item = notice.attentionId === null ? undefined : view.attention(notice.appSessionId).find((i) => i.id === notice.attentionId && waits(i));
@@ -214,28 +224,41 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     updateBadge();
   };
   const now = () => (deps.now ?? Date.now)();
-  const away = (id: AppSessionId, record: SessionRecord) => isAway(view.triage(id), record.person, now(), view.attention(id), record.held, record.readAhead);
-  const tellsTurns = (record: SessionRecord | null): record is SessionRecord => {
+  /** What a turn of a session is told by, here or on another machine: `key`, how this Mac keeps what the person did with it. */
+  type Subject = { key: AppSessionId; facts: Pick<SessionRecord, 'person' | 'held' | 'readAhead'>; items: readonly AttentionItem[] };
+  const localSubject = (id: AppSessionId, record: SessionRecord): Subject => ({ key: id, facts: record, items: view.attention(id) });
+  const away = ({ key, facts, items }: Subject) => isAway(view.triage(key), facts.person, now(), items, facts.held, facts.readAhead);
+  const turnsWanted = () => {
     const policy = deps.settings().notifications;
-    return record !== null && !record.archived && record.holder.kind === 'self' && policy.enabled && policy.kinds.turnFinished;
+    return policy.enabled && policy.kinds.turnFinished;
   };
+  const tellsTurns = (record: SessionRecord | null): record is SessionRecord => record !== null && !record.archived && record.holder.kind === 'self' && turnsWanted();
   // The ended turns of sessions put away. The digest tells the end; what the turn said to the person is read from the
   // transcript, mostly a moment later, and takes the session back to them. It is told then, unless they acted meanwhile.
-  const unread = new Map<AppSessionId, { body: string; tellBefore: number; words: string; state: string | undefined; at: string | undefined }>();
+  const unread = new Map<AppSessionId, { notice: Notice; tellBefore: number; words: string; state: string | undefined; at: string | undefined }>();
   // What was last said between the session and the person, as the placing rule reads it
-  const wordsOf = (record: SessionRecord): string => {
-    const { addressedAt, promptAt } = placeInputOf({ record: { ...record, readAhead: undefined }, items: [], running: null, activeAt: null, triage: null }); // reading one on the Messages page says nothing new
+  const wordsOf = ({ person, held }: Subject['facts']): string => {
+    const record = { archived: false, pinned: false, unread: false, lastSeen: { at: null }, person, held }; // reading one on the Messages page says nothing new
+    const { addressedAt, promptAt } = placeInputOf({ record, items: [], running: null, activeAt: null, triage: null });
     return `${addressedAt}\n${promptAt}`;
+  };
+  const turnOver = (subject: Subject, notice: Notice) => {
+    if (!away(subject)) return post(notice);
+    const triage = view.triage(subject.key); // snoozed or completed: only a wait is told
+    unread.set(subject.key, { notice, tellBefore: now() + TURN_READ_MS, words: wordsOf(subject.facts), state: triage?.state, at: triage?.at });
+  };
+  const wordsRead = (key: AppSessionId, subject: Subject | null) => {
+    const turn = unread.get(key);
+    if (turn === undefined) return;
+    const triage = view.triage(key);
+    if (subject === null || now() > turn.tellBefore || triage?.state !== turn.state || triage?.at !== turn.at) return void unread.delete(key);
+    if (wordsOf(subject.facts) === turn.words || away(subject)) return;
+    unread.delete(key);
+    post(turn.notice);
   };
   const onRecord = (id: AppSessionId, record: SessionRecord | null) => {
     updateBadge();
-    const turn = unread.get(id);
-    if (turn === undefined) return;
-    const triage = view.triage(id);
-    if (!tellsTurns(record) || now() > turn.tellBefore || triage?.state !== turn.state || triage?.at !== turn.at) return void unread.delete(id);
-    if (wordsOf(record) === turn.words || away(id, record)) return;
-    unread.delete(id);
-    post({ appSessionId: id, attentionId: null, body: turn.body });
+    wordsRead(id, tellsTurns(record) ? localSubject(id, record) : null);
   };
   const onDigest = (digest: SessionDigest) => {
     const before = previous.get(digest.appSessionId);
@@ -245,14 +268,20 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     if (!before || !['working', 'waiting'].includes(before.phase) || digest.phase !== 'idle'
       || digest.lastTurnEndedAt === null || digest.lastTurnEndedAt === before.lastTurnEndedAt) return;
     const record = view.record(digest.appSessionId);
-    if (!tellsTurns(record)) return;
-    const body = digest.lastAssistantLine ?? 'Turn finished';
-    if (away(digest.appSessionId, record)) { // snoozed or completed: only a wait is told
-      const triage = view.triage(digest.appSessionId);
-      unread.set(digest.appSessionId, { body, tellBefore: now() + TURN_READ_MS, words: wordsOf(record), state: triage?.state, at: triage?.at });
-      return;
+    if (tellsTurns(record)) turnOver(localSubject(digest.appSessionId, record), { appSessionId: digest.appSessionId, attentionId: null, body: digest.lastAssistantLine ?? TURN_FINISHED });
+  };
+  // RW10 G3
+  const onRemoteTurns = ({ machine, moved }: SummariesChange) => {
+    for (const { app, was, is } of moved) {
+      const id = app as AppSessionId;
+      const key = addressOf(machine, id);
+      const subject: Subject = { key, facts: { person: is.person ?? undefined, held: is.held ?? undefined }, items: deps.remote?.machine(machine)?.sessions.get(app) ?? [] };
+      const tells = is.holder === 'self' && turnsWanted() && deps.isMine?.(machine, app) === true;
+      wordsRead(key, tells ? subject : null);
+      if (is.turn !== null && is.turn.phase !== 'idle') unread.delete(key);
+      if (!tells || !turnEnded(was, is)) continue;
+      turnOver(subject, { appSessionId: id, attentionId: null, body: is.says?.line ?? TURN_FINISHED, remote: { machine, title: titleOf(machine, deps.remote?.machine(machine)?.name ?? '', app) } });
     }
-    post({ appSessionId: digest.appSessionId, attentionId: null, body });
   };
   const counts = (items: readonly AttentionItem[]) => items.some((i) => waits(i) && isActionable(i));
   const updateBadge = () => {
@@ -361,7 +390,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     for (const d of view.digests()) if (!previous.has(d.appSessionId)) previous.set(d.appSessionId, d);
     updateBadge();
   };
-  const offs = [view.on('attention', onAttention), view.on('digest', onDigest), view.on('record', onRecord), view.on('availability', onAvailability), deps.remote?.onChange(onRemote) ?? (() => {})];
+  const offs = [view.on('attention', onAttention), view.on('digest', onDigest), view.on('record', onRecord), view.on('availability', onAvailability), deps.remote?.onChange(onRemote) ?? (() => {}), deps.remoteTurns?.onChange(onRemoteTurns) ?? (() => {})];
   updateBadge();
   return () => { offs.forEach((off) => off()); for (const n of live.keys()) n.close(); live.clear(); };
 }
@@ -369,4 +398,9 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
 export const REMOTE_STARTUP_SILENCE_MS = 30_000;
 /** How long after a turn's end its transcript may still say that it was for the person; later, the notice would be about the past. */
 const TURN_READ_MS = 30_000;
+const TURN_FINISHED = 'Turn finished';
+/** Whether another machine's session finished a turn between two of its words: one seen running, or a whole one since. */
+const turnEnded = (was: SummaryParts | null, { turn }: SummaryParts): boolean =>
+  was?.turn != null && turn?.phase === 'idle' && turn.endedAt !== null && turn.endedAt !== was.turn.endedAt
+  && (was.turn.phase === 'working' || was.turn.phase === 'waiting' || (turn.startedAt !== null && turn.startedAt !== was.turn.startedAt));
 const unavailable = (reason: string) => `notifier: OS notifications unavailable (${reason}); using dock bounce and toasts`;

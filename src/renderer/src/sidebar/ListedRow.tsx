@@ -7,9 +7,10 @@ import { MachineChip } from '../app/MachineChip';
 import { greyWords, useMachineMark } from '../app/machine-mark';
 import { readable, useWhileShown } from '../app/shown';
 import { remoteOpenerFor } from '../sessions/remote-openers';
+import { digestOf } from '../sessions/told'; // RW10 G3
 import { useSessions } from '../stores/sessions';
 import { useListing } from '../triage/use-places';
-import { formatAge, listedTitle } from './derive';
+import { listedAge, listedTitle } from './derive';
 import { LISTED_DRAG_TYPE } from './drop';
 import { ListedHoverCard } from './HoverCard';
 import { openRow } from './open-row';
@@ -23,6 +24,8 @@ const DRAG = { type: LISTED_DRAG_TYPE, effect: 'move' } as const;
 
 export function ListedRow({ id, ...row }: RowProps) {
   const listed = useWhileShown(sessionsStore, (s) => s.listed.get(id));
+  const digest = useWhileShown(sessionsStore, (s) => digestOf(s, id)); // RW10 G3
+  const told = useWhileShown(sessionsStore, (s) => s.told.get(id));
   const waits = useListing(id)?.placed.place === 'attention';
   const machine = useMachineMark(id);
   const owners = useOwnersLabel(id);
@@ -31,7 +34,6 @@ export function ListedRow({ id, ...row }: RowProps) {
   const [card, setCard] = useState(false);
   if (listed === undefined) return null;
   const title = listedTitle(listed);
-  const issued = Date.parse(listed.issued);
   return (
     <RowShell
       {...row}
@@ -40,7 +42,7 @@ export function ListedRow({ id, ...row }: RowProps) {
       title={title}
       offline={machine.offline ? greyWords(machine) : null}
       drag={DRAG}
-      age={(now) => (Number.isFinite(issued) ? formatAge(now - issued) : null)}
+      age={(now) => (Number.isNaN(Date.parse(listed.issued)) && told === undefined ? null : listedAge(listed, digest, told, now, machine.offline))}
       onOpen={(how) => {
         if (openRow(id, how)) return;
         tree.onPick(id);
