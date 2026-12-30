@@ -23,6 +23,7 @@ import { useSheets } from '../stores/sheet';
 import { useTranscriptStore } from '../stores/transcript';
 import { useFiles } from '../tools/code/files/store';
 import { useViewer } from '../tools/code/viewer/viewer-store';
+import { endFarOf } from '../transcript/far/go';
 import { accessGone, machineGone } from './access';
 import { forgetSavedCopies } from './saved-copy';
 
@@ -38,6 +39,7 @@ function forget(prefix: string, machine: MachineRef, of: (appSessionId: AppSessi
   const transcripts = useTranscriptStore.getState();
   for (const key of Object.keys(transcripts.entries)) if (of(key.split(':')[0] as AppSessionId)) transcripts.drop(key); // a session's own, and its agents' (`<address>:<agent>`)
   forgetSavedCopies(of); // RW5
+  endFarOf(of, (at) => there(at as MachineRef)); // RW10: a far window's content is under a key of its own
   shell.sessions.getState().forgetSessions(machine, of);
   shell.attention.getState().forgetSessions(of);
   forgetSideQuestions(of);

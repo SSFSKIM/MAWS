@@ -14,13 +14,13 @@ import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
 import { machineName } from '../../stores/org-projects';
 import { useSessions } from '../../stores/sessions';
-import { conversationsInView } from '../../stores/spaces';
+import { conversationsInView, heldTabs, type Held } from '../../stores/spaces';
 import { useTranscriptStore } from '../../stores/transcript';
 import { cellId } from '../model/keys';
 import type { CellId, TurnId } from '../model/rows';
 import { historyHost, type HistoryAsk, type HistoryHeard } from './ask';
 import { FAR, noPlaceWords, type NoPlace } from './copy';
-import { leaveFar, openFar, openFarAgent, setFar } from './store';
+import { endFar, leaveFar, openFar, openFarAgent, setFar, useFar } from './store';
 import { FarWindow } from './window';
 
 export interface WayTo {
@@ -127,6 +127,27 @@ export function stopGoing(tab: AppSessionId): void {
   going.get(tab)?.stop();
 }
 
+/** What a tab's far window and its way to a place hold goes: of the tabs named, or of a window on a machine named. */
+export function endFarOf(tabs: (tab: AppSessionId) => boolean, machine: (machine: string) => boolean = () => false): void {
+  const { tabs: far } = useFar.getState();
+  for (const tab of new Set([...Object.keys(far), ...going.keys()] as AppSessionId[])) {
+    const on = far[tab]?.open?.window.machine;
+    if (!tabs(tab) && (on === undefined || !machine(on))) continue;
+    stopGoing(tab);
+    endFar(tab);
+  }
+}
+
+// A tab ends when no space keeps it any more: a guest closed in the last one that had it, or its session removed. One that
+// isn't shown, or moves between places, keeps its window, as a session's own space keeps its chat
+const tabsOf = (state: Held) => new Set(heldTabs(state).flatMap(({ tab }) => (tab.kind === 'session' ? [tab.appSessionId] : [])));
+useLayout.subscribe((state, before) => {
+  if (going.size === 0 && Object.keys(useFar.getState().tabs).length === 0) return;
+  if (state.main === before.main && state.spaces === before.spaces && state.panelBySession === before.panelBySession && state.panelHome === before.panelHome && state.panelPinned === before.panelPinned) return;
+  const [was, now] = [tabsOf(before), tabsOf(state)];
+  endFarOf((tab) => was.has(tab) && !now.has(tab));
+});
+
 export function goToPlace(way: WayTo): Promise<Arrival> {
   const { tab } = way;
   stopGoing(tab);
@@ -232,6 +253,7 @@ async function look(way: WayTo, ended: AbortController, alone: () => void): Prom
   }
   if (heard.is === 'unread') return walk();
   if (heard.is === 'gone') return say(heard.why, way.machine);
+  if (heard.is === 'no-maws') return say('no-maws', way.machine);
   return say(movedOn() ? 'moved-on' : 'unavailable', way.machine);
 }
 
