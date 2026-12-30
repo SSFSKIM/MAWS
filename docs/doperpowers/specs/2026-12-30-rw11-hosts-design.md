@@ -77,7 +77,8 @@ What stays and what goes, here and there:
 
 | | Re-enrolled (same ref, new key) | Removed |
 |---|---|---|
-| Kept conversations, waiting words, unsaved edits | go, with a word where words of the person's go | go |
+| Kept conversations, waiting messages | go, with a word where a message of the person's goes | go, likewise |
+| Unsaved edits and drafts | stay as text, never saved or sent by themselves; a save is checked as after any reopening | stay as text until the person discards them, or as they end today |
 | X12's last answer, remembered questions | go | go |
 | Tabs, the folder's row | stay as places; a folder must be opened again (X7) | go |
 | A page's storage | goes (F5) | goes |
@@ -152,7 +153,7 @@ This document had its one architectural review on 30 December: ten findings, all
 |---|---|---|---|---|---|
 | H1 | spec | — | — | not-dispatched | The page waits for q13 and q14 |
 | H2 | direct | — | — | not-dispatched | H1's X12, H3's attempt; q15 for other software |
-| H3 | spec | — | — | not-dispatched | |
+| H3 | spec | `fd0423dc11` | `rw11-h3` | in-flight | The attempt lands first |
 | H5 | spec | — | — | not-dispatched | H1's X12, H3; q15 |
 | H4 | direct | — | — | not-dispatched | H1–H3, H5 |
 
