@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import { genesis, memberId, newDevice, successor } from '../../../../test/endpoint/org-fixtures';
 import { heldOrgSession, watchedView, type SignedIn } from '../../org/session';
-import { createRemoteSource, reachAddresses, rosterOf } from './source';
+import { createRemoteSource, reachAddresses, ownsItself, rosterOf } from './source';
 
 const dirs: string[] = [];
 const closers: Array<() => void> = [];
@@ -73,11 +73,26 @@ describe('the roster', () => {
     const o = await org();
     expect(await rosterOf(await signedIn(o), o.LOCAL, new Date())).toEqual(
       [
-        { ref: o.MINI, name: 'mini', owner: true },
-        { ref: o.LIVE, name: 'vm-one', owner: true },
+        { ref: o.MINI, name: 'mini', owner: true, mine: true },
+        { ref: o.LIVE, name: 'vm-one', owner: true, mine: true },
       ].sort((a, b) => a.ref.localeCompare(b.ref)),
     );
     expect(await rosterOf(null, o.LOCAL, new Date())).toEqual([]);
+  });
+
+  // RW10 G11: what is private to a machine's owner is no administrator's
+  it('tells one’s own machine from one that the organization owns, by the state as it is held at that moment', async () => {
+    const o = await org();
+    const held = await signedIn(o);
+    const session = heldOrgSession(held);
+    expect(await ownsItself(session, o.MINI)).toBe(true);
+    expect(await ownsItself(session, o.LIVE)).toBe(true);
+    const next = await successor(o.head, [o.a1], (s) => void (s.machines.find(({ ref: each }) => each === o.MINI)!.owners = 'org'));
+    await held.view.advance([next], []);
+    expect(await ownsItself(session, o.MINI)).toBe(false);
+    expect((await rosterOf(held, o.LOCAL, new Date())).find((each) => each.ref === o.MINI)).toEqual({ ref: o.MINI, name: 'mini', owner: true });
+    session.set(null);
+    expect(await ownsItself(session, o.LIVE)).toBe(false);
   });
 
   it('is recomputed at each change of the session, renames included, and empty signed out', async () => {
@@ -171,7 +186,7 @@ describe('the roster', () => {
     closers.push(() => source.close());
     await until(() => source.machines().some((m) => m.ref === o.LIVE));
     await until(() => !source.machines().some((m) => m.ref === o.LIVE));
-    expect(source.machines()).toEqual([{ ref: o.MINI, name: 'mini', owner: true }]);
+    expect(source.machines()).toEqual([{ ref: o.MINI, name: 'mini', owner: true, mine: true }]);
   });
 });
 

@@ -4,14 +4,15 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
+import { keyId, signRecord, SIGNING_DOMAINS, type ByteDuplex, type Grant } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { lookAt } from '../../src/engine-host/customization/look';
 import { CustomizedSchema, MACHINE_CUSTOMIZED_CALL, type LookInput } from '../../src/shared/customized/contract';
 import { ENGINE_LOOK_CAPABILITY } from '../../src/shared/host/socket-protocol';
+import { dialDirect } from './carriers';
 import { fakeServices } from './fake-services';
 import { iso, successor } from './org-fixtures';
-import { makeOrg, openRemote, ORG, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
+import { makeOrg, openRemote, ORG, sleep, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -51,7 +52,7 @@ async function machine(options: StartOptions = {}, before: () => void | Promise<
     engine: { subagentModel: null, binaryPath: null, memoryBudget: { enabled: true }, memoryBudgetMiB: 4096, launchProfile: { hooks: 'user', plugins: { off: [] } }, mcpServers: [{ name: 'own', type: 'http', url: 'https://own.test/PLANTED-own', headers: {} }] },
     permissions: { autoFallback: 'ask' }, sessions: { archiveInactiveDays: 7 }, supervisor: { idleExitMinutes: null }, mods: { toHuman: { enabled: true } }, gateway: { relayUnreachable: 'direct' },
   } }));
-  return { f, asked: () => looked };
+  return { f, home, asked: () => looked };
 }
 async function call(r: Remote, input: unknown): Promise<Msg> {
   const id = `c${r.inbox.length}-${Math.random().toString(36).slice(2, 8)}`;
@@ -68,7 +69,7 @@ it('a member owner reads it, and no secret is in what goes or in what is written
   expect(said.look.connectors.rows).toMatchObject([{ id: 'linear', host: 'mcp.linear.test', headers: [{ name: 'X-Team' }] }]);
   expect(said.look.settings.variables).toMatchObject([{ key: 'A_TOKEN' }]);
   expect(said.maws).toMatchObject({ read: true, connectors: [{ id: 'own', host: 'own.test' }] });
-  expect(said.maws.rows).toContainEqual({ key: 'archiveDays', value: 7, compared: true });
+  expect(said.maws.rows).toContainEqual({ key: 'archiveDays', value: 7, mark: expect.any(String), compared: true });
   expect(JSON.stringify(a.inbox)).not.toContain('PLANTED');
   expect(f.services.lines.join('\\n')).not.toMatch(/PLANTED|cccccc/);
 });
@@ -95,6 +96,35 @@ it('one who stops being an owner while it is read hears only that', async () => 
   };
   expect(code(await call(b, INPUT))).toBe('owners-only');
   expect(JSON.stringify(b.inbox)).not.toContain('linear');
+});
+
+it('one who stops being an owner while an answer waits for its turn on the channel doesn’t get it', async () => {
+  const { f, asked, home } = await machine({ owners: [org.A, org.B] });
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: Object.fromEntries(Array.from({ length: 1000 }, (_, at) => [`server-${at}-${'x'.repeat(200)}`, { command: 'uvx' }])) }));
+  // the first answer fills the paced window, and nothing is acknowledged until the ownership is gone
+  const pending: (() => void)[] = [];
+  let hold = false;
+  const dial = async (): Promise<ByteDuplex> => {
+    const io = await dialDirect(`ws://127.0.0.1:${f.port()}`);
+    return {
+      send: (bytes) => io.send(bytes), close: (reason) => io.close(reason), onClose: (gone) => io.onClose?.(gone),
+      onBytes: (read) => io.onBytes((bytes) => (hold ? pending.push(() => read(bytes)) : read(bytes))),
+    };
+  };
+  const b = await openRemote(f, org.b1, org.B, { capabilities: ['rl2.paced'], dial });
+  const looks = () => asked().filter((name) => name === 'customization.look').length;
+  hold = true;
+  const first = call(b, INPUT);
+  await until(() => looks() === 1 && pending.length >= 2, 'the first answer is under way');
+  const next = call(b, INPUT);
+  await until(() => looks() === 2, 'the second one is read');
+  await sleep(50); // and handed to the channel
+  f.chain.push(await successor(f.chain.at(-1)!, [org.a1], (s) => void (s.machines[0]!.owners = [org.A])));
+  await openRemote(f, org.a1, org.A); // brings the head
+  hold = false;
+  for (const read of pending) read();
+  expect(code(await first)).toBe('ok');
+  expect(code(await next)).toBe('unavailable');
 });
 
 it('a key is as long as it must be, and an engine host that can’t say it is asked for nothing', async () => {

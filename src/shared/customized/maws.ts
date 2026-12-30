@@ -8,8 +8,8 @@ import { plainText } from './plain';
 
 export function mawsOf({ settings: s, defaultRoute, mawsTools }: CommandOutput<'machineSettings.get'>, mark: Marks): Customized['maws'] {
   const row = (key: string, value: MawsRow['value'] | null | undefined, compared = true): MawsRow[] => {
-    const said = typeof value === 'string' ? plainText(value) : value;
-    return said === undefined || said === null ? [] : [{ key, value: said, compared }];
+    if (value === undefined || value === null) return [];
+    return [{ key, value: typeof value === 'string' ? plainText(value) : value, mark: mark(['maws', key], value), compared }];
   };
   const { launchProfile } = s.engine;
   return {

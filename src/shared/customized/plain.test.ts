@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdsKeyForm, hostOf, isKeyFile, mayHoldKey, plainAddress, plainSetting, plainText, programOf, scriptOf } from './plain';
+import { holdsKeyForm, hostOf, isKeyFile, mayHoldKey, plainAddress, plainEntry, plainSetting, plainText, programOf, scriptOf } from './plain';
 
 describe('what may hold a key', () => {
   it.each([
@@ -11,6 +11,23 @@ describe('what may hold a key', () => {
     expect(plainText('a b')).toBe('a b');
     expect(plainText('a\u0007b')).toBeNull();
     expect(plainText('ab '.repeat(80))).toBeNull();
+  });
+});
+
+describe('an entry of a list', () => {
+  const rules = (texts: string[]) => texts.filter((text) => plainEntry('permissions.allow', text) === null);
+  it('is said in the forms that have no room for a key', () => {
+    expect(rules(['WebSearch', 'Bash', 'Bash(git push *)', 'Bash(pnpm test:*)', 'Bash(python3 -m http.server *)', 'Bash(ls -la)', 'Read(~/code/**)', 'Edit(/docs/2026-12-30-tides.md)', 'WebFetch(domain:docs.example.test)', 'WebFetch(domain:*.example.test)', 'mcp__linear__create_issue', 'mcp__linear__*', 'Skill(skill-reviewer)', 'Agent(reviewer)']))
+      .toEqual(['Bash(python3 -m http.server *)']); // what follows an option may be its value
+    expect(plainEntry('permissions.additionalDirectories', '~/My Projects/tide-tables')).toBe('~/My Projects/tide-tables');
+    expect(plainEntry('sandbox.network.allowedDomains', '*.example.test:443')).toBe('*.example.test:443');
+    expect(plainEntry('sandbox.excludedCommands', 'docker *')).toBe('docker *');
+  });
+  it('and in no other', () => {
+    const texts = ['Bash(curl https://service.test/run?key=short)', 'Bash(curl -u account:short https://service.test)', 'Bash(mysql -pshort db)', 'Bash(redis-cli -a short)', 'Bash(KEY=short ./run)', 'Bash(curl -H "X-Key: short" *)', 'Bash(vault login s.1hort)', 'WebFetch(https://service.test/?k=short)', 'WebFetch(domain:service.test/short?x)', 'Bash(echo "short" | x)', 'Read(~/code/$KEY)'];
+    expect(rules(texts)).toEqual(texts);
+    expect(plainEntry('sandbox.network.allowedDomains', 'user:pw@service.test')).toBeNull();
+    expect(plainEntry('claudeMdExcludes', 'a=b')).toBeNull();
   });
 });
 
@@ -59,5 +76,6 @@ it('knows the files that hold keys', () => {
   for (const path of ['.env', 'a/.env.local', 'server.pem', 'keys/id_ed25519', 'credentials.json', 'token.txt', 'client_secret.json']) expect(isKeyFile(path), path).toBe(true);
   for (const path of ['.env.example', 'SKILL.md', 'tokens.css', 'keyboard.md', 'scripts/place.py']) expect(isKeyFile(path), path).toBe(false);
   expect(holdsKeyForm('const token = read();')).toBe(false);
-  expect(holdsKeyForm('KEY = "ghp_abcdefghijkl"')).toBe(true);
+  for (const words of ['Use skill-reviewer or sk-learn-something-long.', 'Clone ssh://git@host.test/x.git', 'an `sk-…` key', 'npm-run-all']) expect(holdsKeyForm(words), words).toBe(false);
+  for (const key of [`ghp_${'aB1'.repeat(12)}`, `sk-ant-api03-${'aB1'.repeat(12)}`, 'postgres://me:pw@db.test/x', '-----BEGIN PRIVATE KEY-----']) expect(holdsKeyForm(`KEY = "${key}"`), key).toBe(true);
 });

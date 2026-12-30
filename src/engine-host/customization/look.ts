@@ -7,7 +7,8 @@
 // where it stays in the home, or in Claude's folder where the person moved that out of it, and nothing in a protected folder
 // of macOS is touched, not even to look. What lies elsewhere is told as that.
 //
-// Paths of this home are written `~` before they are marked: the same setup in two homes is the same.
+// Paths of this home are written `~` before they are marked: the same setup in two homes is the same. An address and a
+// header's value are nobody's paths, and are marked as they are.
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, readlink } from 'node:fs/promises';
@@ -16,7 +17,7 @@ import { delimiter, isAbsolute, join, relative } from 'node:path';
 import { connectorRow } from '@shared/customized/connector';
 import { LOOK_BOUNDS, type InstructionKind, type Look, type LookFile, type LookInput, type Runs, type UNTOLD } from '@shared/customized/contract';
 import { marksUnder, type Marks } from '@shared/customized/marks';
-import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, LIST_SETTINGS, namesPath, NESTED_SETTINGS, NOT_THE_PERSONS, OTHER_SETTINGS, plainAddress, plainSetting, plainText, programOf, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
+import { firstWord, GLOBAL_SETTINGS, holdsKeyForm, hostOf, isKeyFile, LIST_SETTINGS, namesPath, NESTED_SETTINGS, NOT_THE_PERSONS, OTHER_SETTINGS, plainAddress, plainEntry, plainSetting, plainText, programOf, RUN_SETTINGS, scriptOf } from '@shared/customized/plain';
 import type { HostOn } from '@shared/host/runtime';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { ManifestItemRef, PluginManifestView } from '@shared/ipc/schema/plugins';
@@ -53,12 +54,12 @@ class Looking {
   private readonly homely: RegExp;
   constructor(readonly home: string, readonly root: string /* Claude's folder, resolved */, readonly named: string /* as it is written */, readonly env: Record<string, string>, readonly mark: Marks, platform: NodeJS.Platform) {
     this.where = { home, platform };
-    this.homely = new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[/:;"'\\s,)])`, 'g');
+    this.homely = new RegExp(`(?<![\\w.%~/-])${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[/:;"'\\s,)])`, 'g');
   }
 
   /** The same value with this home written `~`. */
   tilde<T>(value: T): T {
-    if (typeof value === 'string') return value.replace(this.homely, '~') as T;
+    if (typeof value === 'string') return (/^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : value.replace(this.homely, '~')) as T;
     if (Array.isArray(value)) return value.map((each) => this.tilde(each as unknown)) as T;
     const map = record(value);
     return (map === null ? value : Object.fromEntries(Object.entries(map).map(([key, each]) => [this.tilde(key), this.tilde(each)]))) as T;
@@ -113,27 +114,35 @@ class Looking {
     } catch { return 'unread'; } finally { await handle.close(); }
   }
 
-  /** Everything below a folder, in the order of its paths. A link in it isn't followed: it is what it says. */
+  /** Everything below a folder, in the order of its paths, with what a link in it leads to; one that can't be followed leaves the whole of it untold. */
   async files(real: string, place: readonly string[]): Promise<LookFile[] | Why> {
     const found: LookFile[] = [];
     let size = 0;
-    const below = async (folder: string, depth: number): Promise<Why | null> => {
+    const below = async (folder: string, named: string, depth: number, inside: readonly string[]): Promise<Why | null> => {
       if (depth > FILES_BOUND.depth) return 'too-large';
       let entries;
       try { entries = await readdir(folder, { withFileTypes: true }); } catch { return 'unread'; }
       for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
         if (NOT_THE_PERSONS.has(entry.name)) continue;
         const at = join(folder, entry.name);
-        const path = relative(real, at);
+        const path = named === '' ? entry.name : `${named}/${entry.name}`;
         if (path.length > 1024 || found.length >= Math.min(LOOK_BOUNDS.files, this.many)) return 'too-large';
-        if (entry.isDirectory()) { const why = await below(at, depth + 1); if (why !== null) return why; continue; }
+        let to = at;
+        let folderToo = entry.isDirectory();
         if (entry.isSymbolicLink()) {
-          const [to, info] = await Promise.all([readlink(at), lstat(at)]);
-          found.push({ path, size: 0, at: Math.trunc(info.mtimeMs), mark: this.mark([...place, path], ['link', this.tilde(to)]) });
-          continue;
-        }
-        if (!entry.isFile()) continue;
-        const file = await this.file(at, path, place);
+          const leads = await this.place(at, true);
+          if (leads === null) continue; // gone meanwhile
+          if (typeof leads === 'string') return leads;
+          if (inside.includes(leads.real)) { // into itself
+            const [says, info] = await Promise.all([readlink(at), lstat(at)]);
+            found.push({ path, size: 0, at: Math.trunc(info.mtimeMs), mark: this.mark([...place, path], ['link', this.tilde(says)]) });
+            continue;
+          }
+          to = leads.real;
+          folderToo = (await lstat(to)).isDirectory();
+        } else if (!folderToo && !entry.isFile()) continue;
+        if (folderToo) { const why = await below(to, path, depth + 1, [...inside, to]); if (why !== null) return why; continue; }
+        const file = await this.file(to, path, place);
         if (typeof file === 'string') return file;
         size += file.size;
         if (size > FILES_BOUND.skill) return 'too-large';
@@ -141,7 +150,7 @@ class Looking {
       }
       return null;
     };
-    const why = await below(real, 0);
+    const why = await below(real, '', 0, [real]);
     if (why === null) this.many -= found.length;
     return why ?? found;
   }
@@ -159,6 +168,13 @@ class Looking {
   }
 }
 
+/** What a skill says of itself in its head, where that may be said. */
+function aboutOf(text: string): string | null {
+  const head = /^---\r?\n(.*?)\r?\n---/s.exec(text)?.[1];
+  const said = head === undefined ? undefined : /^description:[ \t]*(\S.*?)[ \t]*$/m.exec(head)?.[1]?.replace(/^(["'])(.*)\1$/, '$2');
+  return said === undefined || /^[>|]/.test(said) ? null : plainText(said, 400);
+}
+
 async function skills(l: Looking): Promise<Kind<'skills'>> {
   const folder = await l.place(join(l.root, 'skills'));
   if (folder === null) return { read: true, rows: [] };
@@ -169,9 +185,11 @@ async function skills(l: Looking): Promise<Kind<'skills'>> {
     const at = await l.place(join(folder.real, entry.name));
     if (at === null) continue;
     if (typeof at === 'string') { rows.push({ id: entry.name, files: null, why: at }); continue; }
-    if ((await l.place(join(at.real, 'SKILL.md'), true)) === null) continue; // a folder of something else
-    const files = await l.files(at.real, ['skill', entry.name]);
-    rows.push(typeof files === 'string' ? { id: entry.name, files: null, why: files } : { id: entry.name, files });
+    const words = await l.words(join(at.real, 'SKILL.md'));
+    if (words === null) continue; // a folder of something else
+    const files = typeof words === 'string' ? words : await l.files(at.real, ['skill', entry.name]);
+    const about = typeof words === 'string' ? null : aboutOf(words.text);
+    rows.push({ id: entry.name, ...(about !== null && { about }), ...(typeof files === 'string' ? { files: null, why: files } : { files }) });
   }
   return { read: rows.length <= LOOK_BOUNDS.rows, rows: byId(rows) };
 }
@@ -211,13 +229,14 @@ async function connectors(l: Looking, global: Record<string, unknown> | null): P
   for (const [id, value] of Object.entries(servers)) {
     const entry = record(value);
     if (entry === null || !named(id)) { read = false; continue; }
-    const row = connectorRow('connector', id, l.tilde(entry), l.mark);
+    const row = connectorRow('connector', id, { ...l.tilde(entry), ...(entry.headers !== undefined && { headers: entry.headers }) }, l.mark);
     rows.push(typeof entry.command === 'string' && row.transport === 'stdio' ? { ...row, found: await l.has(entry.command) } : row);
   }
   return { read: read && rows.length <= LOOK_BOUNDS.rows, rows: byId(rows) };
 }
 
-async function settings(l: Looking, own: Record<string, unknown>, global: Record<string, unknown>): Promise<Omit<Look['settings'], 'read'>> {
+/** `read` false: there are more than are told. */
+async function settings(l: Looking, own: Record<string, unknown>, global: Record<string, unknown>): Promise<Look['settings']> {
   const values: Look['settings']['values'] = [];
   const entries: Look['settings']['entries'] = [];
   const runs: Look['settings']['runs'] = [];
@@ -231,7 +250,7 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
     const file = script === null || at === null || typeof at === 'string' ? null : await l.file(at.real, script, ['script']);
     runs.push({
       key, on, program, ...(program !== null && namesPath(command!) && { byPath: true as const }), found: program === null ? null : await l.has(firstWord(command!)!),
-      script, file: typeof file === 'string' ? null : file, mark: l.mark(['run', key, on ?? ''], l.tilde(value)),
+      script, file: typeof file === 'string' ? null : file, ...(typeof at === 'string' ? { why: at } : typeof file === 'string' && { why: file }), mark: l.mark(['run', key, on ?? ''], l.tilde(value)),
     });
   };
   const setting = async (key: string, value: unknown): Promise<void> => {
@@ -239,7 +258,7 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
     const map = NESTED_SETTINGS.has(key) ? record(value) : null;
     if (map !== null) { for (const [part, each] of Object.entries(map)) await setting(`${key}.${part}`, each); return; }
     if (LIST_SETTINGS.has(key) && Array.isArray(value)) {
-      for (const entry of new Set(l.tilde(value).map((each) => (typeof each === 'string' ? each : JSON.stringify(each))))) entries.push({ key, entry: plainText(entry), mark: l.mark(['entry', key], entry) });
+      for (const entry of new Set(l.tilde(value).map((each) => (typeof each === 'string' ? each : JSON.stringify(each))))) entries.push({ key, entry: plainEntry(key, entry), mark: l.mark(['entry', key], entry) });
       return;
     }
     if (RUN_SETTINGS.has(key)) return run(key, null, value);
@@ -257,11 +276,11 @@ async function settings(l: Looking, own: Record<string, unknown>, global: Record
   }
   for (const [name, value] of Object.entries(record(own.env) ?? {})) if (named(name)) variables.push({ key: name, mark: l.mark(['variable', name], l.tilde(value)) });
   const order = <T extends { key: string; mark: string }>(rows: T[]): T[] => rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, LOOK_BOUNDS.rows);
-  return { values: order(values), entries: order(entries), runs: order(runs), variables: order(variables) };
+  return { read: [values, entries, runs, variables].every(({ length }) => length <= LOOK_BOUNDS.rows), values: order(values), entries: order(entries), runs: order(runs), variables: order(variables) };
 }
 
 const OF_THE_ACCOUNT = /@(?:builtin|synced|session|skills-dir|inline)$/; // Claude Code's own, those of the claude.ai account, and those read as skills
-async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<string, unknown>): Promise<Kind<'plugins'>> {
+async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<string, unknown> | null): Promise<Kind<'plugins'>> {
   const listed = (await deps.plugins(cwd)).filter((row) => row.scope === 'user' && !OF_THE_ACCOUNT.test(row.id) && named(row.id));
   const items = listed.slice(0, 256).map((row): ManifestItemRef => ({ kind: 'installation', id: row.id, scope: row.scope, projectPath: row.projectPath }));
   const views = await deps.manifests(cwd, items).catch(() => []);
@@ -271,12 +290,12 @@ async function plugins(l: Looking, deps: LookDeps, cwd: string, own: Record<stri
     const { hooks, hookModules, mcpServers, mcpBundles, monitors } = view.components;
     return [...(hooks.length > 0 ? (['hooks'] as const) : []), ...(mcpServers.length + mcpBundles > 0 ? (['servers'] as const) : []), ...(monitors.length > 0 ? (['monitors'] as const) : []), ...(hookModules > 0 ? (['mods'] as const) : [])];
   };
-  const configs = record(own.pluginConfigs) ?? {};
+  const configs = record(own?.pluginConfigs) ?? {};
   return {
     read: listed.length <= LOOK_BOUNDS.rows,
     rows: byId(listed.map((row, at) => ({
       id: row.id, version: (row.readFromFolder === null ? row.version : (row.folderVersion ?? row.version))?.slice(0, LOOK_BOUNDS.name) ?? null, on: row.enabled, faulty: row.errors.length > 0, runs: runsOf(at),
-      set: Object.entries(record(record(configs[row.id])?.options) ?? {}).filter(([name]) => named(name)).map(([name, value]) => ({ name, mark: l.mark(['plugin', row.id, name], l.tilde(value)) })),
+      set: own === null ? null : Object.entries(record(record(configs[row.id])?.options) ?? {}).filter(([name]) => named(name)).map(([name, value]) => ({ name, mark: l.mark(['plugin', row.id, name], l.tilde(value)) })),
     }))),
   };
 }
@@ -330,12 +349,12 @@ export async function lookAt({ key, programs }: LookInput, deps: LookDeps): Prom
     kind(instructions(l), NONE),
     global === null ? NONE : kind(connectors(l, global.value), NONE),
     own === null ? null : kind(settings(l, own.value ?? {}, global?.value ?? {}), null),
-    kind(plugins(l, deps, cwd, own?.value ?? {}), NONE),
+    kind(plugins(l, deps, cwd, own === null ? null : (own.value ?? {})), NONE),
     kind(marketplaces(l, deps, cwd), NONE),
   ]);
   return {
     folder: written, plugins: pluginRows, marketplaces: marketplaceRows, skills: skillRows, instructions: instructionRows, connectors: connectorRows,
-    settings: settingRows === null ? nothing.settings : { read: global !== null, ...settingRows }, has,
+    settings: settingRows === null ? nothing.settings : { ...settingRows, read: settingRows.read && global !== null }, has,
   };
 }
 

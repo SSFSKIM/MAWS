@@ -4,7 +4,15 @@
 // costs a value on the page, never a secret.
 
 const KEY_WORDS = /(?:authori[sz]ation|bearer|basic|passw(?:or)?d|passwd|secret|token|credential|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|session[-_ ]?id|cookie|signature)["']?\s*[:= ]\s*["']?[^\s"']/i;
-const KEY_FORMS = /(?:^|[^A-Za-z0-9])(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|glpat|npm|pypi|xox[abeoprs]|hf|AKIA|ASIA|AIza|ya29|eyJ)[-_]?[A-Za-z0-9_-]{8,}/;
+const KEY_FORMS = /(?:^|[^A-Za-z0-9])(?:(?:sk|pk|rk|ghp|gho|ghs|ghu|ghr|github_pat|glpat|npm|pypi|xox[abeoprs]|hf)[-_]|AKIA|ASIA|AIza|ya29|eyJ)[A-Za-z0-9_-]{8,}/;
+/** The same as they are given out, whole. A file's words may name a thing `sk-something`, so nothing less counts in one. */
+const WHOLE_KEYS = new RegExp(`(?:^|[^A-Za-z0-9])(?:${[
+  String.raw`sk-(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}`, String.raw`(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}`, String.raw`gh[posur]_[A-Za-z0-9]{30,}`, String.raw`github_pat_\w{30,}`,
+  String.raw`glpat-(?=[\w-]*\d)[\w-]{16,}`, String.raw`npm_[A-Za-z0-9]{30,}`, String.raw`pypi-[\w-]{40,}`, String.raw`xox[abeoprs]-(?=[\w-]*\d)[\w-]{16,}`, String.raw`hf_[A-Za-z0-9]{30,}`,
+  String.raw`(?:AKIA|ASIA)[A-Z0-9]{16}`, String.raw`AIza[\w-]{30,}`, String.raw`ya29\.[\w-]{20,}`, String.raw`eyJ[\w-]{10,}\.[\w-]{10,}`,
+].join('|')})`);
+/** A name with its password in an address, not the bare name of `ssh://git@…`. */
+const USER_WITH_PASSWORD = /[a-z][a-z\d+.-]*:\/\/[^/\s?#:@]*:[^/\s?#@]+@/i;
 const USER_INFO = /[a-z][a-z\d+.-]*:\/\/[^/\s?#]*@/i;
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*(?:PRIVATE KEY|CERTIFICATE)/;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -17,6 +25,31 @@ export const mayHoldKey = (text: string): boolean =>
 
 /** `text` as it may be said, or null. */
 export const plainText = (text: string, max = 200): string | null => (text.length <= max && !/\p{Cc}/u.test(text) && !mayHoldKey(text) ? text : null);
+
+/** One entry of a list setting as it may be said, or null: only in a form that has no room for a key, whatever Claude Code takes. */
+export function plainEntry(key: string, entry: string): string | null {
+  const shaped = key.startsWith('permissions.') && key !== 'permissions.additionalDirectories' ? plainRule(entry)
+    : key === 'sandbox.excludedCommands' ? plainCommand(entry)
+      : key.endsWith('Domains') || key === 'sandbox.network.allowMachLookup' ? HOSTS.test(entry)
+        : PATHS.test(entry);
+  return shaped ? plainText(entry) : null;
+}
+const HOSTS = /^(?:\*|(?:\*\.)?[\w-]+(?:\.[\w*-]+)*)(?::(?:\d{1,5}|\*))?$/;
+const PATHS = /^[\p{L}\p{N} _.*/~@+,()-]+$/u;
+/** A command and what it is asked to do, in words: no option that could be followed by its value, no assignment, no address. */
+const plainCommand = (command: string): boolean => {
+  const [program, ...words] = command.trim().replace(/:\*$/, ' *').split(/\s+/);
+  return program !== undefined && /^[\w@.+~/*-]+$/.test(program)
+    && words.every((word, at) => word === '*' || /^(?:-[A-Za-z]{1,2}|--[a-z][a-z-]*)$/.test(word) ? true : /^[\p{L}_.*/~-]+$/u.test(word) && !(words[at - 1] ?? '').startsWith('-'));
+};
+/** `Tool`, `Tool(…)`: what is in the brackets by which tool it is. */
+function plainRule(rule: string): boolean {
+  const [, tool, what] = /^([\w*-]+)(?:\((.*)\))?$/s.exec(rule) ?? [];
+  if (tool === undefined || what === undefined) return tool !== undefined;
+  if (tool === 'Bash' || tool === 'PowerShell') return plainCommand(what);
+  if (tool === 'WebFetch') return what.startsWith('domain:') && HOSTS.test(what.slice('domain:'.length));
+  return /^[\p{L}\p{N}_.*/~@+:-]+$/u.test(what); // a path, a skill or an agent by its name
+}
 
 /** Where an address leads: its host, and nothing else of it. Null for one that isn't an address or takes its host from a variable. */
 export function hostOf(address: string): string | null {
@@ -106,6 +139,6 @@ const KEY_FILES = /^(?:\.env(?!\.(?:example|sample|template)$)(?:\..+)?|\.netrc|
 /** A file that by its name is there to hold a key. */
 export const isKeyFile = (path: string): boolean => KEY_FILES.test(baseName(path));
 /** The forms of a key that stand out in any text. A file's words may speak of tokens at length, so only these count in one. */
-export const holdsKeyForm = (text: string): boolean => KEY_FORMS.test(text) || PRIVATE_KEY.test(text) || USER_INFO.test(text);
+export const holdsKeyForm = (text: string): boolean => WHOLE_KEYS.test(text) || PRIVATE_KEY.test(text) || USER_WITH_PASSWORD.test(text);
 /** What programs make beside a person's files, and never a difference. */
 export const NOT_THE_PERSONS: ReadonlySet<string> = new Set(['node_modules', '__pycache__', '.git', '.DS_Store', '.venv', 'venv', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.trash']);
