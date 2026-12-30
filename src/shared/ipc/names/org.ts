@@ -23,6 +23,8 @@ export const commands = [
   'org.pair.approve',
   'org.pair.cancel',
   'org.enroll.start',
+  'org.enroll.end',
+  'org.enroll.effect',
   'org.enroll.approve',
   'org.enroll.cancel',
   'org.drop.retry',

@@ -176,4 +176,7 @@ export const ENDPOINT_CAPABILITIES = [
   // parts are, as the machine's `machine` feed and in answer to `machine.check`. A device asks neither unless its `h2`
   // listed it.
   'rl2.machine-says', // MACHINE_SAYS_CAPABILITY
+  // RW11 H3 (docs/doperpowers/specs/2026-12-30-rw11-h3-enrollment-design.md): a new key is held beside the one in force until
+  // the org's state lists it. An app reads it before it shows a replacement's code: without it the machine stops at the code.
+  'rl2.attempt',
 ] as const;
