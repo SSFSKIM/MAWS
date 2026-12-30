@@ -5218,7 +5218,9 @@ for (const direct of [false, true]) {
       }));
       // B's sminos hands an answer to the session's bridge, which settles the request
       const answers: Array<{ rpc: string; args: Record<string, unknown>; context?: Record<string, unknown> }> = [];
+      let proposed: { request: string; tool: string; input: { plan: string } } | undefined;
       scene.sminos.laneA(PROJECT, {
+        raised: () => proposed,
         engine: ASKING.engine, title: ASKING.title, cwd: checkout, owners: [scene.member], launch: ASKING.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES,
         rpc(command) {
           answers.push(command);
@@ -5318,27 +5320,25 @@ for (const direct of [false, true]) {
 
       if (process.env.RW_DAY === 'current') await test.step('G12: a plan follows the question, settled only by the terminal’s own Implement', async () => {
         const plan = 'Read the docs before changing the source.';
-        bridge.raise({ request: 'toolu_plan', tool: 'ExitPlanMode', input: { plan } });
+        proposed = { request: 'toolu_plan', tool: 'ExitPlanMode', input: { plan } };
+        bridge.raise(proposed);
         await showView(page, 'Attention');
         const review = waitingRow(page, address, 'Plan review');
         await expect(review).toHaveCount(1, { timeout: 30_000 });
-        const card = page.getByRole('dialog', { name: ASKING.title });
+        await expect(mainTabs(page).filter({ hasText: ASKING.title })).toHaveCount(0);
+        await review.click();
+        await page.mouse.move(700, 20);
+        const card = main(page).getByRole('group', { name: 'Plan review' });
         const implement = card.getByRole('button', { name: 'Implement', exact: true });
-        const hovered = async () => {
-          await page.mouse.move(700, 400);
-          await expect(card).toHaveCount(0);
-          await review.hover();
-          await quoting(expect(implement).toBeEnabled({ timeout: 15_000 }), said);
-          await expect(card).toContainText(plan);
-        };
-        await hovered();
-        await shoot('terminal-plan', hovered);
+        await expect(card).toContainText(plan, { timeout: 30_000 });
+        await quoting(expect(implement).toBeEnabled({ timeout: 15_000 }), said);
+        await shoot('terminal-plan');
         await implement.click();
         await quoting(expect.poll(() => answers.length, { timeout: 12_000 }).toBe(3), said);
         expect(answers[2]).toMatchObject({ rpc: 'decide', args: { decision: 'allow', digest: { request: 'toolu_plan' } } });
         await page.mouse.move(700, 400);
+        proposed = undefined;
         await expect(review).toHaveCount(0);
-        await expect(mainTabs(page).filter({ hasText: ASKING.title })).toHaveCount(0);
       });
 
       await test.step('two at once, and the session opened: each is there once, answered there and at its terminal', async () => {
@@ -5693,7 +5693,17 @@ async function toldScene(opts: { root: string; aUserData: string; direct: boolea
     sminosHome: paths.sminosHome, sessionId: TOLD.terminal.engine, cwd: checkout, bridge: { launch: TOLD.terminal.launch },
   }));
   const sent: { rpc: string; args: Record<string, unknown> }[] = []; // to the terminal's bridge, through sminos
-  scene.sminos.laneA(PROJECT, { engine: TOLD.terminal.engine, title: TOLD.terminal.title, cwd: checkout, owners: [scene.member], launch: TOLD.terminal.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES, rpc: (command) => (sent.push(command), { state: 'done', result: {} }) });
+  let pause: ((send: () => void) => void) | null = null;
+  const hold = () => {
+    const waiting: (() => void)[] = [];
+    pause = send => { waiting.push(send); };
+    return () => {
+      pause = null;
+      expect(waiting.length).toBeGreaterThan(0);
+      waiting.forEach(send => send());
+    };
+  };
+  scene.sminos.laneA(PROJECT, { snapshot: send => pause ? pause(send) : send(), engine: TOLD.terminal.engine, title: TOLD.terminal.title, cwd: checkout, owners: [scene.member], launch: TOLD.terminal.launch, main: rows, agents: {}, subagents: [], capabilities: FULL_CAPABILITIES, rpc: (command) => (sent.push(command), { state: 'done', result: {} }) });
   const a = (held.a = await launchMaws({ userData: opts.aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(opts.direct), MAWS_MACHINE_NAME: 'A' } }));
   keepMainLines(a);
   const { page } = a;
@@ -5722,7 +5732,7 @@ async function toldScene(opts: { root: string; aUserData: string; direct: boolea
   };
   /** What its engine was asked in this launch of it. */
   const wrote = async (key: 'works' | 'rests') => (await writtenOnB(b, app[key])).flatMap(({ type, message }) => (type !== 'user' ? [] : [typeof message?.content === 'string' ? message.content : ((message?.content as { text?: string }[])[0]?.text ?? '')]));
-  return { scene, b, a, page, app, at, bridge, told, said, card, runs, turnOver, sent, wrote };
+  return { scene, b, a, page, app, at, bridge, told, said, card, runs, turnOver, sent, wrote, hold };
 }
 
 for (const direct of [false, true]) {
@@ -5846,14 +5856,23 @@ for (const direct of [false, true]) {
       });
 
       await test.step('a reply to the terminal’s from the card', async () => {
+        const release = process.env.RW_DAY === 'current' ? s.hold() : null;
         const card = await s.card('terminal');
         const field = card.getByRole('textbox', { name: `Reply to ${TOLD.terminal.title}` });
         await field.click();
         await page.keyboard.type('Thank you.');
         await page.keyboard.press('Enter');
+        if (release) {
+          await quoting(expect(card.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible({ timeout: 3500 }), s.said);
+          await page.mouse.move(900, 500);
+          await page.keyboard.press('Escape');
+          await expect(card).toBeHidden({ timeout: 1500 });
+          expect(s.sent).toHaveLength(0);
+          release();
+        }
         await quoting(expect.poll(() => s.sent.length, { timeout: 30_000 }).toBe(1), s.said);
         expect(s.sent[0]).toMatchObject({ rpc: 'send', args: { session: TOLD.terminal.engine, text: 'Thank you.' } });
-        await expect(card.getByText(`The terminal on ${B_NAME} has it`)).toBeVisible({ timeout: 15_000 });
+        if (!release) await expect(card.getByText(`The terminal on ${B_NAME} has it`)).toBeVisible({ timeout: 15_000 });
       });
 
       await test.step('B out of hearing: its rows are as last heard, and the turn that ends meanwhile is told when it is back, once', async () => {
