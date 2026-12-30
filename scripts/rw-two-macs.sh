@@ -21,7 +21,7 @@ hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
 direct_port=47960 # on the MacBook's tailnet address, while a direct attempt runs
 limit=60          # minutes the mini's queue gives it, as agreed with who runs it
 need_gb=12
-sminos_pin=1f92076c2afef16ba3136b9fb015f4a412fd7960 # doperpowers, whose test producer runs the terminal sessions
+sminos_pin=2ae079c5912046f2f28463ffc3a7040c6869649b # doperpowers, whose test producer runs the terminal sessions
 # One the firewall already lets in, so that no question and no new firewall entry comes of it
 node=${RW_NODE:-$HOME/.nvm/versions/node/v22.23.2/bin/node}
 firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
