@@ -125,6 +125,7 @@ export function renderSection(status: OrgStatus, answers: Partial<Record<Command
   current = status;
   const answer: Partial<Record<CommandName, Answer>> = {
     'org.status': () => status,
+    'org.localEnrollment': () => ({ state: 'approved', name: 'studio', ref: MINI, keyId: 'key' }),
     'org.view': () => viewOf(current),
     'org.register': () => ({ ok: true }) satisfies OrgAttempt,
     'org.signIn': () => ({ ok: true }) satisfies OrgAttempt,

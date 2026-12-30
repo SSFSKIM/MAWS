@@ -28,6 +28,8 @@ export interface LocalOrg {
    * `--wait` long enough for the listing); once the machine has posted its key, the member checks its MAC and lists it.
    * Resolves with what `run` printed, after it ended with status 0. `again`: the org has it already, and it takes a new key.
    */
+  /** The named, attended code a machine can enter without any flags. */
+  attempt(name: string): Promise<{ code: string; compare(): Promise<{ name: string; ref: string; keyId: string }>; approve(): Promise<void>; end(): Promise<string> }>;
   enroll(name: string, run: (code: string) => Promise<Ran>, again?: 'again'): Promise<Ran>;
   /**
    * RW11 H3: a new key for the listed machine `name`, as the admin's app begins one: `run` enters the code on the machine and
@@ -59,9 +61,9 @@ type Member = {
   readonly device: { stepUp: { privateKey: CryptoKey; pub: string } };
   readonly person: { json<T>(path: string): Promise<T> };
   head(): Promise<{ state: OrgStateLike }>;
-  code(machine?: string, attempt?: boolean): Promise<IssuedCode>;
+  code(machine?: string, attempt?: boolean, name?: string): Promise<IssuedCode>;
   end(enrollment: string): Promise<string>;
-  awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string } | null>;
+  awaitPosted(enrollment: string, waitMs?: number): Promise<{ machine: string; ref: string; pub: string } | null>;
   list(enrollment: string, k: Uint8Array, keptS?: number): Promise<unknown>;
   amend(what: string, edit: (state: OrgStateLike) => boolean | void): Promise<unknown>;
 };
@@ -104,6 +106,19 @@ export async function startLocalOrg(scratch: string, options: { heartbeatMs?: nu
           own.devices = own.devices.filter(d => d.id !== client);
           state.revoked.push(...revoked);
         });
+      },
+      async attempt(name) {
+        const issued = await member.code(undefined, true, name);
+        return {
+          code: issued.code,
+          async compare() {
+            const key = await member.awaitPosted(issued.enrollment);
+            if (!key) throw new Error('No key arrived');
+            return { name: key.machine, ref: key.ref, keyId: await keyId(key.pub) };
+          },
+          approve: async () => void (await member.list(issued.enrollment, issued.k)),
+          end: () => member.end(issued.enrollment),
+        };
       },
       async enroll(name, run, again) {
         const issued = await member.code(again && name); // a machine the hub has enrolls again by a code that names it

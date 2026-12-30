@@ -15,6 +15,8 @@ const LANE_A = 'lane A’s adapter drives the session through sminos’s RPCs an
 /** Each command main answers itself for another machine, with how it does. */
 export const ANSWERED_IN_MAIN: Readonly<Partial<Record<CommandName, string>>> = {
   // the lane B adapter's substitutes: reads the pane makes that no row carries, answered from one that does
+  // RW10 G7: `session.fates`' changes come on the session's `checkout` feed, whoever here looks
+  'session.fates.follow': 'the lane B adapter asks nothing: the machine follows it for the session’s `checkout` feed',
   // RW5: main holds the launch its subscription told it
   'session.open': 'the lane B adapter tells the launch it holds of the session’s stream',
   // a document's open: the window's port bridged here to a `document` stream (the `documents.open` row)
