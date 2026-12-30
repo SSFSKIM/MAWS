@@ -142,16 +142,22 @@ async function wheel(root: HTMLElement, by: number) {
 }
 
 describe('a far window over its tab', () => {
-  it('an ended agent opened in the panel reads its own end and earlier pages, not the current session', async () => {
+  it.each([false, true])('an ended agent opened in the panel pages the host’s reading rather than the current tab (continued: %s)', async (continued) => {
     const child = 'side' as AgentId;
     const other = 'earlier' as SessionId;
-    host.keep(other, []).agents.set(child, talk(1, 16).map(e => ({ ...e, agentId: child, sessionId: other })));
+    const resolved = continued ? 'successor' as SessionId : other;
+    host.keep(resolved, []).agents.set(child, talk(1, 16).map(e => ({ ...e, agentId: child, sessionId: resolved })));
+    if (continued) {
+      const first = await host.ask(TEST_MACHINE, { of: { conversation: resolved }, from: { end: true }, agent: child });
+      host.asked.length = 0;
+      host.first.push(first);
+    }
     render(<EndedAgent tab={APP} machine={TEST_MACHINE} conversation={other} agent={child} />);
     await screen.findByText('answer 16');
     expect(host.asked[0]?.ask).toMatchObject({ of: { conversation: other }, from: { end: true }, agent: child });
     await wheel(document.body, -1200);
     await waitFor(() => expect(host.asked.some(({ ask }) => 'before' in ask.from)).toBe(true));
-    expect(host.asked.every(({ ask }) => 'conversation' in ask.of && ask.of.conversation === other && ask.agent === child)).toBe(true);
+    expect(host.asked.slice(1).every(({ ask }) => 'conversation' in ask.of && ask.of.conversation === resolved && ask.agent === child)).toBe(true);
     expect(fake.invoked('fs.agentEvents')).toHaveLength(0);
   });
 

@@ -234,7 +234,8 @@ export function EndedAgent({ tab, machine, conversation, agent }: { tab: AppSess
       } else if (heard.is === 'away') {
         show(FAR.away(nameOfMachine(machine)));
         stop = historyHost().back(machine, () => void ask());
-      } else if (heard.is === 'window' && heard.conversation === conversation) {
+      } else if (heard.is === 'window') {
+        // A non-exact ask can resolve to the host's verified continuation. Page the identity it admitted.
         source = new FarWindow(machine, heard, { agent });
         show(source);
       } else show(noPlaceWords(heard.is === 'older' ? 'older' : 'agent', nameOfMachine(machine)));
