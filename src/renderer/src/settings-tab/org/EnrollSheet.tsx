@@ -32,6 +32,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatClock, formatWeekdayClock } from '@shared/app/date-format';
 import type { EnrollEffect, EnrollStartResult, EnrollUnderWay, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
+import { linuxInstall } from '@shared/machine/install-line';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { enrollRefusal, useOrgEnroll } from '../../stores/org-enroll';
@@ -44,12 +45,6 @@ import { INPUT, TEXT_ACTION } from '../parts';
 import { failed, inWords, memberName, OutcomeLine, signInOf, useOpen, useOwnSignIn, type Outcome, type ViewMachine } from './parts';
 
 declare const __MAWS_SOURCE__: { sha: string; committedAt: string } | null;
-
-export function linuxInstall(build: typeof __MAWS_SOURCE__) {
-  const path = build === null ? 'master' : build.sha;
-  const pin = build === null ? '' : ` -s -- ${build.sha} ${build.committedAt.slice(0, 10)}`;
-  return `curl -fsSL https://raw.githubusercontent.com/SSFSKIM/MAWS/${path}/scripts/install-mawsd.sh | sh${pin}`;
-}
 
 function InstallLine({ copied, copy }: { copied: boolean; copy(line: string): void }) {
   const line = linuxInstall(typeof __MAWS_SOURCE__ === 'undefined' ? null : __MAWS_SOURCE__);

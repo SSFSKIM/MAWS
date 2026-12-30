@@ -21,7 +21,7 @@ export const FAR = {
   waiting: 'Waiting for you',
   startedOver: 'This session started over here',
   goesOn: 'The conversation goes on now',
-  away: (machine: string) => `${machine} isn’t answering. This goes on once it does.`,
+  away: (words: string) => `${words}. This goes on once it answers.`, // `words`: the machine's own, of its link
   loading: 'Loading…',
   finding: (share: number | null) => `Finding the message${share === null ? '…' : ` · ${Math.round(share * 100)}%`}`,
   findingAway: (machine: string) => `Finding the message · waiting for ${inside(machine)}`,

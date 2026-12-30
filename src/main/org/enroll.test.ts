@@ -498,6 +498,14 @@ describe('starting an enrollment', () => {
 });
 
 describe('the polling', () => {
+  it('the open code sheet shows a posted key promptly, before the normal five-second watch', async () => {
+    const h = await harness({ ENROLL_POLL_MS: 5_000 });
+    h.hub.keeps = true;
+    const enrollment = await started(h, 'box');
+    const key = await enrollment.post();
+    await until(() => status(h).candidate?.ref === key.ref, 'the comparison for the code just entered', 2_000);
+  });
+
   it("`404 no-key` keeps polling; a key whose MAC isn't under the code's secret, or posted under another name, is not this enrollment's; the first good one is frozen with its key id", async () => {
     const h = await harness();
     const enroll = await started(h, 'box');

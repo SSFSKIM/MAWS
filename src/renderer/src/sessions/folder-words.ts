@@ -20,8 +20,8 @@ export interface FolderNotice {
 const OPEN_AGAIN = { label: 'Open again' } as const;
 const CHOOSE_ANOTHER = { label: 'Choose another…' } as const;
 
-/** Why there is no folder to work in, or why it isn't given, as a tool shows it in place of its content. */
-export function folderNotice(what: FolderReason | NoFolder, machine: string): FolderNotice {
+/** Why there is no folder to work in, or why it isn't given, as a tool shows it in place of its content. `silent`: what is said of a machine no answer came from (app/machine-mark.ts's `silentWordsNow`), for who knows more than its name. */
+export function folderNotice(what: FolderReason | NoFolder, machine: string, silent = silentWords(machine)): FolderNotice {
   switch (what) {
     case 'choose':
       return { title: 'No folder yet', detail: `Choose a project or a folder on ${machine} to see its files.` };
@@ -32,7 +32,7 @@ export function folderNotice(what: FolderReason | NoFolder, machine: string): Fo
     case 'opening':
       return { title: `Opening the folder on ${machine}` };
     case 'unreached':
-      return { title: silentWords(machine), detail: 'The folder opens when it is back.', again: { label: 'Try again' } };
+      return { title: silent, detail: 'The folder opens when it is back.', again: { label: 'Try again' } };
     case 'refused':
     case 'unreadable':
       return { title: `${machine} can’t read this folder right now`, again: { label: 'Try again' } };

@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { Press } from '@shared/machine/condition';
 import type { MachineRef } from '@shared/machine/ref';
+import type { UpkeepAsk } from '../machine/update'; // RW11 H5
 import type { SetupRequest } from './remote-setup'; // P5 O7 M9
 
 // The worktree a cleanup is about, as the session's record names it: the repository (whose root outlives the
@@ -81,6 +82,7 @@ export type OpenDialog =
   // run's own target, as main's status says it
   | { kind: 'addMachine'; chat: AddMachineChat | null }
   | { kind: 'sshAdd'; chat: AddMachineChat | null; run: number | null }
+  | { kind: 'upkeep'; machine: MachineRef; name: string; ask: UpkeepAsk; shows: boolean } // RW11 H5: what an update or a restart of another machine's MAWS stops (machine/UpkeepQuestion.tsx)
   | ({ kind: 'confirm'; answer(yes: boolean): void } & ConfirmRequest);
 
 export const useDialogs = create<{ open: OpenDialog | null }>()(() => ({ open: null }));

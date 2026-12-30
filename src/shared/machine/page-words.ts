@@ -7,6 +7,7 @@ import { atTime } from './at-time';
 import { conditionOf, faultWords, lookedThen, type Condition, type Fault, type FaultName, type LinkWhy } from './condition';
 import { askedWords } from './restart-words';
 import { ACTIVITIES, type Activity, type PartSays } from './says';
+import { RUNNING } from './update-words';
 
 const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 const list = (words: readonly string[], last = 'and'): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1)!}`);
@@ -52,22 +53,35 @@ const THEN: Partial<Record<FaultName, (machine: string, fault: Fault) => string>
 };
 const sentence = (words: string): string => (/[.!?…]$/.test(words) ? words : `${words}.`);
 
-function silence(machine: string, now: number, { heard, hub }: { heard: number | null; hub: LinkWhy['hub'] }): string[] {
+/** `heard`: when the machine was last heard from, `lastWord`'s; `hub`: what the hub says to this Mac; `reached`: a look over SSH got to it, so it is on. */
+interface Given { heard: number | null; hub: LinkWhy['hub']; reached?: boolean }
+
+function silence(machine: string, now: number, { heard, hub, reached = false }: Given): string[] {
   return [
     heard === null ? 'When it was last heard from isn’t known here.' : `Last heard from at ${atTime(heard, now)}${now - heard < 60_000 ? '' : `, ${formatAgo(now - heard)}`}.`,
     `This Mac is online and keeps trying${hub === 'connected' ? ', and the hub answers' : ''}.`,
-    `Nobody can tell from here whether ${machine} is off, asleep or off its network.`,
+    ...(reached ? [] : [`Nobody can tell from here whether ${machine} is off, asleep or off its network.`]),
   ];
 }
 
-/** `heard`: when the machine was last heard from, `lastWord`'s; `hub`: what the hub says to this Mac. */
-export function headOf(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
+export function headOf(entry: MachineState, condition: Condition, now: number, given: Given): Head {
   const { words, more } = standing(entry, condition, now, given);
   return { words, more: [...more, ...askedWords(entry, condition, now)] };
 }
-function standing(entry: MachineState, condition: Condition, now: number, given: { heard: number | null; hub: LinkWhy['hub'] }): Head {
+function standing(entry: MachineState, condition: Condition, now: number, given: Given): Head {
   const { name: machine, said } = entry;
-  const { phase, linking, does, first, older } = condition;
+  const { phase, linking, does, first, older, underWay } = condition;
+  if (underWay !== null && (first === null || first.name === 'under-way' || phase === 'up')) {
+    const { at, stands, quiet } = entry.upkeep!;
+    return {
+      words: underWay.words,
+      more: [
+        ...(stands === 'going' ? [RUNNING.asked(atTime(Date.parse(at), now))] : []), // else it is said with what became of it
+        phase === 'up' && quiet === null ? RUNNING.before : underWay.act !== 'update' || (phase !== 'up' && (quiet === null || Date.parse(entry.since) < Date.parse(quiet))) ? RUNNING.back(machine) : RUNNING.silence(machine),
+        ...(first === null || first.name === 'under-way' ? [] : [sentence(faultWords(first, now))]),
+      ],
+    };
+  }
   if (first !== null && (first.asOf === null || first.name === 'silent')) {
     const then = THEN[first.name]?.(machine, first);
     if (first.name === 'silent') return { words: first.words, more: silence(machine, now, given) };

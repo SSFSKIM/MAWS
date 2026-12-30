@@ -16,7 +16,6 @@ export const ADD = {
   search: 'Search hosts…',
   group: 'SSH Config',
   enrolledAs: (name: string) => `Enrolled as ${name}`,
-  update: 'Update mawsd',
   noHosts: 'No hosts in ~/.ssh/config',
   noMatch: 'No host matches',
   connect: '+ Connect to SSH Host…',
@@ -26,7 +25,6 @@ export const ADD = {
   unread: '~/.ssh/config couldn’t be read.',
   // the sheet (§4, §13)
   addTitle: (host: string) => `Add ${host}`,
-  updateTitle: (host: string) => `Update mawsd on ${host}`,
   steps: { connecting: 'Connecting', checking: 'Checking the machine', installing: 'Installing mawsd', enrolling: 'Enrolling', approving: 'Approve', done: 'Done' } satisfies Record<StepId, string>,
   downloading: (a: string, b: string) => `Downloading mawsd… ${a} of ${b} MB`,
   copying: (host: string, a: string, b: string) => `Copying to ${host}… ${a} of ${b} MB`,
@@ -45,8 +43,6 @@ export const ADD = {
   keysMatch: 'Keys match',
   // the ends (§13)
   already: (host: string, name: string) => `${host} is already enrolled as ${name}.`,
-  current: (host: string) => `mawsd on ${host} is up to date.`,
-  updated: (host: string) => `Updated mawsd on ${host}.`,
   // the questions (A13, A14, §13)
   hostKeyTitle: (origin: string) => `Connect to ${origin} for the first time?`,
   hostKeyBody: 'MAWS hasn’t connected to this machine before. If this is the fingerprint you expect, ssh adds it to your known_hosts and won’t ask again.',

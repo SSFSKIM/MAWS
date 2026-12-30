@@ -2,11 +2,12 @@
 // each row of its table, what each fact taken away leaves, and what closes an activity.
 import { describe, expect, it } from 'vitest';
 import type { MachineSaid, MachineState } from '../ipc/schema/machines';
-import { awayReason, closedNow, conditionOf, endsOlder, faultWords, looksAfter, NOTHING_KNOWN, rowWords, UNDER_WAY_MS, type LinkWhy } from './condition';
+import { awayReason, closedNow, conditionOf, doingOf, endsOlder, faultWords, linkFault, linkingWords, looksAfter, NOTHING_KNOWN, rowWords, UNDER_WAY_MS, type LinkWhy } from './condition';
 import { lastWord } from './link-phase';
 import type { Pressed } from './press';
 import type { MachineRef } from './ref';
 import { MACHINE_RESTART_CAPABILITY } from './restart';
+import type { Upkeep } from './update';
 import { ACTIVITIES, MACHINE_SAYS_CAPABILITY, NEEDS, PARTS, type MachineFacts, type MachineMay, type Part, type PartSays } from './says';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
@@ -267,7 +268,7 @@ describe('a restart that was asked for', () => {
 
   it('is no reason for a silence: a restart of a part leaves the machine’s link as it is', () => {
     for (const stands of ['sent', 'taken'] as const) expect(of(chats(STOPPED, asked(stands), DOWN))).toEqual(of(chats(STOPPED, undefined, DOWN)));
-    expect(of(chats(STOPPED, asked('taken'), DOWN)).first).toMatchObject({ name: 'silent', presses: ['try'] });
+    expect(of(chats(STOPPED, asked('taken'), DOWN)).first).toMatchObject({ name: 'silent', presses: ['try', 'look-over-ssh'] });
   });
 
   it('that a full disk stopped is offered again only once there is room; and no line that restarts it without room is given', () => {
@@ -295,6 +296,73 @@ describe('terminals that run on in an older service', () => {
     expect(ends(older())).toBe(true);
     for (const entry of [machine(), machine({}, null), older({ capabilities: PEERS.slice(0, -1) }), older({ capabilities: undefined }), older({}, { may: { ...MAY, manage: false } }), older({}, { may: { ...MAY, terminal: false } }), older({}, { may: undefined }), older({}, { facts: parts({ terminals: STOPPED }) }), older({}, { facts: parts({ terminals: undefined }) }), older({}, { live: false }), older(DOWN)]) expect(ends(entry)).toBe(false);
   });
+});
+
+describe('an update, a start or a restart over SSH that is under way', () => {
+  const at = ago(120_000);
+  const upkeep = (more: Partial<Upkeep> = {}): Pick<MachineState, 'upkeep'> => ({ upkeep: { act: 'update', at, to: { version: '1.4.2', commit: 'b'.repeat(12) }, stands: 'going', build: null, quiet: null, until: null, ...more } });
+  const silent = (min: number, more: Partial<Upkeep>) => machine({ ...DOWN, since: ago(min * 60_000), ...upkeep(more) });
+
+  it('is told of a machine that answers, and takes nothing of what works there', () => {
+    const condition = of(machine(upkeep()));
+    expect(condition).toMatchObject({ faults: [], first: null, underWay: { act: 'update', words: 'studio is being updated', short: 'being updated' } });
+    expect(is(machine(upkeep()))).toEqual({ chat: 'yes', session: 'yes', terminal: 'yes', folder: 'yes', page: 'yes' });
+    expect(rowWords(condition)).toBe('being updated');
+  });
+
+  it.each([
+    ['update', 'studio is being updated', 'being updated'],
+    ['restart', 'MAWS on studio is restarting', 'restarting'],
+    ['start', 'MAWS on studio is starting', 'starting'],
+  ] as const)('%s: its silence is no fault of the machine: no surface says that it doesn’t answer, and nothing is offered for it', (act, words, short) => {
+    for (const stands of ['going', 'in', 'unknown'] as const) {
+      const condition = of(silent(2, { act, stands, quiet: at }));
+      expect(condition.first).toMatchObject({ name: 'under-way', words, short, presses: [], blocks: ACTIVITIES });
+      expect(rowWords(condition)).toBe(short);
+      expect(closedNow(condition, 'chat')?.words).toBe(words);
+      expect(JSON.stringify(condition)).not.toContain('doesn’t answer');
+    }
+  });
+
+  it('is not said of a machine that answers once the run was broken off or left: only what became of it is not known', () => {
+    expect(of(machine(upkeep({ stands: 'unknown', quiet: at }))).underWay).toBeNull();
+    for (const stands of ['going', 'in'] as const) expect(of(machine(upkeep({ stands, quiet: at }))).underWay).toMatchObject({ act: 'update' });
+  });
+
+  it('is said of a link that is on its way too', () => {
+    const condition = of(silent(0.5, { quiet: at }));
+    expect([condition.phase, condition.linking, condition.first]).toEqual(['reconnecting', 'studio is being updated', null]);
+    expect(rowWords(condition)).toBe('being updated');
+  });
+
+  it('for five minutes at most; then the machine is told as it is', () => {
+    for (const stands of ['going', 'in', 'unknown'] as const) {
+      const condition = of(silent(5, { stands, quiet: ago(UNDER_WAY_MS) }));
+      expect([condition.first!.words, condition.underWay]).toEqual(['studio doesn’t answer', null]);
+    }
+  });
+
+  it('what it came to is no reason for a silence', () => {
+    for (const stands of ['closed', 'done', 'undone', 'other', 'lost'] as const) expect(of(silent(2, { stands })).first!.words).toBe('studio doesn’t answer');
+  });
+
+  it('this Mac’s own network, and a machine that removed it, come first', () => {
+    expect(of(silent(2, { quiet: at }), { here: true, hub: null }).first!.words).toBe('This Mac is offline');
+    expect(of({ ...silent(2, { quiet: at }), refusal: 'removed' }).first!.name).toBe('removed');
+  });
+
+  it('is the reason another sentence gives', () => {
+    const doing = doingOf(silent(2, { quiet: at }), NOW);
+    expect(awayReason('offline', 'studio', { ...NOTHING_KNOWN, doing })).toBe('studio is being updated');
+    expect(linkFault('offline', 'studio', { ...NOTHING_KNOWN, doing })!.words).toBe('studio is being updated');
+    expect(linkingWords('reconnecting', 'studio', doing)).toBe('studio is being updated');
+  });
+
+  it('a silent machine can be looked at over SSH, beside what else is offered for its silence', () => {
+    expect(of(machine(DOWN)).first!.presses).toEqual(['try', 'look-over-ssh']);
+    expect(of(machine(DOWN), hub2('expired')).first!.presses).toEqual(['hub-sign-in', 'look-over-ssh']);
+  });
+  const hub2 = (access: LinkWhy['hub']) => ({ here: false, hub: access });
 });
 
 // RW11 H2: the line that is shown with a copy of it is the one its press types into a terminal there, so there is one of it.

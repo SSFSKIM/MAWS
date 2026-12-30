@@ -1,4 +1,4 @@
-// The run: adding a machine over SSH, or updating its mawsd (board ticket 934, Add machine over SSH:
+// The run: adding a machine over SSH (board ticket 934, Add machine over SSH:
 // docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5, §4, §9, §10, §11, §12, A19, A21, A22, A28 to A30,
 // A34, A36, Interfaces 6; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at
 // 5fc131cb7).
@@ -8,8 +8,7 @@
 // turns on the head not listing something), the name step (`ready`), Installing mawsd (this build's pack, with no sudo),
 // Enrolling (the code minted by the enrollment as its `ssh` owner and written to one channel's stdin, never anywhere
 // else), the keys compared over the same connection (A29), Approve (the signer's own confirmation and Touch ID, no press
-// of the sheet's before them, A30), Done. An update runs Connecting, Checking, Installing, Done, and asks nothing of the
-// org. Every continuation of an awaited step applies only while the run is still the current one and still at the step
+// of the sheet's before them, A30), Done. An update of a machine is ../upkeep/run.ts's (RW11 H5). Every continuation of an awaited step applies only while the run is still the current one and still at the step
 // that started it (`at`). Every change of the run goes through `publish`, which emits the whole status.
 //
 // Secrets: the code is a local of `enroll` alone, written to the channel's stdin; an answer to ssh's question (a
@@ -30,19 +29,21 @@ import { isIP } from 'node:net';
 import { machineNameKey } from '../../../apps/org-protocol/src/index.ts';
 import type { ClientId } from '@shared/ipc/client';
 import type { SignResult } from '@shared/ipc/schema/org';
-import type { SshAddStartInput, SshAddStartResult, SshAddStatus, SshNameResult, SshPromptShown, StepId } from '@shared/ipc/schema/ssh';
+import type { SshAddStartInput, SshAddStartResult, SshAddStatus, SshNameResult, StepId } from '@shared/ipc/schema/ssh';
+import { buildCommit } from '@shared/machine/build';
 import { ADMIT_MS, REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets';
 import type { MachineRef } from '@shared/machine/ref';
 import type { EnrollPort } from '../org/enroll-port';
-import { parseTypedTarget, SshTimeout, type SshAsk, type SshPrompt, type SshSession, type SshTarget } from '../ssh';
+import { SshTimeout, type SshAsk, type SshSession, type SshTarget } from '../ssh';
 import { remoteCommand } from './commands';
 import { enrollTechnical, readEnroll, readKeysReduced, readSync, type EnrollReading, type KeysReading } from './enroll-output';
 import { installMawsd, type Installed as InstallOutcome } from './install';
-import { buildCommit, hostText, listedLinks, type LinkHost, type LinkRecord, type Links } from './links';
+import type { LinkHost, LinkRecord, Links } from './links';
 import type { FetchedPack, PackSource } from './packs';
 import { orderBuilds, probeMachine, refuseMachine, targetOf } from './probe';
 import { decideA19, stepMarks, type Decision } from './table';
-import { isMachineFailure, type Identity, type InstallProgress, type MachineFacts, type ManifestPack } from './types';
+import { createTalk, failureOf, hostKeyValues, targetOfHost, TargetRefused, type Talk } from './talk';
+import type { Identity, InstallProgress, MachineFacts, ManifestPack } from './types';
 
 /** `enroll`'s channel: the redemption's and the admission's budgets, and room over the command line's own default. */
 export const ENROLL_COMMAND_MS = REDEEM_BUDGET_MS + ADMIT_MS + 30_000;
@@ -52,8 +53,6 @@ export const RECONCILE_EVERY_MS = 3_000;
 /** A29: the hub shows the candidate within 60 s of the machine's answer, or the run fails `no-key`. */
 export const CANDIDATE_MS = 60_000;
 const POLL_MS = 500;
-/** The shortest answer taken out of what the run says (A15). */
-const SCRUB_MIN = 4;
 const KEYS_MS = 30_000;
 const SYNC_MS = 60_000;
 
@@ -79,6 +78,8 @@ export interface SshAddDeps {
   log(line: string): void;
 }
 
+export { TargetRefused };
+
 export interface SshAddRun {
   /** A new run; refused `busy` while one is live, and, for an add, with `org.enroll.start`'s refusal or `sign-pending` before any process starts. Throws `TargetRefused` for a target that is not one. */
   start(input: SshAddStartInput, asker: ClientId): Promise<SshAddStartResult>;
@@ -95,17 +96,12 @@ export interface SshAddRun {
   close(): Promise<void>;
 }
 
-/** A target that is not one (A7): no option, no whitespace, nothing but `[user@]host[:port]` typed. */
-export class TargetRefused extends Error {}
-
 /** A22: the name the field is prefilled with. */
 export function prefillName(target: SshTarget): string {
   const raw = target.kind === 'alias' ? target.alias : isIP(target.host) !== 0 ? '' : target.host.split('.')[0]!;
   const name = raw.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 63);
   return name === '' || ['hub', 'legacy'].includes(name.toLowerCase()) ? '' : name;
 }
-
-type Ask = { id: number; prompt: SshPrompt; resolve(answer: string | null): void };
 
 type Enrolling = {
   generation: number | null;
@@ -125,18 +121,12 @@ type Enrolling = {
 
 type Run = {
   id: number;
-  purpose: 'add' | 'update';
   target: SshTarget;
   host: string;
   asker: ClientId;
-  link: LinkRecord | null;
   step: StepId | 'ready' | 'failed';
   steps: StepId[];
-  asks: Ask[];
-  /** The last question answered with a cancel, whose origin names a refused host key. */
-  refusedOrigin: string | null;
-  /** Each answer given on the run (A15), only to take it out of what the run says (`scrub`); never said or sent. */
-  answers: Set<string>;
+  talk: Talk;
   ready: NonNullable<SshAddStatus>['ready'];
   progress: NonNullable<SshAddStatus>['progress'];
   keys: NonNullable<SshAddStatus>['keys'];
@@ -160,25 +150,7 @@ type Run = {
   enroll: Enrolling | null;
   /** A stop is under way (a cancel after the code, the connection lost, a refusal): the first to finish the run wins. */
   finishing: boolean;
-  /** An update's check found the linked machine at the address. */
-  verified: boolean;
-  /** The run recorded its link. */
-  linked: boolean;
 };
-
-const SSH_REASONS = new Set(['no-such-host', 'unreachable', 'refused-port', 'auth', 'host-key-refused', 'host-key-changed', 'host-key-strict', 'cancelled', 'connection-lost']);
-const sshFailureOf = (error: unknown): { reason: string; technical: string } | null =>
-  typeof error === 'object' && error !== null && SSH_REASONS.has((error as { reason?: string }).reason ?? '') && typeof (error as { technical?: unknown }).technical === 'string' && !('values' in error)
-    ? (error as { reason: string; technical: string })
-    : null;
-
-/** What a run may say of an error before the code was written: §12's reason, its values and the program's text. */
-function failureOf(error: unknown): { reason: string; values: Record<string, string>; technical: string } {
-  if (isMachineFailure(error)) return { reason: error.reason, values: error.values, technical: error.technical };
-  const ssh = sshFailureOf(error);
-  if (ssh !== null) return { reason: ssh.reason, values: {}, technical: ssh.technical };
-  return { reason: 'connection-lost', values: {}, technical: error instanceof Error ? error.message : String(error) };
-}
 
 export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   const { port } = deps;
@@ -189,11 +161,10 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   const listeners = new Set<(status: SshAddStatus) => void>();
   let current: Run | null = null;
   let runs = 0;
-  let prompts = 0;
   let closed = false;
   /** Every teardown not yet finished: quit joins them all. */
   const teardowns = new Set<Promise<void>>();
-  const log = (run: Run, line: string) => deps.log(scrub(run, `ssh-add: run ${run.id} (${run.purpose} ${run.host}): ${line}`));
+  const log = (run: Run, line: string) => deps.log(run.talk.scrub(`ssh-add: run ${run.id} (${run.host}): ${line}`));
 
   // ---- the status ----
 
@@ -201,15 +172,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
 
   function snapshot(run: Run | null): SshAddStatus {
     if (run === null) return null;
-    const ask = run.asks[0];
     return {
       run: run.id,
-      purpose: run.purpose,
       host: run.host,
-      target: run.purpose === 'update' ? { machine: run.link!.ref as MachineRef } : run.target.kind === 'alias' ? { alias: run.target.alias } : { typed: run.host },
+      target: run.target.kind === 'alias' ? { alias: run.target.alias } : { typed: run.host },
       step: run.step,
       steps: marks(run),
-      prompt: ask === undefined ? null : ({ ...ask.prompt, id: ask.id } as SshPromptShown),
+      prompt: run.talk.prompt(),
       ready: run.ready,
       progress: run.progress,
       keys: run.keys,
@@ -250,14 +219,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   function release(run: Run): Promise<void> {
     if (run.released !== null) return run.released;
     run.abort.abort();
-    for (const ask of run.asks.splice(0)) ask.resolve(null);
+    run.talk.end();
     const held = run.session;
     run.session = null;
     const released = (async () => {
       const session = held ?? (await run.opening?.catch(() => null)) ?? null;
       await session?.close().catch((error: unknown) => log(run, `closing the connection failed: ${(error as Error).message}`));
-      // A15: with the connection gone nothing more comes back from the machine to scrub, so the answers go now
-      run.answers.clear();
+      run.talk.forget();
     })();
     run.released = released;
     teardowns.add(released);
@@ -267,11 +235,10 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
 
   function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left; canEnd?: string[] } = {}): void {
     cancelUnwritten(run);
-    refreshUpdateLink(run);
-    const values = Object.fromEntries(Object.entries({ ...(run.name === null ? {} : { name: run.name }), ...options.values }).map(([key, value]) => [key, scrub(run, value)]));
+    const values = Object.fromEntries(Object.entries({ ...(run.name === null ? {} : { name: run.name }), ...options.values }).map(([key, value]) => [key, run.talk.scrub(value)]));
     // a lookup that did not finish showed no install note (A21); a failed run's details still say it wasn't known
     const unknownClaude = run.facts?.claude === null ? "\ncouldn’t tell whether Claude Code is installed: the login shell's lookup did not finish within 10 s" : '';
-    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical) + unknownClaude), left: options.left ?? null, canEnd: options.canEnd ?? [] };
+    run.failure = { reason, step, values, technical: run.talk.scrub(technicalOf(reason, step, options.technical) + unknownClaude), left: options.left ?? null, canEnd: options.canEnd ?? [] };
     run.progress = null;
     log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
     run.facts = null; // A15: what the machine reported may carry what it reflected; the published status is all that stays
@@ -305,12 +272,6 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     port.cancelRun({ generation: e.generation }, run.asker);
   }
 
-  /** An update whose check established the machine (its ref) refreshes its link however it ends (A32), once. */
-  function refreshUpdateLink(run: Run): void {
-    if (run.purpose !== 'update' || !run.verified || run.linked || run.facts === null) return;
-    record(run, linkOf(run, run.facts, run.link!.ref, standing(run.facts, run.link!.ref)));
-  }
-
   /** The run is dropped (§11): nothing on the sheet, nothing left running. */
   async function drop(run: Run, why: string): Promise<void> {
     if (current !== run) return;
@@ -318,67 +279,16 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     current = null;
     run.finishing = true;
     cancelUnwritten(run);
-    refreshUpdateLink(run);
     run.facts = null;
     publish();
     await release(run);
   }
 
-  // ---- the questions ----
-
-  /**
-   * A15: `text` with every answer given on the run taken out, as typed and as JSON escapes it (a quote or a backslash in
-   * it), the longest first, so one inside another leaves no half of it.
-   */
-  function scrub(run: Run, text: string): string {
-    const forms = [...run.answers].flatMap((answer) => [answer, JSON.stringify(answer).slice(1, -1)]);
-    let out = text;
-    for (const form of [...new Set(forms)].sort((a, b) => b.length - a.length)) out = out.split(form).join('[an answer]');
-    return out;
-  }
-
-  /**
-   * The scrub the probe and the install apply to a diagnostic copy of what the machine printed, whole, before they clip it
-   * (their last 4000 characters), so no clip can cut an answer in two. They read the bytes themselves unscrubbed: an
-   * answer can be part of a real path.
-   */
-  const redactor = (run: Run) => (text: string) => scrub(run, text);
-
-  const ask = (run: Run): SshAsk => (prompt, withdrawn) =>
-    new Promise<string | null>((resolve) => {
-      const entry: Ask = { id: ++prompts, prompt, resolve };
-      const settle = (answer: string | null) => {
-        const i = run.asks.indexOf(entry);
-        if (i < 0) return;
-        run.asks.splice(i, 1);
-        resolve(answer);
-        if (current === run) publish();
-      };
-      entry.resolve = settle;
-      if (withdrawn.aborted || current !== run) return resolve(null);
-      withdrawn.addEventListener('abort', () => settle(null), { once: true });
-      run.asks.push(entry);
-      if (run.asks.length === 1) publish();
-    });
-
   // ---- the steps ----
-
-  function targetOfInput(input: SshAddStartInput, link: LinkRecord | null): { target: SshTarget; host: string } {
-    const host: LinkHost = input.purpose === 'update' ? link!.host : input.target;
-    if ('alias' in host) {
-      // A7: never an option, and no whitespace or control character in a name ssh is handed
-      // eslint-disable-next-line no-control-regex
-      if (!/^[^\s-][^\s]*$/.test(host.alias) || /[\0-\x1f\x7f]/.test(host.alias)) throw new TargetRefused(`${JSON.stringify(host.alias)} is not a host`);
-      return { target: { kind: 'alias', alias: host.alias }, host: host.alias };
-    }
-    const typed = parseTypedTarget(host.typed);
-    if (typed === null) throw new TargetRefused('Type a host as user@host or user@host:port.');
-    return { target: { kind: 'typed', ...typed }, host: host.typed.trim() };
-  }
 
   async function connect(run: Run): Promise<boolean> {
     try {
-      run.opening = deps.open(run.target, ask(run), run.abort.signal);
+      run.opening = deps.open(run.target, run.talk.ask, run.abort.signal);
       const session = await run.opening;
       run.opening = null;
       // a run released while it connected: its teardown closes what the opening gave
@@ -393,23 +303,10 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       run.opening = null;
       if (!at(run, 'connecting')) return false;
       const failure = failureOf(error);
-      fail(run, failure.reason, 'connecting', { technical: failure.technical, values: failure.reason === 'host-key-refused' && run.refusedOrigin !== null ? { origin: run.refusedOrigin } : hostKeyValues(failure.reason, failure.technical) });
+      fail(run, failure.reason, 'connecting', { technical: failure.technical, values: failure.reason === 'host-key-refused' && run.talk.refusedOrigin() !== null ? { origin: run.talk.refusedOrigin()! } : hostKeyValues(failure.reason, failure.technical) });
       return false;
     }
   }
-
-  /**
-   * A changed key's entry as ssh checked it, for the command that removes it: the identity from ssh's "Host key for
-   * <host> has changed" (`[host]:port` off port 22, the HostName an alias leads to) and the file from its "Offending … key
-   * in <file>:<line>", which may be one the config names. Both or neither: where ssh's text does not name both (it was cut
-   * to the matched words once an answer was given, A15), nothing is guessed, and the sheet shows no command.
-   */
-  const hostKeyValues = (reason: string, technical: string): Record<string, string> => {
-    if (reason !== 'host-key-changed') return {};
-    const hostname = /^Host key for (\S+) has changed and you have requested strict checking/m.exec(technical)?.[1];
-    const file = /^Offending .*\bkey in (.+):\d+\s*$/m.exec(technical)?.[1];
-    return hostname === undefined || file === undefined ? {} : { hostname, file };
-  };
 
   /** The connection ended under the run (§11): before the approval it fails the run; during it, the approval goes on. */
   function lost(run: Run, reason: string): void {
@@ -424,7 +321,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const session = run.session!;
     let facts: MachineFacts;
     try {
-      facts = await probe(session, redactor(run));
+      facts = await probe(session, run.talk.scrub);
     } catch (error) {
       if (!at(run, 'checking')) return;
       const failure = failureOf(error);
@@ -436,9 +333,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (target === null) return fail(run, 'unsupported', 'checking', { values: { os: facts.os, arch: facts.arch }, technical: [facts.userland32, facts.diagnostic].filter(Boolean).join('\n') });
     run.platform = target.platform;
     run.arch = target.arch;
-    if (run.purpose === 'update') return checkUpdate(run, facts);
 
-    // An add: A19 first, from identities alone, so a machine already enrolled fetches no pack and meets no pack's floor
+    // A19 first, from identities alone, so a machine already enrolled fetches no pack and meets no pack's floor
     const decided = await decide(run, facts);
     if (!at(run, 'checking')) return;
     if (decided.kind === 'refused') return fail(run, decided.reason, 'checking', { values: decided.values, canEnd: decided.canEnd });
@@ -552,7 +448,6 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
 
   function record(run: Run, link: LinkRecord | null): void {
     if (link === null) return;
-    run.linked = true;
     try {
       deps.links.record(link);
     } catch (error) {
@@ -570,37 +465,6 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   /** The steps the run went through, up to the one it is at, then Done. */
   const ranSteps = (run: Run): StepId[] => [...run.steps.slice(0, run.steps.indexOf(run.step as StepId) + 1), 'done'];
 
-  async function checkUpdate(run: Run, facts: MachineFacts): Promise<void> {
-    const link = run.link!;
-    const ref = facts.ref;
-    const head = await port.head();
-    if (!at(run, 'checking')) return;
-    const name = head?.lists(link.ref)?.name ?? hostText(link.host);
-    if (ref !== link.ref) return fail(run, 'other-machine', 'checking', { values: { name } });
-    run.verified = true; // the address leads to the linked machine: its link is refreshed however the update ends
-    const order = orderBuilds(deps.app, facts.installed);
-    // up to date when the daemon runs this build, not merely when `current` names it: an interrupted flip leaves the
-    // release current under the daemon before it, and the install's `same` then restarts the unit onto it
-    if (order === 'same' && runsThisBuild(facts)) {
-      record(run, linkOf(run, facts, ref, standing(facts, ref)));
-      return done(run, { kind: 'current' }, ranSteps(run));
-    }
-    if (order === 'newer' || order === 'incomparable' || order === 'unknown') return fail(run, order === 'unknown' ? 'unknown-release' : order, 'checking', { values: { name } });
-    try {
-      const manifest = await deps.packs.manifest({ signal: run.abort.signal });
-      if (!at(run, 'checking')) return;
-      run.pack = manifest.packs[`linux-${run.arch!}`];
-    } catch (error) {
-      if (!at(run, 'checking')) return;
-      const failure = failureOf(error);
-      return fail(run, failure.reason, 'checking', { technical: failure.technical, values: failure.values });
-    }
-    const refused = run.platform === 'darwin' ? { reason: 'unsupported', values: { os: facts.os, arch: facts.arch }, technical: '' } : refuseMachine(facts, run.pack);
-    if (refused !== null) return fail(run, refused.reason, 'checking', { values: refused.values, technical: refused.technical });
-    move(run, 'installing');
-    await installing(run);
-  }
-
   async function installing(run: Run): Promise<void> {
     const session = run.session!;
     const facts = run.facts!;
@@ -613,18 +477,11 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     try {
       const fetched = await deps.packs.fetch(run.arch!, progress, { signal: run.abort.signal });
       if (!at(run, 'installing')) return;
-      outcome = await install(session, facts, fetched, progress, { redact: redactor(run) });
+      outcome = await install(session, facts, fetched, progress, { redact: run.talk.scrub });
     } catch (error) {
       if (!at(run, 'installing')) return;
       const failure = failureOf(error);
       const refusedNewer = failure.reason === 'newer' || failure.reason === 'incomparable' || failure.reason === 'unknown-release';
-      if (run.purpose === 'update') {
-        // the machine's lock refused over a build the check did not see: its identity read again, so the link records
-        // that very build; an identity that does not read leaves the check's, which hides nothing
-        if (refusedNewer) await reidentify(run, failure.reason);
-        if (!at(run, 'installing')) return;
-        return fail(run, failure.reason, 'installing', { values: failure.values, technical: failure.technical });
-      }
       // §11: an add whose mawsd runs enrolls with what is installed when the install will not replace it
       if (refusedNewer && facts.status?.running === true) {
         run.progress = null;
@@ -635,34 +492,14 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (!at(run, 'installing')) return;
     log(run, `installed: ${outcome.change}${outcome.leftover === null ? '' : `; the upload directory ${outcome.leftover} was left`}`);
     run.progress = null;
-    if (run.purpose === 'update') {
-      record(run, linkOf(run, facts, run.link!.ref, deps.app === null ? null : { sha: deps.app.sha, stands: 'same', against: deps.app.sha }));
-      return done(run, { kind: 'updated' });
-    }
     await afterInstall(run);
-  }
-
-  /**
-   * The machine's facts read again after the lock refused the install, kept as evidence when they are the linked
-   * machine's: an identified release; or, for `unknown-release`, an identity that does not read beside a running commit
-   * that does, recorded as `unknown` against that commit. Otherwise the check's identity stands, which hides nothing.
-   */
-  async function reidentify(run: Run, reason: string): Promise<void> {
-    try {
-      const again = await probe(run.session!, redactor(run));
-      if (!at(run, 'installing') || again.ref !== run.link?.ref) return;
-      if (again.installed.state === 'identified') run.facts = again;
-      else if (reason === 'unknown-release' && again.installed.state === 'unknown' && runningCommit(again) !== null) run.facts = again;
-    } catch {
-      // the check's identity stands
-    }
   }
 
   /** A19 read again after the install, since a mawsd that was not running could not answer before. */
   async function afterInstall(run: Run): Promise<void> {
     let facts: MachineFacts;
     try {
-      facts = await probe(run.session!, redactor(run));
+      facts = await probe(run.session!, run.talk.scrub);
     } catch (error) {
       if (!at(run, 'installing')) return;
       const failure = failureOf(error);
@@ -796,6 +633,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   /** A29: the candidate the hub shows, compared with the machine's own keys over this connection. */
   async function compare(run: Run, answered: number): Promise<void> {
     const e = run.enroll!;
+    await port.posted(e.generation!);
+    if (!at(run, 'enrolling')) return;
     for (;;) {
       const status = port.status();
       if (status === null || status.generation !== e.generation) return stopAfterCode(run, { reason: 'enroll', step: 'enrolling', technical: 'the enrollment ended before the hub showed the key' });
@@ -949,34 +788,21 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     const no = (reason: Extract<SshAddStartResult, { ok: false }>['reason'], detail: string): SshAddStartResult => ({ ok: false, reason, detail });
     if (closed) return no('busy', 'the app is closing');
     if (current !== null && !ended(current)) return no('busy', 'another machine is being added');
-    let link: LinkRecord | null = null;
-    if (input.purpose === 'update') {
-      const head = await port.head();
-      if (closed) return no('busy', 'the app is closing');
-      link = listedLinks(deps.links, head).find((l) => l.ref === input.machine) ?? null;
-      if (link === null || link.platform !== 'linux') return no('no-link', 'this Mac added no Linux machine by that ref over SSH');
-    } else {
-      // §11: whether this Mac may enroll, asked before anything connects, apart from the name
-      const refused = port.mayEnroll();
-      if (refused !== null) return no(refused.reason, refused.detail ?? '');
-      if (port.signPending()) return no('sign-pending', 'a signed state is still waiting for the hub');
-    }
-    const { target, host } = targetOfInput(input, link);
-    if (current !== null && !ended(current)) return no('busy', 'another machine is being added');
+    // §11: whether this Mac may enroll, asked before anything connects, apart from the name
+    const refused = port.mayEnroll();
+    if (refused !== null) return no(refused.reason, refused.detail ?? '');
+    if (port.signPending()) return no('sign-pending', 'a signed state is still waiting for the hub');
+    const { target, host } = targetOfHost(input.target);
     const previous = current;
-    const steps: StepId[] = input.purpose === 'update' ? ['connecting', 'checking', 'installing', 'done'] : ['connecting', 'checking', 'installing', 'enrolling', 'approving', 'done'];
+    const steps: StepId[] = ['connecting', 'checking', 'installing', 'enrolling', 'approving', 'done'];
     const run: Run = {
       id: ++runs,
-      purpose: input.purpose,
       target,
       host,
       asker,
-      link,
       step: 'connecting',
       steps,
-      asks: [],
-      refusedOrigin: null,
-      answers: new Set(),
+      talk: createTalk({ live: () => current === run, changed: publish }),
       ready: null,
       progress: null,
       keys: null,
@@ -992,12 +818,10 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       arch: null,
       pack: null,
       name: null,
-      end: new Set(input.purpose === 'add' ? input.end : []),
+      end: new Set(input.end),
       again: false,
       enroll: null,
       finishing: false,
-      verified: false,
-      linked: false,
     };
     current = run;
     if (previous !== null) void release(previous);
@@ -1045,7 +869,6 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       // the org's own binding: no refusal is shown under a locked field, and the read after the install judges a listed ref (A19)
       return machineNameKey(name) === machineNameKey(run.ready!.name) ? null : { ok: false, reason: 'shape', detail: `the org binds this machine to the name ${run.ready!.name}` };
     }
-    if (run.purpose === 'update') return null;
     const refused = port.checkName({ name, ...refOf(run) });
     return refused === null ? null : { ok: false, reason: refused.reason, detail: refused.detail ?? '', ...(refused.suggest === undefined ? {} : { suggest: refused.suggest }) };
   };
@@ -1078,14 +901,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     answer({ run: id, prompt, answer }) {
       const run = current;
       if (run === null || run.id !== id) return;
-      const asked = run.asks.find((a) => a.id === prompt);
-      if (asked === undefined) return;
-      if (answer === null && asked.prompt.kind === 'host-key' && asked.prompt.origin.kind === 'host') run.refusedOrigin = asked.prompt.origin.host;
-      // an answer that cannot be told from ordinary words (a reply of a few characters) would take those words out of every
-      // text, so only one of SCRUB_MIN characters or more is held; a password or passphrase that short is no secret
-      const secret = asked.prompt.kind === 'password' || asked.prompt.kind === 'passphrase' || asked.prompt.kind === 'challenge';
-      if (secret && answer !== null && answer.length >= SCRUB_MIN) run.answers.add(answer);
-      asked.resolve(answer);
+      run.talk.answer(prompt, answer);
     },
     approve({ run: id }) {
       const run = current;
