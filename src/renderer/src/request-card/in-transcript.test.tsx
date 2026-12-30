@@ -272,12 +272,12 @@ describe('the call that waits, on its own row', () => {
 });
 
 // RW12: the feed can remove the permission before the second window hears that its press lost.
-it.each(['allow', 'deny', 'unseen'] as const)('keeps a late Deny visible only when it can matter (winner: %s)', async (winner) => {
+it.each(['allow', 'deny', 'abort', 'exit', 'unseen'] as const)('keeps a late Deny visible only when it can matter (winner: %s)', async (winner) => {
   const { b, prompt } = scene();
   // The transcript may be ahead of the list that still invites this press.
   if (winner !== 'unseen') {
     b.emit('permission.resolved', {
-      requestId: request('rp'), toolUseId: tool('b1'), behavior: winner, message: null, updatedInput: null, updatedPermissions: [], resolvedBy: 'user',
+      requestId: request('rp'), toolUseId: tool('b1'), behavior: winner === 'allow' ? 'allow' : 'deny', message: null, updatedInput: null, updatedPermissions: [], resolvedBy: winner === 'abort' || winner === 'exit' ? winner : 'user',
     });
   }
   await mount([{ ...prompt, id: at(prompt.id) }]);
@@ -288,7 +288,7 @@ it.each(['allow', 'deny', 'unseen'] as const)('keeps a late Deny visible only wh
   await act(() => fake.reply('session.answer', { outcome: 'not_pending' }));
   if (winner === 'deny') return expect(end()).toBeNull();
   await waitFor(() => expect(end()?.querySelector('[data-settling]')?.textContent).toBe(
-    'Bash: make check · Answered elsewhere' + (winner === 'allow' ? ': Allowed' : ''),
+    'Bash: make check · ' + (winner === 'allow' ? 'Answered elsewhere: Allowed' : winner === 'unseen' ? 'That request is no longer waiting' : 'Withdrawn'),
   ));
   expect(end()?.querySelector('button')).toBeNull();
 });

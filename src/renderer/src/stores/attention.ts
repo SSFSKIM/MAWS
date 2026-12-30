@@ -19,7 +19,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandResult, EventPayload, MawsBridge } from '@shared/ipc/schema';
 import type { LaneAAsked } from '@shared/ipc/schema/lane-a';
-import { bareOf } from '@shared/machine/address';
+import { bareOf, isAddress } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending'; // RW1
 import { waitingByCall, waits } from '@shared/attention/kinds';
@@ -131,7 +131,8 @@ export type Receipt = { answers: Record<string, string> } | { dismissed: true } 
 // RW6: `unsure`, nobody could say whether it arrived; its Retry stands, a request being answered once whoever asks.
 // `recovered`: an answer this page does not hold, so there is none to retry; the person answers again.
 export type Delivery =
-  | { phase: 'answering' | 'sent' | 'not_pending' | 'closed' }
+  | { phase: 'answering' | 'sent' | 'closed' }
+  | { phase: 'not_pending'; words?: string }
   | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null; delivered?: () => void; unsure?: true; recovered?: true }
   | { phase: 'unconfirmed'; detail: string };
 export type Outcome = 'delivered' | 'not_pending' | 'write_failed' | 'unconfirmed';
@@ -159,7 +160,7 @@ export interface Settling { id: AttentionId; call: ToolUseId | null; agentId: Ag
  * store, and desk web bundles the rows. */
 export interface AnswerPort {
   send(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<CommandResult<'session.answer'>>; // RW1: `presented`, the event answered
-  latePermission?(item: AttentionItem, answer: Extract<RequestAnswer, { kind: 'permission' }>, presented?: EventId | null): void;
+  latePermission?(item: AttentionItem, answer: Extract<RequestAnswer, { kind: 'permission' }>, listed: boolean, presented?: EventId | null): string;
   terminalOnly(item: AttentionItem): boolean; // a request the terminal alone answers now: answered elsewhere puts it back to pending
   reload(item: AttentionItem): void; // RW1: reads the item's request again (`loadRequest` with the card's client)
   // RW1: what a card says of an answer unsettled past ANSWER_CONFIRM_MS, for a lane B session on another machine; null: no such bound
@@ -192,7 +193,7 @@ function receiptOfAnswer(item: AttentionItem, answer: RequestAnswer): Receipt | 
   return answer.kind === 'permission' && answer.decision !== 'allow' ? { dismissed: true } : null;
 }
 
-const isTerminals = (item: AttentionItem): boolean => isLaneAItem(bareOf(item.id));
+const isTerminals = (item: AttentionItem): boolean => isLaneAItem(isAddress(item.id) ? bareOf(item.id) : item.id);
 // RW10 G1: with the view of a terminal session's request read on its own, what an answer to it is held against
 const askedBy = new WeakMap<SessionEvent, LaneAAsked>();
 export const askedOfView = (view: SessionEvent | null | undefined): LaneAAsked | null => (view == null ? null : (askedBy.get(view) ?? null));
@@ -741,15 +742,15 @@ export function createAttentionStore() {
             else {
               // RW12: the feed can remove a permission before its losing press
               // returns. There is then no card left to show the delivery.
-              if (stayed && !owns() && item.kind === 'permission' && answer.kind === 'permission' && !isTerminals(item) && !closed.has(item.id)) {
-                answerPort.latePermission?.(item, answer, presented);
-              }
+              const words = stayed && item.kind === 'permission' && answer.kind === 'permission' && !isTerminals(item) && !closed.has(item.id)
+                ? answerPort.latePermission?.(item, answer, owns(), presented)
+                : undefined;
               // decisions 8a and 8b: the question's or plan's row says so past the card's two seconds, until its own
               // answers or outcome arrive; a receipt already held (a settlement's own words, an answer, a dismissal)
               // says more and stays
               const elsewhere = answeredCall(item);
               if (elsewhere !== null && stayed && get().receipts.get(item.appSessionId)?.get(elsewhere) === undefined) get().recordReceipt(item.appSessionId, elsewhere, { settled: ANSWERED_ELSEWHERE });
-              const said: Delivery = { phase: 'not_pending' };
+              const said: Delivery = { phase: 'not_pending', ...(words && { words }) };
               write(said);
               setTimeout(() => {
                 if (get().deliveries.get(item.id) === said) set({ deliveries: new Map(get().deliveries).set(item.id, { phase: 'closed' }) });

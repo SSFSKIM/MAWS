@@ -866,7 +866,7 @@ describe('a card’s delivery, held by the request', () => {
     list([item]);
     const first = inPane(item);
     fireEvent.click(button('Deny'));
-    expect(await screen.findByText('Answered elsewhere')).toBeTruthy();
+    expect(await screen.findByText('That request is no longer waiting')).toBeTruthy();
     first.unmount();
     act(() => void vi.advanceTimersByTime(2_000));
     const again = inPane(item);
