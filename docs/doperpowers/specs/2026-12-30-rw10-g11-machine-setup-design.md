@@ -13,7 +13,8 @@ So the page doesn't begin with a second Customize. It answers the question a per
 
 - **[binding — 30 December]** Another of the person's machines can be set up from here: its skills, plugins, connectors and Claude Code settings.
 - **[binding — standing, RW11 q15]** A sign-in is done in a terminal on that machine that the person sees, or by a consent in this Mac's browser that ends on X, as G10 has it.
-- **To be confirmed.** Since October the rule is that MAWS never writes under `~/.claude` or `~/.claude.json`; Claude Code's own commands do. It holds for plugins, connectors and 34 of the settings (P1, P2, P3 and half of P5). A skill, an instruction file and the other settings have no command, so P4 and the other half of P5 write there, on X, for a named thing and a press. G10's `#` note already does the like for one file.
+- **[binding — 30 December, "Yes, all of these"]** MAWS on X may write skills, `CLAUDE.md`, rules, agents, slash commands, permission rules, hooks and variables into Claude's folder there, on a press. The question said, and so binds: only the thing that is ticked; only on the person's own machines; one Touch ID for the list; what is replaced goes to that machine's Trash, on Linux to a folder where it is kept for 30 days; a thing changed there since the look is left alone, and that is said; a value that looks like a key stays here unless it is ticked by itself.
+  This is the one exception to the rule of October that `~/.claude` and `~/.claude.json` are read-only to MAWS. Everywhere else, on this Mac too, that rule stands. Where Claude Code has a command for a thing (plugins, connectors, 34 of the settings), the command is still what writes: it knows its own files.
 
 ## What the code and Claude Code do today
 
@@ -98,9 +99,9 @@ Each lands and is useful alone.
 
 **P3 · Connectors.** Add, remove, sign in, their values; the first sending to Drive or Notion. *Acceptance:* 5, 6; a consent cancelled, and one that ends after the link was cut. `high`.
 
-**P4 · Skills and instructions.** Their files, in parts under X6. *Acceptance:* 4 to 6; a folder reached by a link, one with a program in it, one of 20 MB (more is refused with its size), a file that changed there or here while its copy was on its way, a link that leads out of the home, a cut in the middle of the parts. `high`. After the owner's word on the standing rule.
+**P4 · Skills and instructions.** Their files, in parts under X6. *Acceptance:* 4 to 6; a folder reached by a link, one with a program in it, one of 20 MB (more is refused with its size), a file that changed there or here while its copy was on its way, a link that leads out of the home, a cut in the middle of the parts. Settings' line "read-only to MAWS" at Claude's folder is put right with it. `high`.
 
-**P5 · Settings.** Claude Code's by `/config`, then the rest of its file (after the same word), and MAWS's of X. *Acceptance:* 4 to 6; a file that isn't valid; a setting that X's Claude Code doesn't know; Claude Code writing the same file at that moment, over and over: nothing of either is lost from both the file and what was kept. `high` for the file, `medium` else.
+**P5 · Settings.** Claude Code's by `/config`, then the rest of its file, and MAWS's of X. *Acceptance:* 4 to 6; a file that isn't valid; a setting that X's Claude Code doesn't know; Claude Code writing the same file at that moment, over and over: nothing of either is lost from both the file and what was kept. `high` for the file, `medium` else.
 
 **P6 · From everywhere.** The last step of adding a machine offers *Make it like this Mac…*. Customize here says on a thing's own page which of the person's machines have it, and its install sheet has *On: this Mac, studio, …*; a machine that is away can't be ticked. *Add…* on X's page opens Discover for X. Spaces of X's library made and changed by its owners, a folder picked on X; the To-human switch for one chat there. `medium`, `high` for the last.
 
@@ -147,8 +148,8 @@ Keeping in step by itself. Copying from X to this Mac, but for a plugin through 
 | P1 | — | — | not begun |
 | P2 | — | — | not begun |
 | P3 | — | — | not begun |
-| P4 | — | — | waits for the owner's word |
-| P5 | — | — | its second half waits for the same |
+| P4 | — | — | not begun |
+| P5 | — | — | not begun |
 | P6 | — | — | not begun |
 
 ## Outcomes & Retrospective
