@@ -2195,10 +2195,11 @@ describe('an act pressed on what has ended', () => {
   const SETTING: Array<[string, Record<string, unknown>]> = [
     ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
     ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
+    ['session.addDirectory', { directory: '/work/extra' }],
     ['session.bash', { command: 'pwd' }], ['session.memoryAppend', { text: 'hello', target: { kind: 'project', path: null } }],
     ['session.reloadPlugins', {}], ['session.reloadSkills', {}], ['session.applyFlagSettings', { settings: { fastMode: true } }],
   ];
-  const EVERY = ['rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const EVERY = ['rl2.add-directory', 'rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
   const opened = async (...lists: string[]) => {
     const l = lab();

@@ -390,6 +390,31 @@ describe('engine host X2 surface', () => {
     expect((await ofLaunch(secondLaunch)).map((e) => e.kind)).toEqual(['process.exited']);
   });
 
+  it('adds folders one at a time to what this launch holds, never to another launch', async () => {
+    const folders = [join(userData, 'one'), join(userData, 'two')].map((path) => { mkdirSync(path); return realpathSync(path); });
+    let held = ['/already'];
+    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder({
+      list_permission_rules: () => ({ response: { state: { workspaceDirectories: held.map((path) => ({ path })), rules: [], originalCwd: '/work', managedOnly: false } } }),
+      apply_flag_settings: (request) => {
+        held = (request as { settings: { permissions: { additionalDirectories: string[] } } }).settings.permissions.additionalDirectories;
+        return { response: {} };
+      },
+    })) });
+    const host = engineHost({ spawn: () => transport, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }) });
+    const appSessionId = 'app-ipc' as AppSessionId;
+    await host.call('session.launch', { spec: spec() });
+    await until(() => host.statuses(appSessionId).at(-1)?.process === 'ready', 'ready');
+    const { launchId, engineSessionId } = host.statuses(appSessionId).at(-1)!;
+    const add = (directory: string, launch = launchId) => host.call('session.applyDirectory', { appSessionId, directory, context: { launchId: launch, engineSessionId } });
+    await expect(add(folders[0], 'earlier')).rejects.toThrow(/session/);
+    expect(transport.requestsOf('list_permission_rules')).toHaveLength(0);
+    await Promise.all(folders.map((dir) => add(dir)));
+    expect(held).toEqual(['/already', ...folders]);
+    await add(folders[0]);
+    expect(transport.requestsOf('apply_flag_settings')).toHaveLength(2);
+    transport.kill('SIGTERM');
+  });
+
   it('mutations report what the engine said: a refused mode with its code and the status requested/refusal, a model error, void setters', async () => {
     const transport: ScriptedTransport = scriptedTransport({
       onWrite: (frame, t) => {

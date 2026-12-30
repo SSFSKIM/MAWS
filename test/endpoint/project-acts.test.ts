@@ -70,6 +70,31 @@ async function admitted(r: Remote, a: Action): Promise<{ state: string; result?:
 const claimed = (f: Fixture, name: string) => f.spine.claimed.filter((c) => c.name === name);
 
 describe('the project acts over the network', () => {
+  it('adding a session folder takes both ownerships and passes only the checked path', async () => {
+    const { f, a, b, home } = await setup();
+    const app = 'app-directory';
+    const s = f.host.add(app);
+    f.spine.set(app, s.engineSessionId);
+    const owners = (member: string) => f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [member] }, app);
+    const add = (r: Remote, directory: string) => r.device.action({
+      machine: f.ref, action: 'session.addDirectory', session: app,
+      context: { lane: 'B', launchId: s.launchId, engineSessionId: s.engineSessionId! },
+      args: { appSessionId: app, directory },
+    });
+    const outside = tempDir('other-home-');
+    mkdirSync(join(home, 'Desktop'));
+    symlinkSync(outside, join(home, 'outside'));
+    owners(org.B);
+    expect(await act(b, add(b, home))).toBe('owners-only');
+    expect(await act(a, add(a, home))).toBe('grade');
+    owners(org.A);
+    expect(await act(a, add(a, outside))).toBe('outside-home');
+    expect(await act(a, add(a, join(home, 'outside')))).toBe('symlink-escape');
+    expect(await act(a, add(a, join(home, 'Desktop')))).toBe('protected');
+    expect(claimed(f, 'session.addDirectory')).toEqual([]);
+    await admitted(a, add(a, '~/work/moved'));
+    expect(claimed(f, 'session.addDirectory').map((c) => c.input)).toEqual([{ appSessionId: app, directory: join(home, 'work/moved'), opened: [] }]);
+  });
   it('refuse a member each act and the read, `owners-only`, unrun; refuse an owner’s addFolder {into}, link and relocate without a step-up', async () => {
     const { f, home, a, b } = await setup();
     const folder = join(home, 'work/scrape');
