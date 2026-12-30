@@ -3846,6 +3846,8 @@ for (const carrier of ['relay', 'direct'] as const) {
       type Status = { process: string; launchId: string; engineSessionId: string; model: { requested: string | null } };
       const status = () => b.request<Status>('session.status', { appSessionId: app }).catch(() => null);
       const runs = async () => (await status())?.process === 'ready';
+      /** No process of it: its host keeps the row of one that ended, and a host started again has none. */
+      const rests = async () => { const s = await status(); return s === null || s.process === 'exited'; };
       /** `stop`: a person's. `archive` ends its process and marks nothing, as MAWS's own release of an idle one does. */
       const ends = async (reason: 'stop' | 'archive' = 'stop') => {
         await pointSaid(b, app, page);
@@ -3947,18 +3949,17 @@ for (const carrier of ['relay', 'direct'] as const) {
       await test.step('B’s MAWS dies while it starts the session: A asks it again, and says what became of the words', async () => {
         await ends('archive');
         await press('Before B dies.');
-        await expect.poll(async () => (await status())?.process ?? null, { timeout: 30_000, intervals: [50], message: 'B starts it' }).not.toBe('exited');
+        await expect.poll(rests, { timeout: 30_000, intervals: [50], message: 'B starts it' }).toBe(false);
         await b.restart({ ended: true });
         await isUp();
         await found('Before B dies.');
-        await expect.poll(async () => (await status())?.process === 'exited' || (await turnOver()), { timeout: 60_000 }).toBe(true);
+        await expect.poll(async () => (await rests()) || (await turnOver()), { timeout: 60_000 }).toBe(true);
       });
 
       await test.step('A dies while B starts the session for its message: the next run knows what became of it', async () => {
-        if (await runs()) await ends('archive');
-        else await page.waitForTimeout(1_000);
+        if (!(await rests())) await ends('archive');
         await press('Before A dies.');
-        await expect.poll(async () => (await status())?.process ?? null, { timeout: 30_000, intervals: [50], message: 'B starts it' }).not.toBe('exited');
+        await expect.poll(rests, { timeout: 30_000, intervals: [50], message: 'B starts it' }).toBe(false);
         held.a!.app.process().kill('SIGKILL');
         await held.a!.cleanup().catch(() => {});
         const next = (held.a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(carrier === 'direct'), MAWS_MACHINE_NAME: 'A' } }));
