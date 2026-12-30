@@ -4,6 +4,7 @@
 // with their names. M3's old-device line becomes Remove device (M4a's `device.remove`), through the change sheet.
 import { fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { useLayout } from '../../stores/layout';
 import { accessibleText } from '../../test-support/accessible-text';
 import { DEVICE, FINGERPRINT, ROOT, emit, found, renderSection, resetHarness, row, sent, signing, type Signer } from './test-support';
 
@@ -49,6 +50,20 @@ describe('Settings › Org: this Mac as the org’s signer (M3)', () => {
 
     emit(signing(ROOT, { session: 'signed-out' }));
     expect(screen.queryByRole('group', { name: 'Signer' })).toBeNull();
+  });
+
+  it('a request to renew lands on Re-sign now once the rest of the Org settings have loaded, without signing', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {});
+    try {
+      useLayout.getState().openSettings('org', 'resign');
+      renderSection(signing({ ...ROOT, due: true, ageDays: 31 }));
+      const button = await screen.findByRole('button', { name: 'Re-sign now' });
+      await vi.waitFor(() => expect(scroll.mock.contexts).toContain(button));
+      expect(sent('org.resign')).toEqual([]);
+    } finally {
+      scroll.mockRestore();
+      useLayout.getState().closeSettings();
+    }
   });
 
   it('the quiet weekly line: the org state’s age with Re-sign now, and the sign’s outcome in one line', async () => {

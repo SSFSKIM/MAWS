@@ -18,7 +18,7 @@ import { CUSTOMIZE_REFUSALS, CustomizedEndsSchema, CustomizingSchema, ItemSchema
 import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
 import { isFileItem, MACHINE_CUSTOMIZE_FILES_CAPABILITY, MACHINE_CUSTOMIZED_TEXT_CALL, TextAnswerSchema, type FileItem } from '@shared/customized/act-files';
 import type { BothAnswer } from '@shared/customized/list-files';
-import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Thing } from '@shared/customized/list';
+import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Option, type Thing } from '@shared/customized/list';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -52,6 +52,8 @@ export interface MachineSetupsDeps {
   mine(machine: MachineRef): Promise<boolean>;
   mineNow(machine: MachineRef): boolean;
   held(machine: MachineRef): HeldLook | null;
+  /** This Mac's home folder. */
+  home: string;
   /** This Mac's own marketplaces, as Claude Code lists them for `folder`; null: it didn't. */
   marketplaces(folder: string): Promise<readonly Marketplace[] | null>;
   /** The options of plugins of this Mac, as Claude Code tells them. */
@@ -126,13 +128,15 @@ function goes(line: Planned | undefined, given: readonly Given[]): { item: Item;
     if (says === undefined) return null;
     values[name] = says;
   }
-  const asks = listed.options.some(({ is, name, kept }) => is !== 'copied' && kept !== true && !Object.hasOwn(values, name));
+  const asksOf = (stays: (option: Option) => boolean) => listed.options.some((option) => option.is !== 'copied' && !Object.hasOwn(values, option.name) && !stays(option));
+  const asks = asksOf(() => false);
   if (make !== undefined) {
     const made = make(values);
-    return made !== null && ItemSchema.safeParse(made).success ? { item: made, asks } : null;
+    // a value there was to stay, and doesn't where another address was typed
+    return made !== null && ItemSchema.safeParse(made).success ? { item: made, asks: asksOf(({ kept }) => kept === true && made.do === 'connector-put' && (made.keep?.length ?? 0) > 0) } : null;
   }
   if (item === null) return null;
-  if (item.do !== 'plugin-add' && item.do !== 'plugin-update' && item.do !== 'plugin-set') return { item, asks };
+  if (item.do !== 'plugin-add' && item.do !== 'plugin-update' && item.do !== 'plugin-on' && item.do !== 'plugin-set') return { item, asks };
   const all = { ...item.values, ...values };
   if (Object.keys(all).length === 0) return item.do === 'plugin-set' ? null : { item, asks };
   return ValuesSchema.safeParse(all).success ? { item: { ...item, values: all }, asks } : null;
@@ -351,7 +355,7 @@ export function createMachineSetups(deps: MachineSetupsDeps): MachineSetups {
         if (lines === null || deps.held(machine) !== held) return none('look'); // it is otherwise here than it was shown
         connectors = lines;
       }
-      const shown = { connectors, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, files: null as Record<string, { files: number; bytes: number }> | null };
+      const shown = { connectors, key: held.key, beside: held.beside, here: held.here.look, there: held.there.look, markets, home: deps.home, files: null as Record<string, { files: number; bytes: number }> | null };
       if (at.files) {
         const large = held.beside.skills.rows.filter(({ id, why }) => why?.side === 'here' && why.of === 'too-large' && (thing === undefined || thing.id === id)).map(({ id }) => id);
         shown.files = large.length === 0 ? {} : await deps.files.amounts(held.here.look.folder, held.key, large).catch(() => ({}));

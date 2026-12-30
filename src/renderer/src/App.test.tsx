@@ -148,6 +148,8 @@ function fakeMain({ onAnnounce }: { onAnnounce?: (send: (name: string, payload: 
         return { entries: [] };
       case 'triage.folders':
         return { gone: [] };
+      case 'remote.showing': // RW10 G10: no side thread on another machine
+        return undefined;
       default:
         throw new Error(`unexpected ${name}`);
     }

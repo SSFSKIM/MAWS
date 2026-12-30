@@ -14,10 +14,13 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useHubAccess } from '../stores/hub-access';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
+import { useOrgEnroll } from '../stores/org-enroll';
+import { DAY, ROOT, signing } from '../settings-tab/org/test-support';
 import { useSessions } from '../stores/sessions';
 import { useTerminals } from '../stores/terminals';
 import { ShownProvider } from '../app/shown';
 import { resetShellStores } from '../test-support/shell-stores';
+import { closedFor } from './condition';
 import { LOOK_AGAIN_MS } from './look-again';
 import { forgetLooks, MachinePage } from './MachinePage';
 import { openMachine } from './open';
@@ -55,6 +58,7 @@ afterEach(() => {
   useMachines.setState({ roster: 'unread', whole: false, machines: new Map(), loaded: new Set(), left: new Map() });
   useTerminals.setState({ terminals: [] });
   useHubAccess.setState({ access: null });
+  useOrgEnroll.setState({ status: null });
   delete (window as { maws?: PreloadBridge }).maws;
 });
 const page = () => render(<MachinePage machine={OTHER_MACHINE} />);
@@ -136,6 +140,53 @@ describe('what it asks', () => {
 });
 
 describe('what it says of a machine', () => {
+  it('distinguishes an org that needs signing from a machine still waiting for the new state', async () => {
+    roster(studio({ said: { heard: { at: iso(), live: true, may: { chat: false, terminal: false, folder: true, manage: false, closed: 'org-old' }, facts: FACTS } } }));
+    const old = { head: { version: 12, issued: iso(31 * DAY) } };
+    const explain = () => document.querySelector('[data-machine-said]')!.textContent;
+    useOrgEnroll.setState({ status: signing({ ...ROOT, due: true, ageDays: 31 }, old) });
+    page();
+    expect(head()).toBe('The org’s state is over a month old, so studio takes nothing from here');
+    expect(closedFor(OTHER_MACHINE, 'chat')?.words).toBe(head());
+    expect(explain()).toMatch(/Re-sign now.*Org settings/);
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Open Org settings' })));
+    expect(useLayout.getState().settings).toEqual({ section: 'org', target: 'resign' });
+    expect(fake.invoked('org.resign')).toEqual([]);
+    useLayout.getState().closeSettings();
+
+    const stops = iso(DAY);
+    const pending = { version: 13, hash: 'signed', fork: false, exposed: true, refused: null, delegation: null, held: false };
+    act(() => useOrgEnroll.setState({ status: signing({ ...ROOT, pending, ageDays: 31 }, old) }));
+    expect(explain()).toMatch(/signed.*waiting/i);
+    expect(explain()).not.toMatch(/admin|Re-sign now/);
+    act(() => useOrgEnroll.setState({ status: signing({ ...ROOT, ageDays: 31, warning: { why: 'sign-in', stops } }, { ...old, hubAccess: 'expired' }) }));
+    expect(acts()).toContain('Sign in again');
+    expect(explain()).not.toMatch(/admin|Re-sign now/);
+
+    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31 }, { ...old, hubAccess: 'expired' }) }));
+    expect(acts()).toContain('Sign in again');
+    expect(explain()).not.toMatch(/renew/i);
+    act(() => useOrgEnroll.setState({ status: signing({ root: true, rekey: 'unmarked', ageDays: 31 }, old) }));
+    expect(explain()).toMatch(/can’t sign/);
+    expect(acts()).toContain('Open Org settings');
+
+    // This Mac and studio could both have missed a renewal made elsewhere.
+    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31 }, { ...old, hubAccess: 'connecting' }) }));
+    expect(explain()).not.toMatch(/admin|Re-sign now/);
+    act(() => useOrgEnroll.setState({ status: signing({ ageDays: 31, warning: { why: 'elsewhere', stops } }, old) }));
+    expect(explain()).toMatch(/admin.*renew/i);
+    expect(acts()).toEqual(['Open folder…']);
+
+    act(() => useOrgEnroll.setState({ status: signing(ROOT, { head: { version: 13, issued: iso() } }) }));
+    expect(head()).toContain('state on studio');
+    expect(closedFor(OTHER_MACHINE, 'chat')?.words).toBe(head());
+    expect(explain()).toMatch(/takes requests again.*newer state/);
+    expect(explain()).not.toMatch(/hub|admin/i);
+    expect(acts()).toEqual(['Open folder…']);
+    act(() => roster(studio()));
+    expect(head()).toBe('You can work on studio');
+  });
+
   it('that doesn’t answer: since when, what was known as of then, and Try now', async () => {
     roster(studio(DOWN));
     useHubAccess.setState({ access: 'connected' });
@@ -200,6 +251,14 @@ describe('what it says of a machine', () => {
     expect(part('running')!.textContent).toContain(words);
     expect(within(part('running')!).queryAllByRole('img', { name: 'Running when last heard' })).toHaveLength(ring);
     expect(part('running')!.querySelectorAll('.animate-spin')).toHaveLength(1 - ring);
+  });
+
+  it.each([['not-running', 'Start'], ['not-connected', 'Restart']] as const)('sminos %s: the press and the instructions name what happens', (why, action) => {
+    const state = studio(parts({ sminos: { is: 'down', why, looked: iso() } }));
+    roster({ ...state, capabilities: [...PEERS, 'rl2.folder-terminals'] });
+    page();
+    expect(acts()).toContain(`${action} sminos…`);
+    expect(document.querySelector('[data-machine-there]')!.textContent).toContain(`To ${action.toLowerCase()} it`);
   });
 
   it('whose Claude Code isn’t signed in: the line that mends it there, Check again, and no New chat', () => {

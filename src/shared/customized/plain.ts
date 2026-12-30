@@ -82,8 +82,10 @@ export const namesAKey = (name: string): boolean => NAMED_KEY.test(name.replace(
 /** Whether a program and what it is given may be said: every word, and none that is given for something called a key. */
 export const plainCommand = (words: readonly string[]): boolean =>
   words.every((word, at) => {
-    const given = /^-{0,2}([\w.-]+)=(?=.)/.exec(word)?.[1] ?? (word.startsWith('-') ? undefined : /^--?([A-Za-z][\w.-]*)$/.exec(words[at - 1] ?? '')?.[1]);
-    return plainText(word) !== null && (!/^[a-z][a-z\d+.-]*:/i.test(word) || plainAddress(word)) && (given === undefined || !namesAKey(given));
+    const own = /^-{0,2}([\w.-]+)=(?=.)/.exec(word)?.[1];
+    const before = /^--?[A-Za-z]/.test(word) ? undefined : /^--?([A-Za-z][\w.-]*)$/.exec(words[at - 1] ?? '')?.[1];
+    const addresses = [...(/^[a-z][a-z\d+.-]*:/i.test(word) ? [word] : []), ...(word.match(/[a-z][a-z\d+.-]*:\/\/[^\s"'<>]+/gi) ?? [])];
+    return plainText(word) !== null && !/[?&][\w.-]+=/.test(word) && addresses.every(plainAddress) && [own, before].every((name) => name === undefined || !namesAKey(name));
   });
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);

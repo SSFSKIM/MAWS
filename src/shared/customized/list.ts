@@ -2,7 +2,7 @@
 // machines/setup-list.ts): what is looked over before it goes, and how far it is. What crosses to the machine is ./act.ts's.
 import * as z from 'zod';
 import { MachineRefSchema } from '../machine/ref';
-import { EndSchema, ItemSchema } from './act';
+import { EndSchema, ITEMS_MAX, ItemSchema } from './act';
 import { CONNECTOR_DOS } from './act-connectors';
 import { FILE_DOS } from './act-files';
 import { ListedFileSchema } from './list-files';
@@ -52,7 +52,7 @@ export const ListAnswerSchema = z.discriminatedUnion('is', [
 ]);
 export type ListAnswer = z.infer<typeof ListAnswerSchema>;
 
-export const ChangeInputSchema = z.strictObject({ machine: MachineRefSchema, question: z.string(), ticked: z.array(z.number().int().nonnegative()).min(1).max(256),
+export const ChangeInputSchema = z.strictObject({ machine: MachineRefSchema, question: z.string(), ticked: z.array(z.number().int().nonnegative()).min(1).max(ITEMS_MAX),
   options: z.array(z.strictObject({ at: z.number().int().nonnegative(), name: z.string().max(1024), value: z.string().max(8192).optional() /* typed; else this Mac's, which was ticked */ })).max(256).optional(),
 });
 /** `refused`: nothing was done there. `sent`: it left, and `customization.changing` says what comes of it. */

@@ -1,5 +1,5 @@
 // The words of a connector's change on another machine (RW10 G11, P3); ./change-words.ts has the plugins' and asks here.
-import type { ConnectorDo } from '@shared/customized/act-connectors';
+import { sameServer, type ConnectorDo } from '@shared/customized/act-connectors';
 import type { Beside } from '@shared/customized/beside';
 import type { Changing, Do, Listed, Option } from '@shared/customized/list';
 
@@ -40,13 +40,15 @@ export function connectorLine(thing: Listed & { do: ConnectorDo }, machine: stri
     case 'connector-set': said.push('It leads to the same place, and what it is given there is otherwise'); break;
     case 'connector-signin': case 'connector-remove': said.push(from === null ? 'Connector' : `Connector at ${from}`); break;
   }
+  if (thing.group === 'otherwise' && from !== null) said.push(`It is added anew there, so if it was signed in on ${machine}, it has to be signed in again`);
   if (lacks !== null) said.push(`${machine} has no ${lacks}, so it can’t start there yet`);
   return { words: `${said.join('. ')}${starts === null ? '' : '.'}`, runs: starts };
 }
 
 /** Beside a header, a variable, an address or a command that goes only as this Mac's by its own tick, or as it is typed. */
-export const connectorOption = ({ kept, required }: Option, machine: string): string =>
-  required ? 'It may hold a key, and the connector can’t go without it' : kept === true ? `Else the one on ${machine} stays` : 'It may be a key. Left out, it stays to be filled in';
+/** `typed`: the address that was typed in place of this Mac's, and may lead elsewhere (`from`), where what is set there for this one doesn't stay. */
+export const connectorOption = ({ kept, required }: Option, machine: string, typed?: string, from: string | null = null): string =>
+  required ? 'It may hold a key, and the connector can’t go without it' : kept === true && (typed === undefined || sameServer(typed, { host: from })) ? `Else the one on ${machine} stays` : 'It may be a key. Left out, it stays to be filled in';
 
 /** While a sign-in waits for its page. */
 export const VISIT: Record<NonNullable<Changing['visit']>, { words: (machine: string) => string; act: string | null }> = {

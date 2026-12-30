@@ -150,6 +150,7 @@ const PLUGIN_OPTIONS = 'a plugin’s own option → its value (RW10 G11, main-on
 const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'commands.customization.apply.input.item<do=plugin-add>.values': PLUGIN_OPTIONS,
   'commands.customization.apply.input.item<do=plugin-update>.values': PLUGIN_OPTIONS,
+  'commands.customization.apply.input.item<do=plugin-on>.values': PLUGIN_OPTIONS,
   'commands.customization.apply.input.item<do=plugin-set>.values': PLUGIN_OPTIONS,
   'commands.customization.options.output.plugins': 'a plugin’s id → its options (RW10 G11, main-only)',
   'commands.customization.look.output.has': 'a program’s name → whether this machine has it (RW10 G11, main-only)',

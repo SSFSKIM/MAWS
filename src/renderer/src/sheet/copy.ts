@@ -60,10 +60,9 @@ export const SHEET_WORDS = {
   stale: 'The question changed before your answer arrived. Your draft is kept.', // frame 2
   carried: 'You wrote this before the question changed.', // no frame: the carried draft (M6's built look)
   keep: 'Keep my answer', // no frame: the carried draft's one control
-  // A queued answer's sentence: frame 2's only where the session is known to be stopped (`live === false`); while it
-  // runs or is not known, the writer's (2026-11-27, provisional)
+  // Only a stopped session may need a wake; older versions may not try one and a wake can be refused.
   queued: 'Queued. The session has not picked it up yet.',
-  queuedStopped: 'Queued. The session is stopped and gets this when it resumes.', // frame 2
+  queuedStopped: 'Queued. The session may start automatically to pick up your answer.',
   queuedWord: 'queued', // a queued dismissal's line (frame 2)
   takeBack: 'Take back',
   edit: 'Edit',
@@ -171,7 +170,7 @@ export const SHEET_WORDS = {
     keepSent: 'Keep', // own: leaves the Send as it waits
     movedOn: 'Open the sheet it moved to', // own (H4's table: the successor linked only where the `fell-back` receipt names it)
     // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
-    startWait: (mac: string) => `Queued · waits for this session’s next start on ${mac}.`,
+    startWait: (mac: string) => `Queued on ${mac}. The session may need to restart to pick up your answer.`,
     // KS12: why a Send was not applied, as a note at the sheet's head
     notApplied: {
       closed: (mac: string) => `Not applied: already answered at ${mac}`, // the owner's F4, H4's table

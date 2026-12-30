@@ -2,6 +2,7 @@
 // one row alike: the machine by its name, each thing with what of it runs there, and one button. The list is main's
 // (src/main/machines/setups.ts), made from the look on the page, so what is ticked here is what goes.
 import { useId, useState, type ReactNode } from 'react';
+import { ITEMS_MAX } from '@shared/customized/act';
 import type { ListAnswer, Listed, Option, Thing } from '@shared/customized/list';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
@@ -42,7 +43,7 @@ export function useChange({ machine, name, linux, look, again, sent }: { machine
     let list = await ask(look, of, agreed);
     if (list?.is === 'none' && list.why === 'look') list = await ask(await again(), of, agreed); // another window looked since
     setMaking(false);
-    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).map(({ at }) => at)), given: new Map(), seen: new Set(), note: null, sending: false });
+    if (list?.is === 'list') setOpen({ of, list, ticked: new Set(list.things.filter((each) => each.ticked).slice(0, ITEMS_MAX).map(({ at }) => at)), given: new Map(), seen: new Set(), note: null, sending: false });
     else setTold(whyNot(list?.why ?? 'failed', name));
   };
   const confirm = async (from: Open) => {
@@ -88,7 +89,7 @@ function Question({ machine, name, linux, open, onSet, onSeen, onConfirm, onClos
   const command = list.things.find((each) => each.command !== null)?.command ?? null;
   return (
     <Sheet title={title} describedBy={about} width="w-[min(620px,92vw)]" onClose={onClose} data-setup-change={of === null ? 'all' : of.do}>
-      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && going.length > 0 && going.every((each) => says(each, given) && (each.file?.both !== true || seen.has(each.at)))} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? (sendingWords(going, name) ?? CHANGE.going(name)) : null} submitClass={danger ? DANGER : PRIMARY}>
+      <SheetForm focusSubmit={!danger && command === null} canSubmit={!sending && going.length > 0 && going.length <= ITEMS_MAX && going.every((each) => says(each, given) && (each.file?.both !== true || seen.has(each.at)))} onSubmit={onConfirm} submitLabel={act} submitWait={sending ? (sendingWords(going, name) ?? CHANGE.going(name)) : null} submitClass={danger ? DANGER : PRIMARY}>
         <div id={about}>
           {note !== null && <p role="alert" className="m-0 mb-3 text-fg">{note}</p>}
           {lead !== null && <p className="m-0 mb-3 text-fg-muted">{lead}</p>}
@@ -121,7 +122,7 @@ function Line({ thing, at, question, seen, onSeen, machine, linux, alone, ticked
   const texts = both && (shown || seen) ? <div hidden={!shown} className={alone ? '' : 'pl-6'}><Both machine={at} name={machine} question={question} at={thing.at} of={nameOf(thing)} seen={onSeen} /></div> : null;
   const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{label}</span> {runs}</>}{see}</span>;
   const can = thing.no === null;
-  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine key={option.name} of={thing.do} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
+  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine key={option.name} of={thing} typed={given.get(`${thing.at} address`)?.value || undefined} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
   if (alone) return <li className="py-[3px]">{says}{options}{texts}</li>;
   return (
     <li>
@@ -137,10 +138,10 @@ function Line({ thing, at, question, seen, onSeen, machine, linux, alone, ticked
 }
 
 /** One value that doesn't go by itself: a box for this Mac's, a field for a secret, or both. */
-function OptionLine({ of, option, machine, alone, given, onGive }: { of: Thing['do']; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
+function OptionLine({ of, typed, option, machine, alone, given, onGive }: { of: Listed; typed: string | undefined; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
   const id = useId();
   const mine = given !== undefined && given.value === undefined; // this Mac's, by its tick
-  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, of)}</span>;
+  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, of, typed)}</span>;
   const grid = `grid items-baseline gap-x-2.5 py-1 ${alone ? 'grid-cols-[minmax(0,150px)_minmax(0,1fr)]' : 'grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)]'}`;
   if (option.is === 'chosen') return (
     <label className={`grid grid-cols-[14px_minmax(0,126px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${alone ? '' : 'ml-6'}`}>

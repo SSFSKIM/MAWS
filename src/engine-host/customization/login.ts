@@ -10,7 +10,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { get } from 'node:http';
 import type { End } from '@shared/customized/act';
-import { backOf, visitOf, type Visit } from '@shared/customized/act-connectors';
+import { answerTo, pageOf, type Visit } from '@shared/customized/act-connectors';
 
 export const LOGIN_MS = { page: 60_000 /* to give an address */, person: 5 * 60_000, after: 30_000 /* to end once the browser came back */, grace: 3_000 } as const;
 const SAID_MAX = 64 * 1024;
@@ -33,11 +33,11 @@ const underTerminal = (platform: NodeJS.Platform, line: readonly string[]): stri
 const STATUS = /\x01(\d+)\x01$/;
 
 /** The address in what was printed: whole in the link a terminal is given, else as it stands in the text. */
-export function addressIn(said: string): Visit | null {
+export function addressIn(said: string): ReturnType<typeof pageOf> {
   // eslint-disable-next-line no-control-regex -- a terminal's link begins and ends with them
-  for (const [, url] of said.matchAll(/\x1b\]8;[^;\x07\x1b]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g)) { const visit = visitOf(url!); if (visit !== null) return visit; }
+  for (const [, url] of said.matchAll(/\x1b\]8;[^;\x07\x1b]*;(https?:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/g)) { const page = pageOf(url!); if (page !== null) return page; }
   // eslint-disable-next-line no-control-regex -- as above
-  for (const [url] of said.replace(/\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g, ' ').matchAll(/https?:\/\/[^\s\x07\x1b]+(?=[\s\x07\x1b])/g)) { const visit = visitOf(url); if (visit !== null) return visit; }
+  for (const [url] of said.replace(/\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g, ' ').matchAll(/https?:\/\/[^\s\x07\x1b]+(?=[\s\x07\x1b])/g)) { const page = pageOf(url); if (page !== null) return page; }
   return null;
 }
 
@@ -54,12 +54,12 @@ export function login({ name, binary, cwd, env, platform = process.platform, ms 
   let visit: Visit | null = null;
   let shown = false; // the address was given
   let denied = false;
-  let ended: 'stopped' | 'time' | null = null;
+  let ended: 'stopped' | 'time' | 'no-state' | null = null;
   let said = '';
   let timer: NodeJS.Timeout | undefined;
   let status: number | null = null; // the program's own, once it ended
   const child = spawn('/bin/sh', ['-c', underTerminal(platform, [binary, 'mcp', 'login', name, '--no-browser'])], { cwd, env: { ...env, TERM: 'xterm-256color' }, stdio: ['pipe', 'pipe', 'ignore'], detached: true });
-  const over = (why: 'stopped' | 'time') => {
+  const over = (why: NonNullable<typeof ended>) => {
     if (ended !== null) return;
     ended = why;
     visit = null;
@@ -81,7 +81,8 @@ export function login({ name, binary, cwd, env, platform = process.platform, ms 
     if (!Number.isNaN(status)) return void child.stdin.end();
     const found = shown || ended !== null ? null : addressIn(said);
     if (found === null) return;
-    [visit, shown, said] = [found, true, ''];
+    if (!found.named) return over('no-state');
+    [visit, shown, said] = [{ url: found.url, back: found.back }, true, ''];
     within(ms.person);
   });
   const end = new Promise<End>((resolve) => {
@@ -90,7 +91,7 @@ export function login({ name, binary, cwd, env, platform = process.platform, ms 
       visit = null;
       resolve(ended === 'stopped' ? { is: 'stopped' }
         : ended === null && status === 0 ? { is: 'done' }
-          : { is: 'refused', why: ended === 'time' ? 'time' : denied ? 'denied' : shown ? 'claude' : /unknown (?:command|option)/i.test(said) ? 'old-claude' : 'no-page' });
+          : { is: 'refused', why: ended === 'time' || ended === 'no-state' ? ended : denied ? 'denied' : shown ? 'claude' : /unknown (?:command|option)/i.test(said) ? 'old-claude' : 'no-page' });
     };
     child.once('error', tell).once('close', tell);
   });
@@ -100,8 +101,9 @@ export function login({ name, binary, cwd, env, platform = process.platform, ms 
     stop: () => over('stopped'),
     async came(url) {
       const waits = visit;
-      if (waits === null || backOf(url) !== waits.back || new URL(url).searchParams.get('state') !== new URL(waits.url).searchParams.get('state')) return false;
-      denied = new URL(url).searchParams.has('error');
+      const answer = waits === null ? null : answerTo(waits, url);
+      if (answer === null) return false;
+      denied = answer === 'denied';
       const took = await new Promise<boolean>((resolve) => {
         const request = get(url, { timeout: 10_000 }, (answer) => { answer.resume(); resolve(true); });
         request.once('timeout', () => request.destroy());

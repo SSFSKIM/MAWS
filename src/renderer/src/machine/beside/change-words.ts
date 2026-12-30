@@ -1,6 +1,6 @@
 // Every word of a change to another machine's setup (RW10 G11, P2): what a row offers, the list that is looked over, how it
 // goes and what came of it. The things themselves are named as the page names them.
-import type { End, WhyRefused } from '@shared/customized/act';
+import { ITEMS_MAX, type End, type WhyRefused } from '@shared/customized/act';
 import { isFileDo, type FileDo } from '@shared/customized/act-files';
 import type { Beside } from '@shared/customized/beside';
 import type { Changing, Do, Listed, Option, Thing } from '@shared/customized/list';
@@ -70,7 +70,7 @@ const things = (count: number): string => `${count} ${count === 1 ? 'thing' : 't
 export interface Asked { title: string; lead: string | null; act: string; danger: boolean }
 /** Over the list. `of`: the one thing it is about. */
 export function askedOf(machine: string, of: Thing | null, ticked: number, thing?: Listed): Asked {
-  if (of === null) return { title: `Make ${machine} like this Mac`, lead: `${ticked === 0 ? 'Nothing goes' : `${things(ticked)} ${ticked === 1 ? 'goes' : 'go'}`} to ${machine}. What only ${machine} has stays as it is.`, act: `Change ${machine}`, danger: false };
+  if (of === null) return { title: `Make ${machine} like this Mac`, lead: `${ticked === 0 ? 'Nothing goes' : `${things(ticked)} ${ticked === 1 ? 'goes' : 'go'}`} to ${machine}. What only ${machine} has stays as it is.${ticked >= ITEMS_MAX ? ` At most ${ITEMS_MAX} go at once.` : ''}`, act: `Change ${machine}`, danger: false };
   if (isFileDo(of.do)) return fileAsked(machine, of, thing);
   const name = nameOf(of);
   if (isConnector(of.do)) return connectorAsked(of.do, name, machine);
@@ -136,7 +136,7 @@ export function lineOf(thing: Listed, machine: string, linux = false, now = Date
 }
 
 /** What an option that doesn't go by itself says beside its box or its field. */
-export const optionWords = (option: Option, machine: string, of: Do): string => (isFileDo(of) ? fileOptionWords : isConnector(of) ? connectorOption(option, machine) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
+export const optionWords = (option: Option, machine: string, { do: of, from }: Pick<Listed, 'do' | 'from'>, typed?: string): string => (isFileDo(of) ? fileOptionWords : isConnector(of) ? connectorOption(option, machine, typed, from) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
 
 /** Why there is no list, or why nothing of it was done. */
 export function whyNot(why: string, machine: string): string {
@@ -171,6 +171,7 @@ const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   values: 'It doesn’t take these options',
   'no-newer': `Its marketplace on ${machine} has nothing newer`,
   'no-page': 'It gave no page to sign in at. It may need no sign-in',
+  'no-state': `Its page doesn’t say whose answer comes back, so it wasn’t opened. Sign in to it on ${machine} itself`,
   denied: 'The page said no',
   'old-claude': `Claude Code on ${machine} is too old for this`,
   gone: `It was taken away on ${machine} to be replaced, and Claude Code took neither the new one nor the old one back. Add it again`,

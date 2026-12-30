@@ -315,7 +315,7 @@ export class Actions {
     const runId = startedRun(m.action);
     const artifactId = runId !== null && isObject(m.action.args) && typeof m.action.args.artifactId === 'string' ? m.action.args.artifactId : null;
     if (this.ctx.leases !== undefined && runId !== null && artifactId !== null) {
-      if (!this.ctx.leases.pendRun(channel, runId, artifactId)) return void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason: 'busy' });
+      if (!this.ctx.leases.pendRun(channel, runId, artifactId, m.action.action === 'delivery.connect')) return void channel.send({ t: 'ack', opId: m.action.opId, state: 'refused', reason: 'busy' });
       this.#pending.add(m);
     }
     if (WAKES_FIRST.has(m.action.action)) {
@@ -676,7 +676,7 @@ export class Actions {
       if (runId !== null) {
         // Sign-in acts on the machine's account; its artifact places only a later cancel, not the sign-in itself.
         const artifactId = action.action === 'delivery.connect' ? (action.args as CommandInput<'delivery.connect'>).artifactId : decision.artifact?.artifactId;
-        if (artifactId == null || this.ctx.leases?.reserveRun(channel, runId, artifactId) !== true) return refuse('busy');
+        if (artifactId == null || this.ctx.leases?.reserveRun(channel, runId, artifactId, action.action === 'delivery.connect') !== true) return refuse('busy');
       }
       // RW9 F5: the folder a terminal is asked for, found by the machine's services as who asks may have it; the pty host
       // compares it once more as the terminal starts. Its refusal goes there too, so that an act that ran already is

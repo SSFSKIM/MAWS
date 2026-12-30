@@ -4,7 +4,7 @@
 // services library.
 import type { StoreRecord } from 'org-protocol';
 
-/** A reply the words door took: `message`, the name of what it answers; `text`, as the session reads it, quote and all. */
+/** A reply the words door took: `message`, the name of what it answers; `text`, as sent (with a quote on older pages). */
 export interface DoorReply { key: string; message: string; session: string; text: string; state: 'sent' | 'held'; why: string | null }
 
 export interface InboxSource {

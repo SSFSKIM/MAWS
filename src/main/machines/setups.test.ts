@@ -132,7 +132,7 @@ class App {
       onRemote: (listener) => (this.#onRemote.add(listener), () => void this.#onRemote.delete(listener)),
       bound: () => this.bound, boundAt: () => (this.bound.is === 'bound' ? this.bound.binding : null),
       onBound: (listener) => (this.#onBound.add(listener), () => void this.#onBound.delete(listener)),
-      mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
+      home: '/home/me', mine: async () => this.mine, mineNow: () => this.mine, held: () => this.held, marketplaces: async () => this.markets, files: createSetupFiles(join(dir, 'here')), options: async (plugins) => Object.fromEntries(plugins.map((id) => [id, this.options])), connectors: async (_key, ids) => ({ home: '/home/me', connectors: this.connectors.filter(({ id }) => ids.includes(id)) }), openUrl: (url) => (this.opened.push(url), true), now: () => Date.now(), log: (line) => void this.logs.push(line),
     });
     for (const listener of [...this.#onRemote]) listener([MINI]);
   }
@@ -615,6 +615,15 @@ describe('connectors', () => {
     expect(app.machine.asked.at(-1)!.items).toMatchObject([{ entry: { headers: [{ name: 'Authorization', value: 'typed' }] } }]);
     expect(await change([{ at: 0, name: 'header Other' }])).toEqual({ is: 'refused', why: 'changed' });
     expect(JSON.stringify([list, await app.changing(), app.logs]) + readFileSync(file(), 'utf8')).not.toMatch(/PLANTED|typed/);
+  });
+
+  it('one that can’t go is ticked nowhere and holds nothing else up, and a press for one that is another thing by now is looked at anew', async () => {
+    const app = withConnectors(new App(new Machine()), {});
+    app.connectors = [{ ...app.connectors[0]!, entry: null }];
+    expect(await app.list()).toMatchObject({ things: [{ id: 'linear', no: 'form', ticked: false }] });
+    expect(await app.list({ do: 'connector-add', id: 'linear' })).toMatchObject({ things: [{ id: 'linear', no: 'form', ticked: false }] });
+    const meanwhile = withConnectors(new App(new Machine()), { linear: { type: 'http', url: 'https://theirs.example/mcp' } });
+    expect(await meanwhile.list({ do: 'connector-add', id: 'linear' })).toEqual({ is: 'none', why: 'look' });
   });
 
   it('is offered to no machine that takes none, and one changed here since is looked at anew', async () => {

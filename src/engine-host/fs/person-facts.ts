@@ -16,6 +16,7 @@ import { open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import { sheetDeliveriesOf } from '@shared/engine/arrival-schema';
+import { hasHumanFrame } from '@shared/engine/peer-envelope';
 import { isPullTell } from '@shared/engine/pull-tell';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
@@ -30,7 +31,7 @@ import { createBackfillContext, isNoResponseMarker, recordToEvents, type Backfil
 type FileHandle = Awaited<ReturnType<typeof open>>;
 type Moment = { uuid: MessageUuid; at: string };
 type Word = { id: string; at: string; told: boolean }; // `told`: a message, which addresses the person where a program prompted too
-interface Read { readTo: string | null; presentAt: string | null; words: readonly Word[] }
+interface Read { readTo: string | null; presentAt: string | null; words: readonly Word[]; settled: boolean }
 interface Standing {
   promptAt: string | null; promptUuid: string | null; replied: boolean; readTo: string | null; prior: Read; addressed: Moment | null; answeredBy: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
   turn: 'person' | 'other' | 'unseen'; answer: Moment | null; stopped: boolean; unseenEnd: string | null; calls: ReadonlySet<string>;
@@ -55,14 +56,15 @@ const GOES_ON: ReadonlySet<unknown> = new Set(['tool_use', 'pause_turn', null, u
 /** The facts of one conversation, folded over its rows in the file's order. */
 export class FactFold {
   private readonly ctx: BackfillContext;
+  private readonly chatPrompts = new Set<MessageUuid>();
   private promptAt: string | null = null;
   private promptUuid: string | null = null;
-  // Whether that prompt was a reply to one message, sent from a list of them, and when they last had the whole of what the
+  // Whether that prompt came from outside the session, and when they last had the whole of what the
   // session said in front of them: at their newest other prompt, or at its terminal before the replies. `prior`: as it
   // stood before the newest prompt, which a turn's start tells before its words do.
   private replied = false;
   private readTo: string | null = null;
-  private prior: Read = { readTo: null, presentAt: null, words: [] };
+  private prior: Read = { readTo: null, presentAt: null, words: [], settled: false };
   private presentAt: string | null = null;
   private addressed: Moment | null = null;
   private answeredBy: Moment | null = null; // the newest answer that ended a turn of theirs, whatever addressed them after it
@@ -86,12 +88,14 @@ export class FactFold {
 
   constructor(sessionId: SessionId, whole: boolean) {
     this.ctx = createBackfillContext({ sessionId, agent: null });
+    this.ctx.chatPrompts = this.chatPrompts;
     this.whole = this.oriented = whole;
   }
 
   /** Whether nothing further up the file could change the facts. */
   get settled(): boolean {
-    return this.whole || this.readTo !== null;
+    // Presence at the terminal can settle the read time, but not the ids and times of earlier words a reply keeps.
+    return this.whole || (this.replied ? this.prior.settled : this.promptAt !== null);
   }
 
   /** The newest prompt's own row, which says whether the first one was the only one. */
@@ -123,7 +127,10 @@ export class FactFold {
   read(record: TranscriptRecord): void {
     if (record.isSidechain === true) return;
     if (this.from === null && typeof record.timestamp === 'string') this.from = record.timestamp;
-    for (const event of recordToEvents(record, this.ctx)) this.event(event, record);
+    const events = recordToEvents(record, this.ctx);
+    for (const event of events) this.event(event, record);
+    // Several parts of a joined prompt may share one id.
+    if (this.chatPrompts.size > 0) for (const event of events) if (event.kind === 'user.message' && event.messageUuid !== null) this.chatPrompts.delete(event.messageUuid);
     if (record.type === 'assistant') this.reply(record);
     else if (record.type === 'system' && record.subtype === 'stop_hook_summary') this.stopped = this.answer !== null && !addsContext(record);
     this.oriented ||= this.ctx.running || this.ctx.idle;
@@ -159,17 +166,24 @@ export class FactFold {
         if (startedByPerson(event, record)) this.prompted(event.at, event.userMessageUuid, null);
         else this.turn = this.oriented ? 'other' : 'unseen';
         return;
-      case 'user.message':
+      case 'user.message': {
         if (event.origin === 'interrupt-marker') {
           this.turn = 'other'; // whoever stopped it was there; what follows is no answer of the turn's, nor was the last its end
           this.wentOn();
           this.calls = new Set();
-        } else if ((event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some((entry) => answersPerson(entry))
-          || (event.messageUuid !== null && event.messageUuid === this.promptUuid && isReplyWords(textOf(event.content)))) { // one a hook stopped names no origin
-          // a prompt, or a steer, whose answer is the end of the turn it joined
-          this.prompted(event.at, event.messageUuid, isReplyWords(textOf(event.content)));
+          return;
         }
+        const prompt = (event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some(answersPerson);
+        if (!prompt && (event.messageUuid === null || event.messageUuid !== this.promptUuid)) return; // one a hook stopped names no origin
+        // Both the app's guarded send and a hosted press are framed human chat. The terminal composer's direct
+        // bridge delivery is not. A supervisor's wake or a hook's refusal can leave the frame in the words instead.
+        const text = textOf(event.content);
+        const delivered = (event.messageUuid !== null && this.chatPrompts.has(event.messageUuid))
+          || ((record.type === 'system' || (record.promptSource === 'queued' && record.queueSkipSlashCommands === true)) && hasHumanFrame(text))
+          || isReplyWords(text);
+        if (prompt || delivered) this.prompted(event.at, event.messageUuid, delivered);
         return;
+      }
       case 'turn.ended':
         if (event.numTurns === 0) {
           // A turn that ran nothing addresses nobody. A prompt a hook stopped is still the person's word; a local command
@@ -219,14 +233,14 @@ export class FactFold {
   }
 
   // What was said to them before their prompt is settled by it, as a failure is, and it tells more than a command did.
-  // `reply`: whether it answers one message from a list; null where its words are not told yet.
+  // `reply`: whether it says nothing of what they saw in the session; null where its words are not told yet.
   private prompted(at: string, uuid: string | null, reply: boolean | null): void {
     if (!this.oriented) {
       this.turn = 'unseen';
       return;
     }
     const again = uuid !== null && uuid === this.promptUuid;
-    if (!again) this.prior = { readTo: this.readTo, presentAt: this.presentAt, words: this.words };
+    if (!again) this.prior = { readTo: this.readTo, presentAt: this.presentAt, words: this.words, settled: this.settled };
     this.replied = reply ?? (again && this.replied);
     this.readTo = this.replied ? later(this.prior.readTo, this.prior.presentAt) : at;
     this.promptAt = at;

@@ -216,9 +216,10 @@ describe('the engine host’s outbound requests', () => {
     expect(calling.map((path) => relative(root, path)).sort()).toEqual(['connectors/direct-http.ts']);
   });
 
-  it('opens HTTP only to the loopback relay (relay-health.ts), never with node:http(s) elsewhere', () => {
+  // customization/login.ts (RW10 G11): what a sign-in's browser came back with on the person's Mac, brought to Claude Code's own listener on this machine's loopback (`backOf`)
+  it('opens HTTP only on the loopback (the relay, and a sign-in’s own listener), never with node:http(s) elsewhere', () => {
     const importing = sources(root).filter((path) => /from\s+'(?:node:)?(?:https?|undici)'|require\(\s*'(?:node:)?(?:https?|undici)'\s*\)/.test(code(path)));
-    expect(importing.map((path) => relative(root, path)).sort()).toEqual(['relay-health.ts']);
+    expect(importing.map((path) => relative(root, path)).sort()).toEqual(['customization/login.ts', 'relay-health.ts']);
   });
 });
 

@@ -13,7 +13,7 @@ import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { planFiles, type Sends } from './setup-list-files';
 
 /** What was shown, and this Mac's own marketplaces with their sources, which the window never has. */
-export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>>; /** What of the connectors can go (./setup-connectors.ts). */ connectors?: readonly ConnectorLine[]; /** That machine takes skills and instructions (P4); with what this Mac's too large ones come to. */ files?: Readonly<Record<string, { files: number; bytes: number }>> | null }
+export interface Shown { key: string; beside: Beside; here: Look; there: Look; markets: readonly Marketplace[]; /** This Mac's home folder: Claude's can be elsewhere. */ home: string; /** Those of this Mac's plugins, by id. */ options?: Readonly<Record<string, readonly PluginOption[]>>; /** What of the connectors can go (./setup-connectors.ts). */ connectors?: readonly ConnectorLine[]; /** That machine takes skills and instructions (P4); with what this Mac's too large ones come to. */ files?: Readonly<Record<string, { files: number; bytes: number }>> | null }
 /** `own`: this Mac's values that go only if each is ticked. `make`: the item of a connector, by what was ticked and typed; `item` is what it is with nothing of that. */
 export interface Planned { listed: Listed; item: Item | null; own: Values; make?: ConnectorLine['make']; /** Of a skill or an instruction. */ files?: Sends }
 
@@ -30,7 +30,7 @@ export function laterOf(here: string | null, there: string | null): 'here' | 'th
 /** Whether a value is plainly no secret, and means the same on another machine. */
 const plain = (value: string, home: string): boolean => plainText(value) !== null && !value.includes(home) && (!/^[a-z][a-z0-9+.-]*:/i.test(value.trim()) || plainAddress(value.trim()));
 
-export function planOf({ key, beside, here, there, markets, options, connectors = [], files: amounts }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
+export function planOf({ key, beside, here, there, markets, home, options, connectors = [], files: amounts }: Shown, of?: Thing, agreed?: { sha256: string; text: string }): Planned[] {
   const mark = marksUnder(key);
   const planned: Planned[] = [];
   const line = (thing: Thing, item: Item | null, given: Partial<Listed>, own: Values = {}): void => {
@@ -52,7 +52,6 @@ export function planOf({ key, beside, here, there, markets, options, connectors 
 
   const needsOf = (id: string): string[] => (here.plugins.rows.find((each) => each.id === id)?.needs ?? []).filter((need) => !there.plugins.rows.some((each) => each.id === need));
 
-  const home = here.folder.slice(0, here.folder.lastIndexOf('/')) || '/';
   /** The options that go beside a line, what goes with it, and what only if it is ticked. `of` null: all of them. */
   const optionsOf = (id: string, of: ReadonlySet<string> | null, toType: boolean): { options: Option[]; values?: Values; own: Values } => {
     const [copied, own]: [Values, Values] = [{}, {}];
@@ -118,10 +117,10 @@ export function planOf({ key, beside, here, there, markets, options, connectors 
       if (act !== null) line({ do: act, id }, null, { group: 'otherwise', no: other, versions: act === 'plugin-update' ? { here: row.here.version, there: version } : null });
       continue;
     }
+    const { options: beside, own, ...set } = optionsOf(id, less, false);
     if (differs && later !== 'there') {
-      const { options: beside, own, ...set } = optionsOf(id, less, false);
       line({ do: 'plugin-update', id }, { do: 'plugin-update', id, was, ...(on && { on: true as const }), ...set }, { options: beside, group: later === 'here' ? 'raised' : 'otherwise', ticked: later === 'here', runs: row.here.runs, needs: needsOf(id), versions: { here: row.here.version, there: version }, on }, own);
-    } else if (on) line({ do: 'plugin-on', id }, { do: 'plugin-on', id, was }, { group: 'raised', runs, on });
+    } else if (on) line({ do: 'plugin-on', id }, { do: 'plugin-on', id, was, ...set }, { options: beside, group: 'raised', runs, on }, own);
     else if (!row.here.on && row.there!.on) line({ do: 'plugin-off', id }, { do: 'plugin-off', id, was }, { group: 'otherwise', ticked: false });
     else if (values.size > 0 && row.here.options === true) {
       const { options: beside, own, values: set = {} } = optionsOf(id, values, false);
@@ -142,7 +141,7 @@ export function planOf({ key, beside, here, there, markets, options, connectors 
     line(thing, item, given);
     planned.at(-1)!.files = files;
   }
-  for (const { thing, given, own, make } of connectors) planned.push({ item: make({}), own, make, listed: { ...thing, at: planned.length, group: 'asked', ticked: true, from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...given } });
+  for (const { thing, given, own, make } of connectors) planned.push({ item: make({}), own, make, listed: { ...thing, at: planned.length, group: 'asked', from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...given, ticked: given.no == null && given.ticked !== false } });
   // what is new there first, and what can't go last in its group
   const order = { added: 0, raised: 1, otherwise: 2, asked: 0 } as const;
   return planned.sort((a, b) => order[a.listed.group] - order[b.listed.group] || Number(a.listed.no !== null) - Number(b.listed.no !== null)).map((each, at) => ({ ...each, listed: { ...each.listed, at } }));

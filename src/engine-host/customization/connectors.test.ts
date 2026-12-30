@@ -19,10 +19,12 @@ let runs: string[];
 /** What happens in the queue right before a run, and whether Claude Code takes what it is given. */
 let before: (() => void) | null;
 let takes: (json: string) => boolean;
+/** A run that does what it was asked and is ended before it says so. */
+let cut: (json: string | null) => boolean;
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'maws-connectors-')));
   mkdirSync(join(home, '.claude'));
-  [runs, before, takes] = [[], null, () => true];
+  [runs, before, takes, cut] = [[], null, () => true, () => false];
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -43,7 +45,7 @@ const deps: ConnectorDeps = {
     else if (Object.hasOwn(all, name) || !takes(json)) return { ok: false, error: { code: 'cli_failed', message: `it quotes ${json}`, failureCode: null, shownCommand: null } };
     else all[name] = JSON.parse(json);
     set(all);
-    return { ok: true, result: {} };
+    return cut(json) ? { ok: false, error: { code: 'cancelled', message: '', failureCode: null, shownCommand: null } } : { ok: true, result: {} };
   },
 };
 const work = (stopped = () => false): AtWork => ({ stopped, ref: () => {}, signIn: () => {}, halted: HALTED, endOf: () => ({ is: 'refused', why: 'claude' }) });
@@ -62,7 +64,7 @@ test('what isn’t there is added, a path of the asker’s home as this one’s,
 });
 
 test('one that is there is replaced as it was shown, with the values that were to stay', async () => {
-  set({ linear: { type: 'http', url: 'https://old.example/mcp', headers: { Authorization: 'theirs', 'X-Team': 't' }, note: 1 }, other: { command: 'x' } });
+  set({ linear: { type: 'http', url: 'https://mcp.linear.app/sse', headers: { Authorization: 'theirs', 'X-Team': 't' }, note: 1 }, other: { command: 'x' } });
   const was = await wordOf('linear');
   expect(await one({ do: 'connector-put', id: 'linear', was, entry: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: [] }, keep: ['Authorization'] })).toEqual({ is: 'done' });
   expect(servers()).toEqual({ other: { command: 'x' }, linear: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'theirs' } } });
@@ -105,6 +107,43 @@ test('what somebody did meanwhile stays: before the first run, and between the t
   before = () => set({ linear: { ...theirs, url: 'https://again.example/mcp' } });
   expect(await one({ do: 'connector-remove', id: 'linear', was: await wordOf('linear') })).toEqual({ is: 'changed' });
   expect(runs).toEqual([]);
+});
+
+test('a run that was ended after it did its work: the old one is given back, and what was done counts as done', async () => {
+  const old = { type: 'http', url: 'https://old.example/mcp', headers: { Authorization: SECRET } };
+  set({ linear: old });
+  const was = await wordOf('linear');
+  const item: ConnectorItem = { do: 'connector-put', id: 'linear', was, entry: HTTP };
+  cut = (json) => json === null;
+  expect(await one(item)).toEqual({ is: 'refused', why: 'claude' });
+  expect(servers()).toEqual({ linear: old });
+  takes = () => false;
+  expect(await one(item)).toEqual({ is: 'refused', why: 'gone' });
+  [takes, cut] = [() => true, (json) => json !== null];
+  set({ linear: old });
+  expect(await one(item)).toEqual({ is: 'done' });
+  cut = () => true;
+  expect(await one({ do: 'connector-remove', id: 'linear', was: await wordOf('linear') })).toEqual({ is: 'done' });
+  expect(servers()).toEqual({});
+});
+
+test('it is done only where what stands there is what was asked', async () => {
+  set({});
+  const theirs = { type: 'http', url: 'https://theirs.example/mcp' };
+  cut = () => { set({ linear: theirs }); return false; }; // somebody gave another right after it
+  expect(await one({ do: 'connector-add', id: 'linear', was: 'absent', entry: HTTP })).toEqual({ is: 'changed' });
+  expect(servers()).toEqual({ linear: theirs });
+});
+
+test('what stays there goes to the same server alone, a header by its name in any letters, and a variable’s path is this home’s', async () => {
+  set({ linear: { type: 'http', url: 'https://a.example/v1', headers: { authorization: 'theirs', Own: 'o' } }, db: { command: 'db', env: { p: 'x' } } });
+  const put = async (url: string): Promise<End> => one({ do: 'connector-put', id: 'linear', was: await wordOf('linear'), entry: { type: 'http', url, headers: [] }, keep: ['authorization', 'Own'] });
+  for (const url of ['https://b.example/v2', 'http://a.example/v2']) expect(await put(url), url).toEqual({ is: 'changed' });
+  expect(await put('https://a.example/v2')).toEqual({ is: 'done' });
+  expect(await one({ do: 'connector-set', id: 'linear', was: await wordOf('linear'), values: [{ name: 'Authorization', value: SECRET }] })).toEqual({ is: 'done' });
+  expect(servers().linear).toEqual({ type: 'http', url: 'https://a.example/v2', headers: { Own: 'o', Authorization: SECRET } });
+  expect(await one({ do: 'connector-set', id: 'db', was: await wordOf('db'), values: [{ name: 'P', value: '/Users/ann/data' }, { name: 'T', value: '/Users/ann/typed' }], home: '/Users/ann', literal: ['T'] })).toEqual({ is: 'done' });
+  expect(servers().db).toEqual({ command: 'db', env: { p: 'x', P: `${home}/data`, T: '/Users/ann/typed' } });
 });
 
 test('a sign-in is of the one that was shown', async () => {

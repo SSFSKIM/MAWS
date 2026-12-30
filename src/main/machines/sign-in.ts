@@ -5,10 +5,10 @@
 //
 // - The page is opened by itself once, for a press of this run of the app. Afterwards, or where the port was taken, it is
 //   opened on the person's word.
-// - Only a request that names this sign-in's own path and state is taken; everything else is answered that nothing is here.
+// - Only the answer to this very page is taken, by its path and state, with a code or a no in it; everything else is answered that nothing is here.
 // - The addresses are in memory alone, and in no log.
 import { createServer, type RequestListener, type Server } from 'node:http';
-import { backOf, visitOf, type Visit } from '@shared/customized/act-connectors';
+import { answerTo, visitOf, type Visit } from '@shared/customized/act-connectors';
 
 const EVERY_MS = 1_000;
 export const VISIT_MS = 7 * 60_000; // longer than the machine waits, which says how it ended
@@ -61,10 +61,9 @@ export function accompany(deps: VisitDeps, itself: boolean): Visiting {
     const { url, back } = visit;
     if (listening?.at !== back) {
       quiet();
-      const state = new URL(url).searchParams.get('state');
       const hear = (path: string) => {
         const whole = `${new URL(back).origin}${path}`;
-        if (!path.startsWith('/') || backOf(whole) !== back || new URL(whole).searchParams.get('state') !== state) return false;
+        if (!path.startsWith('/') || answerTo({ url, back }, whole) === null) return false;
         came ??= whole;
         is = 'back';
         return true;

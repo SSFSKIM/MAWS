@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { Action } from 'org-protocol';
+import { keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant } from 'org-protocol';
 import { toWire } from '@shared/host/json-bytes';
 import { ARTIFACT_OP_COMMANDS } from '@shared/ipc/schema/host';
 import { validateCommandInput } from '@shared/ipc/validate';
@@ -18,7 +18,8 @@ import { OFFERS } from '../../src/endpoint/offers';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import { createFilesService } from '../../src/services/files/service';
 import { registerLibraryReads } from '../../src/services/library/files';
-import { act, done, evs, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
+import { iso } from './org-fixtures';
+import { act, done, evs, makeOrg, openRemote, ORG, startEndpoint, stopAll, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -486,6 +487,26 @@ describe('M5c’s rows', () => {
       finish();
       expect(await done(a, signed, from)).toMatchObject({ state: 'done', result: { why: 'cancelled' } });
     }
+  });
+
+  // RW10 G11: whoever may begin a sign-in with no more of the artifact than its status ends it; a send's cancel stays `manage`
+  it('let one who began a sign-in on a document they only view end it, and end no send by it', async () => {
+    const { f, shared, b, asked } = await scene('view');
+    const body: Grant = { org: ORG, machine: f.ref, machineKey: await keyId(f.key.pub), member: org.B, rights: ['machine-admin'], version: 1, issued: iso(Date.now()) };
+    await f.endpoint.cli('grant', ['-'], JSON.stringify(await signRecord(SIGNING_DOMAINS.grant, body, org.a1.stepUp.privateKey, org.a1.stepUp.pub)));
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    f.spine.handle('delivery.connect', async () => { await pending; return { ok: false, why: 'cancelled' }; });
+    const runId = randomUUID();
+    const signed = await b.device.stepUp(actOf(f, b, 'delivery.connect', { artifactId: shared, runId, target: 'drive' }));
+    const from = b.inbox.length;
+    expect(await act(b, signed)).toBe('ok');
+    expect(await act(b, actOf(f, b, 'delivery.cancel', { runId }))).toBe('ok');
+    await until(() => asked.some((x) => x.name === 'delivery.cancel'), 'the cancel run');
+    finish();
+    await done(b, signed, from);
+    expect(await act(b, actOf(f, b, 'delivery.send', { runId, target: 'drive', artifactId: shared, format: 'pdf', destination: { kind: 'default' } }))).toBe('grade');
+    expect(await act(b, actOf(f, b, 'delivery.cancel', { runId }))).toBe('no-target');
   });
 
   it('keep the owner’s connector management at `machine-admin`, a step-up each; refuse it to a member without the right', async () => {
