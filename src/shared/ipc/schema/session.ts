@@ -452,6 +452,9 @@ const c4Commands = {
   'session.get': { input: appSession, output: SessionRecordSchema.nullable(), owner: 'machine' },
   // the record the index keeps of the session whose engine session is `session` now, or null; what a device asks another
   // machine for a session a terminal holds there (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md)
+  // RW10 G9: name the engine session even on a cold open, before the client knows the record. A write always names its base.
+  'session.terminalDraft.get': { input: z.strictObject({ session: SessionIdSchema }), output: DraftSchema.nullable(), owner: 'machine' },
+  'session.terminalDraft.set': { input: z.strictObject({ session: SessionIdSchema, draft: DraftSchema.nullable(), replaces: z.string().nullable() }), output: z.void(), owner: 'machine' },
   'session.terminalRecord': { input: z.strictObject({ session: SessionIdSchema }), output: SessionRecordSchema.nullable(), owner: 'machine' },
   // pin, archive, mark read, C10's rename with provenance
   'session.update': { input: z.strictObject({ appSessionId: AppSessionIdSchema, patch: SessionPatchSchema }), output: SessionRecordSchema, owner: 'machine' },

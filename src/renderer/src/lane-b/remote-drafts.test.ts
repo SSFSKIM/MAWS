@@ -9,7 +9,8 @@ import { STALE_DRAFT_WORDS, type Draft } from '@shared/ipc/schema/session';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { ipcDrafts, type DraftPort } from '../composer/editor/controller';
+import { overRl2, leaveRl2 } from '../test-support/code-disk';
+import { sessionDrafts, ipcDrafts, type DraftPort } from '../composer/editor/controller';
 import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { readerRowsOf, resetReaderRows } from './reader-rows';
@@ -182,6 +183,26 @@ describe('a machine older than M6a, which offers no drafts', () => {
     await fake.fail('session.drafts.set', 'refused', 'internal', NOT_OFFERED); // the first save's own refusal, late
     expect(await port.load()).toEqual(last);
     expect(fake.invoked('session.drafts.set')).toHaveLength(1);
+  });
+
+  it('an older host keeps a terminal draft here without disabling its app drafts', async () => {
+    const terminal = addressOf(OTHER_MACHINE, 'engine-t' as AppSessionId);
+    overRl2(terminal, {}, 'A');
+    try {
+      const fake = fakeClient();
+      const port = sessionDrafts(fake.client, terminal);
+      const pending = port.load();
+      await fake.fail('session.drafts.get', 'refused', 'internal', NOT_OFFERED);
+      expect(await pending).toBeNull();
+      expect(readerRowsOf(REMOTE)).toBeNull();
+      const mine = draft('still on this Mac');
+      await port.save(mine);
+      expect(await sessionDrafts(fake.client, terminal).load()).toEqual(mine);
+      expect(fake.invoked('session.drafts.set')).toEqual([]);
+      expect(useNotices.getState().notices.at(-1)?.text).toContain('this window');
+    } finally {
+      leaveRl2();
+    }
   });
 
   it('keeps the draft in this run’s memory as before, asking nothing more once it refused, and forgets it at a relaunch', async () => {

@@ -15,7 +15,7 @@ import type { PickedFile } from '@shared/ipc/schema/layout';
 import type { Draft } from '@shared/ipc/schema/session';
 import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
 import { checkKept, draftHeldAs, draftIsKept, draftStandsApart, draftUnanswered, keepsFilesHere, loadRemoteDraft, saveRemoteDraft, saveRemoteDraftOnce, tookRemoteDraft } from '../../lane-b/remote-drafts';
-import { isRemoteLaneB } from '../../lane-b/remote-session';
+import { isOverRl2 } from '../../lane-b/remote-session';
 import { drainComposerAttachments, memoryTargetOf, requestChipWidget, takePrefill, useComposerStore, type AttachOptions, type Prefill } from '../../stores/composer';
 import { toast } from '../../stores/notices';
 import type { PressedBox } from '../../intents/press'; // RW6
@@ -214,7 +214,7 @@ export function ipcDrafts(client: MawsBridge, appSessionId: AppSessionId): Draft
 
 /** The session's stored draft, on whichever machine keeps it, for a caller with no box. */
 export const sessionDrafts = (client: MawsBridge, appSessionId: AppSessionId): DraftPort =>
-  rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isRemoteLaneB(appSessionId), client);
+  rememberingRemoteDrafts(ipcDrafts(client, appSessionId), appSessionId, () => isOverRl2(appSessionId), client);
 
 // Nothing holds the keyboard: the page's body has it (or no element does).
 const focusIsOnThePage = () => document.activeElement === null || document.activeElement === document.body;

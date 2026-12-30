@@ -286,6 +286,8 @@ export const OFFERS: Offers = {
     'session.get': laneBMachine('call'),
     // 2026-12-23: the record the machine's index keeps of a terminal session, by the engine session id sminos lists it
     // under, for a caller who views it; a device asks it only of an endpoint that lists `rl2.terminal-records`.
+    'session.terminalDraft.get': { kind: 'call', executor: 'machine', target: 'session' },
+    'session.terminalDraft.set': { kind: 'act', executor: 'machine', target: 'session' },
     'session.terminalRecord': { kind: 'call', executor: 'machine', target: 'session' },
     // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): the caller's own reading and
     // draft, kept per member on the machine (readers.ts): pinned, last seen and unread (`list`, answered as `ReaderState`,
@@ -411,6 +413,7 @@ export const OFFERS: Offers = {
     'sminos.media': laneA('act', 'converse'),
     'sminos.stop-agent': laneA('act', 'converse'),
     'sminos.decide': laneA('act', 'approve'),
+    'sminos.dismiss': laneA('act', 'approve'),
     'sminos.compact': laneA('act', 'manage'),
     'sminos.command': laneA('act', { floor: 'converse', byEffect: true }),
     // A person's message, in either turn state (O9 M1; its Interfaces §E): graded by its text, as `session.send`'s.

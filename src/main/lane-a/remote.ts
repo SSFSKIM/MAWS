@@ -75,7 +75,8 @@ import type { ControlResult, DeliveryKey, LaneAAct, LaneAAnswerOutput, LaneADeli
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { answerIntent, suggestionSha256 } from '@shared/lane-a/answers';
 import { onThisChannel } from '../machines/remote/this-channel';
-import { REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
+import { TERMINAL_TOOLS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { relaysDismiss, REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
 import { modeOf } from '@shared/lane-a/mode';
 import type { RemoteView } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
@@ -392,10 +393,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     const { target, requestDigest, attempt } = options;
     const pressedAt = attempt?.pressedAt ?? options.pressedAt;
     // RW6: a Stop and an answer wait for no connection, and are kept while their end isn't known
-    const name = rpc === 'interrupt' ? 'laneA.interrupt' : rpc === 'answer' || rpc === 'decide' ? 'laneA.answer' : null;
+    const name = rpc === 'interrupt' ? 'laneA.interrupt' : rpc === 'answer' || rpc === 'decide' || rpc === 'dismiss' ? 'laneA.answer' : null;
     if (name !== null && s.link.peerCapabilities() === null) return Promise.resolve({ state: 'refused', reason: 'offline' });
     const kept = name === null ? undefined : deps.record?.(name, s.machine, s.id, name === 'laneA.answer' ? { request: target ?? '', appearance: options.appearance ?? null } : null, options.client ?? null);
-    const handle = s.link.act({ action: `sminos.${rpc}`, session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS, atOnce: true as const }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
+    const handle = s.link.act({ action: `sminos.${rpc}`, ...(rpc === 'dismiss' && { requires: TERMINAL_TOOLS_CAPABILITY }), session: s.id, context: { lane: 'A', session: s.id, launch }, args: { session: s.id, ...args }, ...(requestDigest !== undefined && { requestDigest }), ...(pressedAt !== undefined && { pressedAt }), ...(name !== null && { sendBy: now() + PRESSED_WAITS_MS, atOnce: true as const }), ...(attempt?.hooks(rpc === 'send' ? 'laneA.send' : 'laneA.command') ?? kept?.hooks) });
     attempt?.made(handle);
     if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, s.link.name));
     if (rpc === 'send') {
@@ -794,12 +795,12 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
     if (typeof raised.deadline === 'string' && Date.parse(raised.deadline) - timing.deadlineSlackMs <= now()) {
       return { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'answer this in the terminal: its window here has closed' };
     }
-    // U1a §G (correction 5): sminos's `decide` takes allow or deny, so a dismissal is not carried over the link,
-    // whatever the machine's bridge declares; refused here, before any act is built
-    const notCarried = DISMISS_GAP(live.s.link.name);
-    const read = answerIntent({ raised, answer: given, controls: { ...live.state.controls, 'decide.dismiss': { available: false, reason: notCarried } } });
+    const read = answerIntent({ raised, answer: given, controls: live.state.controls });
     if (!read.ok) return { outcome: 'refused', code: read.code, message: read.message };
-    if (read.intent.kind === 'dismiss') return { outcome: 'refused', code: 'unsupported', message: notCarried }; // none, with the control closed
+    if (read.intent.kind === 'dismiss') {
+      if (!relaysDismiss(live.state.controls, live.s.link.peerCapabilities(), raised.appearance)) return { outcome: 'refused', code: 'unsupported', message: DISMISS_GAP(live.s.link.name) };
+      if (presented?.appearance === undefined) return stale;
+    }
     let digest: { session: string; request: string; tool: string; input_sha256: string };
     try {
       digest = { session: live.s.id, request, tool: raised.tool, input_sha256: await inputSha256(raised.input as JsonValue) };
@@ -807,9 +808,10 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       return { outcome: 'refused', code: 'bad-args', message: 'the request’s input has no canonical form' };
     }
     const { intent } = read;
-    const rpc = intent.kind === 'answers' ? 'answer' : 'decide';
+    const rpc = intent.kind === 'answers' ? 'answer' : intent.kind === 'dismiss' ? 'dismiss' : 'decide';
     let args: Fields;
     if (intent.kind === 'answers') args = { answers: intent.answers, digest };
+    else if (intent.kind === 'dismiss') args = { digest };
     else if (intent.kind === 'deny') args = { decision: 'deny', ...(intent.message !== undefined && { message: intent.message }), digest };
     else if (intent.kind === 'allow') args = { decision: 'allow', digest };
     else {

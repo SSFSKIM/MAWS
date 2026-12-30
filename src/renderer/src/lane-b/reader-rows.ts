@@ -9,6 +9,7 @@
 // refusal is forgotten when the machine's feed opens again (`artifacts.resync`, ./remote-reading.ts), as the machines'
 // other `not-offered` refusals are (../artifacts/remote-surfaces.ts): its endpoint may be newer now.
 import { create } from 'zustand';
+import { isRemoteLaneA } from '../lane-a/remote-session';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import { isAddress, machineOf } from '@shared/machine/address';
@@ -16,13 +17,15 @@ import type { MachineRef } from '@shared/machine/ref';
 
 export type ReaderRows = 'kept' | 'refused';
 
-const useReaderRows = create<{ machines: ReadonlyMap<MachineRef, ReaderRows> }>()(() => ({ machines: new Map() }));
+const useReaderRows = create<{ machines: ReadonlyMap<string, ReaderRows> }>()(() => ({ machines: new Map() }));
 
 export function resetReaderRows(): void {
   useReaderRows.setState({ machines: new Map() });
 }
 
-const machineOfSession = (appSessionId: AppSessionId): MachineRef | null => (isAddress(appSessionId) ? machineOf(appSessionId) : null);
+// A machine can already keep app drafts and reading marks, but not yet a terminal draft.
+const machineOfSession = (appSessionId: AppSessionId): string | null =>
+  !isAddress(appSessionId) ? null : isRemoteLaneA(appSessionId) ? `terminal:${machineOf(appSessionId)}` : machineOf(appSessionId);
 
 /** What the session's machine was heard to do with its members' reading and drafts; null while not known. */
 export const readerRowsOf = (appSessionId: AppSessionId): ReaderRows | null => {
@@ -35,7 +38,7 @@ export const useReaderRowsOf = (appSessionId: AppSessionId): ReaderRows | null =
     return machine === null ? null : (s.machines.get(machine) ?? null);
   });
 
-function learn(machine: MachineRef, rows: ReaderRows): void {
+function learn(machine: string, rows: ReaderRows): void {
   useReaderRows.setState((s) => (s.machines.get(machine) === rows ? s : { machines: new Map(s.machines).set(machine, rows) }));
 }
 
@@ -52,9 +55,10 @@ export function heardReaderRows(appSessionId: AppSessionId, result: CommandResul
 /** The machine's feed opened again: a refusal is asked afresh. */
 export function forgetReaderRowsRefusal(machine: MachineRef): void {
   useReaderRows.setState((s) => {
-    if (s.machines.get(machine) !== 'refused') return s;
+    const refused = [machine, `terminal:${machine}`].filter((key) => s.machines.get(key) === 'refused');
+    if (!refused.length) return s;
     const machines = new Map(s.machines);
-    machines.delete(machine);
+    for (const key of refused) machines.delete(key);
     return { machines };
   });
 }

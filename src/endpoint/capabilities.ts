@@ -172,4 +172,5 @@ export const ENDPOINT_CAPABILITIES = [
   // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
   // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
+  'rl2.terminal-tools', // RW10 G9: TERMINAL_TOOLS_CAPABILITY
 ] as const;

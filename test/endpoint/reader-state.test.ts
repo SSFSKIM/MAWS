@@ -25,7 +25,7 @@ import { ev } from '../support/events';
 import { fakeBus } from '../support/fake-bus';
 import { summary } from '../support/index-fixture';
 import { endorsed, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
-import { act, done, evs, makeOrg, openRemote, ORG, snapshot, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import { act, done, evs, laneAMember, sminos, makeOrg, openRemote, ORG, snapshot, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 let b2: TestDevice;
@@ -221,6 +221,31 @@ describe('what a remote reader may send', () => {
 });
 
 describe('drafts per member', () => {
+  it('keeps a terminal draft in the same record across devices, never overwriting a different edit or a clear', async () => {
+    const { f, index } = await machine();
+    const session = 'la-draft';
+    const { appId } = index.sessions.upsertFromSummary(summary({ sessionId: session as never, transcriptPath: join(dirs[0], 'terminal.jsonl') })).record;
+    expect(appId).not.toBe(session);
+    await sminos(f, [laneAMember({ session, access: 'private', shares: [{ member: org.B, grade: 'converse' }, { member: D, grade: 'view' }] })]);
+    const [a, first, second, viewer] = await Promise.all([openRemote(f, org.a1, org.A), openRemote(f, org.b1, org.B), openRemote(f, b2, org.B), openRemote(f, d1, D)]);
+    const read = async (r: Remote) => output(await call(r, 'session.terminalDraft.get', { session }));
+    const save = (r: Remote, text: string | null, replaces: string | null) => machineAct(f, r, 'session.terminalDraft.set', { session, draft: text === null ? null : { ...draft(text), updatedAt: text }, replaces });
+    expect((await save(first, 'mine', null)).outcome).toEqual({ state: 'done' });
+    expect(index.drafts.get(appId, org.B)).toEqual({ ...draft('mine'), updatedAt: 'mine' });
+    expect(await read(a)).toBeNull();
+    expect(await read(viewer)).toBeNull();
+    expect((await save(viewer, 'no', null)).ack).toBe('grade');
+    expect(await read(second)).toMatchObject({ updatedAt: 'mine' });
+    expect((await save(second, 'elsewhere', 'mine')).outcome).toEqual({ state: 'done' });
+    expect((await save(first, 'here', 'mine')).outcome).toMatchObject({ state: 'failed' });
+    expect((await save(first, null, 'mine')).outcome).toMatchObject({ state: 'failed' });
+    expect(await read(first)).toMatchObject({ updatedAt: 'elsewhere' });
+    expect((await save(second, null, 'elsewhere')).outcome).toEqual({ state: 'done' });
+    expect((await save(first, 'here', 'elsewhere')).outcome).toMatchObject({ state: 'failed' });
+    expect(await read(first)).toMatchObject({ doc: null, updatedAt: expect.any(String) });
+    expect(code(await call(viewer, 'session.terminalDraft.get', { session: 'not-mine' }))).toBe('grade');
+  });
+
   it('keeps a member’s draft apart from the owners’, each read back by its own writer', async () => {
     const { f, index, app } = await machine('converse');
     const [a, b] = [await openRemote(f, org.a1, org.A), await openRemote(f, org.b1, org.B)];

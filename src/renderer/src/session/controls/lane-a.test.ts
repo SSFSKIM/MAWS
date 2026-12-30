@@ -380,7 +380,7 @@ describe('answers', () => {
     expect(can(raised(), { kind: 'elicitation', action: 'accept' })).toEqual({ available: false, reason: LANE_A_WORDS.elicitation });
   });
 
-  // U1a §G: the dismissal of an asynchronous question, by what the bridge declares, and never on another machine
+  // U1a §G: the dismissal of an asynchronous question, by what the bridge and its uplink declare
   it('opens an asynchronous question’s dismissal by the bridge’s decide.dismiss, and closes it otherwise with why', () => {
     const asked = raised({ tool: 'mcp__plugin_sminos_ask__ask', async: true });
     const dismiss: RequestAnswer = { kind: 'permission', decision: 'deny' };
@@ -391,6 +391,11 @@ describe('answers', () => {
     expect(laneAAnswerCapability(asked, { kind: 'question', answers: {} }, { ...controls, 'decide.dismiss': { available: true } })).toEqual({ available: false, reason: 'An async question needs an answer' });
     expect(laneAAnswerCapability(raised({ tool: 'AskUserQuestion' }), dismiss, controls)).toEqual({ available: true }); // a blocking question's deny
     const there = item(APP, 'async_input', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
+    const both = { ...controls, 'decide.dismiss': { available: true }, 'rpc.dismiss': { available: true } };
+    const current = { pending: [{ ...asked, appearance: 'this-one' }], controls: both };
+    expect(remotePort(current, {}, ['rl2.terminal-tools']).controls.answerCapability(there, dismiss)).toEqual({ available: true });
+    expect(remotePort(current).controls.answerCapability(there, dismiss).available).toBe(false);
+    expect(remotePort({ ...current, pending: [asked] }, {}, ['rl2.terminal-tools']).controls.answerCapability(there, dismiss).available).toBe(false);
     for (const given of [controls, { ...controls, 'decide.dismiss': { available: true } }]) {
       const { controls: c } = remotePort({ pending: [asked], controls: given });
       expect(c.answerCapability(there, dismiss)).toEqual({ available: false, reason: 'Dismiss it in the terminal on mini' });

@@ -18,7 +18,7 @@
 // a `done` whole (`outcomeFor`); the whole outcome is the sender's by `query`.
 //
 // UX wave U1, UC-1 (U1a's Interfaces §B, "One holder"): the bridge publishes nothing when it takes an answer, so a copy of
-// a `sminos.answer` or a `sminos.decide` keeps the session and the request its digest names, and when sminos's result
+// an answer, decision or dismissal keeps the session and the request its digest names, and when sminos's result
 // for the op says `done` the endpoint tells its own spine once (`accepted`: `laneA.accepted`), so this machine's lane A
 // list stops counting the request before the bridge's settlement. A telling that fails is logged; the `done` still goes.
 import { KEPT_S, type Action, type RefusalReason } from 'org-protocol';
@@ -50,7 +50,7 @@ type Copy = Sender & { opId: string; channel: RemoteChannel; until: number; off(
 type Answered = { session: string; request: string };
 
 /** The ops that answer a request: their copies tell the spine when sminos's result is `done` (UC-1). */
-const ANSWERS: ReadonlySet<string> = new Set(['sminos.answer', 'sminos.decide']);
+const ANSWERS: ReadonlySet<string> = new Set(['sminos.answer', 'sminos.decide', 'sminos.dismiss']);
 /** The session and request an answer's digest names, or null for an op that answers nothing. */
 function answeredBy(action: Action): Answered | null {
   if (!ANSWERS.has(action.action)) return null;

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { inputSha256, type JsonValue } from 'desk-hub/protocol';
 import { memoryOrgView, type ByteDuplex, type SignedOrgState } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { endableClientRef } from '@shared/ipc/client';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
@@ -317,8 +318,33 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     expect(l.plane.rpcs).toHaveLength(sent);
   });
 
-  // U1a §G (correction 5): the daemon's `decide` takes allow or deny, so a dismissal of an asynchronous question is not
-  // carried to another machine, whatever that machine's bridge declares; refused before any act is built
+  it.each(['la-b', 'la-v'])('dismisses only the asynchronous question shown, with approval rights: %s', async (session) => {
+    const l = await lab({ relay: session === 'la-b' });
+    const capabilities = { ...CAPABILITIES, controls: { ...CAPABILITIES.controls, 'decide.dismiss': { available: true }, 'rpc.dismiss': { available: true } } };
+    l.plane.presence.set(session, { ...l.plane.presenceOf(session), capabilities });
+    await watched(l, session);
+    const request = 'toolu_async';
+    const question = { request, tool: 'mcp__plugin_sminos_ask__ask', input: { questions: [{ question: 'Ship it?' }] }, async: true, appearance: 'again' };
+    l.plane.raise(question, session);
+    await until(() => stateNow(l, session)?.pending.some((x) => x.request === request), 'async question');
+    const presented = await presentedAnswerOf(question, stateNow(l, session)!.launch);
+    const dismiss = (shown?: Partial<typeof presented>) => l.cmd('laneA.answer', { appSessionId: session, request, answer: { kind: 'permission', decision: 'deny' }, presented: shown });
+    expect(await dismiss()).toMatchObject({ outcome: 'refused' });
+    expect(await dismiss({ ...presented, launch: 'old' })).toMatchObject({ outcome: 'refused' });
+    expect(await dismiss({ ...presented, appearance: 'first' })).toMatchObject({ outcome: 'refused' });
+    expect(l.plane.rpcs).toHaveLength(0);
+    const result = await dismiss(presented);
+    if (session === 'la-v') {
+      expect(result).toMatchObject({ outcome: 'refused', code: 'grade' });
+      expect(l.plane.rpcs).toHaveLength(0);
+    } else {
+      expect(result).toEqual({ outcome: 'delivered' });
+      expect(l.plane.rpcs).toMatchObject([{ rpc: 'dismiss', context: { launch: 'LB' }, args: { session, appearance: 'again', digest: { session, request, tool: question.tool, input_sha256: await inputSha256(question.input) } } }]);
+      expect(stateNow(l, session)?.accepted).toContain(request);
+    }
+  });
+
+  // An older uplink cannot relay a dismissal even if the bridge takes it locally.
   it('refuses an asynchronous question’s dismissal before any act, though the bridge declares it', async () => {
     const capabilities = { ...CAPABILITIES, controls: { ...CAPABILITIES.controls, 'decide.dismiss': { available: true } } };
     const l = await lab();
