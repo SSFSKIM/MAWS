@@ -1,5 +1,6 @@
 // RW10 X8, "When sminos has dropped the earlier one" (docs/protocol/whose-session.md): sminos's statements of whose the
 // engine sessions were that a record has moved on from and sminos holds no longer, asked before anything of one is sent.
+import type { SessionRank } from '@shared/ipc/grades';
 import type { SessionRanks } from './authorize';
 import type { OwnershipRead } from './rl10/ownership';
 import { recordedPlacement, type Placement } from './targets';
@@ -18,13 +19,14 @@ export const REFUSED_MS = 1_000;
 
 export class Earlier {
   readonly #held = new Map<string, { read: OwnershipRead | null; until: number }>();
+  readonly #asked = new Map<string, symbol>();
 
   constructor(private readonly reads: EndedReads | undefined, private readonly now: () => number = Date.now) {}
 
   /** The dropped session `came` turns on, of the record `seen` places; null where nothing goes to the member whatever is said of it. */
-  of(ranks: SessionRanks, seen: readonly Placement[], came: Came): string | null {
+  of(ranks: SessionRanks, seen: readonly Placement[], came: Came, grade: SessionRank): string | null {
     const session = earlierOf(seen, came);
-    return session !== null && this.#dropped(ranks, session) && seen.every((placement) => ranks.holds(placement, 'list')) ? session : null;
+    return session !== null && this.#dropped(ranks, session) && seen.every((placement) => ranks.holds(placement, grade)) ? session : null;
   }
 
   /** Whether sminos has yet to be asked of `session`, or asked again. */
@@ -32,13 +34,23 @@ export class Earlier {
     return this.#dropped(ranks, session) && !this.#good(session);
   }
 
-  /** Whether the last ask got no statement: worth another in a while. */
+  /** sminos's record of `session` changed: what it said before, or is about to say, is of another moment. */
+  forget(session: string): void {
+    this.#held.delete(session);
+    this.#asked.delete(session);
+  }
+
+  /** Whether the last ask settled nothing: worth another in a while. */
   refused(session: string): boolean {
     return this.#held.get(session)?.read === null;
   }
 
   async ask(session: string): Promise<void> {
-    const read = (await this.reads?.ask(session).catch(() => null)) ?? null;
+    const asked = Symbol();
+    this.#asked.set(session, asked);
+    const said = (await this.reads?.ask(session).catch(() => null)) ?? null;
+    const read = said !== null && this.#asked.get(session) === asked && !unsettled(said.statement) ? said : null;
+    if (this.#asked.get(session) === asked) this.#asked.delete(session);
     const now = this.now();
     for (const [old, { until }] of this.#held) if (until <= now) this.#held.delete(old);
     this.#held.set(session, { read, until: now + (read === null ? REFUSED_MS : GOOD_MS) });
@@ -63,9 +75,7 @@ export class Earlier {
 
   #dropped(ranks: SessionRanks, session: string): boolean {
     if (this.reads?.given() !== true || !ranks.current()) return false;
-    if (ranks.recorded?.(session) === false) return true;
-    this.#held.delete(session); // sminos holds it: judged on that, and asked anew once it no longer does
-    return false;
+    return ranks.recorded?.(session) === false;
   }
 
   #good(session: string): boolean {
@@ -73,6 +83,9 @@ export class Earlier {
     return held !== undefined && held.until > this.now() && held.read?.current() !== false;
   }
 }
+
+/** One that says no more than that it isn't known yet, or that sminos has the session still, which it has just taken off its list here. */
+const unsettled = ({ standing, record }: OwnershipRead['statement']): boolean => record === 'unread' || standing === 'unknown' || standing === 'running' || standing === 'member';
 
 type Fields = Record<string, unknown>;
 /** The conversation a record's title and facts are of, where that isn't the one it names. */

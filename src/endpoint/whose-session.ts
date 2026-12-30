@@ -135,14 +135,17 @@ export function whose(ranks: Ranks, seen: readonly Placement[], came: Came, grad
   return { lane: 'B', address: named.target.appSessionId };
 }
 
+/** A terminal's request: its launch is what says whose it is, and a device that doesn't ask is told of none. */
+const ofTerminal = (item: unknown): boolean => typeof (item as { id?: unknown } | null)?.id === 'string' && isLaneAItem((item as { id: string }).id);
+
 /** The kinds of attention item read from a conversation; any other is a process's, asked or lost by it. */
 const OF_THE_CONVERSATION: ReadonlySet<unknown> = new Set(['error', 'async_input', 'essential_unread']);
 
 /** Where an attention item came from; `launch`, the one it was raised under, as the attention service says it (`launches`). */
 export function cameOf(item: unknown, launch: string | undefined): Came {
-  const { id, sessionId, kind } = (typeof item === 'object' && item !== null ? item : {}) as { id?: unknown; sessionId?: unknown; kind?: unknown };
+  const { sessionId, kind } = (typeof item === 'object' && item !== null ? item : {}) as { sessionId?: unknown; kind?: unknown };
   const session = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
-  if (typeof id === 'string' && isLaneAItem(id)) return { session, by: { launch: launch ?? null } };
+  if (ofTerminal(item)) return { session, by: { launch: launch ?? null } };
   return OF_THE_CONVERSATION.has(kind) ? { session } : { session, by: 'maws' };
 }
 
@@ -157,4 +160,4 @@ export const whoseItem = (ranks: Ranks, seen: readonly Placement[], item: unknow
  */
 export const goesUnasked = (ranks: Ranks, seen: readonly Placement[], item: unknown, listed: boolean): boolean =>
   seen.length > 0 && seen.every((placement) => ranks.holds(placement, 'view') || (listed && isMark(item) && placement !== null && ranks.holds({ target: { lane: 'A', session: placement.target.session } }, 'view'))) &&
-  (ranks.ended === undefined || holdsEarlier(ranks, seen.at(-1)!, cameOf(item, undefined).session, 'view'));
+  (ranks.ended === undefined || (!ofTerminal(item) && holdsEarlier(ranks, seen.at(-1)!, cameOf(item, undefined).session, 'view')));

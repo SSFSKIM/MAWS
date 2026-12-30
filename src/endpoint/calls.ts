@@ -531,8 +531,8 @@ export class Calls {
     else if (m.name === 'session.projects.resolve' && row?.executor === 'machine') run = this.#resolve(dispatch, m, decision);
     else if (m.name === 'session.reader.update' && row?.executor === 'machine') run = this.#readerUpdate(dispatch, channel.member, m, decision);
     else if (m.name === 'engine.models' && row?.executor === 'engine-host') run = this.#launchModels(dispatch, m);
-    else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, channel.member, m, decision.target.session);
-    else if (m.name === 'session.get' || m.name === 'session.terminalRecord') run = this.#forward(dispatch, 'machine', m).then((result) => this.#recordOf(channel.member, result));
+    else if (m.name === 'session.get' && decision.target?.lane === 'A') run = this.#terminalRecord(dispatch, channel.member, m, decision.target.session, decision);
+    else if (m.name === 'session.get' || m.name === 'session.terminalRecord') run = this.#forward(dispatch, 'machine', m).then((result) => this.#recordOf(channel.member, result, decision));
     else if (m.name === 'session.recentContent' && row?.executor === 'engine-host') run = this.ctx.opened(channel, (m.input as { appSessionId: string }).appSessionId).then((went) => (went ? this.#forward(dispatch, 'engine-host', m) : { ok: true, output: { recent: null } })); // RW5
     else if (row?.executor === 'engine-host' || (row?.executor === 'machine' && m.name !== 'daemon.status')) run = this.#forward(dispatch, row.executor, m);
     else if (row?.executor === 'sminos' && Object.hasOwn(LANE_A, m.name)) run = Promise.resolve(this.#laneA(channel, m));
@@ -810,16 +810,19 @@ export class Calls {
   }
 
   /** 2026-12-23: a terminal session's record, while it is still that session's: one that moved on after the decision is not answered. */
-  async #terminalRecord(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, session: string): Promise<Result | Step> {
+  async #terminalRecord(dispatch: EndpointServices['dispatch'], member: string, m: CallMessage, session: string, decision: Granted): Promise<Result | Step> {
     const result = await this.#forward(dispatch, 'machine', m);
-    return result.ok && isObject(result.output) && result.output.engineSessionId !== session ? { ok: false, code: 'unavailable' } : this.#recordOf(member, result);
+    return result.ok && isObject(result.output) && result.output.engineSessionId !== session ? { ok: false, code: 'unavailable' } : this.#recordOf(member, result, decision);
   }
 
   /** RW10 X8: a session's record as `member` may read it, which can still speak of the conversation before (earlier.ts). */
-  async #recordOf(member: string, result: Result): Promise<Result | Step> {
+  async #recordOf(member: string, result: Result, decision: Granted): Promise<Result | Step> {
     if (!result.ok || !isObject(result.output)) return result;
     const step = await recordStep(result.output, member, this.ctx);
-    return () => ({ ok: true, output: step() });
+    return () => {
+      if (decision.stands?.() === false) throw new DecisionMoved(); // the right to the session itself, while sminos was asked
+      return { ok: true, output: step() };
+    };
   }
 
   /** A read its executor answers raw: the engine host's, or the machine's services', a failure with its message (M8). */
@@ -947,12 +950,12 @@ export class Calls {
         const read = await this.#listed(dispatch);
         if (read === null) return done({ ok: false, code: 'unavailable' });
         listed = new Map([...read].map(([id, { placement }]) => [id, placement]));
-        if (terminals) {
+        if (terminals || this.ctx.ended?.given() === true) {
           // RW10 X8: each record searched for the words the caller may view alone, by whose they are, so that what else
           // matches takes no place among the hits and shows in no answer
-          await earlier.gather(ranks, [...read.values()].flatMap(({ placement, texts }) => texts.map((session) => earlier.of(ranks, [placement], { session }))));
+          await earlier.gather(ranks, [...read.values()].flatMap(({ placement, texts }) => texts.map((session) => earlier.of(ranks, [placement], { session }, grade))));
           const known = earlier.over(ranks, member);
-          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => whose(known, [placement], { session }, grade) !== null).map((session) => ({ app, session })));
+          const pairs = [...read].flatMap(([app, { placement, texts }]) => texts.filter((session) => (terminals ? whose(known, [placement], { session }, grade) !== null : placement !== null && ranks.holds(placement, grade) && holdsEarlier(known, placement, session, grade))).map((session) => ({ app, session })));
           input = { ...input, within: pairs.slice(0, 20 * SESSION_SEARCH_SESSIONS_MAX) };
         } else {
           const viewed = [...read].filter(([, { placement }]) => ranks.holds(placement, grade)).map(([id]) => id);
@@ -979,7 +982,11 @@ export class Calls {
       return done({ ok: false, code: 'unavailable' });
     }
     // RW10 X8 (earlier.ts): whose the engine sessions were that sminos has dropped and something here is still of
-    const fromOf = (thing: Fields): string | null => (m.name === 'session.list' ? describedBy(thing) : earlier.of(ranks, [placed.get(sessionOf(thing) ?? '') ?? null], m.name === 'attention.list' ? cameOf(thing, undefined) : { session: isText(thing.sessionId, 512) ? thing.sessionId : null }));
+    const fromOf = (thing: Fields): string | null => {
+      const at = placed.get(String(m.name === 'session.list' ? thing.appId : thing.appSessionId)) ?? null;
+      if (m.name === 'session.list') return ranks.holds(at, grade) ? describedBy(thing) : null;
+      return earlier.of(ranks, [at], m.name === 'attention.list' ? cameOf(thing, undefined) : { session: isText(thing.sessionId, 512) ? thing.sessionId : null }, grade);
+    };
     const things = m.name === 'session.list' ? archivedOf(output) : m.name === 'attention.list' && Array.isArray(placing) ? placing : m.name === 'session.search' && isObject(output) && Array.isArray(output.hits) ? output.hits : [];
     await earlier.gather(ranks, things.filter(isObject).map(fromOf));
     // the question sheet's C6.1 (§P7): `attention.list`'s sheet items by the sheet's standing check, prepared over these

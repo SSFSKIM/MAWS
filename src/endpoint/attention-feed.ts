@@ -242,6 +242,11 @@ export class AttentionFeeds {
     for (const feed of this.#feeds.values()) this.#settle(feed, ALL);
   }
 
+  /** RW10 X8: sminos's record of the engine session `session` changed. */
+  recordMoved(session: string): void {
+    this.#earlier.forget(session);
+  }
+
   /** A machine event (`onEvent`, owner `machine`): a session's items, or its record (its placement). */
   event(owner: string, message: { name: string; payload: unknown }): void {
     if (owner !== 'machine' || this.#feeds.size === 0) return;
@@ -573,10 +578,19 @@ export class AttentionFeeds {
     return cut;
   }
 
-  /** The predicate an output's messages carry when it holds a sheet item (sheet-handover.ts), else none. */
-  #predicate(feed: Feed, items: Items): (() => boolean) | undefined {
-    const sessions = [...new Set(items.map(sheetSessionOf).filter((session): session is string => session !== null))];
-    return sessions.length === 0 ? undefined : standsAtTake(() => feed.standing, sessions, this.#admits(feed));
+  /** The predicate an output's messages carry when it holds a sheet item (sheet-handover.ts), or one of a session sminos dropped, whose statement can lapse in the queue; else none. */
+  #predicate(feed: Feed, groups: Iterable<readonly [string, Items]>): (() => boolean) | undefined {
+    const [sessions, earlier] = [new Set<string>(), [] as Array<[string, unknown]>];
+    for (const [id, items] of groups) {
+      for (const item of items) {
+        const session = sheetSessionOf(item);
+        if (session !== null) sessions.add(session);
+        else if (this.#earlierOf(feed, id, item) !== null) earlier.push([id, item]);
+      }
+    }
+    const sheets = sessions.size === 0 ? null : standsAtTake(() => feed.standing, [...sessions], this.#admits(feed));
+    if (sheets === null && earlier.length === 0) return undefined;
+    return () => (sheets?.() ?? true) && earlier.every(([id, item]) => this.#sees(feed, id, item) !== null);
   }
 
   /** The question sheet's C6.1: of `items` (one session's), the ids the machine holds silent. */
@@ -634,7 +648,7 @@ export class AttentionFeeds {
       const flat = [...sessions.values()].flat();
       // the question sheet's C6.1: where both sides listed `rl2.sheet`, the items with those of them the machine holds silent
       const body = feed.listed || feed.asked ? { items: flat, silent: [...sessions].flatMap(([id, list]) => this.#silentOf(feed, id, list)), ...(feed.asked && { terminal: true, launches: launchesOf(flat), groups: groupsOf(sessions) }) } : flat;
-      sub.snap(at, body, SNAPSHOT, this.#predicate(feed, flat));
+      sub.snap(at, body, SNAPSHOT, this.#predicate(feed, sessions));
       if (deferred.length > 0) feed.deferral.defer();
       return true;
     }
@@ -679,7 +693,7 @@ export class AttentionFeeds {
       this.#workedOut(feed, id, next.deferred);
       feed.pending = { kind: 'change', appSessionId: id, items: due, wire };
       const body = { appSessionId: id, ...this.#told(feed, id, due ?? []) };
-      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, body, this.#predicate(feed, due ?? []));
+      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, body, this.#predicate(feed, [[id, due ?? []]]));
       return true;
     }
     feed.full = false;
@@ -728,14 +742,14 @@ export class AttentionFeeds {
   /** RW10 X8: the engine session sminos has dropped that an item of the group `id` turns on, if it does. */
   #earlierOf(feed: Feed, id: string, item: unknown): string | null {
     const seen = feed.placed.get(id);
-    return feed.ranks === null || seen === undefined || sheetSessionOf(item) !== null ? null : this.#earlier.of(feed.ranks, seen, cameOf(item, launchOf(item)));
+    return feed.ranks === null || seen === undefined || sheetSessionOf(item) !== null ? null : this.#earlier.of(feed.ranks, seen, cameOf(item, launchOf(item)), 'view');
   }
 
   /** RW10 X8: whether an item of the group `id` is of an engine session sminos has dropped and must first say whose it was: asked then. */
   #asksOf(feed: Feed, id: string, items: Items): boolean {
     const { ranks } = feed;
     if (ranks === null) return false;
-    const wanted = new Set(items.map((item) => this.#earlierOf(feed, id, item)).filter((session) => session !== null && this.#earlier.lacks(ranks, session)) as string[]);
+    const wanted = new Set(this.#sent(feed, items).map((item) => this.#earlierOf(feed, id, item)).filter((session) => session !== null && this.#earlier.lacks(ranks, session)) as string[]);
     for (const session of wanted) {
       const waiting = feed.asking.get(session);
       if (waiting !== undefined) waiting.add(id);

@@ -240,6 +240,7 @@ export class Rl10 {
   #sentGen = 0;
   #keptGen = 0;
   readonly #kept = new Set<{ gen: number; resolve(kept: boolean): void }>();
+  #statesOwners = false; // as the last hello had it, kept while no link is up
   readonly #ownership = new OwnershipReads(
     session => this.#live !== null && this.#sminos.includes('ownership') && this.members.knows(session),
     frame => this.send(frame),
@@ -468,7 +469,7 @@ export class Rl10 {
 
   /** RW10 X8: whether the sminos last heard states whose an ended session was (`ownership?`), its link up or not. */
   get statesOwners(): boolean {
-    return this.#sminos.includes('ownership');
+    return this.#statesOwners;
   }
 
   ownership(session: string, afterPacking = false) {
@@ -897,6 +898,7 @@ export class Rl10 {
     if (this.#welcomed !== null) this.#link(false);
     this.#told = null;
     this.#sminos = Array.isArray(hello.capabilities) ? hello.capabilities.filter((c): c is string => typeof c === 'string').slice(0, 32) : [];
+    this.#statesOwners = this.#sminos.includes('ownership');
     this.#ctx.ledgerNamed?.(this.#sminos.includes(LEDGER_NAME_CAPABILITY) ? ledgerName(hello.ledger) : null);
     this.#audienceSent.clear();
     this.#sentGen = 0;

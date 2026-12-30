@@ -70,6 +70,7 @@ async function machine(terminals: Record<string, Policy & { launch?: string }> =
   }
   return {
     asks,
+    unlink: () => s.close(),
     f,
     /** The group's items now, each raised under `launch`; told, where `tell`. */
     set(group: string, items: Item[], launch: string | null = 'L1', tell = true): void {
@@ -453,6 +454,63 @@ describe('a session that moves to the background with a request open', () => {
       expect(bodies(a)).toEqual([{ appSessionId: APP, items: [...group, now], silent: [], launches: {} }]);
     });
 
+    it('is asked again where the answer was that it isn’t known yet, with nothing else to say so', async () => {
+      const says: Record<string, object> = { [BEFORE]: { ...nobody, standing: 'unknown', reason: undefined } };
+      const { m, group } = await cleared(says, BEFORE);
+      m.run(NOBODY);
+      const a = await openRemote(m.f, org.a1, org.A);
+      expect((await feed(a)).body.items).toEqual([]);
+      says[BEFORE] = nobody;
+      await until(() => evs(a, 'att').length === 1, 'the items');
+      expect(bodies(a)[0]).toMatchObject({ items: group });
+    });
+
+    it('and nothing of it goes while the link to sminos is down, which is no older sminos', async () => {
+      const { m } = await cleared({ [BEFORE]: { ...nobody, owners: [org.A] } }, BEFORE);
+      m.run({ access: 'org-view' });
+      const b = await openRemote(m.f, org.b1, org.B);
+      m.unlink();
+      await until(() => !m.f.endpoint.rl10.members.linked(), 'the link’s end');
+      expect((await feed(b, {})).body).toEqual([]);
+      expect(await search(b, { query: 'said' })).toEqual([]);
+    });
+
+    it('what waits to be sent on a statement goes only while that stands', async () => {
+      const { m, group } = await cleared({ [BEFORE]: nobody }, BEFORE);
+      m.run(NOBODY);
+      m.set(APP, [], null);
+      const a = await openRemote(m.f, org.a1, org.A);
+      await feed(a, { terminal: true, credit: 1 });
+      m.set(APP, group, null);
+      await until(() => m.asks.length === 1, 'the ask');
+      await settle();
+      m.unlink();
+      await until(() => !m.f.endpoint.rl10.members.linked(), 'the link’s end');
+      await a.channel.send({ t: 'credit', sub: 'att', bytes: 1 << 20 });
+      await settle();
+      expect(bodies(a).flatMap((body) => (body as { items: unknown[] }).items)).toEqual([]);
+    });
+
+    it('a search that doesn’t ask for terminals looks only through what is the caller’s too', async () => {
+      const { m } = await cleared({ [BEFORE]: { ...nobody, owners: [org.B] } }, BEFORE);
+      m.names(APP, RUN, { describes: BEFORE });
+      m.run(NOBODY);
+      let within: unknown;
+      m.f.spine.handle('session.search', (input) => ((within = (input as { within?: unknown }).within), { hits: [], indexing: false, incomplete: false }));
+      const a = await openRemote(m.f, org.a1, org.A);
+      await search(a, { query: 'said' });
+      expect(within).toEqual([{ app: APP, session: null }, { app: APP, session: RUN }]);
+    });
+
+    it('a request a terminal left on a record that MAWS runs now is told to no device that doesn’t ask', async () => {
+      const { m } = await cleared({ [BEFORE]: nobody }, BEFORE);
+      m.run(NOBODY);
+      m.set(APP, [{ ...asked('old', 'permission', BEFORE), appSessionId: APP }], 'L1', false);
+      const a = await openRemote(m.f, org.a1, org.A);
+      expect((await feed(a, {})).body).toEqual([]);
+      expect(await call(a, 'attention.list', null)).toEqual([]);
+    });
+
     it('is asked again once it was somebody’s in between, and what was sent is taken back where it is another’s now', async () => {
       const says: Record<string, object> = { [BEFORE]: nobody };
       const { m, group } = await cleared(says, BEFORE);
@@ -493,6 +551,15 @@ describe('a session that moves to the background with a request open', () => {
       m.dropped(BEFORE);
       without(await call(b, 'session.get', { appSessionId: APP }));
       expect(await call(a, 'session.get', { appSessionId: APP })).toMatchObject(facts);
+    });
+
+    it('goes to nobody whose right to the session itself was taken while sminos was asked', async () => {
+      const says: Record<string, object> = {};
+      const { m, b } = await recorded(says);
+      const answer = call(b, 'session.get', { appSessionId: APP });
+      await until(() => m.asks.length === 1, 'the ask');
+      m.run(NOBODY);
+      expect(await answer).toBeUndefined();
     });
 
     it('goes as it always did where sminos can’t say whose a dropped one was', async () => {
