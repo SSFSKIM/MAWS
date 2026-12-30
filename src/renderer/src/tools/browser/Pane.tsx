@@ -35,6 +35,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { BrowserTab } from '@shared/browser/tab';
 import { shellGeometryOf } from '../../app/shell-view';
+import { ipc } from '../../ipc/client';
 import { COLUMN_PAGE_MIN, useColumnWidth, useFloatingCard } from '../../shell/floating';
 import { CommentCardHost, type CardFrame } from '../../side/card/CardHost';
 import type { OpenCard } from '../../side/card/store';
@@ -48,7 +49,7 @@ import { useBrowserMarkupSurface } from './markup'; // P3-G
 import { CrashPage, ViewFailedPage } from './pages/CrashPage';
 import { EmptyState, SuspendedPage } from './pages/EmptyState';
 import { ErrorPage, PortSilentPage } from './pages/ErrorPage';
-import { forwardMarkOf } from './forward';
+import { whoseLocalhost } from './forward';
 import { ShownElsewhere } from './pages/ShownElsewhere';
 import { paneRect, Placement, type PlacementMode } from './placement';
 import type { PaneRect } from './cover';
@@ -272,11 +273,11 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
 // What the pane draws for the tab's state; nothing over a live page but its picture while a layer covers it.
 function TabPage({ tab }: { tab: BrowserTab }) {
   const placeholder = useBrowser((s) => s.placeholders.get(tab.tabId) ?? null);
-  if (tab.failed) return <ViewFailedPage tabId={tab.tabId} failed={tab.failed} />;
+  if (tab.failed) return <ViewFailedPage tab={tab} failed={tab.failed} />;
   if (tab.crashed) return <CrashPage tabId={tab.tabId} reason={tab.crashed.reason} />;
   if (tab.loadError) {
-    const forward = forwardMarkOf({ url: tab.loadError.url, forward: tab.forward });
-    if (forward) return <PortSilentPage tabId={tab.tabId} loadError={tab.loadError} forward={forward} />;
+    const on = whoseLocalhost({ url: tab.loadError.url, machine: tab.machine }, ipc.localMachine);
+    if (on !== null && on.port !== null) return <PortSilentPage tabId={tab.tabId} loadError={tab.loadError} on={{ machine: on.machine, port: on.port }} />;
     return <ErrorPage tabId={tab.tabId} loadError={tab.loadError} />;
   }
   if (tab.url === '') return <EmptyState />;

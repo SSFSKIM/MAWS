@@ -4,7 +4,8 @@
 // the details (every kind but a certificate's), the error's name, and Reload, which loads the failed URL again (main
 // turns `reload` into `loadURL(loadError.url)`, since the committed entry is Chromium's own error page).
 import { useId, useState } from 'react';
-import type { BrowserTab, BrowserTabForward } from '@shared/browser/tab';
+import type { MachineRef } from '@shared/machine/ref';
+import type { BrowserTab } from '@shared/browser/tab';
 import { navigate } from '../actions';
 import { useMachines } from '../../../stores/machines';
 import { BROWSER_COPY } from '../copy';
@@ -60,12 +61,12 @@ export function ErrorPage({ tabId, loadError }: { tabId: string; loadError: Load
 }
 
 /** A page of another machine's port that didn't come (RW9 F5): the machine is away, or nothing answers there. */
-export function PortSilentPage({ tabId, loadError, forward }: { tabId: string; loadError: LoadError; forward: BrowserTabForward }) {
-  const machine = useNamed(forward.machine);
-  const up = useMachines((s) => s.machines.get(forward.machine)?.state === 'up');
+export function PortSilentPage({ tabId, loadError, on }: { tabId: string; loadError: LoadError; on: { machine: MachineRef; port: number } }) {
+  const machine = useNamed(on.machine);
+  const up = useMachines((s) => s.machines.get(on.machine)?.state === 'up');
   const copy = BROWSER_COPY.forwarded;
   return (
-    <PageFrame page={`error-${loadError.kind}`} heading={BROWSER_COPY.loadError.summary[loadError.kind](copy.portOf(forward.port, machine))} summary={up ? copy.silent : copy.unreachable(machine)}>
+    <PageFrame page={`error-${loadError.kind}`} heading={BROWSER_COPY.loadError.summary[loadError.kind](copy.portOf(on.port, machine))} summary={up ? copy.silent : copy.unreachable(machine)}>
       <p className="m-0 font-mono text-ui-sm text-fg-faint uppercase">{BROWSER_COPY.loadError.code(loadError.code, loadError.description)}</p>
       <div className="mt-3">
         <button type="button" className={PAGE_BUTTON} onClick={() => navigate(tabId, 'reload')}>

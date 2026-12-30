@@ -27,6 +27,8 @@ import { REMOTE_TIMING } from './timing';
  * reading `signsUnasked` makes (src/main/device/step-up.ts); absent for a machine the state places with no owners.
  */
 export type RosterMachine = { ref: MachineRef; name: string; owner?: boolean };
+/** RW9 F5: whose each machine of the roster is, as the signed-in member's org has it: another text when the org, the member or the machine's owners are others. */
+export type Enrolled = ReadonlyMap<MachineRef, string>;
 
 export interface RemoteSource {
   /** The roster: the head's machines and live certificates, local and contested refs left out. */
@@ -52,7 +54,7 @@ export type RemoteSourceDeps = {
 type Roster = RosterMachine[];
 
 /** The machines a handshake can succeed with under `signedIn`'s view (see the header). */
-export async function rosterOf(signedIn: SignedIn | null, local: MachineRef, now: Date): Promise<Roster> {
+export async function rosterOf(signedIn: SignedIn | null, local: MachineRef, now: Date, enrolled: Map<MachineRef, string> = new Map()): Promise<Roster> {
   if (signedIn === null) return [];
   const head = signedIn.view.head().state;
   const certificates = signedIn.view.certificates();
@@ -74,6 +76,7 @@ export async function rosterOf(signedIn: SignedIn | null, local: MachineRef, now
       }
     }
     const owners = await machineOwners(head, ref, certificates, now);
+    enrolled.set(ref as MachineRef, JSON.stringify([signedIn.identity.org, signedIn.identity.member, owners, [...keys].sort()]));
     roster.push({ ref: ref as MachineRef, name: name ?? ref, ...(owners === null ? {} : { owner: ownerMembers(head, owners).includes(signedIn.identity.member) }) });
   }
   return roster.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -102,6 +105,8 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
   /** P5 O15 M2b §F: every link's `wake`. */
   wakeAll(sleptMs: number): void;
   close(): void;
+  /** RW9 F5: at every reading of the org's state, changed or not; null: nobody is signed in. At once when it has been read. */
+  onEnrolled(listener: (enrolled: Enrolled | null) => void): () => void;
 } {
   const now = deps.now ?? Date.now;
   const log = (line: string) => deps.log(`remote: ${line}`);
@@ -111,6 +116,8 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
   const links = new Map<MachineRef, RemoteLink & { rename(name: string): void }>();
   const listeners = new Set<() => void>();
   let roster: Roster = [];
+  let enrolment: Enrolled | null | undefined;
+  const enrolmentListeners = new Set<(enrolled: Enrolled | null) => void>();
   let whose: string | null = null; // the enrollment `roster` was read for
   let closed = false;
   let poll: ReturnType<typeof setInterval> | null = null;
@@ -145,11 +152,14 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
       const at = signedIn === null ? null : nextCertExpiry(signedIn.view.head().state, signedIn.view.certificates(), now());
       clearExpiry = at === null ? null : timeoutAt(at, now, refresh);
       let next: Roster;
+      const read = new Map<MachineRef, string>();
       try {
-        next = await rosterOf(signedIn, deps.local, new Date(now()));
+        next = await rosterOf(signedIn, deps.local, new Date(now()), read);
       } catch (error) {
         return log(`the roster could not be read: ${(error as Error).message}`);
       }
+      enrolment = signedIn === null ? null : read; // before the roster is told: a link comes of it
+      for (const listener of [...enrolmentListeners]) listener(enrolment);
       const me = signedIn?.identity;
       const enrolled = me === undefined ? null : `${me.org} ${me.member} ${me.device}`;
       if (enrolled !== whose && whose !== null && next.length > 0) publish([]);
@@ -181,6 +191,11 @@ export function createRemoteSource(deps: RemoteSourceDeps): RemoteSource & {
       return link;
     },
     link: (ref) => links.get(ref) ?? null,
+    onEnrolled(listener) {
+      enrolmentListeners.add(listener);
+      if (enrolment !== undefined) listener(enrolment);
+      return () => void enrolmentListeners.delete(listener);
+    },
     probeAll(reason) {
       for (const link of links.values()) link.probe(reason);
     },

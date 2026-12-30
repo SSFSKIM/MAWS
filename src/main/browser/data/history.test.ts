@@ -45,6 +45,23 @@ describe('BrowserHistoryStore', () => {
     expect(row('https://a.example/')).toEqual({ visit_count: 2, typed_count: 1, last_visit_ms: 2000, title: null, source: 'maws' });
   });
 
+  // RW9 F5
+  it('suggests, where localhost means another machine, that machine’s pages and none of this one’s, ranked with the rest', () => {
+    const THERE = 'persist:maws-machine-0123456789abcdef';
+    for (let i = 0; i < 250; i++) data.history.visit(P, `http://localhost:3000/${i}`, { typed: true, at: 5000 + i });
+    data.history.visit(P, 'http://127.0.0.1:8080/', { typed: true, at: 6000 });
+    data.history.visit(P, 'https://localhost.example/', { typed: false, at: 1000 });
+    data.history.visit(THERE, 'http://localhost:3000/', { typed: false, at: 2000 });
+    data.history.setTitle(THERE, 'http://localhost:3000/', 'B’s');
+    data.history.visit('persist:maws-machine-fedcba9876543210', 'http://localhost:3000/', { typed: false, at: 2000 });
+    const all = [{ url: 'http://localhost:3000/', title: 'B’s' }, { url: 'https://localhost.example/', title: null }];
+    expect(data.history.suggestElsewhere(P, THERE, 'local')).toEqual(all);
+    expect(data.history.suggestElsewhere(P, THERE, '')).toEqual(all);
+    expect(data.history.suggestElsewhere(P, THERE, '', 1)).toEqual(all.slice(0, 1));
+    expect(data.history.suggestElsewhere(P, null, 'local')).toEqual(all.slice(1));
+    expect(data.history.suggest(P, 'localhost:3000').every(({ title }) => title === null)).toBe(true);
+  });
+
   it('keeps an imported row imported when it is visited again', () => {
     data.close();
     const db = new DatabaseSync(path);

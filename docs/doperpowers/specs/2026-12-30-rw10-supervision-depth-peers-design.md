@@ -11,7 +11,7 @@ RW4 to RW9 made one remote conversation and one remote folder feel local: openin
 
 - **[binding — the parent's]** The parent's "Owner decisions", its scope (Mac first; mobile, web and Fleet Web out) and "No attempt to grant a terminal bridge powers it lacks".
 - **[binding — ruled 26 to 30 December]** Nothing goes out by itself after more than 5 s away, and nothing outlives the app but what was queued by a press.
-- **Open, asked of the owner:** whether another machine's Customize page (skills, plugins, connectors) and engine settings can be changed from this Mac (G11, question q12). Nothing else waits for it.
+- **[binding]** Another of the person's machines can be set up from this Mac: its skills, plugins, connectors and Claude Code settings (q12, 30 December: "Yes, change it from here"). That is G11.
 
 ## Parent-Level Acceptance
 
@@ -48,7 +48,7 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 
 **X8, which session a record is.** [binding — attention, search, summaries and drafts must agree on who may see a session] The host resolves an indexed record to the session that is really there: its kind, its holder, its launch, and the address the listing uses. A member's right is judged on that. The right is judged for what is sent, not only for the row it hangs on: a request, a summary or a snippet belongs to the engine session and the launch it came from. While a session moves to the background the row already points to the next one and its texts are still the last one's; so what can't be shown to be the reader's at that moment is withheld. Rights stricter than the session's (a sheet's keeper, a board task's owner) stay as they are. A viewer who may only list a session learns nothing new, and isn't told that something was withheld from them. The answer names the session as the roster does, so one session is never two rows.
 
-**X9, a place in a conversation.** [binding — a search hit, a jump, Find and a notification lead to the same place] A public id of a message with the context it belongs to, and a bounded window around it that continues in both directions without a gap or a double. A rewind, a clear or a new launch makes a place say that it is gone, never lead elsewhere. Both kinds of session answer it; the two may do so by different means. No index checkpoint leaves the host.
+**X9, a place in a conversation.** [binding — a search hit, a jump, Find and a notification lead to the same place] A public id of a message with the context it belongs to, and a bounded window around it that continues in both directions without a gap or a double. A rewind, a clear or a launch that begins another conversation makes a place say that it is gone, never lead elsewhere; a resume of the same conversation keeps it. Both kinds of session answer it; the two may do so by different means. No index checkpoint leaves the host.
 
 *A conversation outlives its session.* X9 also names one that has ended and is in no list, for reading only. Its reader is who the machine can show to have owned it, or the owner of a machine that is theirs alone; a share that ended with the session doesn't come back. Reading wakes nothing and lists nothing. Where the machine can't tell, the search says that its older conversations aren't covered.
 
@@ -60,7 +60,7 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 
 *Once in the conversation.* The receiving machine writes down that it is handing a message over before it does, and after an interruption looks in the conversation before it hands it over again. Where it can't look (an older sminos), the fate is "not known" and the message isn't sent anew by itself.
 
-**A press belongs to what it was made on.** Every act on something with a life of its own (a request, a task, a turn, an ask) carries the launch it was shown under. It also carries which appearance of the request or turn it was, since the same process can ask again. The host refuses it when that is gone, before the first thing that has an effect. For an older app that first thing is an acquire of its own, said to be for a send, that starts the engine before the answer or the Stop arrives; so the host must be able to tell such an acquire from a real send, or not start for it. An older sminos stops whatever turn is running when the call arrives; there the app refuses the Stop it can't pin. Send alone may wake, and only a session at rest; one that a person stopped asks for Resume & send (the parent's "In a conversation").
+**A press belongs to what it was made on.** Every act on something with a life of its own (a request, a task, a turn, an ask) carries the launch it was shown under. It also carries which appearance of the request or turn it was, since the same process can ask again. The host refuses it when that is gone, before the first thing that has an effect. For an older app that first thing is an acquire of its own, said to be for a send, that starts the engine before the answer or the Stop arrives; and nothing in it tells the host which act it is for. So for an older app the host starts a session only after its own release of it, which happens only with no request open and no task running; stopped, crashed or cut off by a reboot, it says that a newer MAWS is needed and starts nothing. An older sminos stops whatever turn is running when the call arrives; there the app refuses the Stop it can't pin. Only a real Send wakes a session from any state but stopped by a person; that one asks for Resume & send (the parent's "In a conversation"). A setting or command for which this Mac too would start the engine (model, effort, mode, `/btw`, rewind, an MCP switch, Reload plugins) may wake a session elsewhere only when it was pressed on that conversation shown at rest, never one a person stopped; a rewind also names the point it was pressed on. What belongs to a launch never wakes. A press that wakes and sends is one operation under one id, which X11 describes and which can be asked about after a cut.
 
 **Coverage is a fact of its own.** A count is of the machines that have reported. Quiet for the reader and complete for the machine are two things: a short drop needs no banner, but no sentence may claim more than is known. "No question waits" is only said when every machine that counts has said so; else the line names who hasn't.
 
@@ -82,7 +82,7 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 ### G2 · A press acts on what was shown — direct (MAWS)
 
 - **Purpose.** Close the ways in which a late or stale press reaches another process than the one it was made on.
-- **Acceptance.** For each act on a session: the launch ends between drawing and pressing, and between pressing and arriving, on both kinds, with a handoff to a background host among them. No start, no effect on the successor, and words that say what happened. An older app's stale answer starts nothing on a new host; a new app pins its Stop or refuses it on an older one. An app session that a person stopped asks for Resume & send, and a crash between the two is found again. For a terminal session the press is refused with why until G8 is there. Answering a request takes one exchange with the machine where it takes two today.
+- **Acceptance.** For each act on a session: the launch ends between drawing and pressing, and between pressing and arriving, on both kinds, with a handoff to a background host among them. No start, no effect on the successor, and words that say what happened. An older app's stale answer never reaches a later launch, and starts one only where the host had itself released the session at rest since; its refused Send leaves the words with the person; a new app pins its Stop or refuses it on an older one. An app session that a person stopped asks for Resume & send, and a crash between the two is found again. For a terminal session the press is refused with why until G8 is there. Answering a request takes one exchange with the machine where it takes two today.
 - **Delivers for the others.** The one contract for a press that wakes and sends, under X5, which G8 fills in for terminal sessions.
 - **Edges.** Blocks G8. First, since a wrong effect costs most. **Contracts:** X4, X5. Bears on MAWS #943, #706. **Required.**
 
@@ -90,6 +90,7 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 
 - **Purpose.** Follow a remote session without opening it.
 - **Acceptance.** Point 2, for an unopened session of either kind, in the sidebar, Fleet, the hover card and Recent: failed, finished and unread, last activity as distinct from last issue, agents and jobs at work, its last words where the reader may view it, and a reply from there. Sorting and filters use the same facts as for local ones. A finished turn is announced as a local one is. "Unknown" is drawn as unknown. Cost: bytes and wakes for 50 rows at rest and at work, measured and bounded; no engine kept alive for it.
+- **Also.** A member who may only list a machine is sent every folder's name and path there today, hidden ones too (`session.projects.list`, graded `list` and answered whole; found by RW11's H1). Such a reader gets the folders that hold a session they may list, by X8, and is not told that others were left out; who may start work there or owns the machine gets all, as today.
 - **Edges.** Blocked by G1's X8. **Contracts:** X6, X8. **Required.**
 
 ### G4 · Long conversations — spec (MAWS, sminos)
@@ -135,10 +136,10 @@ Four surveys of master `719452d339` and doperpowers `b92a1cd3e` on 30 December, 
 - **Intent.** The survey's rows, sorted by what they need from the host, since each kind has its own right and its own life: acts on a child agent and side threads; commands and modes (a plan's other ways out, `!`, `#`, further folders, fast, reloading skills); sign-in to a server added later; pictures and files on question sheets and hosted tasks. Approve never comes to mean manage. Cut when G2 and G6 have landed, with one list that shows for every row of the survey which child closed it, or the true limit and its words.
 - **Edges.** After G2 and G6. **Contracts:** X4, X5, X10. Bears on MAWS #686, #709, #862, #903. **Required.**
 
-### G11 · Another machine's setup — conditional
+### G11 · Another machine's setup — decomposing
 
 - **Purpose.** Skills, plugins, connectors and engine settings of a machine the person owns, seen and changed from here.
-- **Edges.** `conditional-on` the owner's answer to q12; after G10. Holds nothing else up. Its machine is chosen as in RW11's page of a machine.
+- **Edges.** After G10, and RW11's H1 for the page it starts from. **Required** since the owner's answer; G12's proof may run before it and G11 then proves itself. Its machine is chosen as in RW11's page of a machine.
 
 ### G12 · One proof of it all — direct
 
@@ -170,17 +171,17 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
-| G1 | direct | — | — | not-dispatched | |
-| G2 | direct | — | — | not-dispatched | |
+| G1 | direct | `1778c5c78b` | `rw10-g1` | in-flight | |
+| G2 | direct | `1778c5c78b` | `rw10-g2` | in-flight | |
 | G3 | direct | — | — | not-dispatched | G1's X8 |
-| G4 | spec | — | — | not-dispatched | |
+| G4 | spec | `1778c5c78b` | `rw10-g4` | in-flight | |
 | G5 | direct | — | — | not-dispatched | G1's X8, G4 |
 | G6 | direct | — | — | not-dispatched | G1's X8 |
-| G7 | spec | — | — | not-dispatched | |
+| G7 | spec | `1778c5c78b` | `rw10-g7` | in-flight | |
 | G8 | direct | — | — | not-dispatched | G2, G7 |
 | G9 | direct | — | — | not-dispatched | G1's X8 |
 | G10 | decomposing | — | — | not-dispatched | G2, G6 |
-| G11 | — | — | — | conditional | The owner's answer to q12 |
+| G11 | decomposing | — | — | not-dispatched | Asked for by the owner; G10, RW11's H1 |
 | G12 | direct | — | — | not-dispatched | G1–G10 |
 
 ## Outcomes & Retrospective

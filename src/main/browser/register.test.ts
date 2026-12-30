@@ -27,7 +27,7 @@ function setup(views: Views = { place: vi.fn(), cover: vi.fn(async () => {}) }) 
   });
   const handlers = new Map<CommandName, (input: unknown, context?: unknown) => unknown>();
   const navigator = { navigate: vi.fn(() => true), zoom: vi.fn(() => 1.1), find: vi.fn(), dismiss: vi.fn(), devtools: vi.fn() };
-  const history = { suggest: vi.fn(() => [{ url: 'https://a.test/', title: 'A' }]) };
+  const history = { suggest: vi.fn(() => [{ url: 'https://a.test/', title: 'A' }]), suggestElsewhere: vi.fn((): { url: string; title: string | null }[] => []) };
   const bookmarks = { suggest: vi.fn((): { url: string; title: string | null }[] => []) }; // cua #90
   registerBrowserHandlers({
     store,
@@ -43,6 +43,7 @@ function setup(views: Views = { place: vi.fn(), cover: vi.fn(async () => {}) }) 
     avatars: { list: () => [] },
     register: (name, handler) => void handlers.set(name, handler as (input: unknown) => unknown),
     openExternal: vi.fn(),
+    storageOf: (machine) => `persist:maws-machine-${machine}`, // RW9 F5
     writeImage: vi.fn(async () => {}), // U12a
   });
   const call = (name: CommandName, input: unknown) => handlers.get(name)!(input, contextOf(fakePage()));
@@ -90,7 +91,7 @@ describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
       views: { place: vi.fn(), cover: vi.fn(async () => {}) },
       navigator,
       downloads: { reveal: vi.fn() },
-      history: { suggest: vi.fn(() => []) },
+      history: { suggest: vi.fn(() => []), suggestElsewhere: vi.fn(() => []) },
       bookmarks: { suggest: vi.fn(() => []) },
       // cua #90: the real bar over the store
       bar: new BookmarkBar({ tabs: store, navigator, bookmarks: { tree: vi.fn() }, menus: { present: vi.fn() }, confirmOpenAll: vi.fn() }),
@@ -143,6 +144,15 @@ describe('browser.* handlers in main (E4a Interfaces "IPC")', () => {
     } finally {
       warned.mockRestore();
     }
+  });
+
+  // RW9 F5
+  it('suggests another machine’s pages only for a tab that means that machine', () => {
+    const { call, history } = setup();
+    const P = 'persist:maws-browser';
+    history.suggestElsewhere.mockReturnValue([{ url: 'http://localhost:5173/', title: 'B’s' }]);
+    expect(call('browser.history.suggest', { partition: P, query: 'l', machine: 'OtherMachineRef0000' })).toEqual({ suggestions: [{ url: 'http://localhost:5173/', title: 'B’s', kind: 'history' }] });
+    expect([history.suggest.mock.calls, history.suggestElsewhere.mock.calls]).toEqual([[], [[P, 'persist:maws-machine-OtherMachineRef0000', 'l']]]);
   });
 
   describe('mergeSuggestions', () => {
