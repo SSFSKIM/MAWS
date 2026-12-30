@@ -45,6 +45,7 @@ export class MachineSaysFeeds {
   readonly #start = randomBytes(9).toString('base64url');
   readonly #open = new Map<Subscription, Open>();
   #sminos: PartSays | null = null; // as it was last said while it was away for less than its grace
+  #everLinked = false;
   #away: ReturnType<typeof setTimeout> | null = null;
   #turn: ReturnType<typeof setTimeout> | null = null;
   #off: (() => void) | null = null;
@@ -59,7 +60,7 @@ export class MachineSaysFeeds {
   /** From the endpoint's start: the parts followed, and sminos given its time to come. */
   begin(): void {
     this.#off = this.#ctx.parts()?.onChange(() => this.moved()) ?? null;
-    if (this.#ctx.sminos() === null) this.sminosLinked(false);
+    this.sminosLinked(this.#ctx.sminos() !== null);
   }
 
   stop(): void {
@@ -107,6 +108,7 @@ export class MachineSaysFeeds {
   /** sminos's link opened or ended. One that comes back able to do something else is told at once. */
   sminosLinked(linked: boolean): void {
     if (linked) {
+      this.#everLinked = true;
       if (this.#away !== null) clearTimeout(this.#away);
       this.#away = null;
       this.#sminos = null;
@@ -217,7 +219,10 @@ export class MachineSaysFeeds {
   #sminosSays({ installed, running, version, looked }: PartsNow['sminos']): PartSays {
     const linked = this.#ctx.sminos();
     if (linked !== null) return (this.#lastSminos = { is: 'ok', ...(linked.version !== null && { version: linked.version }), can: linked.can });
-    if (this.#sminos !== null) return this.#sminos;
+    // Give a bridge time to connect, not an installation we just found missing or stopped.
+    // A dropped link keeps its last word: the look may predate the connection.
+    const absent = installed === false || (installed === true && running === false);
+    if (this.#sminos !== null && (this.#everLinked || !absent)) return this.#sminos;
     const found = { ...(version !== null && { version }), ...(looked !== undefined && { looked }) };
     if (installed === false) return { is: 'missing', ...found };
     return running === false ? { is: 'down', why: 'not-running', ...found } : { is: 'down', why: 'not-connected', ...(version !== null && { version }) };
