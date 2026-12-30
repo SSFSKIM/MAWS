@@ -72,7 +72,7 @@ async function counted(target: string, count: Count): Promise<LoopbackPipe> {
 }
 
 interface Stage { here: PluginCliStub; there: PluginCliStub; scene: RemoteScene; a: MawsLaunch; page: Page; root: string; claude: string; count: Count; stop(): Promise<void> }
-async function stage(direct: boolean, without?: string): Promise<Stage> {
+async function stage(direct: boolean, without?: string, made: (here: StubState, there: StubState) => void = () => {}): Promise<Stage> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-setup-')));
   const home = realpathSync(mkdtempSync('/tmp/mstp-'));
   const claude = join(home, '.claude');
@@ -83,8 +83,11 @@ async function stage(direct: boolean, without?: string): Promise<Stage> {
     write(claude, THERE);
     const aUserData = join(root, 'a');
     mkdirSync(aUserData);
-    const there = writePluginCliStub(join(root, 'there'), plugins([['code-review', 'tide-tools', '1.2.0', true], ['sketch-kit', 'tide-tools', '2.1.0', false], ['sheet-export', 'tide-tools', '1.0.0', true]], ['tide-tools']));
-    const here = writePluginCliStub(join(root, 'here'), plugins([['code-review', 'tide-tools', '1.4.0', true], ['sketch-kit', 'tide-tools', '2.1.0', true], ['map-review', 'cartographers', '0.4.0', true]], ['tide-tools', 'cartographers']));
+    const theirs = plugins([['code-review', 'tide-tools', '1.2.0', true], ['sketch-kit', 'tide-tools', '2.1.0', false], ['sheet-export', 'tide-tools', '1.0.0', true]], ['tide-tools']);
+    const ours = plugins([['code-review', 'tide-tools', '1.4.0', true], ['sketch-kit', 'tide-tools', '2.1.0', true], ['map-review', 'cartographers', '0.4.0', true]], ['tide-tools', 'cartographers']);
+    made(ours, theirs);
+    const there = writePluginCliStub(join(root, 'there'), theirs);
+    const here = writePluginCliStub(join(root, 'here'), ours);
     const bin = join(home, '.local', 'bin', 'claude');
     mkdirSync(dirname(bin), { recursive: true });
     writeFileSync(bin, `#!/bin/sh\ncase "$1" in auth) echo '{"loggedIn": true}';; *) exec '${there.bin}' "$@";; esac\n`, { mode: 0o755 });
@@ -226,7 +229,14 @@ for (const direct of [false, true]) {
 
 test(`what this Mac has is added on ${NAME} on one press, told as it goes and after a cut, and what only ${NAME} has stays`, async () => {
   test.setTimeout(600_000);
-  const s = await stage(false);
+  const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
+  const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
+  const s = await stage(false, undefined, (here, there) => {
+    here.marketplaces.find(({ name }) => name === 'cartographers')!.plugins = maps;
+    here.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
+    there.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
+    there.marketplaces[0]!.plugins.find(({ name }) => name === 'code-review')!.version = '1.4.0';
+  });
   const { page, scene, there } = s;
   const sheet = (name: string) => page.getByRole('dialog', { name });
   const mutations = () => stubCalls(there).filter(([kind, verb, more]) => kind === 'plugin' && (verb === 'marketplace' ? more !== 'list' : verb !== 'list')).map((argv) => argv.filter((word) => !word.startsWith('-') && word !== 'user').slice(1).join(' '));
@@ -234,16 +244,6 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
   const change = (over: (state: StubState) => void) => { const state = there.state(); over(state); there.setState(state); };
   const row = (name: string) => part(page, 'plugins').getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
   try {
-    const OPTIONS = { region: { type: 'string', title: 'Region' }, hook: { type: 'string', title: 'Hook' }, key: { type: 'string', title: 'API key', sensitive: true, required: true } };
-    const mine = s.here.state();
-    mine.marketplaces.find(({ name }) => name === 'cartographers')!.plugins[0]!.userConfig = OPTIONS;
-    mine.options = { 'map-review@cartographers': { region: 'eu', hook: `https://hook.test/?k=${PLANTED}-hook`, key: `${PLANTED}-key-here` } };
-    s.here.setState(mine);
-    const maps = [{ name: 'map-review', version: '0.4.0', description: 'map-review', dependencies: ['tile-core'], userConfig: OPTIONS }, { name: 'tile-core', version: '1.0.0', description: 'tile-core' }];
-    change((state) => {
-      state.published = [{ name: 'cartographers', source: 'github', repo: 'cartographers/plugins', plugins: maps }];
-      state.marketplaces[0]!.plugins.find(({ name }) => name === 'code-review')!.version = '1.4.0';
-    });
     const before = has();
 
     await test.step('the list says what goes, from where, and what runs there', async () => {
@@ -255,7 +255,7 @@ test(`what this Mac has is added on ${NAME} on one press, told as it goes and af
       await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('Runs code there: hooks and a server');
       await expect(list.getByRole('listitem').filter({ hasText: 'code-review' })).toContainText('1.2.0 to the newest in its marketplace, 1.4.0 or later');
       await expect(list.getByRole('listitem').filter({ hasText: 'sketch-kit' })).toContainText('Turned on');
-      await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('With Region eu');
+      await expect(list.getByRole('listitem').filter({ hasText: 'map-review' })).toContainText('With Region eu. Brings tile-core, which it needs');
       await list.getByLabel(`API key, for ${NAME}`).fill(`${PLANTED}-key-there`);
       expect(mutations(), 'nothing before the press').toEqual([]);
       await picture(page, 'list');
