@@ -407,6 +407,18 @@ describe('after a quit', () => {
     expect([shows(CHAT), main.start !== null, main.order.includes('discard')]).toEqual([true, true, false]);
   });
 
+  it('accepts a later proof of files missing from the first read of the same revision', async () => {
+    putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') }));
+    fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });
+    await load();
+    for (const files of [[], [pdf]]) {
+      const read = loadRemoteDraft(fake.client, CHAT, () => null);
+      await reply('session.drafts.get', draftOf(doc('read it', files), 'v9'));
+      expect(await read).toBeNull();
+      expect(main.order.includes('discard')).toBe(files.length > 0);
+    }
+  });
+
   it('does not offer Send again with a short copy while the New chat is still recovering', async () => {
     putIntent(intent({ appSessionId: TAB, elsewhere: target, draft: draftOf(doc('read it', [pdf]), 'v1') }));
     fake.intents.add({ id: left.message, to: CHAT, stands: 'unknown', text: null, draft: 'v9' });

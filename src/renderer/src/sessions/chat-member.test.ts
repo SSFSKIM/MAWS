@@ -9,6 +9,7 @@ import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { draftOf } from '../composer/editor/drafts';
 import { serializeDraft } from '../composer/editor/serialize';
 import { draftNameOf } from '../sidebar/drafts';
+import { withoutLine } from '../lane-b/remote-drafts';
 import { connectHubAccess, useHubAccess } from '../stores/hub-access';
 import { followIntents, intentOf, linesOf, resetIntents, useIntents } from '../stores/intents';
 import { storedLayout, useLayout } from '../stores/layout';
@@ -16,6 +17,7 @@ import { useSessions } from '../stores/sessions';
 import { startOf } from '../stores/starts';
 import { intent, putIntent, resetSetupStore } from '../test-support/setup-intents';
 import { heldFiles } from '../tools/code/files/tabs';
+import { openDialog, useDialogs } from './dialogs';
 import { spawnOnMachine } from './remote-spawn';
 import { connectReaderGrades } from './share/reader-connect';
 import { connectElsewhere, resetSpawnTargets, useRemoteSpawn } from './spawn-target';
@@ -79,6 +81,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('takes the trust card naming the folder out of view along with the chat', async () => {
+  await leaveChat();
+  openDialog({ kind: 'remoteSetup', request: { kind: 'trust', tab: TAB, target: elsewhere } });
+  enter('b');
+  expect(useDialogs.getState().open).toBeNull();
+});
+
 it('takes the whole space and draft out of the next member’s view, even when a late patch answers, and keeps the draft for its writer', async () => {
   await leaveChat();
   putIntent(intent({ appSessionId: HERE }));
@@ -138,6 +147,46 @@ it.each([false, true])('gives a pre-update chat to the first signed-in member on
   enter('first');
   expect(draftNameOf(TAB)?.words).toBe('private draft');
   expect(heldFiles(useLayout.getState())).toHaveLength(1);
+});
+
+it('does not publish an unmarked line from the initial snapshot before its start is known', async () => {
+  await leaveChat();
+  enter('b');
+  const next = fakeClient();
+  const id = 'older-line';
+  next.intents.add({ id, to: CHAT, text: 'private words', stands: 'unknown' });
+  offs.push(followIntents(next.client), connectStarts(next.client));
+  await vi.advanceTimersByTimeAsync(310);
+  expect(intentOf(id)).toBeUndefined();
+  void next.reply('intent.starts', { starts: [{ ...start, message: id }] });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(intentOf(id)).toBeUndefined();
+  enter('a');
+  expect(intentOf(id)?.text).toBe('private words');
+});
+
+it('withholds a line that arrived before the start identified it as another member’s', async () => {
+  await leaveChat();
+  enter('b');
+  const id = 'before-start';
+  fake.intents.add({ id, to: CHAT, text: 'private words', stands: 'unknown' });
+  await vi.advanceTimersByTimeAsync(310);
+  fake.event('intent.startChanged', { start: { ...start, message: id } });
+  expect(intentOf(id)).toBeUndefined();
+  expect(linesOf(useIntents.getState(), CHAT)).toHaveLength(0);
+  enter('a');
+  expect(intentOf(id)?.text).toBe('private words');
+});
+
+it('does not put the hidden line back in a co-owner’s box when the same remote draft is read', async () => {
+  await leaveChat();
+  const id = 'same-owner-draft';
+  fake.event('intent.startChanged', { start: { ...start, message: id } });
+  fake.intents.add({ id, to: CHAT, text: 'private draft', stands: 'unknown', draft: 'v1' });
+  enter('b');
+  expect(intentOf(id)).toBeUndefined();
+  expect(await withoutLine(fake.client, CHAT, kept.draft)).toBeNull();
+  expect(await withoutLine(fake.client, CHAT, { ...kept.draft!, updatedAt: 'v2' })).not.toBeNull();
 });
 
 it('keeps a first message on its writer’s line only, even between discarding the intent and retiring the start', async () => {

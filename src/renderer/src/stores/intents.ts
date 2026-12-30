@@ -31,6 +31,12 @@ const mine = new Set<string>();
 const withheld = new Map<string, Intent>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 let listing: Promise<void> | null = null;
+// Both initial snapshots are asked in the same turn. A first message can be identified only by its start.
+let starts: Promise<void> | undefined;
+export function beforeLines(known: Promise<void>): () => void {
+  starts = known;
+  return () => { if (starts === known) starts = undefined; };
+}
 /** Records first heard of without their document, which the list then has. */
 const docless = new Set<string>();
 
@@ -121,21 +127,27 @@ function applyList(intents: readonly Intent[], changedSince: ReadonlySet<string>
   }
 }
 
+/** A first message can arrive before the start that identifies its writer. Check both arrival orders. */
+export function checkLine(id: string): void {
+  const shown = intentOf(id);
+  if (shown !== undefined && !lineVisible(id)) {
+    withheld.set(id, shown);
+    forgetIntent(id);
+  } else if (withheld.has(id) && lineVisible(id)) {
+    const intent = withheld.get(id)!;
+    withheld.delete(id);
+    applyIntent(intent);
+    standLine(id);
+  }
+}
+
 /** Main's records followed from now on; the returned function ends it. */
 export function followIntents(client: MawsBridge): () => void {
   const since = new Set<string>();
   let on = true;
   const offs = [
     onChatReader(() => {
-      for (const [id, intent] of useIntents.getState().intents) if (!lineVisible(id)) {
-        withheld.set(id, intent);
-        forgetIntent(id);
-      }
-      for (const [id, intent] of withheld) if (lineVisible(id)) {
-        withheld.delete(id);
-        applyIntent(intent);
-        standLine(id);
-      }
+      for (const id of [...useIntents.getState().intents.keys(), ...withheld.keys()]) checkLine(id);
     }),
     client.on('intent.changed', ({ intent, sameDoc }) => {
       since.add(intent.id);
@@ -159,6 +171,7 @@ export function followIntents(client: MawsBridge): () => void {
 
 async function read(client: MawsBridge, since: ReadonlySet<string>, current: () => boolean = () => true): Promise<void> {
   const result = await client.invoke('intent.list', undefined);
+  if (starts !== undefined) await starts;
   if (!current()) return;
   if (result.ok) applyList(result.value.intents, since);
   else console.warn('[intents] the messages on their way could not be read', result.error.message);
@@ -206,6 +219,9 @@ export const holdsInPart = (version: string): void => void inPart.add(version);
 
 /** The session's messages whose words are, or are about to be, its stored draft. */
 export const draftsNamed = (to: string): Intent[] => [...useIntents.getState().intents.values()].filter((intent) => intent.kind === 'message' && intent.to === to && intent.draft !== null);
+
+/** A co-owner can read the same draft row. A first message withheld from this window is still not a box draft. */
+export const withheldDraft = (to: string, version: string): boolean => [...withheld.values()].some((one) => one.to === to && one.draft === version);
 
 /** The message whose words are the session's stored draft of that version. */
 export const recordOfDraft = (to: string, version: string): Intent | null => draftsNamed(to).find((intent) => intent.draft === version) ?? null;

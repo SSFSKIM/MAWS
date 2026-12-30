@@ -59,7 +59,7 @@ import { machineName } from '../stores/org-projects';
 import { UNREAD, type Unread } from '../composer/editor/unread';
 import { attachmentsOf, type ComposerDoc } from '../composer/editor/doc';
 import { boxWords, withoutFiles } from '../intents/box-words';
-import { draftDoubted, draftGone, draftsNamed, draftStored, intentsListed, lineStands, recordOfDraft, tellWords } from '../stores/intents';
+import { draftDoubted, draftGone, draftsNamed, draftStored, intentsListed, lineStands, recordOfDraft, tellWords, withheldDraft } from '../stores/intents';
 import { heardReaderRows, isNotOffered } from './reader-rows';
 
 export const REMOTE_DRAFT_WORDS = {
@@ -101,20 +101,26 @@ const APART = 'maws.draft.apart:';
 /** RW6: the kept version a load answered none for, a message's words: what the box that took none in started from. */
 const underLine = new Map<AppSessionId, string>();
 /** RW6: the versions of the session that somebody waits to hear its store has. */
-const hearing = new Map<AppSessionId, { version: string; heard(files: ReadonlySet<string>): void }[]>();
-/** `heard` once the session's store has answered that it has that version, now or later; never, where it doesn't come to. */
-export function whenKept(appSessionId: AppSessionId, version: string, heard: (files: ReadonlySet<string>) => void): void {
-  hearing.set(appSessionId, [...(hearing.get(appSessionId) ?? []), { version, heard }]);
+const hearing = new Map<AppSessionId, Set<{ version: string; files: readonly string[]; heard(): void }>>();
+/** A short copy doesn't settle the wait: another read of the same revision can still prove the missing files. */
+export function whenKept(appSessionId: AppSessionId, version: string, heard: () => void, files: readonly string[] = []): () => void {
+  const waiting = hearing.get(appSessionId) ?? new Set();
+  const one = { version, heard, files };
+  hearing.set(appSessionId, waiting.add(one));
   hearKept(appSessionId);
+  return () => {
+    if (waiting.delete(one) && waiting.size === 0 && hearing.get(appSessionId) === waiting) hearing.delete(appSessionId);
+  };
 }
 function hearKept(appSessionId: AppSessionId): void {
   const kept = there.get(appSessionId);
   const waiting = hearing.get(appSessionId);
   if (waiting === undefined || kept === undefined || kept.none) return;
-  const rest = waiting.filter(({ version }) => version !== kept.revision);
-  if (rest.length === 0) hearing.delete(appSessionId);
-  else hearing.set(appSessionId, rest);
-  for (const { version, heard } of waiting) if (version === kept.revision) heard(kept.files ?? new Set());
+  for (const one of waiting) if (one.version === kept.revision && one.files.every((file) => kept.files?.has(file))) {
+    waiting.delete(one);
+    one.heard();
+  }
+  if (waiting.size === 0) hearing.delete(appSessionId);
 }
 /** RW9 F6: whether files of the draft the session's store has are in this window alone. */
 export const keepsFilesHere = (appSessionId: AppSessionId): boolean => wholeHere.has(appSessionId);
@@ -288,6 +294,7 @@ export async function checkKept(client: MawsBridge, appSessionId: AppSessionId):
 /** The draft as a box may load it: none where it is a message's words. `kept`: it is what its store answered, not this window's own. */
 export async function withoutLine(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, kept = true): Promise<Draft | null> {
   await intentsListed(client);
+  if (draft && withheldDraft(appSessionId, draft.updatedAt)) return null;
   if (kept) noteKept(client, appSessionId, draft?.updatedAt ?? null);
   const record = draft === null ? null : recordOfDraft(appSessionId, draft.updatedAt);
   if (draft === null || record === null) return draft;

@@ -125,7 +125,10 @@ for (const carrier of ['relay', 'direct'] as const) {
       await s.write('Read the whole file.');
       await composerOf(page).evaluate((box, size) => {
         const data = new DataTransfer();
-        data.items.add(new File([new Uint8Array(size).fill(97)], 'report.pdf', { type: 'application/pdf' }));
+        const pdf = new Uint8Array(size).fill(32);
+        pdf.set(new TextEncoder().encode('%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n'));
+        pdf.set(new TextEncoder().encode('\n%%EOF\n'), size - 7);
+        data.items.add(new File([pdf], 'report.pdf', { type: 'application/pdf' }));
         const rect = box.getBoundingClientRect();
         box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: rect.left + 5, clientY: rect.top + 5, bubbles: true, cancelable: true }));
       }, bytes);
@@ -158,8 +161,21 @@ for (const carrier of ['relay', 'direct'] as const) {
         return [Math.max(0, ...local.value.intents.map((i) => size(i.draft))), Math.max(0, ...lines.value.intents.map((i) => size(i.doc)))];
       });
       await quoting(expect.poll(copies, { timeout: 30_000, message: 'the local intent and the recovered message both have all the bytes' }).toEqual([bytes * 4 / 3, bytes * 4 / 3]), said);
+      const send = main(s.page).getByRole('button', { name: 'Send again', exact: true });
+      await expect(send).toBeVisible({ timeout: 30_000 });
       await s.shot('recovered');
       expect(await s.written(app)).toHaveLength(0);
+      await send.click();
+      await quoting(expect.poll(async () => (await s.written(app)).length, { timeout: 60_000 }).toBe(1), said);
+      const { journalPath } = await b.request<{ journalPath: string }>('session.status', { appSessionId: app });
+      const sent = readFileSync(journalPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { type: string; message?: { content: unknown } } }).filter((r) => r.direction === 'out' && r.frame.type === 'user');
+      expect(sent).toHaveLength(1);
+      const blocks = sent[0]!.frame.message!.content as { type: string; source?: { data: string }; text?: string }[];
+      expect(blocks.find((block) => block.type === 'text')?.text).toContain('Read the whole file.');
+      const sentPdf = Buffer.from(blocks.find((block) => block.type === 'document')?.source?.data ?? '', 'base64');
+      expect(sentPdf.length).toBe(bytes);
+      expect(sentPdf.subarray(-7).toString()).toBe('\n%%EOF\n');
+      await expect.poll(() => copies(), { timeout: 30_000 }).toEqual([0, 0]);
       expect(await s.running()).toHaveLength(1);
     });
   });

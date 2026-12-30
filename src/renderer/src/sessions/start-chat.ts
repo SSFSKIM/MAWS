@@ -299,6 +299,7 @@ const settled = (id: string): boolean => {
 async function asMessage(client: MawsBridge, to: AppSessionId, id: string, doc: ComposerDoc | null, store: boolean): Promise<void> {
   const record = intentOf(id);
   const ends = [until(() => settled(id), [useIntents])];
+  let off = () => {};
   if (record !== undefined && doc !== null && !settled(id)) {
     const words = record.less ? withoutFiles(doc) : doc;
     // A box opened before recovery may have supplied only the files that fitted over the link.
@@ -308,12 +309,13 @@ async function asMessage(client: MawsBridge, to: AppSessionId, id: string, doc: 
     if (record.text === null || files.some((file) => !shown.has(file))) void tellWords(client, id, boxWords(words));
     const { draft } = record;
     if (draft !== null) {
-      ends.push(new Promise((resolve) => whenKept(to, draft, (kept) => files.every((file) => kept.has(file)) && resolve())));
+      ends.push(new Promise((resolve) => (off = whenKept(to, draft, resolve, files))));
       if (store && draftHeldAs(to) === undefined) tookRemoteDraft(to, null); // the chat had no draft when it was sent: one from another device since stays, and is said
       if (store) void saveRemoteDraft(client, to, draftOf(words, draft, { whole: true }), () => {});
     }
   }
   await Promise.race(ends);
+  off();
 }
 
 /** The first message, to the chat: settles once its words are there for good. The version of its draft, where it landed before that was stored. */

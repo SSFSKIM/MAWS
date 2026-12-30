@@ -19,6 +19,7 @@ import { remoteLaneBStateOf, useRemoteLaneB } from '../../lane-b/remote-session'
 import { useHubAccess } from '../../stores/hub-access';
 import { useLayout } from '../../stores/layout';
 import { chatVisible, setChatReader } from '../chat-member';
+import { closeDialog, useDialogs } from '../dialogs';
 import { dropTarget, restoreHeldAttempts, useRemoteSpawn } from '../spawn-target';
 import { useSetup } from '../store';
 import { useLaneA } from '../../stores/lane-a';
@@ -58,6 +59,7 @@ export function connectReaderGrades(retry: () => void = retryRemoteSession): () 
     const hub = useHubAccess.getState();
     const next = hub.member !== null && hub.member === useSessions.getState().member ? hub.account : null;
     if (next === account) return;
+    if (account != null && useDialogs.getState().open?.kind === 'remoteSetup') closeDialog(); // the card names that member’s folder
     if (next !== null) {
       if (lastAccount !== null && lastAccount !== next && writer === hub.member) forgetUnsent(); // same member id, another org or device
       lastAccount = next;
