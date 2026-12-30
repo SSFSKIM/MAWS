@@ -1,0 +1,247 @@
+// RW9 F7: what e2e/remote-folder.spec.ts, the journey a gate runs, has no minutes for (docs/doperpowers/ledgers/
+// 2026-12-30-rw9-f7-integrated-proof.md): the right to a folder taken away with everything open in it, what a machine's
+// pages stored going with its owner and its enrollment, and each tool timed beside itself in a session, quiet and beside a
+// large transfer. Run by hand, after scripts/e2e-build.sh plain:
+//   MAWS_REMOTE_E2E=1 npx playwright test e2e/remote-folder-more.spec.ts
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { NativeRoute } from '../test/support/rw/route';
+import { deskAt } from './support/remote-desk';
+import { q, startScene, type Ground, type Held, type SceneOptions } from './support/remote-folder';
+import { composerOf, invoke, linesWith, main, quietPort, quoting } from './support/remote-page';
+import { B_NAME } from './support/remote-scene';
+
+test.skip(process.env.MAWS_REMOTE_E2E !== '1', 'run by hand, with MAWS_REMOTE_E2E=1');
+test.setTimeout(900_000);
+
+const REPLY = 'Going on there.';
+const THEM = 'f7'.repeat(16); // another member
+type Scene = Awaited<ReturnType<typeof startScene>>;
+type OrgState = Parameters<Parameters<Scene['scene']['org']['amend']>[1]>[0];
+
+/** The app over `carrier` and B with the repository `name` in its home, for `run`. */
+async function play(carrier: 'relay' | 'direct', name: string, opts: Partial<SceneOptions>, run: (s: Scene, held: Held, aUserData: string) => Promise<void>) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-fm-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-fm-'));
+  const held: Held = { scene: null, a: null };
+  const made = (bHome: string, ground: Ground) => {
+    ground.sh(`mkdir -p ${q(join(bHome, name))}; cd ${q(join(bHome, name))}; printf 'first line\n' > notes.txt; printf 'one\n' > other.txt
+      git init -q -b main; git add .; git commit -qm First
+      git update-ref refs/remotes/origin/main HEAD; git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main`);
+    return [{ folder: join(bHome, name), reply: REPLY }];
+  };
+  try {
+    await run(await startScene(carrier, made, held, { root, aUserData, shots: 'rw9-f7-more', ...opts }), held, aUserData);
+  } finally {
+    await held.a?.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit')).catch(() => {}); // or unsaved text keeps it
+    await held.a?.cleanup();
+    await held.scene?.stop();
+    for (const dir of [aUserData, root]) rmSync(dir, { recursive: true, force: true });
+  }
+}
+/** B handed to `owner` in the org's state. */
+const handedTo = (s: Scene, owner: string) => s.scene.org.amend(`B is ${owner}’s`, (state: OrgState) => {
+  if (!state.members.some((m) => m.id === owner)) state.members.push({ id: owner, email: 'them@example.invalid', role: 'member', devices: [] });
+  state.machines.find((m) => m.ref === s.b.ref)!.owners = [owner];
+});
+
+test('the right to B taken away with everything open: each tool ends and says it in the same words, nothing more is written, run or asked there; given back, one press goes on', async () => {
+  const leaks = linesWith('f7zq');
+  await play('relay', 'rights-f7zq', { onLaunch: leaks.watch }, async (s, held) => {
+    const d = deskAt(s, held, 'rights-f7zq', await quietPort(), await quietPort());
+    const ran = join(s.ground.root, 'ran.log');
+    await s.openFolder('rights-f7zq');
+    await d.openFile();
+    await d.typed('typed on A');
+    await d.prompted();
+    await d.serve();
+    await d.browse();
+    await d.page('the page');
+    await d.shell(`echo before >> ${q(ran)}`);
+    await expect.poll(() => s.ground.read(ran), { timeout: 30_000 }).toBe('before\n');
+    await d.committed('First');
+    await s.write('Go on here.');
+    const [asks, whole] = [d.asks(), d.whole()];
+
+    await handedTo(s, THEM);
+    await d.is('owners-only');
+    for (const id of ['files', 'source-control', 'review'] as const) {
+      await d.show(id);
+      await quoting(expect(d.tool(id).getByText(`Only ${B_NAME}’s owners can open a folder there`).first(), id).toBeVisible({ timeout: 60_000 }), d.said);
+    }
+    await d.show('terminal');
+    await quoting(expect(d.tool('terminal').getByText('Terminal lost')).toBeVisible({ timeout: 60_000 }), d.said);
+    await d.shell(`echo after >> ${q(ran)}`);
+    await d.show('browser');
+    await d.tool('browser').getByRole('button', { name: 'Reload page' }).click();
+    await quoting(expect(d.tool('browser').getByText(`This Mac isn’t allowed to open ports on ${B_NAME}`)).toBeVisible({ timeout: 60_000 }), d.said);
+    await d.show('files');
+    await d.save();
+    await quoting(expect(d.viewer().getByText(/^Not saved:/)).toBeVisible({ timeout: 60_000 }), d.said);
+    await composerOf(s.page).click();
+    await s.page.keyboard.press('Enter');
+    await s.page.waitForTimeout(3_000);
+    await s.shot('rights-gone');
+    expect([d.whole(), s.ground.read(ran), d.asks()], 'nothing written, no key run, no page served').toEqual([whole, 'before\n', asks]);
+    expect((await s.running()).filter(Boolean)).toEqual([]);
+
+    const lists = JSON.stringify([await invoke(s.page, 'org.rows', undefined), await invoke(s.page, 'org.projects', undefined), await s.b.request('session.projects.list')]);
+    expect([lists.includes('f7zq'), s.b.log().includes('f7zq'), leaks.said], 'no list and no log names the folder').toEqual([false, false, []]);
+
+    await handedTo(s, s.scene.member);
+    await d.is('enrollment');
+    await d.show('files');
+    await expect(d.firstLine(), 'the text is still there').toHaveText('typed on A');
+    await main(s.page).getByRole('button', { name: 'Open again', exact: true }).first().click();
+    await d.is('here');
+    await d.save();
+    await d.saved('typed on A\nfirst line\n');
+  });
+});
+
+test('what B’s pages stored goes with its owner and with its enrollment', async () => {
+  await play('direct', 'stored-one', {}, async (s, held, aUserData) => {
+    const d = deskAt(s, held, 'stored-one', await quietPort(), await quietPort());
+    /** The storages A's file names, and those with a directory. */
+    const named = () => (JSON.parse(readFileSync(join(aUserData, 'browser', 'machines.json'), 'utf8')) as { storages: { key: string }[] }).storages.map(({ key }) => key);
+    const kept = () => readdirSync(join(aUserData, 'Partitions')).filter((name) => name.startsWith('maws-machine-')).map((name) => name.slice('maws-machine-'.length));
+    // A's development session reads the org's state as its link shakes hands, and a start of A what is written for it
+    const relink = async () => {
+      for (const way of s.ways) way.cut();
+      await s.linkIs('not up');
+      for (const way of s.ways) way.restore();
+      await s.linkIs('up');
+    };
+    const dirOf = s.scene.devOrgDir;
+    let chainNow = '';
+    s.scene.devOrgDir = (...args: Parameters<typeof dirOf>) => {
+      const dir = dirOf(...args);
+      if (chainNow !== '') writeFileSync(join(dir, 'chain.json'), chainNow);
+      return dir;
+    };
+    const startAgain = async (withB: boolean) => {
+      const { chain, transitions, certificates } = await s.scene.org.chain();
+      chainNow = JSON.stringify({ chain, transitions, certificates });
+      await held.a!.cleanup();
+      held.a = null;
+      await s.launch().catch((error: unknown) => { if (withB) throw error; }); // without B there is no link to wait for
+    };
+    await s.openFolder('stored-one');
+    await d.prompted();
+    await d.serve();
+    await d.browse();
+    await d.page('the page');
+    await d.signIn();
+    const [first] = named();
+    expect(kept()).toEqual([first]);
+
+    await handedTo(s, THEM);
+    await relink();
+    await expect.poll(named, { timeout: 30_000, message: 'B is another’s: what it stored here is no more' }).toEqual([]);
+    await handedTo(s, s.scene.member);
+    await relink();
+    await d.browse();
+    await d.page('mine again', 'nobody');
+    const [second] = named();
+    expect(second).not.toBe(first);
+    await d.signIn();
+    await startAgain(true);
+    expect([named(), kept()], 'the next start deletes what the first left, and keeps the second').toEqual([[second], [second]]);
+
+    // out of the org, its key revoked, and enrolled again with a new one, under another name: the hub keeps the first
+    const { pub } = (await s.scene.org.chain()).chain.at(-1)!.state.machines.find((m) => m.ref === s.b.ref) as unknown as { pub: string };
+    const keyId = createHash('sha256').update(Buffer.from(pub, 'base64url')).digest().subarray(0, 16).toString('base64url');
+    await s.scene.org.amend('B is removed', (state) => {
+      state.machines = state.machines.filter((m) => m.ref !== s.b.ref);
+      state.revoked.push({ keyId, holder: { machine: s.b.ref } });
+    });
+    await startAgain(false);
+    await expect.poll(named, { timeout: 30_000, message: 'nor of a machine that left' }).toEqual([]);
+    const name = `${B_NAME}-again`;
+    await s.scene.org.enroll(name, (code) => s.b.cli(['enroll', '--replace', '--name', name, '--wait', '60', '--json'], `${code}\n`));
+    await startAgain(true);
+    await d.browse();
+    await quoting(expect.poll(d.served, { timeout: 60_000 }).toContain('Signed in: nobody'), d.said);
+    expect(named()).not.toContain(second);
+  });
+});
+
+for (const [way, path] of [['relay', 'macos/relay/impaired'], ['direct', 'macos/direct/quick']] as const)
+  test(`each tool of a folder takes as long as in a session there, quiet and beside a large transfer, ${way}`, async () => {
+    await play(way, 'timed', { route: new NativeRoute(path) }, async (s, held) => {
+      const { page, b, ground } = s;
+      const port = await quietPort();
+      const folder = join(s.bHome, 'timed');
+      const at = (name: string) => join(folder, name);
+      ground.sh(`cd ${q(folder)}; seq 1 400 > notes.txt; head -c 10000 /dev/zero | tr '\\0' x > read.txt; printf x > save.txt; git add .; git commit -qm Files; seq 2 401 > notes.txt`);
+      await s.openFolder('timed');
+      await s.write('Start here.');
+      await page.keyboard.press('Enter');
+      const app = await s.session(0);
+      await s.moved(app);
+      const { binding } = await invoke<{ binding: string }>(page, 'folder.open', { path: folder }, b.ref);
+      const session = { machine: b.ref, session: app } as unknown as typeof b.ref;
+      await expect(async () => void (await invoke(page, 'git.diff', { scope: 'all', directory: folder }, session)), 'A may read the session’s checkout, once it is listed').toPass({ timeout: 60_000 });
+      const opened = await invoke<{ hash: string; checkout: string }>(page, 'folder.read', { binding, path: at('save.txt'), hash: true }, b.ref);
+      const { checkout } = opened;
+      let { hash } = opened;
+      const text = () => `${Math.random()}\n`;
+      // the folder's first, the session's second
+      const acts: Record<string, [() => Promise<unknown>, () => Promise<unknown>]> = {
+        list: [() => invoke(page, 'folder.list', { binding }, b.ref), () => invoke(page, 'files.list', { appSessionId: app, path: folder }, b.ref)],
+        read: [() => invoke(page, 'folder.read', { binding, path: at('read.txt'), hash: true }, b.ref), () => invoke(page, 'files.read', { appSessionId: app, path: at('read.txt'), hash: true }, b.ref)],
+        save: [
+          async () => void ({ hash } = await invoke<{ hash: string }>(page, 'folder.write', { binding, path: at('save.txt'), content: text(), expectedHash: hash, checkout }, b.ref)),
+          async () => void ({ hash } = await invoke<{ hash: string }>(page, 'files.write', { appSessionId: app, path: at('save.txt'), content: text(), expectedHash: hash, checkout }, b.ref)),
+        ],
+        diff: [() => invoke(page, 'folder.git.diff', { binding, scope: 'all' }, b.ref), () => invoke(page, 'git.diff', { scope: 'all', directory: folder }, session)],
+        log: [() => invoke(page, 'folder.git.branchCommits', { binding, limit: 50 }, b.ref), () => invoke(page, 'git.branchCommits', { limit: 50, directory: folder }, session)],
+      };
+      const timed = async (what: string, count: number) => {
+        const all = Object.fromEntries(Object.keys(acts).map((name) => [name, [[], []] as [number[], number[]]]));
+        for (let i = 0; i < count; i++)
+          for (const [name, pair] of Object.entries(acts))
+            for (const which of i % 2 === 0 ? ([0, 1] as const) : ([1, 0] as const)) {
+              const from = performance.now();
+              await pair[which]();
+              all[name]![which].push(performance.now() - from);
+            }
+        const said = Object.fromEntries(Object.entries(all).map(([name, pair]) => [name, pair.map((ms) => {
+          ms.sort((x, y) => x - y);
+          return [ms[Math.floor(ms.length / 2)]!, ms[Math.ceil(ms.length * 0.95) - 1]!].map(Math.round);
+        })]));
+        console.log(`[rw9-f7] ${way} on ${process.platform}, ${what}: ms in the folder, then in a session, median and 95th: ${JSON.stringify(said)}`);
+        for (const [name, [there, inSession]] of Object.entries(said)) expect(there![0]! - inSession![0]!, `${name}, ${what}: what a person would notice`).toBeLessThan(100);
+      };
+      await timed('unwarmed', 3);
+      await timed('quiet', 40);
+      const pour = join(ground.root, 'pour.mjs');
+      ground.sh(`cat > ${q(pour)} <<'END'
+import { createServer } from 'node:http';
+createServer((_req, res) => res.end(Buffer.alloc(8 << 20, 7))).listen(${port}, '127.0.0.1');
+END
+nohup ${q(ground.node)} ${q(pour)} > /dev/null 2>&1 & echo $! > ${q(`${pour}.pid`)}; sleep 1`);
+      const { localPort } = await invoke<{ localPort: number }>(page, 'remote.forward.open', { machine: b.ref, port });
+      type Poured = { bytes: number; over: boolean };
+      await held.a!.app.evaluate((_electron, url) => {
+        const poured: Poured = ((globalThis as unknown as { __poured: Poured }).__poured = { bytes: 0, over: false });
+        void (async () => {
+          while (!poured.over)
+            for await (const chunk of (await fetch(url)).body as unknown as AsyncIterable<Uint8Array>) {
+              poured.bytes += chunk.byteLength;
+              if (poured.over) break;
+            }
+        })().catch(() => {});
+      }, `http://127.0.0.1:${localPort}/`);
+      const bytes = () => held.a!.app.evaluate(() => (globalThis as unknown as { __poured: Poured }).__poured.bytes);
+      await expect.poll(bytes, { timeout: 30_000, message: 'the transfer runs' }).toBeGreaterThan(0);
+      const before = await bytes();
+      await timed('beside a transfer', 25);
+      expect(await bytes(), 'and ran all along').toBeGreaterThan(before);
+      await held.a!.app.evaluate(() => void ((globalThis as unknown as { __poured: Poured }).__poured.over = true));
+      ground.sh(`kill $(cat ${q(`${pour}.pid`)})`);
+    });
+  });
