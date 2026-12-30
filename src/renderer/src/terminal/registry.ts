@@ -867,6 +867,7 @@ export class TerminalRegistry {
     entry.bound = true; // the restore below and the held events are written in one synchronous pass
     entry.nextOffset = nextOffset;
     const exact = checkpoint !== null && replayFrom === checkpoint.offset;
+    const whole = replayFrom === 0; // all the pty ever wrote: nothing is missing above it, and its first line is a line
     if (exact) {
       if (shown) renderer.reset(); // P5 O2 M4: a screen that showed the pty before restarts from the checkpoint
       this.writeTracked(entry, checkpoint.state);
@@ -874,9 +875,9 @@ export class TerminalRegistry {
       this.writeReplay(entry, replay, nextOffset);
     } else {
       renderer.reset();
-      this.writeReplay(entry, alignReplay(replay), nextOffset);
+      this.writeReplay(entry, whole ? replay : alignReplay(replay), nextOffset);
     }
-    this.update(entry, { reconnect: exact ? 'exact' : 'lossy', status: now.alive ? 'running' : deadStatus(now.exit), exit: now.exit, pid: now.pid });
+    this.update(entry, { reconnect: exact || whole ? 'exact' : 'lossy', status: now.alive ? 'running' : deadStatus(now.exit), exit: now.exit, pid: now.pid });
     this.deliverHeld(entry, now);
     if (!exact && now.alive && now.rows > 1) this.nudgeRepaint(entry, ptyId, now.cols, now.rows);
   }

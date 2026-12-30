@@ -422,6 +422,13 @@ describe('terminal registry reattaches without a gap', () => {
     ]);
   });
 
+  it('says nothing was lost, and drops no first line, when the ring still holds all the shell ever wrote', async () => {
+    const all = bytes('$ make\r\nbuilt\r\n$ ');
+    const { handle, renderer } = await adoptHeld({ checkpoint: null, replay: all, replayFrom: 0, nextOffset: 132 });
+    expect(renderer.writes).toEqual([new TextDecoder().decode(all), 'live']);
+    expect(handle.info.reconnect).toBe('exact');
+  });
+
   it('finishes a lossy repaint at the pane size fitted after adoption', async () => {
     const { registry, id, renderer } = await adoptHeld({ checkpoint: null, replay: bytes('x\r\ny\r\n'), replayFrom: 0, nextOffset: 132 });
     renderer.fitSize = { cols: 120, rows: 40 };
@@ -1148,7 +1155,7 @@ describe('terminal registry for another machine’s session', () => {
     expect(ipc.targets('pty.listFor'), 'the session’s address names its machine').toEqual([undefined]);
     expect(ipc.inputs('pty.list')).toEqual([]);
     expect(ipc.inputs('pty.attach')).toEqual([{ ptyId: mine.ptyId }]);
-    expect(registry.get(ids[0]!)!.info).toMatchObject({ appSessionId: R, label: 'terminal:r', status: 'running', reconnect: 'lossy' });
+    expect(registry.get(ids[0]!)!.info).toMatchObject({ appSessionId: R, label: 'terminal:r', status: 'running', reconnect: 'exact' });
     await registry.adopt();
     expect(ipc.inputs('pty.list')).toHaveLength(1);
     expect(ipc.inputs('pty.listFor')).toHaveLength(1);
