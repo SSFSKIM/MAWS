@@ -942,7 +942,7 @@ describe('a drop on a session on another machine', () => {
     await act(async () => void (await handle.current!.attachFiles([new File(['local'], 'notes.txt')])));
     await act(async () => handle.current!.attachPicked([{ path: '/Users/me/build.log', name: 'build.log', mediaType: null, bytes: 10, data: null }]));
     expect(handle.current!.serialize().empty).toBe(true);
-    expect(notices().join(' ')).toContain('Attachments');
+    expect(notices().join(' ')).toMatch(/attachments/i); // that it can't be, or that it is asked
   });
 
   it('refuses a file past the upload bound and a picked file answered by its path alone, saying why', async () => {
