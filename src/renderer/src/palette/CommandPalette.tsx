@@ -423,12 +423,13 @@ function Palette({ run }: { run(id: ActionId): void }) {
 
   // Before a legacy hit has a place there is no session tab for its progress.
   // Stay in the palette so a new search, a second pick or Escape can cancel it.
-  const locating = useRef<object | null>(null);
+  const cancelLocate = useRef<(() => void) | null>(null);
   const [message, setMessage] = useState<{ text: string; context: typeof live.context }>();
   const notice = message?.context === live.context ? message.text : '';
   const say = (text: string) => setMessage({ context: live.context, text });
-  useLayoutEffect(() => () => { locating.current = null; }, [live.context]);
+  useLayoutEffect(() => () => cancelLocate.current?.(), [live.context]);
   const openSession = (appSessionId: AppSessionId, here: boolean) => {
+    cancelLocate.current?.();
     const hit = groups.flatMap((group) => group.entries).find((entry) => entry.appId === appSessionId)?.hit;
     const machine = machineOf(appSessionId);
     if (hit?.ended) {
@@ -436,16 +437,33 @@ function Palette({ run }: { run(id: ActionId): void }) {
         close();
         openPlace({ machine, here, place: hit.place });
       } else if (hit.locate) {
-        const pick = {};
-        locating.current = pick;
+        const locate = hit.locate;
+        const failed = 'Couldn’t open this conversation.';
+        let retry: ReturnType<typeof setTimeout>;
+        const stop = () => {
+          clearTimeout(retry);
+          clearTimeout(deadline);
+          cancelLocate.current = null;
+        };
+        const deadline = setTimeout(() => { stop(); say(failed); }, 10_000);
+        cancelLocate.current = stop;
         say('Finding this message…');
-        void ipc.invoke('session.search', { query, terminal: true, places: true, ended: true, locate: hit.locate }, { machine }).catch(() => null).then(result => {
-          if (locating.current !== pick) return;
-          const place = result?.ok && result.value.hits.find(row => row.ended && row.appSessionId === appSessionId)?.place;
-          if (!place) return say(result?.ok ? 'This message is no longer here.' : 'Couldn’t open this conversation.');
+        const find = async () => {
+          const result = await ipc.invoke('session.search', { query, terminal: true, places: true, ended: true, locate }, { machine }).catch(() => null);
+          if (cancelLocate.current !== stop) return;
+          const answer = result?.ok ? result.value : null;
+          const place = answer?.hits.find(row => row.ended && row.appSessionId === appSessionId)?.place;
+          // The ownership inventory can expire while this hit is on screen.
+          if (!place && answer?.ended === 'filling') {
+            retry = setTimeout(() => void find(), 1000);
+            return;
+          }
+          stop();
+          if (!place) return say(answer?.ended === 'complete' && !answer.indexing && !answer.incomplete ? 'This message is no longer here.' : failed);
           close();
           openPlace({ machine, here, place });
-        });
+        };
+        void find();
       }
       return;
     }

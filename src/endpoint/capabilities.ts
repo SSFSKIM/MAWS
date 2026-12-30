@@ -174,9 +174,9 @@ export const ENDPOINT_CAPABILITIES = [
   // RW9 F5 (docs/protocol/folder-binding.md, "Terminals"): a terminal in such a folder: `pty.spawnIn`, `pty.listBefore` and
   // `pty.handOver`. A device sends a machine none of them unless its `h2` listed it.
   'rl2.folder-terminals', // FOLDER_TERMINALS_CAPABILITY
+  'rl2.save-parts', // X10
   // RW10 X8 (docs/protocol/whose-session.md): asked with `terminal: true`, the `attention` feed and `session.search` answer
   // for terminal sessions too, each under the id it is listed by. A device that doesn't ask is answered as before.
-  'rl2.save-parts', // X10
   'rl2.whose-session', // WHOSE_SESSION_CAPABILITY
   // RW10 G1: and one of those requests is read on its own, for a card of a session no window has open: `attention.request`.
   'rl2.terminal-requests', // TERMINAL_REQUESTS_CAPABILITY

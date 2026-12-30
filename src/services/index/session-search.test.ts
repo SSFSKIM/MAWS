@@ -45,6 +45,14 @@ describe('conversation search', () => {
     expect(within(E2)).toEqual([{ appSessionId: appId, snippet: null, sessionId: E2 }]);
   });
 
+  it('uses the list and ended reader’s first-prompt cut when the conversation has no title', () => {
+    const s = summary({ firstPrompt: 'Read the logbook and highlight any anomalies found before last week', customTitle: null, aiTitle: null });
+    const record = index.sessions.upsertFromSummary(s).record;
+    index.sessionSearch.replace(record.appId, s.sessionId, s.size, s.mtimeMs, 'text with needle', true, null, [[0, 'original']]);
+    const [hit] = index.sessionSearch.search('needle', undefined, undefined, [{ app: record.appId, session: s.sessionId }], true);
+    expect(index.sessionSearch.describe(hit!, 'needle').title).toBe(record.title.text);
+  });
+
   it('never gives a title the message id of its predecessor or a superseded text', () => {
     const first = summary({ customTitle: 'It was here' });
     const next = summary({ customTitle: 'Lighthouse', size: 230 });

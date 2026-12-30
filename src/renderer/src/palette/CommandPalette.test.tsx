@@ -276,6 +276,84 @@ describe('conversation search across machines', () => {
     } finally { open.mockRestore(); }
   });
 
+  describe('locating a legacy ended hit', () => {
+    const hit = { appSessionId: 'before', ended: true, title: 'Old lighthouse', snippet: 'deploy here' };
+    const place = { conversation: 'before', message: 'reply', words: 'deploy' };
+    const open = vi.fn<typeof places.openPlace>();
+    let fake: ReturnType<typeof fakeClient>;
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const answer = (ended: 'filling' | 'partial' | 'complete', hits: unknown[] = []) => act(async () => {
+      const heard = fake.reply('session.search', { hits, indexing: false, incomplete: false, ended });
+      await vi.advanceTimersByTimeAsync(0);
+      await heard;
+    });
+    const pick = () => fireEvent.click(within(dialog()).getByText(hit.title));
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      fake = fakeClient();
+      window.maws = fake.client as unknown as PreloadBridge;
+      const spy = vi.spyOn(places, 'openPlace').mockImplementation(open.mockClear());
+      offs.push(() => spy.mockRestore());
+      useMachines.getState().applyRoster([...useMachines.getState().machines.values()].filter(m => m.ref !== THIRD).map(m => ({ ...m, capabilities: ['rl2.search-places', 'rl2.search-ended', 'rl2.whose-session'] })));
+      act(() => openConversationSearch('deploy'));
+      render(<CommandPalette />);
+      await advance(150);
+      await answer('complete');
+      await answer('complete', [{ ...hit, locate: 'opaque' }]);
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('keeps finding the selected message while an expired ownership inventory refills', async () => {
+      await advance(61_000);
+      pick();
+      await answer('filling');
+      expect(within(dialog()).getByRole('status').textContent).toContain('Finding this message');
+      await advance(1000);
+      const locate = { query: 'deploy', terminal: true, places: true, ended: true, locate: 'opaque' };
+      expect(fake.invoked('session.search').slice(2)).toEqual([locate, locate]);
+      expect(fake.machines('session.search').slice(2)).toEqual([OTHER_MACHINE, OTHER_MACHINE]);
+      await answer('complete', [{ ...hit, place }]);
+      expect(open).toHaveBeenCalledExactlyOnceWith({ machine: OTHER_MACHINE, place, here: false });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('only calls a settled miss gone, and ignores a retry arriving after the deadline', async () => {
+      pick();
+      await answer('complete');
+      expect(within(dialog()).getByText('This message is no longer here.')).toBeTruthy();
+      pick();
+      await answer('partial');
+      expect(within(dialog()).getByText('Couldn’t open this conversation.')).toBeTruthy();
+      pick();
+      await answer('filling');
+      await advance(10_000);
+      expect(within(dialog()).getByText('Couldn’t open this conversation.')).toBeTruthy();
+      await answer('complete', [{ ...hit, place }]);
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('drops a pending retry on a new pick, and its replacement’s late answer on Escape', async () => {
+      pick();
+      await answer('filling');
+      pick();
+      await advance(1000);
+      expect(fake.pending('session.search')).toBe(1);
+      fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await answer('complete', [{ ...hit, place }]);
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it('does not ask again for the old message after a query edit', async () => {
+      pick();
+      await answer('filling');
+      fireEvent.change(within(dialog()).getByRole('combobox'), { target: { value: 'new words' } });
+      await advance(1000);
+      expect(fake.invoked('session.search').slice(3)).toEqual([expect.objectContaining({ query: 'new words' }), expect.objectContaining({ query: 'new words' })]);
+    });
+  });
+
   it('gives a listed terminal a place in Recent, without requesting text', async () => {
     const row = { ...remoteRow(OTHER_MACHINE, 'term', { lane: 'A', title: 'Terminal build' }), appId: onB('term') };
     useSessions.setState({ listed: new Map([[row.appId, row]]) });

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
+import { titleFromPrompt } from '@shared/sessions/prompt-title';
 import type { Place } from '@shared/graph/history-place';
 import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { SearchCheckpoint, SearchSpan } from '@shared/ipc/schema/fs';
@@ -216,13 +217,15 @@ export class SessionSearchStore {
   describe(hit: SessionSearchHit, query: string): SessionSearchHit {
     const { appSessionId, sessionId } = hit;
     if (!sessionId) return hit;
-    const row = this.db.get<{ title: string | null; lastAt: string | null; size: number; mtime: number; spans: string | null }>(`
+    const row = this.db.get<{ title: string | null; prompt: number; lastAt: string | null; size: number | null; mtime: number; spans: string | null }>(`
       SELECT CASE WHEN ${TITLED} = ? THEN ${TITLE} END AS title, s.last_record_at AS lastAt, st.size, st.mtime_ms AS mtime,
+        s.title_override IS NULL AND s.custom_title IS NULL AND s.ai_title IS NULL AS prompt,
         (SELECT spans FROM session_text_chunks WHERE app_id = st.app_id ORDER BY id LIMIT 1) AS spans
       FROM sessions s LEFT JOIN session_text_state st ON st.app_id = s.app_id AND ${SAME_STAMP} AND st.status = 'ready'
       WHERE s.app_id = ? AND ${DESCRIBED} = ?`, sessionId, appSessionId, sessionId);
     if (!row) return hit;
-    const named = { ...hit, ...(row.title && { title: row.title.slice(0, 512) }), ...(row.lastAt && { lastAt: row.lastAt.slice(0, 64) }) };
+    const title = row.prompt ? titleFromPrompt(row.title) : row.title;
+    const named = { ...hit, ...(title && { title: title.slice(0, 512) }), ...(row.lastAt && { lastAt: row.lastAt.slice(0, 64) }) };
     if (hit.snippet !== null) return named;
     const first = row.spans && firstPlace(sessionId, (JSON.parse(row.spans) as Starts).spans);
     if (first) return { ...named, place: first };
