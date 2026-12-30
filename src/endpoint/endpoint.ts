@@ -1478,6 +1478,7 @@ export class Endpoint implements EndpointModule {
       this.#options.projectsSource?.onChange(() => this.registry.own.kick()) ?? (() => {}),
       services.onUpstream((link) => {
         this.#engineLinked = link.connected;
+        this.channels.refreshOffers();
         this.planeFeeds.standingsMoved();
         if (link.connected) this.ledgerNames.relinked(); // RW6: another process may have begun another ledger; RW11 H5: and the last one's closed ledger stands until this one said that its own is open
         if (!link.connected) {

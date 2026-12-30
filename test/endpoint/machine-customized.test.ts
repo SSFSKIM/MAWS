@@ -140,6 +140,21 @@ it('a key is as long as it must be, and an engine host that can’t say it is as
   expect(asked()).toEqual([]);
 });
 
+it('tells an already connected Mac that the new engine host can read its setup', async () => {
+  const services = fakeServices();
+  const lists = services.engineHostLists;
+  let old = true;
+  services.engineHostLists = (capability) => !(old && capability === ENGINE_LOOK_CAPABILITY) && lists(capability);
+  const { f } = await machine({ services });
+  const a = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.live-offers'] });
+  expect(a.channel.peer.capabilities).not.toContain('rl2.machine-customized');
+  f.host.upstream(false);
+  old = false;
+  f.host.upstream(true);
+  expect(code(await call(a, INPUT))).toBe('ok');
+  expect(a.inbox.filter((m) => m.t === 'caps').at(-1)?.offers).toContain('rl2.machine-customized');
+});
+
 it('a reader that fails is not quoted', async () => {
   const { f } = await machine({}, () => { throw new Error('PLANTED-words of a program'); });
   const a = await openRemote(f, org.a1, org.A);

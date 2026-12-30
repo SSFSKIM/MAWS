@@ -1016,6 +1016,22 @@ describe('trust', () => {
 });
 
 describe('calls', () => {
+  it('learns the new engine host’s offers without changing the channel under a call', async () => {
+    const h = await harness();
+    h.peer.capabilities = ['rl2.live-offers', 'rl2.feeds'];
+    await settle();
+    const before = h.link.peerCapabilities();
+    const call = h.link.call('session.status', { appSessionId: 'a' }, { oneChannel: true });
+    const [m] = h.last().of('call') as unknown as Array<{ id: string }>;
+    h.last().deliver({ ...CAPS, offers: ['rl2.machine-customized'] });
+    expect(h.link.peerCapabilities()).toBe(before);
+    expect(before).toContain('rl2.machine-customized');
+    h.last().deliver({ t: 'result', id: m.id, ok: true, output: { process: 'ready' } });
+    expect(await call).toEqual({ ok: true, output: { process: 'ready' } });
+    h.last().deliver({ ...CAPS, offers: [] });
+    expect(before).not.toContain('rl2.machine-customized');
+  });
+
   it('answers a call with the endpoint’s result, and sends a held call once up', async () => {
     const h = await harness();
     const held = h.link.call('session.status', { appSessionId: 'a' });

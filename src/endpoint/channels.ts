@@ -26,6 +26,7 @@
 // whatever the machine keys by its asker (a watch, a hold) is released with the channel.
 import {
   acceptChannel,
+  ENGINE_OFFERS,
   keyId,
   readMessage,
   type ActMessage,
@@ -161,6 +162,7 @@ type Entry = {
   machinePub: string;
   /** The grades `caps` last said; one refresh at a time, in order. */
   grades: Right[];
+  offers?: string[];
   caps: Promise<void>;
   heard: boolean;
   unanswered: number;
@@ -496,6 +498,14 @@ export class Channels {
     for (const entry of [...this.#entries.values()]) if (entry.machinePub !== current) entry.remote.close('restart');
   }
 
+  /** A different engine host may sit behind the same daemon after an update. Keep one-channel
+   * operations and interactive streams intact; a handshake in progress gets the latest list in its first caps. */
+  refreshOffers(): void {
+    for (const entry of this.#entries.values()) {
+      if (entry.offers !== undefined && !sameNames(entry.offers, this.#offers(entry) ?? [])) this.#refresh(entry);
+    }
+  }
+
   /** Reads each channel's grades again and sends `caps` where they changed (a grant kept or ended, an owner changed). */
   refreshCaps(): void {
     this.#capsEpoch++;
@@ -549,8 +559,15 @@ export class Channels {
     this.#ctx.counts({ relayed, direct: this.#entries.size - relayed });
   }
 
+  #offers(entry: Entry): string[] | undefined {
+    if (!entry.remote.capabilities.includes('rl2.live-offers')) return;
+    const names = this.#ctx.identity()?.capabilities;
+    return names?.includes('rl2.live-offers') ? names.filter((name) => ENGINE_OFFERS.has(name)) : undefined;
+  }
+
   #caps(entry: Entry, grades: Right[], stateVersion: number): EndpointMessage {
-    return { t: 'caps', member: entry.peer.member, device: entry.peer.device, clientClass: entry.peer.clientClass, machine: { grades }, stateVersion };
+    entry.offers = this.#offers(entry);
+    return { t: 'caps', member: entry.peer.member, device: entry.peer.device, clientClass: entry.peer.clientClass, machine: { grades }, stateVersion, ...(entry.offers && { offers: entry.offers }) };
   }
 
   #refresh(entry: Entry): void {
@@ -558,7 +575,8 @@ export class Channels {
       if (entry.remote.closed) return;
       const grades = await this.#ctx.rights(entry.peer.member);
       const org = this.#ctx.org();
-      if (entry.remote.closed || org === null || sameGrades(grades, entry.grades)) return;
+      if (entry.remote.closed || org === null) return;
+      if (sameNames(grades, entry.grades) && sameNames(this.#offers(entry) ?? [], entry.offers ?? [])) return;
       entry.grades = grades;
       entry.remote.send(this.#caps(entry, grades, org.head().state.version));
     }).catch((error: unknown) => this.#ctx.log(`endpoint: channel ${entry.remote.key}'s grades could not be read: ${(error as Error).message}`));
@@ -656,4 +674,4 @@ function holds(head: OrgState, peer: DevicePeer, kid: string): boolean {
   return device !== undefined && device.class === peer.clientClass && device.channelPub === peer.channelPub && !head.revoked.some((r) => r.keyId === kid);
 }
 
-const sameGrades = (x: readonly Right[], y: readonly Right[]) => x.length === y.length && x.every((g, i) => g === y[i]);
+const sameNames = (x: readonly string[], y: readonly string[]) => x.length === y.length && x.every((g, i) => g === y[i]);
