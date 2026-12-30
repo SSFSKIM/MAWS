@@ -10,6 +10,7 @@ import { ipc } from '../ipc/client';
 import { folderStandingOf, forgetFolders, sayFolder } from '../ipc/place';
 import { queryClient } from '../ipc/query';
 import { forgetTerminalRecords } from '../lane-a/terminal-records';
+import { forgetReplies } from '../projects/reply';
 import { useRemoteSpawn } from '../sessions/spawn-target';
 import { forgetSideQuestions } from '../side/store';
 import { useAttention } from '../stores/attention';
@@ -94,12 +95,14 @@ export function forgetUnsent(): void {
   resetRemoteDrafts();
   const elsewhere = (id: string) => isAddress(id) && machineOf(id) !== ipc.localMachine;
   forgetGivenBack(elsewhere);
+  forgetReplies(elsewhere); // RW10 G3
   const here = <K extends string, T>(map: ReadonlyMap<K, T>, idOf: (key: K) => string = (key) => key): Map<K, T> => new Map([...map].filter(([key]) => !elsewhere(idOf(key))));
   useAttention.setState((s) => ({ textDrafts: here(s.textDrafts), elicitationDrafts: here(s.elicitationDrafts), questions: here(s.questions, (incarnation) => (JSON.parse(incarnation) as string[])[0]!) }));
   useSheets.setState((s) => ({ memories: here(s.memories) }));
   // RW9 F1: and of a folder there a New chat of theirs is set to: what was read of it, and which it is. The chat stays set to
   // that machine, with no place there: it is not to start on this Mac instead
   const there = (at: MachineRef | null) => at !== null && at !== ipc.localMachine;
+  endFarOf(elsewhere, (at) => there(at as MachineRef)); // RW10: read by the right of the one before, and asked for anew by this one's
   useViewer.getState().forget((id, at) => elsewhere(id) || there(at), '', true);
   useFiles.getState().forget((id, at) => !elsewhere(id) && there(at));
   for (const [tab, { machine, name, folder }] of useRemoteSpawn.getState().chosen)

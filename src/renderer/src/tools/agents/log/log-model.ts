@@ -3,7 +3,6 @@
 // the bytes it consumed as `length`, so page i+1 starts at `offset + length` of page i, never at a multiple of the page
 // size. The chain of every page read keeps its offset after the page's text leaves the window, so Show earlier re-reads
 // a dropped page where it was. Pure.
-import type { FsReadSpillOutput } from '@shared/ipc/schema/fs';
 
 export const LOG_PAGE_BYTES = 256 * 1024;
 export const LOG_WINDOW_PAGES = 4;
@@ -13,6 +12,15 @@ export interface PageSpan {
   length: number; // what the answer consumed
   truncated: boolean; // more of the file follows this page
 }
+// File offsets count bytes. An inline result is already a string: count UTF-16 units, measuring just
+// the next page against the same byte budget without encoding a second copy of the entire result.
+type PageAnswer = PageSpan & { content: string; bytes: number | null };
+export function inlinePage(text: string, offset: number): PageAnswer {
+  const next = text.slice(offset, offset + LOG_PAGE_BYTES + 1);
+  const { read: length } = new TextEncoder().encodeInto(next, new Uint8Array(LOG_PAGE_BYTES));
+  return { content: next.slice(0, length), offset, length, truncated: offset + length < text.length, bytes: null };
+}
+
 export interface LogPage {
   text: string;
   offset: number;
@@ -46,7 +54,7 @@ function pageWindow(window: PageWindow | null, index: number): PageWindow {
 
 // Page `index` answered. A re-read whose span changed (Refresh over a growing file's last page) drops the chain after
 // it, since the later offsets no longer follow; a page leaving the window leaves `pages`.
-export function withPage(state: LogPages, index: number, answer: FsReadSpillOutput): LogPages {
+export function withPage(state: LogPages, index: number, answer: PageAnswer): LogPages {
   const span: PageSpan = { offset: answer.offset, length: answer.length, truncated: answer.truncated };
   const prior = state.chain[index];
   const chain = prior && prior.length === span.length && prior.truncated === span.truncated ? [...state.chain] : state.chain.slice(0, index);

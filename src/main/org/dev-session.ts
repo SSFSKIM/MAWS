@@ -5,7 +5,7 @@
 // Honoured only in a build that is not packaged, when MAWS_DEV_ORG names a directory holding `session.json` and
 // `chain.json`. It returns at once, signed out, and loads in the background, firing `onChanged` once signed in, so
 // startup never waits on it. It verifies the chain against the pins (`verifyPinnedChain`) and holds it in memory
-// (advances are not persisted), loads this profile's own device keys, and stays signed out, with a log line naming why,
+// (advances are not persisted; a longer chain written to `chain.json` meanwhile is read as the hub's would be), loads this profile's own device keys, and stays signed out, with a log line naming why,
 // when the chain doesn't verify, when the head doesn't list `member`'s `device` with this profile's channel key, or when a
 // stand-in user is named for a hub that isn't `http://127.0.0.1:<port>` (the stand-in header means something only to the
 // local hub). Its step-up signer is main's real one: there is no bypass.
@@ -14,9 +14,10 @@
 // record to the loopback one to dial instead, so an e2e on one Mac reaches the direct carrier of a `mawsd` whose listener
 // advertises a fake tailnet address. It is read once, at the load, and exposed on the session (`directMap()`), from which
 // main builds the link's `dialDirect`; it changes only which address a dial goes to, never what the link checks.
+import { watchFile } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isCertificates, keyId, memoryOrgView, NO_CERTIFICATES, verifyPinnedChain, type OrgView } from '../../../apps/org-protocol/src/index.ts';
+import { isCertificates, keyId, memoryOrgView, NO_CERTIFICATES, verifyPinnedChain, type OrgView, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
 import { loadDeviceKeys, type DeviceKeys } from '../device/keys';
 import type { HeldOrgView } from '../device/step-up';
 import { DEVICE_CAPABILITIES } from '../machines/remote/capabilities';
@@ -133,6 +134,13 @@ export function createDevOrgSession(input: {
     listed = true;
     log(`signed in to org ${file.org} as device ${file.device}, at state ${verified.head.state.version}`);
     changed();
+    // What a signed-in app reads of its hub by itself: a machine out of the org answers no handshake that would carry it.
+    const source = join(input.dir, 'chain.json');
+    watchFile(source, { persistent: false, interval: 500 }, () => {
+      void readFile(source, 'utf8')
+        .then((text) => view.advance((JSON.parse(text) as { chain: SignedOrgState[] }).chain, []))
+        .catch((error: unknown) => log(`chain.json does not read (${(error as Error).message})`));
+    });
   }
 
   const loaded = load().catch((error: unknown) => log(`signed out: ${(error as Error).message}`));

@@ -109,20 +109,28 @@ export class OrgChain {
     return this.sql.exec<{ body: string }>('SELECT body FROM org_transitions ORDER BY from_version, accepted, body').toArray().map((r) => JSON.parse(r.body) as Signed<RootTransition>);
   }
 
-  /** The head, the transitions and the certificates; with `since`, the chain after that version too, paged. */
-  view(since?: number): OrgStateView {
-    const base: OrgStateView = { head: this.head(), transitions: this.transitions(), certificates: NO_CERTIFICATES };
+  /**
+   * The head, the transitions and the certificates; with `since`, the chain after that version too, paged. With `upTo`, all of
+   * it as it was at that version, which it ends at: what a machine a state dropped may read (departures.ts).
+   */
+  view(since?: number, upTo = Number.MAX_SAFE_INTEGER): OrgStateView {
+    const top = this.sql.exec<{ body: string }>('SELECT body FROM org_states WHERE version <= ? ORDER BY version DESC LIMIT 1', upTo).toArray()[0];
+    const base: OrgStateView = {
+      head: top === undefined ? null : (JSON.parse(top.body) as SignedOrgState),
+      transitions: this.transitions().filter((t) => t.body.fromVersion < upTo),
+      certificates: NO_CERTIFICATES,
+    };
     if (since === undefined) return base;
     const chain: SignedOrgState[] = [];
     let bytes = 0;
     let last = since;
-    for (const row of this.sql.exec<{ version: number; body: string }>('SELECT version, body FROM org_states WHERE version > ? ORDER BY version', since)) {
+    for (const row of this.sql.exec<{ version: number; body: string }>('SELECT version, body FROM org_states WHERE version > ? AND version <= ? ORDER BY version', since, upTo)) {
       if (chain.length > 0 && bytes + row.body.length > CHAIN_PAGE_BYTES) break;
       chain.push(JSON.parse(row.body) as SignedOrgState);
       bytes += row.body.length;
       last = row.version;
     }
-    const more = this.sql.exec('SELECT 1 FROM org_states WHERE version > ? LIMIT 1', last).toArray().length > 0;
+    const more = this.sql.exec('SELECT 1 FROM org_states WHERE version > ? AND version <= ? LIMIT 1', last, upTo).toArray().length > 0;
     return { ...base, chain, more };
   }
 

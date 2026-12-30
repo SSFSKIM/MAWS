@@ -13,10 +13,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { ipc } from '../ipc/client';
+import { ToolBody } from '../panel/ToolBody';
 import { renderSessionRequest } from '../request-card'; // UX wave U1b
+import { useLayout } from '../stores/layout';
+import { shownKey, toolRefs } from '../stores/spaces';
 import { useTranscriptStore } from '../stores/transcript';
 import { WithFar } from '../transcript/far/FarLayer'; // RW10
 import { goToPlace } from '../transcript/far/go';
+import { openPlace, READ_TOOL } from '../transcript/far/open';
 import { rowId } from '../transcript/model/keys';
 import type { Row, SubagentRef } from '../transcript/model/rows';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -63,6 +67,8 @@ export function Harness() {
   const [keys, setKeys] = useState(false); // UX wave U3b, landing 2 (M11): the transcript keys, once a scene opts in
   const [inTab, setInTab] = useState(false); // RW10: the transcript in what a session's tab wraps it in, once a scene asks for `places`
   const places = useRef<HarnessPlaces | null>(null);
+  const shown = useLayout((state) => state.shown);
+  const reading = useLayout((state) => toolRefs(state, shownKey(state)).findLast(({ toolId }) => toolId === READ_TOOL)?.id); // its tab, in front while it is open
   const sessionRef = useRef<HarnessSession | null>(null);
   const listRef = useRef<TranscriptListHandle>(null);
   const frames = useRef(new FrameMetrics());
@@ -145,10 +151,18 @@ export function Harness() {
         const total = session.events.filter((event) => event.kind === 'turn.started' && event.agentId === null).length;
         return { ...loaded, rows: session.rows().length, turns: useTranscriptStore.getState().entries[session.key]?.state.order.length ?? 0, total };
       },
-      reach: (n) => {
+      reach: (n, words) => {
         const session = current();
         const { messageUuid, blockIndex } = typeof n === 'number' ? textOfTurn(session.events, n) : { messageUuid: (n === 'written' ? places.current?.written : null) ?? ('harness-missing-message' as MessageUuid), blockIndex: 0 };
-        void goToPlace({ tab: session.key as AppSessionId, machine: ipc.localMachine, place: { message: messageUuid, block: blockIndex } });
+        void goToPlace({ tab: session.key as AppSessionId, machine: ipc.localMachine, place: { message: messageUuid, block: blockIndex, ...(words !== undefined && { words }) } });
+      },
+      reachEarlier: (n) => {
+        const { messageUuid, blockIndex } = textOfTurn(current().events, n);
+        void goToPlace({ tab: current().key as AppSessionId, machine: ipc.localMachine, place: places.current!.earlier(messageUuid, blockIndex) });
+      },
+      readEarlier: (n, of) => {
+        const { messageUuid, blockIndex } = textOfTurn(current().events, n);
+        openPlace({ machine: ipc.localMachine, place: of === 'nobody' ? places.current!.nobodys(messageUuid) : places.current!.earlier(messageUuid, blockIndex) });
       },
       places: async (state = {}) => {
         const session = current();
@@ -266,7 +280,7 @@ export function Harness() {
       </div>
       {session ? (
         <div className="flex min-h-0 flex-1">
-          {inTab ? <div className="min-w-0 flex-1"><WithFar tab={session.key as AppSessionId}>{transcriptOf(session, 'h-full')}</WithFar></div> : transcriptOf(session, 'min-w-0 flex-1')}
+          {reading !== undefined ? <div className="min-w-0 flex-1"><ToolBody key={reading} tab={{ id: reading, toolId: READ_TOOL, pinned: false }} appSessionId={shown} visible /></div> : inTab ? <div className="min-w-0 flex-1"><WithFar tab={session.key as AppSessionId}>{transcriptOf(session, 'h-full')}</WithFar></div> : transcriptOf(session, 'min-w-0 flex-1')}
           {child && (
             <section className="flex w-[44%] min-w-0 flex-col border-l border-border" aria-label="Child transcript" data-harness-child="">
               <div className="flex items-center justify-between border-b border-border bg-bg-raised px-3 py-1 text-ui-sm text-fg-muted">

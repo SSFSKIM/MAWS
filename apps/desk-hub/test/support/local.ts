@@ -399,6 +399,8 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       enrollment?: { machine: string; expires: string };
       /** An attempt's own time, or when it ended; or a first one listed by a hub that knew no attempts, as a rollback leaves it (RW11 H3). */
       attempt?: { id: string; ends?: string; ended_at?: string; unlisted?: true };
+      /** When a state dropped the machine, or when its row's revocation is due again (RW11 H3). */
+      departure?: { ref: string; at?: string; due?: number };
       pendingDevice?: { member: string; device: string; expires: string };
       /** A project row's `unlisted` (a sminos channel's: since when no counted record listed it) or `created`. */
       projects?: Array<{ id: string; unlisted?: string; created?: string }>;

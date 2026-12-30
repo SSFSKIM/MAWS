@@ -18,7 +18,7 @@ import { toMain } from '@shared/layout/spaces';
 import { currentTabRetention } from '../keymap/actions-runtime';
 import { useLayout, type LayoutState, landedIn } from '../stores/layout';
 import { foldEnded } from '../stores/layout-model'; // P4-B3x: foldEnded
-import { heldToolIds, placeOfTab, sessionOfSpace, spaceKeys, toolRefs, type Place, type SpaceKey } from '../stores/spaces';
+import { heldToolIds, placeOfTab, sessionOfSpace, spaceKeyOf, spaceKeys, toolRefs, type Place, type SpaceKey } from '../stores/spaces';
 import { heldRecord } from '../lane-a/terminal-records';
 import { useSessions } from '../stores/sessions';
 import { askEditorHostClose, clearEditorHost } from './editor-host'; // P3-G
@@ -27,7 +27,8 @@ import type { PanelTool, PanelToolInit } from './tool';
 
 type AnyTool = PanelTool<unknown, unknown>;
 
-// `addTool`'s options (C9's name for the spec's inline type, adopted): `appSessionId` is the target session.
+// `addTool`'s options (C9's name for the spec's inline type, adopted): `appSessionId` is the target session, null for the
+// space with no session in front, which takes a tab that is told its place.
 export interface AddToolOptions<P> {
   appSessionId: AppSessionId | null;
   params?: P;
@@ -283,7 +284,7 @@ function mintTabId(toolId: string): string {
 // The refs a single-instance lookup reads: the target's space, in either place, with the ones shown in every session; never
 // another session's.
 const scopeRefs = (target: AppSessionId | null): PanelTabRef[] =>
-  target === null ? [...layout().panelPinned, ...layout().mainPins] : toolRefs(layout(), target);
+  toolRefs(layout(), spaceKeyOf(target));
 
 // The pre-hydration counterpart: a reservation in the same scope (targeting the same session unpinned, or any pin).
 const inPendingScope = (entry: PendingAdd, target: AppSessionId | null) => entry.pin || (target !== null && entry.appSessionId === target);
@@ -371,7 +372,7 @@ function addTool<P>(toolId: string, opts: AddToolOptions<P>): string {
   const target = opts.appSessionId;
   const pin = opts.pin ?? false;
   const activate = opts.activate ?? true;
-  if (target === null && !pin) throw new Error('panel: a tab with no session must be pinned');
+  if (target === null && !pin && opts.at === undefined) throw new Error('panel: a tab with no session must be pinned, or have a place');
   if (pin && !tool.pinnable) throw new Error(`panel: ${toolId} is not pinnable`);
   if (!layout().hydrated) {
     if (!tool.multiInstance) {

@@ -62,10 +62,10 @@ describe('session glyphs', () => {
 // P5 O7 M6: a listed session's machine feed holds its open items; they say what it waits for over the listing's word.
 describe('listed glyphs', () => {
   it('reads the open actionable items first, then the listing’s state', () => {
-    expect(listedGlyph('busy', [item('b', 'question', '2026-09-28T10:00:00Z')]).label).toBe('Question');
-    expect(listedGlyph('idle', [item('b', 'permission', '2026-09-28T10:00:00Z')]).label).toBe('Needs approval');
-    expect(listedGlyph('busy', [item('b', 'permission', '2026-09-28T10:00:00Z', { state: 'retired' }), item('b', 'held_peer_message', '2026-09-28T10:00:00Z')]).label).toBe('Working');
-    expect(listedGlyph('waiting').label).toBe('Needs you');
+    expect(listedGlyph({ state: 'busy' }, [item('b', 'question', '2026-09-28T10:00:00Z')]).label).toBe('Question');
+    expect(listedGlyph({ state: 'idle' }, [item('b', 'permission', '2026-09-28T10:00:00Z')]).label).toBe('Needs approval');
+    expect(listedGlyph({ state: 'busy' }, [item('b', 'permission', '2026-09-28T10:00:00Z', { state: 'retired' }), item('b', 'held_peer_message', '2026-09-28T10:00:00Z')]).label).toBe('Working');
+    expect(listedGlyph({ state: 'waiting' }).label).toBe('Needs you');
   });
 });
 
@@ -75,7 +75,7 @@ describe('a record read by its listing', () => {
   const lane = (state: string, over: Partial<ListedSession> = {}): ListedSession => ({ ...remoteRow(OTHER_MACHINE, 'b', { state }), appId: 'b' as AppSessionId, ...over });
   const r = record('b');
   it('draws the listing’s word with no digest, as the listed row does, and an unread idle one "Idle, unread"', () => {
-    for (const state of ['busy', 'waiting', 'failed', 'done', 'stopped', 'retired', 'idle', 'something-new']) expect(glyphFor(r, null, [], lane(state))).toEqual(listedGlyph(state));
+    for (const state of ['busy', 'waiting', 'failed', 'done', 'stopped', 'retired', 'idle', 'something-new']) expect(glyphFor(r, null, [], lane(state))).toEqual(listedGlyph({ state }));
     expect(glyphFor({ ...r, unread: true }, null, [], lane('idle')).label).toBe('Idle, unread');
     expect(glyphFor({ ...r, unread: true }, null, [], lane('busy')).label).toBe('Working');
   });
@@ -89,12 +89,29 @@ describe('a record read by its listing', () => {
   });
 });
 
+// RW10 G3: another machine's session with no record here, with what its machine told of it.
+describe('a listed session its machine tells of', () => {
+  it('has the glyph a session here has, whatever its listing says meanwhile', () => {
+    for (const over of [{ phase: 'working' }, { phase: 'failed' }, { phase: 'exited' }, { phase: 'idle' }, { phase: 'idle', background: { waiting: 1 } }] as const) {
+      for (const unread of [true, false]) {
+        const told = digest('s', over);
+        for (const state of ['busy', 'waiting', 'idle', 'something-new']) expect(listedGlyph({ state }, [], told, unread)).toEqual(glyphFor(record('s', { unread }), told, []));
+      }
+    }
+    expect(listedGlyph({ state: 'waiting' }, [], digest('s', { phase: 'waiting' })).label, 'a request this person can’t see').toBe('Needs you');
+    expect(listedGlyph({ state: 'busy' }, [], digest('s', { phase: 'foreign' })).label, 'a terminal that tells nothing of its turns').toBe('Working');
+  });
+  it('says that its state is not known for a word nobody here knows', () => {
+    expect(listedGlyph({ state: 'something-new' })).toMatchObject({ char: '◌', label: 'State not known' });
+  });
+});
+
 // UC-1 (A17): an answered request waits nowhere, so a session whose permission was answered reads as what it is now.
 describe('an answered request', () => {
   it('leaves the glyph of a row, a tab and a status to the session’s own state, not "Needs approval"', () => {
     const answered = item('s', 'permission', at, { state: 'delivered' });
     expect(glyphFor(record('s'), digest('s', { phase: 'working' }), [answered]).label).toBe('Working');
-    expect(listedGlyph('busy', [answered]).label).toBe('Working');
+    expect(listedGlyph({ state: 'busy' }, [answered]).label).toBe('Working');
   });
 });
 
@@ -104,7 +121,7 @@ describe('a session waiting on sheet questions', () => {
   const asked = (question: string) => item('s', 'async_input', at, { id: `sheet:5eed0000-0000-4000-8000-000000000042:${question}` as never });
   it('reads the other item’s glyph, in its tone, beside anything else', () => {
     expect(glyphFor(record('s'), null, [asked('q1'), item('s', 'permission', at)])).toMatchObject({ tone: 'warning', label: 'Needs approval' });
-    expect(listedGlyph('busy', [asked('q1'), item('s', 'permission', at)])).toMatchObject({ tone: 'warning', label: 'Needs approval' });
+    expect(listedGlyph({ state: 'busy' }, [asked('q1'), item('s', 'permission', at)])).toMatchObject({ tone: 'warning', label: 'Needs approval' });
   });
 });
 
@@ -140,9 +157,9 @@ describe('a session that holds an open blocking task', () => {
   });
 
   it('as a listed row, pulses while its word is busy', () => {
-    expect(listedGlyph('busy', [task('t1')])).toEqual({ ...MARK, pulse: true });
-    expect(listedGlyph('idle', [task('t1')])).toEqual({ ...MARK, pulse: false });
-    expect(listedGlyph('busy', [task('t1'), item('s', 'permission', at)]).label).toBe('Needs approval');
-    expect(listedGlyph('busy', [asked('q1'), task('t1')]).label).toBe('Task for you');
+    expect(listedGlyph({ state: 'busy' }, [task('t1')])).toEqual({ ...MARK, pulse: true });
+    expect(listedGlyph({ state: 'idle' }, [task('t1')])).toEqual({ ...MARK, pulse: false });
+    expect(listedGlyph({ state: 'busy' }, [task('t1'), item('s', 'permission', at)]).label).toBe('Needs approval');
+    expect(listedGlyph({ state: 'busy' }, [asked('q1'), task('t1')]).label).toBe('Task for you');
   });
 });

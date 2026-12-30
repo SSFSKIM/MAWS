@@ -38,6 +38,8 @@ export const INBOX = {
   notTaken: 'The session did not take it.',
   settled: { questions: 'Answered', stopped: 'Settled' },
   noQuestions: 'No question waits for you.',
+  noneYet: 'No questions here yet.', // while a machine is silent, before its name and what is said of it,
+  maybeThere: ', so one may be waiting there.', // and after
   reading: 'Still reading what waits for you.',
   away: (n: number, mac: string) => `${n} more ${counted(n, 'waits', 'wait')} on ${mac}, which doesn’t answer.`,
 } as const;

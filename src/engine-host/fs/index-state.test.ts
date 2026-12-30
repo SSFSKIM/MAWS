@@ -148,7 +148,7 @@ function generated(seed: number, steps: number): { ops: Op[]; records: Map<strin
         : roll < 0.32
           ? { kind: 'tool.use', toolName: pick(['CronCreate', 'CronDelete', 'Read', `Tool${Math.floor(random() * 30)}`]), toolUseId: chance(0.1) ? null : chance(0.6) ? toolIds.at(-1) : pick(toolIds), messageUuid: message(), ...lane }
           : roll < 0.46
-            ? { kind: 'tool.result', toolUseId: pick(toolIds), messageUuid: message(), ...(chance(0.15) ? lane : {}) }
+            ? { kind: 'tool.result', toolUseId: pick(toolIds), messageUuid: message(), structured: p % 2 ? { backgroundTaskId: `job-${p}` } : null, ...(chance(0.15) ? lane : {}) }
             : roll < 0.52
               ? { kind: 'boundary.rewind', targetMessageUuid: chance(0.15) && turnIds.length > 0 ? `e${pick(turnIds)}` : pick(messages) }
               : roll < 0.56

@@ -3,11 +3,11 @@
 // meanwhile), a placement read overtaken by the session's record, the changes heard while the snapshot's read is out,
 // and a machine that can't answer the read. test/endpoint/feeds.test.ts proves the feed end to end over a real channel.
 import type { ChannelMessage, EndpointMessage, MachineFeedSubMessage } from 'org-protocol';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { SessionRanks } from '../../src/endpoint/authorize';
-import { AttentionFeeds } from '../../src/endpoint/attention-feed';
+import { AttentionFeeds, type AttentionFeedsContext } from '../../src/endpoint/attention-feed';
 import type { RemoteChannel } from '../../src/endpoint/channels';
 import { Interest } from '../../src/endpoint/interest';
 import { NO_RECORDS, type SessionRecord, type SessionTarget } from '../../src/endpoint/sources';
@@ -50,7 +50,7 @@ const item = (appSessionId: string, requestId: string) => ({ id: `att-${requestI
  * The machine (`attention.list`, `session.get`), the member's ranks (the engine sessions it views, under a head numbered
  * `head`), and one attention feed on a channel stand-in.
  */
-function scene(options: { getFails?: (id: string) => boolean } = {}) {
+function scene(options: { getFails?: (id: string) => boolean; ended?: AttentionFeedsContext['ended'] } = {}) {
   const machine = new Map<string, unknown[]>();
   const records = new Map<string, { appId: string; engineSessionId: string | null }>();
   const holds = { list: null as Promise<void> | null, get: new Map<string, Promise<void>>(), ranks: null as Promise<void> | null };
@@ -79,8 +79,9 @@ function scene(options: { getFails?: (id: string) => boolean } = {}) {
       const head = state.head;
       await holds.ranks;
       const current = () => state.head === head;
-      return { current, holds: (placement) => current() && placement !== null && state.views.has(placement.target.session), ownsMachine: () => false, holdsRight: () => false };
+      return { current, holds: (placement) => current() && placement !== null && state.views.has(placement.target.session), recorded: () => false, ownsMachine: () => false, holdsRight: () => false };
     },
+    ended: options.ended,
     log: () => {},
   });
   const plane: Plane = { open: (s) => feeds.open(s), close: (s) => feeds.close(s), stop: () => feeds.stop(), accessChanged: () => feeds.accessChanged() };
@@ -674,5 +675,71 @@ describe('a sheet item at a keeper change (the C6 recomposition)', () => {
     await settle();
     expect(s.bodies()).toEqual([{ appSessionId: 'app-y', items: [moved], silent: [] }]);
     expect(s.ended()).toEqual([]);
+  });
+});
+
+describe('an item of a session sminos has dropped (RW10 X8)', () => {
+  const BEFORE = 'eng-before';
+  const from = (requestId: string, sessionId = BEFORE) => ({ ...item('app-1', requestId), sessionId, kind: 'error' });
+  /** sminos's answers: whom its record of the dropped one names; each ask counted. */
+  function sminos(says: { owner?: string; standing?: 'ended' | 'unknown' } = {}) {
+    const asks: number[] = [];
+    const ended: AttentionFeedsContext['ended'] = {
+      given: () => true,
+      ask: () => {
+        asks.push(Date.now());
+        return Promise.resolve({ statement: { standing: says.standing ?? 'ended', reason: 'replaced', record: 'final', lane: 'B', owners: [says.owner ?? 'm-1'], named: [], machines: [] }, current: () => true });
+      },
+    };
+    return { asks, ended };
+  }
+  function waiting(ended: AttentionFeedsContext['ended'], sessionId = BEFORE) {
+    const s = scene({ ended });
+    s.record('app-1');
+    s.machine.set('app-1', [from('r1', sessionId)]);
+    s.state.views.add('eng-app-1');
+    s.open(1);
+    spend(s);
+    return s;
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it('waits for a new statement where the one it was queued on ran out, and the feed goes on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { asks, ended } = sminos();
+    const s = waiting(ended);
+    await settle();
+    expect([asks.length, s.snaps()]).toEqual([1, []]);
+    vi.setSystemTime(Date.now() + 60_000);
+    s.credit(1 << 20);
+    await settle();
+    expect(s.snaps()).toEqual([[from('r1')]]);
+    expect([asks.length, s.ended()]).toEqual([2, []]);
+  });
+
+  it('that became one in the queue is judged so as it leaves', async () => {
+    const { ended } = sminos({ owner: 'somebody-else' });
+    const s = waiting(ended, 'eng-app-1');
+    await settle();
+    s.record('app-1', 'eng-next');
+    s.state.views.add('eng-next');
+    s.feeds.event('machine', { name: 'session.changed', payload: { record: { appId: 'app-1', engineSessionId: 'eng-next' } } });
+    s.credit(1 << 20);
+    await settle();
+    expect(s.snaps()).toEqual([[]]);
+    expect(JSON.stringify(s.ch.sent)).not.toContain('att-r1');
+    expect(s.ended()).toEqual([]);
+  });
+
+  it('is asked about more and more seldom while the answer settles nothing', async () => {
+    vi.useFakeTimers();
+    const { asks, ended } = sminos({ standing: 'unknown' });
+    const s = waiting(ended);
+    s.credit(1 << 20);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(s.snaps()).toEqual([[]]);
+    expect(asks.length).toBeGreaterThan(3);
+    expect(asks.length).toBeLessThan(9);
+    s.feeds.stop();
   });
 });

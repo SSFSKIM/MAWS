@@ -60,6 +60,6 @@ export const STATUS = {
   sent: 'Sent',
   queued: 'Queued',
   notSent: 'The reply was not sent',
-  openToReply: (mac: string) => `It runs on ${mac}. Open it to reply.`,
+  notReached: (mac: string) => `${mac} did not answer, and the reply was not sent`,
   noReply: (held: string, waits: boolean) => `${held}. ${waits ? 'Answer it' : 'Reply'} there, or open it to take it over.`,
 } as const;
