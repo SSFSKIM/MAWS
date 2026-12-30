@@ -16,11 +16,22 @@ import { under } from './allowlist';
 export async function checkoutOf(real: string, roots: readonly string[]): Promise<string | null> {
   const top = (await repositoryOf(real)) ?? roots.filter((root) => root !== real && under(root, real)).sort((a, b) => a.length - b.length)[0];
   if (top === undefined) return null;
-  const stat = await lstat(top, { bigint: true }).catch(() => null);
-  if (stat === null) return null;
-  const { dev, ino, birth } = anchorOf(stat);
-  // a disk mounted again may have another number, and a birth time is enough beside the inode
-  return digest([top, ino, birth === '0' ? dev : birth, relative(top, real)]);
+  // A chat may have opened any subfolder on this path before it became a session. Keep its
+  // identity in the word too, whichever root the next reader reaches the file through.
+  const folders = [top];
+  for (let at = dirname(real); at !== top; at = dirname(at)) {
+    if (at === sep) return null;
+    folders.push(at);
+  }
+  const stats = await Promise.all(folders.map((path) => lstat(path, { bigint: true }).catch(() => null)));
+  const word = [top];
+  for (const stat of stats) {
+    if (!stat?.isDirectory()) return null;
+    const { dev, ino, birth } = anchorOf(stat);
+    // A disk mounted again may have another number, and a birth time is enough beside the inode.
+    word.push(ino, birth === '0' ? dev : birth);
+  }
+  return digest([...word, relative(top, real)]);
 }
 
 async function repositoryOf(real: string): Promise<string | null> {

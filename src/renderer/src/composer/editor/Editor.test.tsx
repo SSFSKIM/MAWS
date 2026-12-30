@@ -1462,6 +1462,24 @@ describe('a draft another device wrote over, and this window’s boxes', () => {
   beforeEach(resetRemoteDrafts);
   afterEach(forgetSubmissions);
 
+  it.each(['save', 'send'])('Edit prompt before the first read never replaces an unseen draft on %s', async (end) => {
+    const store = draftStore(APP);
+    store.put(stored('their unseen words'));
+    store.hold('session.drafts.get');
+    const box = mountComposer(APP, store.client, { onSubmit: async () => true });
+    act(() => prefillComposer(APP, { text: 'mine' }));
+    await store.held('session.drafts.get')[0]!.answer();
+    expect(textOf(box.editor().doc())).toBe('mine');
+    if (end === 'send') box.send();
+    await settle();
+    box.unmount();
+    await settle();
+    expect(textOf(store.doc())).toBe('their unseen words');
+    const again = mountComposer(APP, store.client);
+    await again.restored();
+    expect(textOf(again.editor().doc())).toBe(end === 'save' ? 'mine' : 'their unseen words');
+  });
+
   it('a box opened again takes the other device’s draft in and saves on top of it', async () => {
     const store = draftStore(APP);
     store.put(stored('first'));

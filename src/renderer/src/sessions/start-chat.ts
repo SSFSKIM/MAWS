@@ -27,14 +27,14 @@ import type { MachineRef } from '@shared/machine/ref';
 import { takeWithheld } from '@shared/sessions/draft-fit';
 import type { Location } from '@shared/sessions/intent';
 import { attachmentsOf, docOf, paragraph, type ComposerDoc } from '../composer/editor/doc';
-import { docOfDraft, draftOf, isEmptyDoc, liveDraftDoc } from '../composer/editor/drafts';
+import { docOfDraft, draftOf, draftRevision, isEmptyDoc, liveDraftDoc } from '../composer/editor/drafts';
 import { boxOf, giveBackWords, untilStored, watchAcceptedSends } from '../composer/editor/controller';
 import { serializeDraft } from '../composer/editor/serialize';
 import { goFromBox } from '../composer/editor/submit';
 import { boxWords, withoutFiles, type BoxDoc } from '../intents/box-words';
 import { press } from '../intents/press';
 import { ipc } from '../ipc/client';
-import { elsewhereFor, placeOf, reasonOf, sayFolder } from '../ipc/place';
+import { elsewhereFor, folderStandingOf, onPlaceChange, placeOf, reasonOf, sayFolder } from '../ipc/place';
 import { isRemoteLaneB, useRemoteLaneB } from '../lane-b/remote-session';
 import { draftHeldAs, readRemoteDraft, saveRemoteDraft, tookRemoteDraft, whenKept } from '../lane-b/remote-drafts';
 import { heldWords, sessionControls } from '../session/controls/controls-for';
@@ -120,10 +120,26 @@ export interface ChatStartRequest {
   keep(draft: Draft | null): Promise<{ ok: boolean }>;
 }
 
+/** Join the choice's first open. Asking by path again could return a replacement while the original answer is in flight. */
+export async function openedForStart(tab: AppSessionId, target: SpawnTarget): Promise<SpawnTarget | string> {
+  const waiting = () => {
+    const now = elsewhereFor(tab);
+    const said = folderStandingOf(tab);
+    return samePlace(target, now) && now?.folder === undefined && (said === null || said.at === 'opening');
+  };
+  await until(() => !waiting(), [{ subscribe: onPlaceChange }], 5_000);
+  const now = elsewhereFor(tab);
+  if (now === null || !samePlace(target, now)) return 'Not started: the project changed';
+  if (now.folder !== undefined) return now;
+  const place = placeStateOf(tab);
+  if (place?.is === 'no' && place.spawnOnly) return now;
+  return `Not started: couldn’t confirm the folder on ${target.name}`;
+}
+
 /** Starts the chat; what becomes of it is the start's to say (../stores/starts.ts), from this step on. */
 export async function startChat(request: ChatStartRequest, client: MawsBridge = ipc, instead?: 'default'): Promise<void> {
   const { from, target, doc, intent: drawn, keep } = request;
-  const { machine, name, checkout, folder } = target;
+  const { machine, name, checkout } = target;
   if (checkout === null || !chatVisible(from, true)) return;
   const current = sameChatReader();
   const message = crypto.randomUUID();
@@ -131,11 +147,19 @@ export async function startChat(request: ChatStartRequest, client: MawsBridge = 
   const mine = () => startOf(from)?.message === message;
   const was = useSetup.getState().intents.has(from);
   const ended = (why: ChatStart['why']) => mine() && applyStart({ ...start, stands: 'not-started', why });
-  const version = new Date().toISOString();
+  const version = draftRevision();
   pressed.set(from, { message, doc, version });
   applyStart(start);
   const whole = fitsFirstMessage(doc);
   const kept = keep(draftOf(doc, version, { whole })).catch(() => ({ ok: false }));
+  let selected = target;
+  if (target.folder === undefined && checkout !== HOME_CHECKOUT) {
+    const opened = await openedForStart(from, target);
+    if (!current() || !mine()) return;
+    if (typeof opened === 'string') return void ended({ from: 'link', reason: 'unsaid', words: opened });
+    selected = opened;
+  }
+  const { folder } = selected;
   if (writingIntent(from)) await intentWritesSettled(from);
   if (!current()) return;
   const stored = useSetup.getState().intents.get(from);
@@ -143,7 +167,7 @@ export async function startChat(request: ChatStartRequest, client: MawsBridge = 
   const mode = loweredTo(instead, stored?.permissionMode ?? request.mode);
   modes.set(message, mode);
   if (mode === instead) lowered.add(message);
-  else if (instead === undefined && lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void (current() && startChat(request, client, 'default')) });
+  else if (instead === undefined && lowers(mode, request.own)) pressed.set(from, { message, doc, version, lower: () => void (current() && startChat({ ...request, target: selected }, client, 'default')) });
   let word: string | undefined;
   if (folder !== undefined) {
     const asked = await client.invoke('folder.entry', { binding: folder.binding }, { machine }).catch(() => null);
@@ -153,7 +177,9 @@ export async function startChat(request: ChatStartRequest, client: MawsBridge = 
   }
   if (!(await kept).ok) return void ended({ from: 'link', reason: 'unsaid', words: UNSAVED_WORDS });
   if (!current()) return;
+  if (!mine()) return;
   if (was && !useSetup.getState().intents.has(from)) return void (pressed.delete(from), forgetStart(from)); // discarded in another window meanwhile
+  if (target.folder === undefined && checkout !== HOME_CHECKOUT && elsewhereFor(from) !== selected) return void ended({ from: 'link', reason: 'unsaid', words: 'Not started: the project changed' });
   const spawn: SessionSpawnInput = {
     checkout: folder?.path ?? checkout, // the real path, which its machine compares; the other may be a link's
     permission_mode: mode,
@@ -363,7 +389,7 @@ async function sendFirst(start: ChatStart, to: AppSessionId, doc: ComposerDoc, c
   const cwd = runsWhere(to);
   const s = serializeDraft(doc, { sessionId: conversation, cwd, literal: true });
   const controls = sessionControls(to, client);
-  const version = new Date().toISOString();
+  const version = draftRevision();
   const answer = await press(
     client,
     { id: start.message, to, words: boxWords(doc, s.display), conversation, draft: { version, stored: false }, files: attachmentsOf(doc).length > 0, box: { back: () => current() && boxOf(client, to, doc, null).back() } },

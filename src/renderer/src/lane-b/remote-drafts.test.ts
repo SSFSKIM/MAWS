@@ -12,9 +12,9 @@ import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { overRl2, leaveRl2 } from '../test-support/code-disk';
 import { sessionDrafts, ipcDrafts, type DraftPort } from '../composer/editor/controller';
 import { docOf, paragraph, textNode } from '../composer/editor/doc';
-import { rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
+import { createDraftWriter, rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { readerRowsOf, resetReaderRows } from './reader-rows';
-import { draftStore } from '../test-support/attach';
+import { draftStore, TIMEOUT } from '../test-support/attach';
 import { forgetDraftRecovery, resumeRemoteDraft, checkKept, clearDraftVersion, dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, tookRemoteDraft, unsavedRemoteDraft } from './remote-drafts';
 import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
 import { followIntents, resetIntents } from '../stores/intents';
@@ -98,7 +98,7 @@ describe('a machine that keeps each member’s draft', () => {
       const prior = draft('before clear');
       const fake = fakeClient({ 'session.drafts.get': prior, 'session.terminalDraft.set': { cleared: 'clear-receipt' }, 'session.drafts.set': undefined });
       const port = sessionDrafts(fake.client, id);
-      await port.load();
+      port.took?.((await port.load()) as Draft);
       if (where === 'box') await port.save(null);
       else await clearDraftVersion(fake.client, id, prior.updatedAt, 0);
       await flush();
@@ -132,8 +132,10 @@ describe('a machine that keeps each member’s draft', () => {
   it('keeps a new edit apart when the prerequisite read after a clear failed offline', async () => {
     const fake = fakeClient();
     const port = portOf(fake);
+    const prior = draft('cleared');
+    tookRemoteDraft(REMOTE, prior);
     port.save(null);
-    await fake.reply('session.drafts.get', draft('cleared'));
+    await fake.reply('session.drafts.get', prior);
     await flush();
     await fake.reply('session.drafts.set', undefined);
     await flush();
@@ -522,6 +524,38 @@ describe.each([['another machine', true], ['this Mac', false]] as const)('a draf
     relaunch();
     for (const [key, value] of page) sessionStorage.setItem(key, value);
   };
+
+  it('a read made for a save with no base does not grant permission to replace a draft', async () => {
+    const { store, open, save, kept } = setup();
+    store.put(doc('unseen'));
+    await save(draft('prefill'));
+    expect(kept()).toBe('unseen');
+    expect(await open()).toBe('prefill');
+    expect(said()).toEqual([REMOTE_DRAFT_WORDS.changedThere]);
+  });
+
+  it.each(['edit', 'clear'])('a lost save and another device’s save in the very same millisecond are different on the next %s', async (next) => {
+    const { store, open, save, kept } = setup();
+    await open();
+    const stamped = (text: string) => {
+      let result!: Draft;
+      const writer = createDraftWriter((draft) => { result = draft!; });
+      writer.change(doc(text));
+      writer.flush();
+      return result;
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const ours = stamped('ours');
+    const theirs = stamped('theirs');
+    vi.useRealTimers();
+    store.hold('session.drafts.set');
+    await save(ours);
+    store.put(doc('theirs'), theirs.updatedAt);
+    await store.held('session.drafts.set')[0]!.answer(TIMEOUT);
+    await save(next === 'edit' ? draft('newer') : null);
+    expect(kept()).toBe('theirs');
+    expect(await open()).toBe(next === 'edit' ? 'newer' : 'theirs');
+  });
 
   it('keeps both whole: theirs there, this window’s here, over more typing and a reload, until this one is sent', async () => {
     const { store, open, save, kept } = setup();

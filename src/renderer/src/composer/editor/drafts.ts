@@ -18,6 +18,10 @@ import { attachmentsOf, MENTION, type ComposerDoc, type MentionAttrs } from './d
 
 export const DRAFT_DELAY_MS = 750;
 
+// As for a clear on the host, a revision names one write, even on two devices in the same millisecond.
+// Keep the same name for a retry and for a message that holds these words.
+export const draftRevision = (): string => `${new Date().toISOString()}#${crypto.randomUUID()}`;
+
 const nodesOf = (doc: JSONContent): JSONContent[] => (doc.content ?? []).flatMap((paragraph) => paragraph.content ?? []);
 
 export function isEmptyDoc(doc: ComposerDoc): boolean {
@@ -57,7 +61,7 @@ export interface DraftWriter {
 
 export function createDraftWriter(save: (draft: Draft | null) => void, options: { delayMs?: number; now?: () => string; whole?: (doc: ComposerDoc) => boolean } = {}): DraftWriter {
   const delay = options.delayMs ?? DRAFT_DELAY_MS;
-  const now = options.now ?? (() => new Date().toISOString());
+  const now = options.now ?? draftRevision;
   let pending: ComposerDoc | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const clear = () => {
@@ -109,7 +113,7 @@ export const resetRemoteDrafts = (): void => {
 // P5 O7 M4: a session spawned on another machine from a New chat tab takes that tab's document as its draft, whole (its
 // attachments go up from the new session's composer, so no byte budget applies to a draft that lives in this memory)
 export function rememberRemoteDraft(appSessionId: AppSessionId, doc: ComposerDoc): void {
-  remoteDrafts.set(appSessionId, { doc, attachments: [], updatedAt: new Date().toISOString() });
+  remoteDrafts.set(appSessionId, { doc, attachments: [], updatedAt: draftRevision() });
 }
 export function rememberingRemoteDrafts<P extends { load(): Promise<Draft | null | Unread>; save(draft: Draft | null, replaces?: string | null): Promise<boolean>; took?(loaded: Draft | null): void }>(port: P, appSessionId: AppSessionId, remote: () => boolean, client: MawsBridge): P {
   const remember = (draft: Draft | null) => {

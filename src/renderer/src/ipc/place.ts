@@ -126,14 +126,14 @@ export function placeKey(place: Place): string {
 }
 
 const SOURCES = [useRemoteSpawn, useStandings, useSetup, useSessions, useMachines] as const;
-const onChange = (listener: () => void): (() => void) => {
+export const onPlaceChange = (listener: () => void): (() => void) => {
   const offs = SOURCES.map((store) => store.subscribe(listener));
   return () => offs.forEach((off) => off());
 };
 
 /** The chat's place, followed in a render. */
 export function usePlace(appSessionId: AppSessionId | null): Place {
-  const key = useSyncExternalStore(onChange, () => placeKey(placeOf(appSessionId)));
+  const key = useSyncExternalStore(onPlaceChange, () => placeKey(placeOf(appSessionId)));
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for all the place is made of
   return useMemo(() => placeOf(appSessionId), [appSessionId, key]);
 }
@@ -158,7 +158,7 @@ export function followPlaces(moved: (tab: AppSessionId, place: Place) => void): 
     }
   };
   read(true);
-  return onChange(() => read(false));
+  return onPlaceChange(() => read(false));
 }
 
 /** The chats whose tools work in the folder a machine names `id` in an event. */

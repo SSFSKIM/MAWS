@@ -48,6 +48,45 @@ async function play(carrier: 'relay' | 'direct', name: string, opts: Partial<Sce
     for (const dir of [aUserData, root]) rmSync(dir, { recursive: true, force: true });
   }
 }
+test('RW12: Send as the chosen project opens does not start in its replacement', async () => {
+  await play('relay', 'studio', {}, async (s, held) => {
+    const { page, b, bHome, said } = s;
+    const folder = join(bHome, 'studio');
+    await b.request('session.projects.add', { directory: folder });
+    await newChatInNoProject(page);
+    await chooseMachine(page, B_NAME);
+    await s.write('Only in the original.');
+    await projectChip(page, null).click();
+    const app = held.a!.app;
+    // Hold the actual answer, not the request: the host has identified the folder, but Send hasn't heard which one.
+    await app.evaluate(({ ipcMain }, path) => {
+      type Handler = (event: unknown, input: { path?: string }, ...rest: unknown[]) => Promise<{ ok: boolean; value?: { status: string } }>;
+      const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
+      const key = 'maws:cmd:folder.open';
+      const open = handlers.get(key)!;
+      handlers.set(key, async (event, input, ...rest) => {
+        const answer = await open(event, input, ...rest);
+        if (input.path === path && answer.ok && answer.value?.status === 'open') {
+          await new Promise<void>((resolve) => {
+            (globalThis as { releaseOpen?: () => void }).releaseOpen = resolve;
+          });
+        }
+        return answer;
+      });
+    }, folder);
+    await placeItem(page, 'studio').first().click({ timeout: 30_000 });
+    await expect.poll(() => app.evaluate(() => 'releaseOpen' in globalThis), { timeout: 30_000 }).toBe(true);
+    s.ground.sh(`mv ${q(folder)} ${q(folder + '-before')}; cp -R ${q(folder + '-before')} ${q(folder)}`);
+    await composerOf(page).click();
+    await page.keyboard.press('Enter');
+    await expect(s.starting()).toBeVisible();
+    await app.evaluate(() => (globalThis as { releaseOpen?: () => void }).releaseOpen!());
+    await quoting(expect(main(page).locator('[data-place-line="replaced"]')).toBeVisible({ timeout: 12_000 }), said);
+    await expect(composerOf(page)).toContainText('Only in the original.');
+    expect(await s.running()).toEqual([]);
+  });
+});
+
 // RW9 F10: a registered project's exact location can be outside home. The card sees it through the binding.
 test('F10: Review trust in a registered checkout outside home', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-ft-')));
