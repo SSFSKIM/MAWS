@@ -94,10 +94,10 @@ describe('from the present', () => {
 
   it('asks from where the loaded part of a launch begins, and passes over nothing it holds only as a witness', async () => {
     const events = talk(1, 20);
-    const begins = events.find((event) => event.kind === 'user.message' && event.messageUuid === 'u16')!;
+    const begins = events.find((event) => event.kind === 'assistant.block.complete' && event.apiMessageId === 'm16')!; // in the middle of its turn
     await useTranscriptStore.getState().attach(APP, { subscribe: () => () => {}, snapshot: () => Promise.resolve(events), from: () => ({ seq: begins.seq!, idx: 0 }) });
     expect(await search()).toBe('there');
-    expect(host.searches.map(({ ask }) => ask.from)).toContainEqual({ branch: 'b1', place: { message: 'u16' } });
+    expect(host.searches.map(({ ask }) => ask.from)).toContainEqual({ branch: 'b1', place: { message: 'm16-u0', block: 0 } });
     expect(turnsOf()).toContain('u7');
   });
 
