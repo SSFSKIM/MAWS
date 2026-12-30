@@ -77,7 +77,7 @@ import { NO_RECORDS, type RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, placeRecorded, recordedPlacement, type Placement, type SheetBindingSource } from './targets';
 import { Earlier, type EndedReads } from './earlier';
-import { cameOf, goesUnasked, whoseItem } from './whose-session';
+import { cameOf, earlierOf, goesUnasked, whoseItem } from './whose-session';
 
 export type AttentionFeedsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -240,11 +240,6 @@ export class AttentionFeeds {
   /** A record changed, or a new head came: every feed's cut is worked out again (its ranks read again where they moved). */
   accessChanged(): void {
     for (const feed of this.#feeds.values()) this.#settle(feed, ALL);
-  }
-
-  /** RW10 X8: sminos's record of the engine session `session` changed. */
-  recordMoved(session: string): void {
-    this.#earlier.forget(session);
   }
 
   /** A machine event (`onEvent`, owner `machine`): a session's items, or its record (its placement). */
@@ -578,19 +573,31 @@ export class AttentionFeeds {
     return cut;
   }
 
-  /** The predicate an output's messages carry when it holds a sheet item (sheet-handover.ts), or one of a session sminos dropped, whose statement can lapse in the queue; else none. */
-  #predicate(feed: Feed, groups: Iterable<readonly [string, Items]>): (() => boolean) | undefined {
-    const [sessions, earlier] = [new Set<string>(), [] as Array<[string, unknown]>];
-    for (const [id, items] of groups) {
-      for (const item of items) {
-        const session = sheetSessionOf(item);
-        if (session !== null) sessions.add(session);
-        else if (this.#earlierOf(feed, id, item) !== null) earlier.push([id, item]);
+  /**
+   * The predicate an output's messages carry: while its sheet items stand (sheet-handover.ts), and none of the others is of
+   * a session sminos has dropped by then, but as its statement says; one whose statement ran out in the queue waits there
+   * for the next (`#settle` lets it go, or takes it back). None for sheets alone where there is no sheet item.
+   */
+  #predicate(feed: Feed, groups: ReadonlyArray<readonly [string, Items]>): (() => boolean) | undefined {
+    const sessions = [...new Set(groups.flatMap(([, items]) => items.map(sheetSessionOf)).filter((session): session is string => session !== null))];
+    const sheets = sessions.length === 0 ? null : standsAtTake(() => feed.standing, sessions, this.#admits(feed));
+    const others = this.#ctx.ended === undefined ? [] : groups.flatMap(([id, items]) => items.filter((item) => sheetSessionOf(item) === null).map((item) => [id, item] as const));
+    if (sheets === null && others.length === 0) return undefined;
+    return () => {
+      if (sheets?.() === false) return false;
+      const earlier = others.filter(([id, item]) => earlierOf(feed.placed.get(id) ?? [], cameOf(item, launchOf(item))) !== null);
+      if (earlier.length === 0 || !this.#ctx.ended!.given()) return true;
+      if (feed.ranks?.current() !== true) {
+        if (feed.ranks !== null) void this.#readRanks(feed); // it settles the feed
+        feed.sub.hold();
+        return true;
       }
-    }
-    const sheets = sessions.size === 0 ? null : standsAtTake(() => feed.standing, [...sessions], this.#admits(feed));
-    if (sheets === null && earlier.length === 0) return undefined;
-    return () => (sheets?.() ?? true) && earlier.every(([id, item]) => this.#sees(feed, id, item) !== null);
+      if (groups.filter(([id, items]) => this.#asksOf(feed, id, items)).length > 0) {
+        feed.sub.hold();
+        return true;
+      }
+      return earlier.every(([id, item]) => this.#sees(feed, id, item) !== null);
+    };
   }
 
   /** The question sheet's C6.1: of `items` (one session's), the ids the machine holds silent. */
@@ -648,7 +655,7 @@ export class AttentionFeeds {
       const flat = [...sessions.values()].flat();
       // the question sheet's C6.1: where both sides listed `rl2.sheet`, the items with those of them the machine holds silent
       const body = feed.listed || feed.asked ? { items: flat, silent: [...sessions].flatMap(([id, list]) => this.#silentOf(feed, id, list)), ...(feed.asked && { terminal: true, launches: launchesOf(flat), groups: groupsOf(sessions) }) } : flat;
-      sub.snap(at, body, SNAPSHOT, this.#predicate(feed, sessions));
+      sub.snap(at, body, SNAPSHOT, this.#predicate(feed, [...sessions]));
       if (deferred.length > 0) feed.deferral.defer();
       return true;
     }
@@ -698,7 +705,7 @@ export class AttentionFeeds {
     }
     feed.full = false;
     if (deferred) feed.deferral.defer();
-    else feed.deferral.clear();
+    else if (feed.asking.size === 0) feed.deferral.clear(); // with sminos being asked, what it says decides
     return false;
   }
 

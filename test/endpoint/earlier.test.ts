@@ -1,7 +1,7 @@
 // RW10 X8: how long a statement of sminos counts (src/endpoint/earlier.ts), apart from who asks for it.
 import { expect, it } from 'vitest';
 import type { SessionRanks } from '../../src/endpoint/authorize';
-import { Earlier, GOOD_MS, REFUSED_MS } from '../../src/endpoint/earlier';
+import { Earlier, GOOD_MS, REFUSED_MS, Statements } from '../../src/endpoint/earlier';
 import type { OwnershipRead } from '../../src/endpoint/rl10/ownership';
 
 const S = 'engine-before';
@@ -17,7 +17,7 @@ function asked() {
     waiting.shift()!(read);
     await done;
   };
-  return { earlier, at, ask, waiting, theirs: (member: string) => earlier.over(ranks, member).ended!(S) };
+  return { earlier, at, ask, theirs: (member: string) => earlier.over(ranks, member).ended!(S) };
 }
 
 it('for a while, then it is asked for anew; an ask that settled nothing for less', async () => {
@@ -33,14 +33,19 @@ it('for a while, then it is asked for anew; an ask that settled nothing for less
   expect(earlier.lacks(ranks, S)).toBe(true);
 });
 
-it('no longer than its record is untouched, nor one asked for before that', async () => {
-  const { earlier, ask, waiting, theirs } = asked();
-  await ask(of('A'));
-  earlier.forget(S);
-  expect([earlier.lacks(ranks, S), theirs('A')]).toEqual([true, false]);
-  const late = earlier.ask(S);
-  earlier.forget(S);
-  waiting.shift()!(of('A'));
-  await late;
-  expect([earlier.refused(S), theirs('A')]).toEqual([true, false]);
+it('no longer than sminos’s record of the session is untouched, nor one asked for before that, whoever holds it', async () => {
+  let answer: (read: OwnershipRead) => void = () => {};
+  const statements = new Statements({ given: () => true, ask: () => new Promise((resolve) => (answer = resolve)) });
+  const first = statements.ask(S);
+  answer(of('A'));
+  const late = statements.ask(S);
+  const answerLate = answer;
+  const one = (await first)!;
+  expect(one.current()).toBe(true);
+  statements.moved(S);
+  answerLate(of('A'));
+  expect([one.current(), (await late)!.current()]).toEqual([false, false]);
+  const next = statements.ask(S);
+  answer(of('B'));
+  expect((await next)!.current()).toBe(true);
 });

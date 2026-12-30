@@ -12,6 +12,32 @@ export type EndedReads = {
   ask(session: string): Promise<OwnershipRead | null>;
 };
 
+/** The machine's: a statement stands no longer than sminos's record of its session is untouched here, whoever holds it. */
+export class Statements implements EndedReads {
+  readonly #asked = new Map<string, { moved: boolean }>();
+
+  constructor(private readonly reads: EndedReads) {}
+
+  given(): boolean {
+    return this.reads.given();
+  }
+
+  async ask(session: string): Promise<OwnershipRead | null> {
+    const since = this.#asked.get(session) ?? { moved: false };
+    this.#asked.set(session, since);
+    const read = await this.reads.ask(session);
+    return read === null ? null : { statement: read.statement, current: () => !since.moved && read.current() };
+  }
+
+  /** sminos's record of it came, changed or left. */
+  moved(session: string): void {
+    const since = this.#asked.get(session);
+    if (since === undefined) return;
+    since.moved = true;
+    this.#asked.delete(session);
+  }
+}
+
 /** How long one is judged on: what sminos knows of a session that has ended can change with no word of it here. */
 export const GOOD_MS = 10_000;
 /** And how long an ask that got none counts as a no. */
@@ -19,7 +45,6 @@ export const REFUSED_MS = 1_000;
 
 export class Earlier {
   readonly #held = new Map<string, { read: OwnershipRead | null; until: number }>();
-  readonly #asked = new Map<string, symbol>();
 
   constructor(private readonly reads: EndedReads | undefined, private readonly now: () => number = Date.now) {}
 
@@ -34,23 +59,14 @@ export class Earlier {
     return this.#dropped(ranks, session) && !this.#good(session);
   }
 
-  /** sminos's record of `session` changed: what it said before, or is about to say, is of another moment. */
-  forget(session: string): void {
-    this.#held.delete(session);
-    this.#asked.delete(session);
-  }
-
   /** Whether the last ask settled nothing: worth another in a while. */
   refused(session: string): boolean {
     return this.#held.get(session)?.read === null;
   }
 
   async ask(session: string): Promise<void> {
-    const asked = Symbol();
-    this.#asked.set(session, asked);
     const said = (await this.reads?.ask(session).catch(() => null)) ?? null;
-    const read = said !== null && this.#asked.get(session) === asked && !unsettled(said.statement) ? said : null;
-    if (this.#asked.get(session) === asked) this.#asked.delete(session);
+    const read = said !== null && said.current() && !unsettled(said.statement) ? said : null;
     const now = this.now();
     for (const [old, { until }] of this.#held) if (until <= now) this.#held.delete(old);
     this.#held.set(session, { read, until: now + (read === null ? REFUSED_MS : GOOD_MS) });

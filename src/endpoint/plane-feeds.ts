@@ -235,11 +235,6 @@ export class PlaneFeeds implements Plane {
     this.#artifacts.rightsMoved();
   }
 
-  /** RW10 X8: sminos's record of an engine session changed, told as it does. */
-  recordMoved(session: string): void {
-    this.#attention.recordMoved(session);
-  }
-
   /** A record changed or a new head came (P5 O7 M6): the machine feeds' cuts, worked out again. */
   accessChanged(): void {
     this.#attention.accessChanged();

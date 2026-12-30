@@ -108,7 +108,7 @@ import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import type { EndedReads } from './earlier';
+import { Statements } from './earlier';
 import { theirsAlone } from './whose-session';
 import { ENGINE_WAITED_SENDS_CAPABILITY } from '@shared/host/socket-protocol';
 import type { FolderAsker } from '@shared/ipc/schema/folder'; // RW9 F1
@@ -871,7 +871,7 @@ export class Endpoint implements EndpointModule {
     const recordSource = authorization.records ?? this.rl10.members;
     const sheetBindings = options.sheetBindings ?? NO_SHEET_BINDINGS;
     const ranks = (member: string) => this.authorizer.ranks(member, this.deps.now());
-    const ended: EndedReads = { given: () => this.rl10.statesOwners, ask: (session) => this.rl10.ownership(session) }; // RW10 X8
+    const ended = new Statements({ given: () => this.rl10.statesOwners, ask: (session) => this.rl10.ownership(session) }); // RW10 X8
     // N20: an endpoint whose `rl2.sheet` is withheld offers none of the sheet's rows and not its feed, as a build without it
     const offers = this.#withheld.has('rl2.sheet') ? withoutSheet(authorization.offers ?? OFFERS) : authorization.offers;
     const sheetListed = (channel: RemoteChannel) => this.sheetListed(channel);
@@ -1038,7 +1038,7 @@ export class Endpoint implements EndpointModule {
       recordSource.onChange((target) => {
         this.artifactRanks.dropSession(target);
         this.streams.accessMoved();
-        this.planeFeeds.recordMoved(target.session); // RW10 X8
+        ended.moved(target.session); // RW10 X8
         this.calls.accessChanged(); // the question sheet's C7: a history read's sheet verdicts taken before it are none
       }),
     );
