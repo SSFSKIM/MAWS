@@ -43,6 +43,15 @@ test('an address or a command that may hold a key is no part of a line by itself
   expect(command!.make({ command: '' })).toMatchObject({ home: '/Users/ann', entry: { args: ['-y', 'x', '--token', SECRET] } });
 });
 
+test('an address in an argument, and what follows an option for a key, are neither shown nor sent by themselves', () => {
+  const [flag, after] = lines({ a: { command: 'serve', args: ['--url=https://x.example/mcp?k=PLANTED'] }, b: { command: 'serve', args: ['--key', 'PLANTED=='] } }, {}, undefined, { has: { serve: true } })!;
+  for (const line of [flag!, after!]) {
+    expect(line.given).toMatchObject({ ticked: false, starts: 'serve', options: [{ name: 'command', required: true }] });
+    expect(JSON.stringify([line.thing, line.given])).not.toContain('PLANTED');
+    expect(line.make({})).toBeNull();
+  }
+});
+
 test('one whose program isn’t there isn’t ticked, and one of an unknown form can’t go', () => {
   const [db, odd] = lines({ db: { command: 'npx', args: ['-y', '@x/db'] }, odd: { type: 'http', url: 'https://a.example/mcp', oauth: { clientId: 'c' } } }, {}, undefined, { has: { npx: false } })!;
   expect(db!.given).toMatchObject({ ticked: false, lacks: 'npx', starts: 'npx -y @x/db' });
@@ -60,6 +69,29 @@ test('one that is otherwise there is put as this Mac’s, and what is set there 
   const [other] = lines({ a: http('https://a.example/mcp', { K: '1' }) }, { a: http('https://b.example/mcp', { K: '2' }) })!;
   expect(other!.given).toMatchObject({ group: 'otherwise', ticked: false, options: [{ name: 'header K' }] });
   expect(other!.make({})).not.toHaveProperty('keep'); // what was for another place doesn't go to this one
+});
+
+test('what stays there is decided by where the entry finally leads', () => {
+  const at = { do: 'connector-put', id: 'a' } as const;
+  const keyed = 'https://a.example/mcp?key=1';
+  const [line] = lines({ a: http(keyed, { Authorization: '1', Same: 's' }) }, { a: http('https://a.example/v2', { authorization: '2', Same: 's', 'X-Own': 'o' }) }, at)!;
+  expect(line!.given.options).toMatchObject([{ name: 'address' }, { name: 'header Authorization', kept: true }]);
+  expect(line!.make({ address: keyed })).toMatchObject({ keep: ['Same', 'X-Own', 'authorization'] }); // one that only the machine has too
+  expect(line!.make({ address: keyed, 'header Authorization': '1' })).toMatchObject({ keep: ['Same', 'X-Own'] });
+  for (const address of ['https://b.example/mcp', 'http://a.example/mcp', 'https://a.example:8443/mcp']) expect(line!.make({ address }), address).not.toHaveProperty('keep');
+  // the same value for another host, or for another program that the same one starts, goes by its own tick alone
+  const [host] = lines({ a: http('https://b.example/mcp', { K: '1' }) }, { a: http('https://a.example/mcp', { K: '1' }) }, at)!;
+  expect(host!.given.options).toEqual([expect.not.objectContaining({ kept: true })]);
+  const [npx] = lines({ a: { command: 'npx', args: ['one'], env: { K: '1' } } }, { a: { command: 'npx', args: ['two'], env: { K: '1', O: 'o' } } }, at)!;
+  expect(npx!.given.options).toMatchObject([{ name: 'variable K' }]);
+  expect(npx!.make({})).not.toHaveProperty('keep');
+});
+
+test('a press for one that is another thing by now makes no list, and values keep this Mac’s home beside them', () => {
+  const [mine, theirs] = [{ a: http('https://a.example/mcp') }, { a: http('https://b.example/mcp') }];
+  for (const act of ['connector-add', 'connector-set'] as const) expect(lines(mine, theirs, { do: act, id: 'a' }), act).toBeNull();
+  const [line] = lines({ a: { command: 'x', env: { P: '/Users/ann/data', Q: 'q' } } }, { a: { command: 'x' } })!;
+  expect(line!.make({ 'variable P': '/Users/ann/data', 'variable Q': '/Users/ann/typed' })).toMatchObject({ do: 'connector-set', home: '/Users/ann', literal: ['Q'] });
 });
 
 test('where only values differ, those alone are set; and what changed here since is none to send', () => {

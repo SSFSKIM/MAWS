@@ -482,6 +482,15 @@ describe('connectors', () => {
     expect(JSON.stringify([list, await app.changing(), app.logs]) + readFileSync(file(), 'utf8')).not.toMatch(/PLANTED|typed/);
   });
 
+  it('one that can’t go is ticked nowhere and holds nothing else up, and a press for one that is another thing by now is looked at anew', async () => {
+    const app = withConnectors(new App(new Machine()), {});
+    app.connectors = [{ ...app.connectors[0]!, entry: null }];
+    expect(await app.list()).toMatchObject({ things: [{ id: 'linear', no: 'form', ticked: false }] });
+    expect(await app.list({ do: 'connector-add', id: 'linear' })).toMatchObject({ things: [{ id: 'linear', no: 'form', ticked: false }] });
+    const meanwhile = withConnectors(new App(new Machine()), { linear: { type: 'http', url: 'https://theirs.example/mcp' } });
+    expect(await meanwhile.list({ do: 'connector-add', id: 'linear' })).toEqual({ is: 'none', why: 'look' });
+  });
+
   it('is offered to no machine that takes none, and one changed here since is looked at anew', async () => {
     const app = withConnectors(new App(new Machine()), {});
     app.connectors = [{ ...app.connectors[0]!, word: 'A'.repeat(22) }];

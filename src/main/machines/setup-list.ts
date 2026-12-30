@@ -137,7 +137,7 @@ export function planOf({ key, beside, here, there, markets, options, connectors 
       line({ do: 'marketplace-add', id }, 'no' in at ? null : { do: 'marketplace-add', id, was: 'absent', from: at.from }, { group: of === undefined ? 'added' : 'asked', ...('no' in at ? { no: at.no } : { from: said(at.from) }) });
     } else if (market !== undefined && (of.do === 'marketplace-update' || of.do === 'marketplace-remove')) line(of, { do: of.do, id, was: marketplaceWord(mark, market) }, {});
   }
-  for (const { thing, given, own, make } of connectors) planned.push({ item: make({}), own, make, listed: { ...thing, at: planned.length, group: 'asked', ticked: true, from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...given } });
+  for (const { thing, given, own, make } of connectors) planned.push({ item: make({}), own, make, listed: { ...thing, at: planned.length, group: 'asked', from: null, runs: null, needs: [], options: [], starts: null, lacks: null, versions: null, on: false, command: null, no: null, ...given, ticked: given.no == null && given.ticked !== false } });
   // what is new there first, and what can't go last in its group
   const order = { added: 0, raised: 1, otherwise: 2, asked: 0 } as const;
   return planned.sort((a, b) => order[a.listed.group] - order[b.listed.group] || Number(a.listed.no !== null) - Number(b.listed.no !== null)).map((each, at) => ({ ...each, listed: { ...each.listed, at } }));

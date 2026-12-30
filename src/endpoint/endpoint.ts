@@ -917,7 +917,7 @@ export class Endpoint implements EndpointModule {
       checkouts: this.checkouts,
       checkoutBounds: this.checkoutBounds,
       artifacts: this.artifactRanks,
-      leases: { lease: (client, leaseId) => this.leases.lease(client, leaseId), run: (client, runId) => this.leases.run(client, runId) }, // P5 O7 M5c
+      leases: { lease: (client, leaseId) => this.leases.lease(client, leaseId), run: (client, runId) => this.leases.run(client, runId), consents: (client, runId) => this.leases.consents(client, runId) }, // P5 O7 M5c
       dispatch: (...request) => {
         if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
         return this.#services.dispatch(...request);

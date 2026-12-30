@@ -24,6 +24,7 @@ test('the page is opened once, and only what comes back to it is handed over, un
   const to = (path: string) => fetch(`http://127.0.0.1:${port}${path}`).then(({ status }) => status);
   expect(await to('/favicon.ico')).toBe(404);
   expect(await to('/callback?code=c&state=another')).toBe(404);
+  expect([await to('/callback?state=s'), await to('/callback?code=c'), at.is()]).toEqual([404, 404, 'open']); // no answer in it, or nobody's
   silent = true; // the link is gone as it comes back
   expect(await to('/callback?code=c&state=s')).toBe(200);
   expect(at.is()).toBe('back');

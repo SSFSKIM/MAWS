@@ -36,6 +36,7 @@ test('what the browser came back with is brought to it, and only that', async ()
   expect(url).toContain('state=s1');
   expect(await at.came(`${back}?code=c&state=another`)).toBe(false);
   expect(await at.came(`${back}x?code=c&state=s1`)).toBe(false);
+  for (const query of ['state=s1', 'code=c', 'code=c&state=s1&state=s1', 'code=&state=s1']) expect(await at.came(`${back}?${query}`), query).toBe(false);
   expect(at.visit()).not.toBeNull();
   expect(await at.came(`${back}?code=c&state=s1`)).toBe(true);
   expect(at.visit()).toBeNull();
@@ -50,6 +51,12 @@ test('a page that said no, one that gave none, and a person who doesn’t come',
   expect(await start(program("'nothing to sign in to\\n', () => process.exit(1)")).end).toEqual({ is: 'refused', why: 'no-page' });
   expect(await start(program("\"error: unknown command 'login'\\n\", () => process.exit(1)")).end).toEqual({ is: 'refused', why: 'old-claude' });
   expect(await start(program(LINK), { person: 100 }).end).toEqual({ is: 'refused', why: 'time' });
+});
+
+test('a page whose answer can’t be told from another’s is not waited for', async () => {
+  const at = start(program(LINK.replaceAll('A', "A.replace('&state=s1', '')")));
+  expect(await at.end).toEqual({ is: 'refused', why: 'no-state' });
+  expect(at.visit()).toBeNull();
 });
 
 test('it is ended on the person’s word, also where it doesn’t listen to that', async () => {

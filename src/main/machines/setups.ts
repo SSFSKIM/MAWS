@@ -16,7 +16,7 @@ import type * as z from 'zod';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { CUSTOMIZE_REFUSALS, CustomizedEndsSchema, CustomizingSchema, ItemSchema, MACHINE_CUSTOMIZE_ACT, MACHINE_CUSTOMIZE_CAPABILITY, MACHINE_CUSTOMIZING_CALL, ValuesSchema, type CustomizeArgs, type Customizing, type End, type Item, type Values } from '@shared/customized/act';
 import { MACHINE_CONNECTORS_CAPABILITY } from '@shared/customized/act-connectors';
-import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Thing } from '@shared/customized/list';
+import { ChangingSchema, type ChangeAnswer, type ChangeInputSchema, type Changing, type ListAnswer, type Option, type Thing } from '@shared/customized/list';
 import type { PluginOption } from '@shared/ipc/schema/customization';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import { readTolerant } from '@shared/ipc/tolerant';
@@ -113,10 +113,12 @@ function goes(line: Planned | undefined, given: readonly Given[]): { item: Item;
     if (says === undefined) return null;
     values[name] = says;
   }
-  const asks = listed.options.some(({ is, name, kept }) => is !== 'copied' && kept !== true && !Object.hasOwn(values, name));
+  const asksOf = (stays: (option: Option) => boolean) => listed.options.some((option) => option.is !== 'copied' && !Object.hasOwn(values, option.name) && !stays(option));
+  const asks = asksOf(() => false);
   if (make !== undefined) {
     const made = make(values);
-    return made !== null && ItemSchema.safeParse(made).success ? { item: made, asks } : null;
+    // a value there was to stay, and doesn't where another address was typed
+    return made !== null && ItemSchema.safeParse(made).success ? { item: made, asks: asksOf(({ kept }) => kept === true && made.do === 'connector-put' && (made.keep?.length ?? 0) > 0) } : null;
   }
   if (item === null) return null;
   if (item.do !== 'plugin-add' && item.do !== 'plugin-update' && item.do !== 'plugin-set') return { item, asks };

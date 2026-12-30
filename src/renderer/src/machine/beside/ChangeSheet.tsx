@@ -110,7 +110,7 @@ function Line({ thing, machine, alone, ticked, onTick, given, onGive }: { thing:
   const { words, runs } = lineOf(thing, machine);
   const says = <span className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{words}{runs !== null && <> <span className="text-fg">{CHANGE.runs}</span> {runs}</>}</span>;
   const can = thing.no === null;
-  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine key={option.name} of={thing.do} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
+  const options = thing.options.filter(({ is }) => is === 'chosen' || is === 'typed' || is === 'either').map((option) => <OptionLine key={option.name} of={thing} typed={given.get(`${thing.at} address`)?.value || undefined} option={option} machine={machine} alone={alone} given={given.get(`${thing.at} ${option.name}`)} onGive={(value) => onGive(option.name, value)} />);
   if (alone) return <li className="py-[3px]">{says}{options}</li>;
   return (
     <li>
@@ -125,10 +125,10 @@ function Line({ thing, machine, alone, ticked, onTick, given, onGive }: { thing:
 }
 
 /** One value that doesn't go by itself: a box for this Mac's, a field for a secret, or both. */
-function OptionLine({ of, option, machine, alone, given, onGive }: { of: Thing['do']; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
+function OptionLine({ of, typed, option, machine, alone, given, onGive }: { of: Listed; typed: string | undefined; option: Option; machine: string; alone: boolean; given: { value?: string } | undefined; onGive(value: string | boolean): void }) {
   const id = useId();
   const mine = given !== undefined && given.value === undefined; // this Mac's, by its tick
-  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, of)}</span>;
+  const words = <span id={id} className="min-w-0 text-ui-sm leading-[18px] text-fg-muted">{optionWords(option, machine, of, typed)}</span>;
   const grid = `grid items-baseline gap-x-2.5 py-1 ${alone ? 'grid-cols-[minmax(0,150px)_minmax(0,1fr)]' : 'grid-cols-[14px_minmax(0,150px)_minmax(0,1fr)]'}`;
   if (option.is === 'chosen') return (
     <label className={`grid grid-cols-[14px_minmax(0,126px)_minmax(0,1fr)] items-baseline gap-x-2.5 py-1 ${alone ? '' : 'ml-6'}`}>

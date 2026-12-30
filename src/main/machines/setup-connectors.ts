@@ -5,7 +5,7 @@
 // Any header or variable, and an address or a command that isn't plain, can be a key. Such a one is named beside its line,
 // and goes only if it is ticked by itself, or as it was typed for the machine.
 import type { Item } from '@shared/customized/act';
-import { connectorWord } from '@shared/customized/act-connectors';
+import { connectorWord, sameName, sameServer } from '@shared/customized/act-connectors';
 import type { Beside } from '@shared/customized/beside';
 import type { Look } from '@shared/customized/contract';
 import type { Listed, Option, Thing } from '@shared/customized/list';
@@ -25,7 +25,7 @@ const nameOf = (field: 'header' | 'variable', name: string): string => `${field}
 /** The ids of which this Mac's own entries are asked, for the whole list or one press. */
 export const connectorsToRead = ({ connectors }: Beside, of?: Thing): string[] => connectors.rows.filter(({ of: whose, here, is, id }) => whose === 'claude' && here !== null && (of === undefined ? is === 'absent' || is === 'different' : of.id === id && ['connector-add', 'connector-put', 'connector-set'].includes(of.do))).map(({ id }) => id);
 
-/** Null: this Mac's own changed since it was shown. */
+/** Null: this Mac's own changed since it was shown, or the one thing asked for is another one now. */
 export function connectorLines({ key, beside, here, there, own, home }: ShownConnectors, of?: Thing): ConnectorLine[] | null {
   const mark = marksUnder(key);
   const lines: ConnectorLine[] = [];
@@ -42,6 +42,7 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     if (mine === undefined || (of === undefined && row.is !== 'absent' && row.is !== 'different')) continue;
     const act = theirs === undefined ? 'connector-add' as const : row.address ? 'connector-put' as const : 'connector-set' as const;
     if (act === 'connector-set' && row.names.length === 0) continue; // it is only that its program isn't there
+    if (of !== undefined && of.do !== act) return null;
     const group = of !== undefined ? 'asked' : act === 'connector-add' ? 'added' : 'otherwise';
     const said = own.find((each) => each.id === id);
     if (said === undefined || said.word !== connectorWord(mark, mine)) return null;
@@ -53,26 +54,29 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
     const field = entry.type === 'stdio' ? 'variable' : 'header';
     const others = (entry.type === 'stdio' ? theirs?.variables : theirs?.headers) ?? [];
     const marks = entry.type === 'stdio' ? mine.variables : mine.headers;
-    /** Where it leads is the same as before, so what is set there for it may stay. */
-    const same = theirs !== undefined && theirs.transport === mine.transport && theirs.host === mine.host && theirs.program === mine.program;
+    /** What is set there may stay where the entry that goes leads to the same server. A program's line that is another one is another program. */
+    const stays = (address: string): boolean => act === 'connector-put' && entry.type !== 'stdio' && theirs !== undefined && (theirs.transport === 'http' || theirs.transport === 'sse') && sameServer(address, { host: theirs.host });
+    const same = entry.type !== 'stdio' && stays(entry.url);
     const values: Record<string, string> = {};
     const options: Option[] = [];
-    const keep: string[] = [];
     for (const { name, value } of pairs) {
-      const other = others.find((each) => each.name === name);
+      const other = others.find((each) => sameName(field, each.name, name));
       const alike = other !== undefined && other.mark === marks.find((each) => each.name === name)?.mark;
-      if (alike && act === 'connector-set') continue;
-      const stays = other !== undefined && (alike || (same && act === 'connector-put'));
-      if (stays) keep.push(name);
-      if (alike) continue;
+      if (alike && (same || act === 'connector-set')) continue;
       values[nameOf(field, name)] = value;
-      options.push({ name: nameOf(field, name), title: name, is: 'either', value: null, required: false, ...(stays && { kept: true as const }) });
+      options.push({ name: nameOf(field, name), title: name, is: 'either', value: null, required: false, ...(same && other !== undefined && { kept: true as const }) });
     }
+    /** What goes of them, and which of the variables were typed for the machine and not this Mac's. */
+    const givenOf = (chosen: Readonly<Record<string, string>>) => {
+      const given = pairs.flatMap(({ name }) => (chosen[nameOf(field, name)] === undefined ? [] : [{ name, value: chosen[nameOf(field, name)]! }]));
+      const literal = given.filter(({ name, value }) => entry.type === 'stdio' && value !== values[nameOf(field, name)]).map(({ name }) => name);
+      return { given, paths: entry.type === 'stdio' ? { home, ...(literal.length > 0 && { literal }) } : {} };
+    };
     if (act === 'connector-set') {
       if (options.length === 0) continue; // what differs is set there alone
-      lines.push({ thing, given: { group, ticked: group === 'asked', options }, own: values, make: (chosen) => {
-        const given = pairs.flatMap(({ name }) => (chosen[nameOf(field, name)] === undefined ? [] : [{ name, value: chosen[nameOf(field, name)]! }]));
-        return given.length === 0 ? null : { do: 'connector-set', id, was, values: given };
+      lines.push({ thing, given: { group, ticked: group === 'asked', options, from: theirs!.host }, own: values, make: (chosen) => {
+        const { given, paths } = givenOf(chosen);
+        return given.length === 0 ? null : { do: 'connector-set', id, was, values: given, ...paths };
       } });
       continue;
     }
@@ -89,10 +93,11 @@ export function connectorLines({ key, beside, here, there, own, home }: ShownCon
       given: { group, ticked: group === 'asked' || (act === 'connector-add' && plain && lacks === null), options, lacks, from: entry.type === 'stdio' ? null : plain ? entry.url.replace(/^https:\/\//, '') : mine.host, starts: line === null ? null : plain ? line.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word}'`)).join(' ') : (mine.program ?? 'a program') },
       make: (chosen) => {
         if (!plain && chosen[entry.type === 'stdio' ? COMMAND : ADDRESS] === undefined) return null;
-        const given = pairs.flatMap(({ name }) => (chosen[nameOf(field, name)] === undefined ? [] : [{ name, value: chosen[nameOf(field, name)]! }]));
+        const { given, paths } = givenOf(chosen);
         const goes: McpEntry = entry.type === 'stdio' ? { ...entry, env: given } : { ...entry, url: chosen[ADDRESS] ?? entry.url, headers: given };
-        const sent = { id, entry: goes, ...(entry.type === 'stdio' && { home }) };
-        const stay = keep.filter((name) => !given.some((each) => each.name === name));
+        const sent = { id, entry: goes, ...paths };
+        // by where it leads now that its address is known: also what is set there alone
+        const stay = goes.type !== 'stdio' && stays(goes.url) ? others.filter(({ name }) => !given.some((each) => sameName(field, each.name, name))).map(({ name }) => name) : [];
         return act === 'connector-add' ? { do: act, was: 'absent', ...sent } : { do: act, was, ...sent, ...(stay.length > 0 && { keep: stay }) };
       },
     });

@@ -66,8 +66,8 @@ describe('a command', () => {
     for (const command of ['TOKEN=abc run', '$(cat key) x', '', '{"a":1}', '"run --key plum-branch"']) expect(programOf(command), command).toBeNull();
   });
   it('may be said with what it is given, but for what is given for a key', () => {
-    for (const line of ['npx -y @x/db', 'docker run --rm -i tide/mcp', 'serve --port 8080 --author-list', 'serve --token --verbose', 'serve https://docs.example.test/mcp']) expect([line, plainCommand(line.split(' '))]).toEqual([line, true]);
-    for (const line of ['tilecut --key plum', 'tilecut --api-key=plum', 'tilecut -accessToken plum', 'docker run -e TIDE_PIN=1234', 'serve https://docs.example.test/mcp?k=plum']) expect([line, plainCommand(line.split(' '))]).toEqual([line, false]);
+    for (const line of ['npx -y @x/db', 'docker run --rm -i tide/mcp', 'serve --port 8080 --author-list', 'serve --token --verbose', 'serve https://docs.example.test/mcp', 'serve --url=https://docs.example.test/mcp --mode=fast']) expect([line, plainCommand(line.split(' '))]).toEqual([line, true]);
+    for (const line of ['tilecut --key plum', 'tilecut --api-key=plum', 'tilecut -accessToken plum', 'docker run -e TIDE_PIN=1234', 'serve https://docs.example.test/mcp?k=plum', 'serve --url=https://docs.example.test/mcp?k=plum', 'serve --url=docs.example.test/mcp?k=plum', 'serve --url=https://u:p@docs.example.test', 'serve --key plum==', 'serve --token name=plum']) expect([line, plainCommand(line.split(' '))]).toEqual([line, false]);
   });
   it('and by the file below Claude’s folder it names', () => {
     const folders = ['/home/dev/.claude', '~/.claude'];

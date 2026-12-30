@@ -127,7 +127,7 @@ export function lineOf(thing: Listed, machine: string): { words: string; runs: s
 }
 
 /** What an option that doesn't go by itself says beside its box or its field. */
-export const optionWords = (option: Option, machine: string, of: Do): string => (isConnector(of) ? connectorOption(option, machine) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
+export const optionWords = (option: Option, machine: string, { do: of, from }: Pick<Listed, 'do' | 'from'>, typed?: string): string => (isConnector(of) ? connectorOption(option, machine, typed, from) : option.is === 'typed' ? `Kept on ${machine} alone. Left empty, it stays to be filled in` : `This Mac’s ${option.title}, which may be a key. Tick it to send it too`);
 
 /** Why there is no list, or why nothing of it was done. */
 export function whyNot(why: string, machine: string): string {
@@ -159,6 +159,7 @@ const REFUSED = (machine: string): Record<WhyRefused, string> => ({
   values: 'It doesn’t take these options',
   'no-newer': `Its marketplace on ${machine} has nothing newer`,
   'no-page': 'It gave no page to sign in at. It may need no sign-in',
+  'no-state': `Its page doesn’t say whose answer comes back, so it wasn’t opened. Sign in to it on ${machine} itself`,
   denied: 'The page said no',
   'old-claude': `Claude Code on ${machine} is too old for this`,
   gone: `It was taken away on ${machine} to be replaced, and Claude Code took neither the new one nor the old one back. Add it again`,

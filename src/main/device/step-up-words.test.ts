@@ -36,10 +36,11 @@ describe('the sheet’s message', () => {
       { do: 'connector-put', id: 'db', was: 'w'.repeat(22), home: '/Users/ann', keep: ['PATH'], entry: { type: 'stdio', command: 'npx', args: ['--token', 'sk-PLANTED-1234567890'], env: [{ name: 'K', value: 'PLANTED-4' }] } },
       { do: 'connector-add', id: 'maps', was: 'absent', entry: { type: 'http', url: 'https://maps.example/mcp?key=PLANTED-5', headers: [] } },
       { do: 'connector-set', id: 'other', was: 'w'.repeat(22), values: [{ name: 'X-Key', value: 'PLANTED-6' }] },
+      { do: 'connector-add', id: 'tiles', was: 'absent', entry: { type: 'stdio', command: 'tiles', args: ['--url=https://tiles.example/mcp?k=PLANTED-7', '--key', 'PLANTED-8=='], env: [] } },
     ] }), view()).text;
-    expect(connectors.split('\n').slice(-4)).toEqual([
+    expect(connectors.split('\n').slice(-5)).toEqual([
       '1: "connector-add" "linear", "https://mcp.linear.app/mcp", its "Authorization"', '2: "connector-put" "db", keep ["PATH"], starts "npx" with more than is shown, its "K"',
-      '3: "connector-add" "maps", an address at "maps.example" with more in it than is shown', '4: "connector-set" "other", its "X-Key"',
+      '3: "connector-add" "maps", an address at "maps.example" with more in it than is shown', '4: "connector-set" "other", its "X-Key"', '5: "connector-add" "tiles", starts "tiles" with more than is shown',
     ]);
     expect(connectors).not.toMatch(/PLANTED|ann/);
     expect(renderAction(action('machine.restart', LOFT), view()).summary).toBe(`Restart a part of MAWS on Loft (${LOFT})`);

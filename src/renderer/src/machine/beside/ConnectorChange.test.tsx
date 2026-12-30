@@ -14,7 +14,7 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useMachines } from '../../stores/machines';
 import { resetShellStores } from '../../test-support/shell-stores';
-import { lineOf } from './change-words';
+import { lineOf, optionWords } from './change-words';
 import { SetupPage } from './SetupPage';
 
 const NOW = Date.parse('2026-12-30T10:00:00.000Z');
@@ -59,6 +59,16 @@ it('says where a connector leads or what it starts there, and why one can’t go
     'Connector at mcp.linear.app/mcp', 'Connector. studio has no npx, so it can’t start there yet. [npx -y @x/db]', 'mcp.linear.app/mcp in place of the address there',
     'It has something set that can’t be given to another machine. Add it on studio itself', 'Connector at mcp.linear.app/mcp',
   ]);
+});
+
+it('in the whole list a replacing says what it costs, and what stays is said by where the typed address leads', () => {
+  const words = (over: Partial<Listed>) => lineOf(line({ group: 'otherwise', ...over }), 'studio').words;
+  for (const act of ['connector-put', 'connector-set'] as const) expect(words({ do: act })).toContain('if it was signed in on studio, it has to be signed in again');
+  expect(words({ do: 'connector-put', from: null, starts: 'npx' })).not.toContain('signed in');
+  const kept = { name: 'header K', title: 'K', is: 'either', value: null, required: false, kept: true } as const;
+  const says = (typed?: string) => optionWords(kept, 'studio', line({ do: 'connector-put', from: 'a.example' }), typed);
+  expect([says(), says('https://a.example/other')]).toEqual(Array(2).fill('Else the one on studio stays'));
+  for (const typed of ['https://b.example/', 'http://a.example/', 'https://a.ex']) expect(says(typed), typed).toBe('It may be a key. Left out, it stays to be filled in');
 });
 
 it('is offered where the machine takes connectors, each of its values on its own tick or as it is typed', async () => {
