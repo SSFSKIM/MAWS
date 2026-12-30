@@ -105,6 +105,7 @@ export const SESSION_ACTS_CAPABILITY = 'rl2.session-acts';
  */
 export const RUN_ACTS_CAPABILITY = 'rl2.run-acts';
 export const COMPOSER_ACTS_CAPABILITY = 'rl2.composer-acts';
+export const ADD_DIRECTORY_CAPABILITY = 'rl2.add-directory';
 /** The capability an endpoint lists once it offers sending a waiting message now (the UX wave, U4b; UC-7.6). */
 export const SEND_NOW_CAPABILITY = 'rl2.send-now';
 /**
@@ -187,6 +188,7 @@ export const REMOTE_NEEDS: Readonly<Partial<Record<CommandName, string>>> = {
   'session.send.waking': PRESSED_WAKES_CAPABILITY, // RW10 G2: main's own (src/main/lane-b/remote.ts)
   'session.send.waited': WAITED_SENDS_CAPABILITY, // RW6: main's own (src/main/intents/)
   'session.steer.sendNow': SEND_NOW_CAPABILITY, // U4b: offered later than the session acts, so a capability of its own
+  'session.addDirectory': ADD_DIRECTORY_CAPABILITY,
   'session.bash': COMPOSER_ACTS_CAPABILITY,
   'session.memoryAppend': COMPOSER_ACTS_CAPABILITY,
   'session.tellAgent': RUN_ACTS_CAPABILITY,
@@ -259,6 +261,7 @@ export const ACT_WORDS: Readonly<Partial<Record<CommandName, ActWords>>> = {
   // its default): a waiting message taken back (Edit, ↑ and Delete pass their own labels) and sent now
   'session.steer.cancel': { act: 'take back', done: 'taken back' },
   'session.steer.sendNow': { act: 'send now', done: 'sent now' },
+  'session.addDirectory': { act: 'add a folder', done: 'added', noun: 'Adding a folder', closes: true },
   'session.bash': { act: 'run a shell command', done: 'run', noun: 'Running a shell command', closes: true },
   'session.memoryAppend': { act: 'save a memory note', done: 'saved', noun: 'Saving a memory note', closes: true },
   'session.tellAgent': { act: 'write to this agent', done: 'sent', noun: 'Writing to this agent' },
@@ -315,6 +318,11 @@ export function disabledWords(command: CommandName, standing: RemoteStanding, la
   if (phase === 'offline' && act !== undefined) return `${label === undefined && words?.noun !== undefined ? words.noun : capitalised(act)} is unavailable while ${standing.away ?? silentWords(machine)}.`;
   if (words?.closes === true && phase === 'connecting') return `Connecting to ${machine}…`;
   if (words?.closes === true && phase === 'reconnecting') return `Reconnecting to ${machine}…`;
+  if (command === 'session.addDirectory') {
+    if (standing.owner !== true) return `Only ${machine}’s owners can add a folder there.`;
+    if (standing.manages === false) return 'Only the session’s owners can add a folder.';
+    if (standing.kept !== undefined) return standing.kept;
+  }
   if (command === 'session.bash' && standing.shell === false) return `You need shell access on ${machine} to run a command there.`;
   if (command === 'session.memoryAppend' && standing.manages === false) return 'Only the session’s owners can save a memory note.';
   if (standing.kept !== undefined && (ANSWERS.has(command) || needs === COMPOSER_ACTS_CAPABILITY)) return standing.kept;
@@ -347,7 +355,13 @@ export function refusalReason(command: CommandName, machine: string, refusal: st
     case 'owners-only':
       return `only ${machine}’s owners can`;
     // UX wave U6f (decision 18): a read or a save of a file outside the folders would enter a folder macOS protects there
+    case 'no-folder':
+      return `there is no folder there on ${machine}`;
+    case 'outside-home':
+    case 'symlink-escape':
+      return `choose a folder inside the home folder on ${machine}`;
     case 'protected':
+      if (command === 'session.addDirectory') return `open the private folder on ${machine} first`;
       return `the file is in a folder macOS protects on ${machine}`;
     case 'grade': {
       if (command === 'session.bash') return `you need shell access on ${machine} and permission to send messages in this session`;

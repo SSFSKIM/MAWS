@@ -1355,7 +1355,7 @@ export class Calls {
     if (before !== null) return before;
     const named = isObject(input) && typeof input.session === 'string' ? input.session : undefined;
     const records = await placeListings(this.ctx.members(), (app) => this.ctx.placeRecord?.(app) ?? Promise.resolve({ kind: 'unknown' }), named);
-    const ranks = await this.ctx.ranks(member);
+    const [ranks, machineOwners] = await Promise.all([this.ctx.ranks(member), isObject(input) && input.coOwners === true ? this.ctx.machineOwners() : undefined]);
     return () => {
       const now = unsupported(this.ctx.sminos?.() ?? null);
       if (now !== null) return now;
@@ -1363,7 +1363,7 @@ export class Calls {
       const held: readonly HeldSession[] = this.ctx.members();
       // split by lane so each arm is one of `holds`' placements (a lane A one, a lane B one), which the union is not
       const owns = (target: SessionTarget) => ranks.holds(target.lane === 'A' ? { target } : { target }, 'manage');
-      return { ok: true, output: { supported: true, policies: policies(held, records, owns, named) } };
+      return { ok: true, output: { supported: true, policies: policies(held, records, owns, named, machineOwners) } };
     };
   }
 

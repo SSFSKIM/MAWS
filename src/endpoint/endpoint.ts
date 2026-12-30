@@ -1346,7 +1346,7 @@ export class Endpoint implements EndpointModule {
         const record = records.record(target);
         return owners.some((owner) => owns(record, owner, owners));
       };
-      return { ok: true, output: { supported: true, policies: policies(this.#heldSessions(), placed, owned, named) } };
+      return { ok: true, output: { supported: true, policies: policies(this.#heldSessions(), placed, owned, named, (input as { coOwners?: true } | null)?.coOwners ? owners : undefined) } };
     }
     this.#services?.log(`endpoint: a local record.policy found the machine's owners moved under each of ${LOCAL_POLICY_READS} reads; answered unavailable`);
     return { ok: false, code: 'unavailable' };

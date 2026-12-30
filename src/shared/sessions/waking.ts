@@ -57,6 +57,7 @@ export const undeliveredWhy = (status: unknown): WakingWhy => (typeof status ===
 
 /** What wasn't done, of the acts that belong to a launch or to a conversation at rest. */
 const NOT: Readonly<Record<string, string>> = {
+  'session.addDirectory': 'Not added',
   'session.bash': 'Not run', 'session.memoryAppend': 'Not saved',
   'connectors.signInDynamicServer': 'Not signed in',
   'session.acquire': 'Not started', 'session.send': 'Not sent', 'session.steer': 'Not sent', 'session.stopTask': 'Not stopped',
@@ -80,7 +81,7 @@ export const REWIND_ACTS: ReadonlySet<string> = new Set(['session.rewind', 'sess
  */
 export const WAKES_AT_REST: ReadonlySet<string> = new Set([
   'session.setModel', 'session.setEffort', 'session.setThinking', 'session.setPermissionMode', 'session.sideQuestion',
-  'session.mcpToggle', 'session.mcpReconnect', 'session.reloadPlugins', 'session.reloadSkills', 'session.applyFlagSettings', 'session.bash', 'session.memoryAppend', ...REWIND_ACTS,
+  'session.mcpToggle', 'session.mcpReconnect', 'session.reloadPlugins', 'session.reloadSkills', 'session.applyFlagSettings', 'session.bash', 'session.memoryAppend', 'session.addDirectory', ...REWIND_ACTS,
 ]);
 /** Those that belong to the launch they were pressed on: with it gone they start nothing, and touch no successor. */
 export const LAUNCH_ACTS: ReadonlySet<string> = new Set([

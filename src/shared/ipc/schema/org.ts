@@ -943,7 +943,7 @@ export const OrgPolicySetResultSchema = z.union([
 export type OrgPolicySetResult = z.infer<typeof OrgPolicySetResultSchema>;
 /** The most shares one save changes. */
 export const POLICY_SHARES_MAX = 64;
-export const OrgPolicyGetInputSchema = z.union([z.strictObject({ machine: MachineRefSchema }), z.strictObject({ address: PolicyAddressSchema })]);
+export const OrgPolicyGetInputSchema = z.union([z.strictObject({ machine: MachineRefSchema }), z.strictObject({ address: PolicyAddressSchema, coOwners: z.literal(true).optional() })]);
 /**
  * A save: the access if it changed, and each share added, changed or removed (`grade: null`), in the sheet's order, at
  * the `policyRev` the sheet opened on.

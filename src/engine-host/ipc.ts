@@ -5,6 +5,8 @@
 // ControlTimeout answers the typed `timeout` HostCommandError), and operations (a receipt now, `session.operation`
 // later, through the OperationTable). Each live launch's events, statuses, queue and broker items leave through its
 // SessionStream. A command naming an `appSessionId` with no session answers the typed `internal` error.
+import { realpath, stat } from 'node:fs/promises';
+import { workspaceDirectoriesOf } from '@shared/sessions/directories';
 import { randomUUID } from 'node:crypto';
 import type { AgentId, AppSessionId, EventId, MessageUuid, RequestId } from '@shared/graph/ids';
 import { AUTO_MODE_REFUSAL_CODES, type AutoModeRefusalCode } from '@shared/graph/enums';
@@ -118,7 +120,7 @@ export const DEADLINE_SHAPES: Record<C3Command, DeadlineShape> = {
   'session.send': 'immediate', 'session.steer': 'immediate', 'session.queue.list': 'immediate', 'session.queue.edit': 'immediate', 'session.queue.remove': 'immediate',
   'session.queue.promote': 'immediate', 'session.queue.hold': 'bounded' /* W1 */, 'session.queue.setPaused': 'immediate', 'session.interrupt': 'bounded', 'session.answer': 'immediate', 'session.bash': 'immediate',
   'session.memoryAppend': 'bounded', 'session.setPermissionMode': 'bounded', 'session.setModel': 'bounded', 'session.setEffort': 'bounded', 'session.setThinking': 'bounded',
-  'session.applyFlagSettings': 'bounded', 'session.stopTask': 'bounded', 'session.rewind': 'bounded', 'session.rewindFiles': 'bounded', 'session.setCwd': 'bounded',
+  'session.applyDirectory': 'bounded', 'session.applyFlagSettings': 'bounded', 'session.stopTask': 'bounded', 'session.rewind': 'bounded', 'session.rewindFiles': 'bounded', 'session.setCwd': 'bounded',
   'session.renameSession': 'bounded',
   'session.generateTitle': 'operation', 'session.reloadPlugins': 'operation', 'session.mcpReconnect': 'operation', 'session.mcpToggle': 'operation', 'session.sideQuestion': 'operation',
   'session.getUsage': 'bounded', 'session.getContextUsage': 'bounded', 'session.getSettings': 'bounded', 'session.listPermissionRules': 'bounded', 'session.getHooksListing': 'bounded',
@@ -995,6 +997,31 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
       await controls.setMaxThinkingTokens(client, { max_thinking_tokens: maxThinkingTokens, thinking_display: display });
     }),
   );
+  // The engine replaces this list. Serialize the read and write on the launch, not in one
+  // window, and keep the client we checked even if the session starts again while we wait.
+  const adding = new WeakMap<EngineSession, Promise<void>>();
+  handle('session.applyDirectory', async ({ appSessionId, directory, context }) => {
+    const { session, client } = ready(appSessionId);
+    const deadline = Date.now() + BOUNDED_BUDGET_S * 1000;
+    const check = () => {
+      const now = session.status();
+      if (now.process !== 'ready' || client !== session.control || (context && (context.launchId !== now.launchId || context.engineSessionId !== now.engineSessionId))) throw new Error('The session changed. Choose the folder again.');
+      const timeoutMs = deadline - Date.now();
+      if (timeoutMs <= 0) throw new Error('The session took too long to read its folders.');
+      return { timeoutMs };
+    };
+    const run = (adding.get(session) ?? Promise.resolve()).then(() => bounded(async () => {
+      const rules = await controls.listPermissionRules(client, {}, check());
+      const held = workspaceDirectoriesOf(rules.state.workspaceDirectories);
+      if (held.length !== rules.state.workspaceDirectories.length) throw new Error('The session’s folders couldn’t be read.');
+      if (await realpath(directory) !== directory || !(await stat(directory)).isDirectory()) throw new Error('The folder changed. Choose it again.');
+      check();
+      if (held.includes(directory)) return;
+      await controls.applyFlagSettings(client, { settings: { permissions: { additionalDirectories: [...held, directory] } } }, check());
+    }));
+    adding.set(session, run.catch(() => {}));
+    return run;
+  });
   handle('session.applyFlagSettings', async ({ appSessionId, settings }) =>
     bounded(async () => {
       const { session, client } = ready(appSessionId);

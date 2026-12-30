@@ -284,6 +284,10 @@ const c3Commands = {
   'session.setModel': host(input({ model: z.string().nullable() }), z.strictObject({ ok: z.boolean(), error: z.string().nullable(), code: z.string().nullable() })),
   'session.setEffort': host(input({ effort: EffortSchema.nullable() }), z.void()),
   'session.setThinking': host(input({ maxThinkingTokens: z.number().int().nonnegative().nullable(), display: z.enum(['summarized', 'omitted', 'highlights']).nullable() }), z.void()),
+  'session.applyDirectory': host(input({
+    directory: z.string().min(1),
+    context: z.strictObject({ launchId: z.string().min(1), engineSessionId: z.string().min(1).nullable() }).nullable(),
+  }), z.void()),
   'session.applyFlagSettings': host(input({ settings: z.record(z.string(), z.unknown()) }), z.void()),
   'session.stopTask': host(input({ taskId: TaskIdSchema }), z.void()),
   'session.rewind': host(input({ targetMessageUuid: MessageUuidSchema, lastSeenMessageUuid: MessageUuidSchema, files: z.boolean() }), RewindOutcomeSchema),
@@ -812,6 +816,12 @@ const c10Commands = {
   'session.takeOverPane': { input: z.strictObject({ pid: z.number().int().positive() }), output: z.strictObject({ ptyId: PtyIdSchema, label: z.string() }).nullable(), owner: 'machine' },
   'session.takeOver': { input: z.strictObject({ appSessionId: AppSessionIdSchema, holder: ForeignHolderSchema, paneId: PtyIdSchema.nullable().optional() }), output: TakeOverOutcomeSchema, owner: 'machine' }, // P5 O6 M2: the pane `session.takeOverPane` answered, a PtyId (lowered like any)
   'session.delete': { input: z.strictObject({ appSessionId: AppSessionIdSchema, stopIfLive: z.boolean() }), output: DeleteOutcomeSchema, owner: 'machine' },
+  // Only the endpoint supplies opened, after it checked the folder.
+  'session.addDirectory': {
+    input: input({ directory: z.string().min(1).max(4096), opened: SetupOpenedSchema.optional() }),
+    output: z.strictObject({ saved: z.boolean() }),
+    owner: 'machine',
+  },
   // validators never transform: the service trims; a title that is only whitespace is refused here
   'session.rename': {
     input: z.strictObject({ appSessionId: AppSessionIdSchema, title: z.string().max(200).refine((title) => title.trim().length > 0, 'a title is not empty') }),

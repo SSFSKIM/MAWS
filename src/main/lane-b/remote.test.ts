@@ -1851,6 +1851,19 @@ describe('a word to an agent, Fast, Reload skills and a plan’s next mode (`rl2
     expect(await l.cmd(name, { appSessionId: APP, ...args })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^Not (sent|changed|reloaded): update MAWS on mini and try again$/) } });
   });
 
+  it('delivers a late warning when the folder reached the engine but not the record', async () => {
+    const l = lab();
+    l.link.relink(['rl2.add-directory']);
+    await live(l);
+    const adding = l.cmd('session.addDirectory', { appSessionId: APP, directory: '/extra' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const answered = (await adding) as unknown as { error: { issues: { pending: string } } };
+    expect(answered.error.issues.pending).toEqual(expect.any(String));
+    l.link.acts[0].settle({ state: 'done', result: { saved: false } });
+    expect(await l.adapter.outcome(answered.error.issues.pending)).toEqual({ ok: true, value: { saved: false } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
   it('a word to an agent still out at the pending bound is being checked on, and its end is had by its name', async () => {
     const l = lab();
     l.link.relink(['rl2.run-acts']);
@@ -2277,10 +2290,11 @@ describe('an act pressed on what has ended', () => {
   const SETTING: Array<[string, Record<string, unknown>]> = [
     ['session.setModel', { model: 'opus' }], ['session.setEffort', { effort: 'low' }], ['session.setThinking', { maxThinkingTokens: 1 }], ['session.setPermissionMode', { mode: 'default' }],
     ['session.sideQuestion', { question: 'why?' }], ['session.mcpToggle', { serverName: 's', enabled: true }], ['session.mcpReconnect', { serverName: 's' }],
+    ['session.addDirectory', { directory: '/work/extra' }],
     ['session.bash', { command: 'pwd' }], ['session.memoryAppend', { text: 'hello', target: { kind: 'project', path: null } }],
     ['session.reloadPlugins', {}], ['session.reloadSkills', {}], ['session.applyFlagSettings', { settings: { fastMode: true } }],
   ];
-  const EVERY = ['rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
+  const EVERY = ['rl2.add-directory', 'rl2.composer-acts', 'rl2.run-acts', 'rl2.session-acts', 'rl2.send-now', 'rl2.request-bound-answer', 'rl2.turn-bound-stop'];
   const rest = { launch: null, conversation: `eng-${APP}` };
   const opened = async (...lists: string[]) => {
     const l = lab();
@@ -2321,8 +2335,9 @@ describe('an act pressed on what has ended', () => {
     const pressing = l.cmd(name, { appSessionId: APP, ...args }, MINI, rest);
     await vi.advanceTimersByTimeAsync(0);
     const composer = name === 'session.bash' || name === 'session.memoryAppend';
-    const pressed = { conversation: `eng-${APP}`, ...(composer && { host: 'engine.composerActs' }) };
-    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send', pressed }, executor: 'machine', sendBy: Date.now() + 5_000, requires: composer ? 'rl2.composer-acts' : WAKES, ...(composer && { atOnce: true }) }]);
+    const folder = name === 'session.addDirectory';
+    const pressed = { conversation: `eng-${APP}`, ...(composer && { host: 'engine.composerActs' }), ...(folder && { host: 'engine.addDirectory' }) };
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.acquire', args: { appSessionId: APP, reason: 'send', pressed }, executor: 'machine', sendBy: Date.now() + 5_000, requires: composer ? 'rl2.composer-acts' : folder ? 'rl2.add-directory' : WAKES, ...((composer || folder) && { atOnce: true }) }]);
     becomes(l, 'L2');
     await pressing;
     expect(l.link.acts[1].request).toMatchObject({ action: name, context: { launchId: 'L2', engineSessionId: `eng-${APP}` } });
