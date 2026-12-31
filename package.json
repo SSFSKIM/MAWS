@@ -83,6 +83,7 @@
     "e2e:rw-media": "scripts/e2e-build.sh plain && playwright test -c e2e/rw.config.ts e2e/rw.media.ts",
     "e2e:rw-read": "scripts/e2e-build.sh plain && playwright test -c e2e/rw.config.ts e2e/rw.read.ts",
     "e2e:rw-results": "scripts/e2e-build.sh plain && playwright test -c e2e/rw.config.ts e2e/rw.results.ts",
+    "e2e:rw-busy": "bash scripts/rw-busy.sh",
     "e2e:rw-cuts": "bash scripts/rw-cuts.sh",
     "e2e:rw-day": "scripts/rw-day.sh",
     "e2e:rw-machines": "bash scripts/rw-machines.sh",
