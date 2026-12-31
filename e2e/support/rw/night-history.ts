@@ -17,11 +17,12 @@ const tail = (page: Page, ordinal: number, size: number) =>
 
 // Stamp the input and the first of two consecutive frames in the renderer. A row can be
 // mounted for overscan or much taller than the viewport: hit-test the text itself.
-async function measure(page: Page, ordinal: number, pick?: Locator) {
+async function measure(page: Page, ordinal: number, pick?: () => Promise<Locator>) {
   const scroll = list(page);
-  if (!pick) await scroll.hover();
+  const target = await pick?.();
+  if (!target) await scroll.hover();
   const watch = await page.evaluateHandle(({ last, older }) => {
-    const state = { ms: null as number | null, reveal: 0, edge: null as number | null };
+    const state = { pressed: false, ms: null as number | null, reveal: 0, edge: null as number | null };
     const prefix = last.slice(0, 8);
     const scroller = () => Array.from(document.querySelectorAll('[data-region="main"] [data-transcript-scroller]'))
       .find(el => el.getClientRects().length && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
@@ -62,6 +63,7 @@ async function measure(page: Page, ordinal: number, pick?: Locator) {
       return null;
     };
     addEventListener(older ? 'wheel' : 'pointerdown', event => {
+      state.pressed = true;
       const start = event.timeStamp;
       let previous: string | null = null;
       let at = 0;
@@ -89,8 +91,18 @@ async function measure(page: Page, ordinal: number, pick?: Locator) {
     return state;
   }, { last: record(ordinal, long - 1).trim(), older: !pick });
   try {
-    if (pick) await pick.click();
-    else await page.mouse.wheel(0, -await scroll.evaluate(root => root.scrollHeight));
+    if (pick && target) {
+      // A relaunch can replace the listed title with the hydrated checkout while the pointer is
+      // still on its way. Re-find the same addressed row only if the gesture never began.
+      let row = target;
+      for (let i = 0; ; i++) {
+        try { await row.click({ timeout: 3000 }); break; }
+        catch (error) {
+          if (i >= 2 || (await watch.jsonValue()).pressed) throw error;
+          row = await pick();
+        }
+      }
+    } else await page.mouse.wheel(0, -await scroll.evaluate(root => root.scrollHeight));
     let ms = 0;
     await until(async () => {
       const state = await watch.jsonValue();
@@ -157,8 +169,6 @@ export async function history(n: Native, rehearsal: boolean) {
       stage = 'restored other conversation';
       await tail(page, other, 32);
       const pick = () => sessionRow(n, subject, lane);
-      stage = 'finding the conversation';
-      const first = await pick();
       stage = 'calibration';
       const probe = await calibrate(route, app, peer.ref, n.barrier);
       const sample: Sample = { rttMs: probe().rtt.sort((a, b) => a - b)[2]! };
@@ -170,13 +180,13 @@ export async function history(n: Native, rehearsal: boolean) {
           throw new Error('history: route changed');
       };
       stage = 'first selection';
-      const firstMs = await measure(page, ordinal, first);
+      const firstMs = await measure(page, ordinal, pick);
       await stable();
       sample.firstMs = firstMs;
       stage = 'switch away';
       await park();
       stage = 'warm return';
-      const warmMs = await measure(page, ordinal, await pick());
+      const warmMs = await measure(page, ordinal, pick);
       await stable();
       sample.warmMs = warmMs;
       stage = 'older page';
