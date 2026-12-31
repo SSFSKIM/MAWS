@@ -12,8 +12,13 @@
 // out, and the subscription's retirement (the badge cleared with it) has settled, the document is replaced by a new one
 // at the page's start. What the drawing left in the document's module caches (the components' Markdown among them) goes
 // with it, and the new start reads where the browser stands again; only a `LeaveNote`'s flags cross, nothing of the store.
+//
+// The owner's unsent drafts, which the browser keeps (./drafts.ts), are dropped where this one signs out and where Access
+// names another account than theirs or one the org does not hold, or the hub refuses this browser as removed; a session
+// that ended keeps them for the next sign-in.
 import type { CertifiedKey, Passkey, PressCertificate } from 'org-protocol';
 import { INBOX_KIND, inboxSort } from '@shared/inbox-store/records';
+import { CLOSED_KIND } from '@shared/sheet/closed-store';
 import type { DeviceStore } from './session/device';
 import { HubError, siteHub, type Me, type PairingHub } from './session/hub';
 import { PairingController } from './session/pairing';
@@ -22,6 +27,7 @@ import type { SiteInfo } from '../worker/site-info';
 import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from '@shared/store-client/client';
 import { LiveCopy } from '@shared/store-client/copy';
+import type { Drafts } from './drafts';
 import { PlacesState } from './places/state';
 import { pressing, type Pressing } from '@shared/store-client/press';
 import { closeShown, memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
@@ -71,6 +77,8 @@ export type FleetDeps = {
   pushMarks?: PushMarks;
   /** The worker's grant and the retirement epoch (src/sw/grant.ts); in memory where not given. */
   pushGrants?: GrantStore;
+  /** The browser's unsent drafts (./drafts.ts); none are kept over a reload where not given. */
+  drafts?: Drafts;
   log?: (line: string, error?: unknown) => void;
 };
 
@@ -129,8 +137,15 @@ export class FleetController {
     // retires whatever this browser holds. A session's push controller waits for this.
     const identity = hub.me();
     this.#pushRetired = identity.then(
-      (me) => this.#retireOthers(me),
-      (error: unknown) => (failureOf(error) === 'not-a-member' ? this.#retireHeld() : undefined),
+      (me) => {
+        this.deps.drafts?.drop(pushOwnerOf(me.org.id, me.member.id));
+        return this.#retireOthers(me);
+      },
+      (error: unknown) => {
+        if (failureOf(error) !== 'not-a-member') return;
+        this.deps.drafts?.drop();
+        return this.#retireHeld();
+      },
     );
     let site: SiteInfo, me: Me;
     try {
@@ -152,7 +167,10 @@ export class FleetController {
       atStart = await sessionAtStart(ready.session);
     } catch (error) {
       const reason = error instanceof AccessEnded ? 'signed-out' : error instanceof StoreRefused && error.error === 'not-a-member' ? 'not-a-member' : 'unavailable';
-      if (reason === 'not-a-member') this.#retireHeld();
+      if (reason === 'not-a-member') {
+        this.deps.drafts?.drop();
+        this.#retireHeld();
+      }
       if (boot !== this.#boot) return;
       // The sign-out the document before this one could not get to the hub is still not ended while it is out of reach
       if (reason === 'unavailable' && left?.notEnded === true) {
@@ -183,6 +201,7 @@ export class FleetController {
     try {
       await this.#enter(await signIn({ ...ready.session, certify: this.deps.certifyWith(this.deps.rpId, paired) }));
     } catch (error) {
+      if (error instanceof SignInError && error.reason === 'not-listed') this.deps.drafts?.drop();
       if (this.#view.at !== 'gate') return;
       (this.deps.log ?? defaultLog)('signing in', error);
       this.#set({ ...this.#view, signingIn: false, refusal: error instanceof SignInError ? error : new SignInError('refused', messageOf(error)) });
@@ -199,6 +218,7 @@ export class FleetController {
     if (view.at !== 'signed-in' || view.signingOut || this.#ready === null) return;
     this.#set({ ...view, signingOut: true });
     view.copy.stop();
+    this.deps.drafts?.drop();
     const retired = view.push.retire({ forgetAsk: true });
     this.#pushRetired = retired;
     const pushNote = (await retired) === 'may-arrive';
@@ -243,15 +263,15 @@ export class FleetController {
         const copy = new LiveCopy(ready.client, {
           ended: () => this.#lost('ended'),
           heard: () => badge?.read(),
-          // A message's words are read once it is drawn
-          deferred: (kind, id) => kind === INBOX_KIND && inboxSort(id) === 'text',
+          // A message's words are read once it is drawn, a closed question once it is asked for
+          deferred: (kind, id) => kind === CLOSED_KIND || (kind === INBOX_KIND && inboxSort(id) === 'text'),
           first: ({ kind, record, state }) => kind === INBOX_KIND && (state !== 'answered' || record === null), // what says which messages are read
           log: this.deps.log,
         });
         badge = keepBadge({ client: ready.client, env: this.deps.push ?? NO_BADGE, grants: this.#grants, live: copy.live, before: this.#pushRetired, log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
         // Goes with the copy: when it stops, what the places keep is dropped.
-        const places = new PlacesState({ copy, acts, client: ready.client, frameOrigin: ready.site.frames });
+        const places = new PlacesState({ copy, acts, client: ready.client, frameOrigin: ready.site.frames, drafts: this.deps.drafts?.of(pushOwnerOf(me.org.id, atStart.session.member)) }); // whose session it is, whoever Access named as this start began
         // Registered only under a session, at each start of one (D11).
         const push = new PushController({
           env: this.deps.push,
@@ -303,6 +323,7 @@ export class FleetController {
       view.copy.stop();
       view.push.stop();
     }
+    if (lost === 'not-yours' || lost === 'not-a-member') this.deps.drafts?.drop();
     // A sign-out under way owns what follows: its ending's own 401 lands here first, and its retirement and its note
     // are still to come
     if (view.at === 'signed-in' && view.signingOut && lost !== 'access') return;

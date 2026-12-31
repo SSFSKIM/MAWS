@@ -22,9 +22,14 @@ export const SHELL = {
   noneNamed: 'This machine is not in Fleet, or it does not share its tasks and questions.',
   allQuestions: 'All questions',
   allTasks: 'All tasks',
-  sheetLeft: 'These questions are no longer here. They may have been answered and closed.', // shown on this page a moment ago
-  /** Some of a Mac's sheets never reach the hub, a terminal's link to one among them, so the way to it is said. */
-  noSheet: (mac: string) => `No questions from this session are here. They may have been answered and closed, or be on ${mac} alone: open its questions there.`,
+  sheetLeft: (mac: string) => `These questions are no longer on this site. They are still on ${mac}.`, // shown on this page a moment ago
+  /** A sheet of a session that ended never reaches the hub, a terminal's link to one among them, and a closed question is there for 14 days. */
+  noSheet: (mac: string) => `No questions from this session are here. Those of a session that has ended, or closed more than 14 days ago, are on ${mac} alone: open its questions there.`,
+  closedSheets: (n: number) => `Nothing open, closed in the last 14 days (${n})`,
+  closedCount: (n: number) => (n === 1 ? '1 question' : `${n} questions`),
+  stopped: 'stopped', // in the bar, on a stopped session's sheet
+  showOutline: 'Show questions',
+  hideOutline: 'Hide questions',
 } as const;
 
 /** Why notifications are not registered, by `PushState`'s `why`, each offering a try again. */

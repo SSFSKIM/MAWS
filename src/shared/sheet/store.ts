@@ -11,6 +11,7 @@ import { isStoreStub, STORE_FILE_MAX_BYTES, STORE_RECORD_MAX_FILES, type DeviceC
 import type { StorePress } from '@shared/store-host/host';
 import { waitingIds } from './cards';
 import {
+  filesOf,
   isSheetSession,
   SheetImageTypeSchema,
   SheetMarkSchema,
@@ -35,8 +36,8 @@ import { modelOfView, NEUTRAL_DOOR, SheetViewItemSchema, SheetViewPageSchema, vi
 export const QUESTION_KIND = 'question'; // STORE_KINDS.question
 /** The revision of what a record holds, and of which sheets are records. In the stamp, so a change of either reaches a
  *  machine that synced before it. 2: a private session's sheet is a record like any other. 3: the body's mark, its
- *  session in MAWS and whether that is archived (H8). */
-export const QUESTION_PROJECTION = 3;
+ *  session in MAWS and whether that is archived (H8). 4: an open question's videos among its files (section 10a). */
+export const QUESTION_PROJECTION = 4;
 /** The sheet's set a door must know to take a press: the components' own (`./store-host.ts`, H7's `sheetTakes`). */
 export { QUESTION_DOOR_SET } from './store-host';
 
@@ -137,19 +138,19 @@ export function questionNotice(model: SheetModel): StoreNotice | undefined {
 const IMAGE_TYPES: ReadonlySet<string> = new Set(SheetImageTypeSchema.options);
 
 /**
- * QS6: the files a record names, its open questions' reference bodies, each by the hash the record keeps it under, its
+ * QS6: the files a record names, for each open question its reference bodies, each by the hash the record keeps it under, its
  * `bytes` and its type: an image of the sheet's four types by its own, a text as `text/plain`, any other image as plain
- * bytes. At most `STORE_RECORD_MAX_FILES` distinct hashes, the first in the sheet's order; a body past the store's bound
- * for a file is named by none, and keeps its entry in the body.
+ * bytes; then its videos the machine holds (`videos`). At most `STORE_RECORD_MAX_FILES` distinct hashes, the first in the
+ * sheet's order; a file past the store's bound is named by none, and keeps its entry in the body.
  */
-export function questionBytes(model: SheetModel): StoreBytes[] {
+export function questionBytes(model: SheetModel, videos: readonly string[] = []): StoreBytes[] {
   const out = new Map<string, StoreBytes>();
   for (const question of model.open) {
-    for (const reference of question.references) {
+    for (const file of [...question.references, ...filesOf(question).filter((each) => each.kind === 'video' && videos.includes(each.sha256))]) {
       if (out.size === STORE_RECORD_MAX_FILES) return [...out.values()];
-      if (out.has(reference.sha256) || reference.bytes > STORE_FILE_MAX_BYTES) continue;
-      const type = reference.kind === 'text' ? 'text/plain' : IMAGE_TYPES.has(reference.mediaType) ? reference.mediaType : 'application/octet-stream';
-      out.set(reference.sha256, { sha256: reference.sha256, size: reference.bytes, type });
+      if (out.has(file.sha256) || file.bytes > STORE_FILE_MAX_BYTES) continue;
+      const type = file.kind === 'text' ? 'text/plain' : file.kind === 'video' || IMAGE_TYPES.has(file.mediaType) ? file.mediaType : 'application/octet-stream';
+      out.set(file.sha256, { sha256: file.sha256, size: file.bytes, type });
     }
   }
   return [...out.values()];
@@ -161,13 +162,16 @@ const NO_BESIDE: QuestionBeside = { mark: null, appSessionId: null, archived: fa
 
 /**
  * QS5: a readable record's body: the keeper, its generation and its former keepers; the view's items whole, each
- * reference's `changed` sent null (it is computed from a file outside the record) and no outcome naming the successor
+ * reference's and video's `changed` sent null (it is computed from a file outside the record) and no outcome naming the successor
  * (`notDelivered` keeps `at` and `sent`); the fallback's withdrawn list; a digest for each open question (`digests`, which
  * the caller awaited); and H8's `beside`, each where there is one. Held to `QuestionBodySchema`.
  */
 export function questionBody(model: SheetModel, keeper: string, digests: Record<string, string>, beside: QuestionBeside = NO_BESIDE): QuestionBody {
   const items = viewItems(model).map((item): SheetViewItem => {
-    if (item.part === 'open') return { part: 'open', question: { ...item.question, references: item.question.references.map((reference) => ({ ...reference, changed: null })) } };
+    if (item.part === 'open') {
+      const { references, videos } = item.question;
+      return { part: 'open', question: { ...item.question, references: references.map((reference) => ({ ...reference, changed: null })), ...(videos !== undefined && { videos: videos.map((video) => ({ ...video, changed: null })) }) } };
+    }
     if (item.part === 'pending' && item.outcome.notDelivered !== undefined) {
       const notDelivered = { ...item.outcome.notDelivered };
       delete notDelivered.successor;
@@ -427,8 +431,12 @@ const IMAGE_BODY_TYPES: ReadonlySet<string> = new Set(SheetImageTypeSchema.optio
  */
 export function bodyOfBytes(reference: SheetReference, bytes: Uint8Array): SheetBody {
   if (reference.kind === 'text') return { kind: 'text', text: new TextDecoder().decode(bytes) };
-  if (!IMAGE_BODY_TYPES.has(reference.mediaType)) return { kind: 'gone' };
+  return IMAGE_BODY_TYPES.has(reference.mediaType) ? imageBody(reference.mediaType as SheetImageType, bytes) : { kind: 'gone' };
+}
+
+/** A picture's bytes as the viewer takes them. */
+export function imageBody(mediaType: SheetImageType, bytes: Uint8Array): SheetBody {
   let binary = '';
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return { kind: 'image', mediaType: reference.mediaType as SheetImageType, data: btoa(binary) };
+  return { kind: 'image', mediaType, data: btoa(binary) };
 }

@@ -14,8 +14,8 @@ import { QuestionsPlace } from '../places/questions/QuestionsPlace';
 import { TasksPlace } from '../places/tasks/TasksPlace';
 
 /** Below a place's root, what the bar's trail says: its way back (`back`, named `backTitle`) and where the page is
- * (`here`: a name, or the Mac a record is of). The foot bar hides there and the trail's way back serves. */
-export type RecordContext = { back: string; backTitle: string; here: { name: string } | { machine: string } };
+ * (`here`: a name, the Mac a record is of, or a sheet, by its session). The foot bar hides there and the trail's way back serves. */
+export type RecordContext = { back: string; backTitle: string; here: { name: string } | { machine: string } | { machine: string; sheet: string } };
 
 /** What a trail reads beside the route: the Mac the board was last filtered to, and the projects' names. */
 export type Kept = { taskFilter: string | null; projects: readonly ListedProject[] | null };
@@ -67,7 +67,7 @@ export const PLACES: Place[] = [
     beside: false,
     pushKinds: [STORE_KINDS.question],
     claims: (route) => route.at === 'questions' || route.at === 'sheet',
-    record: (route) => (route.at === 'sheet' ? { back: '/questions', backTitle: 'Questions', here: { machine: route.machine } } : null),
+    record: (route) => (route.at === 'sheet' ? { back: '/questions', backTitle: 'Questions', here: { machine: route.machine, sheet: route.id } } : null),
     count: (counts) => counts.questions,
     View: QuestionsPlace,
   },

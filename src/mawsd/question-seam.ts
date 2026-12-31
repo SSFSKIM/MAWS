@@ -15,48 +15,24 @@
 //
 // Types alone from the endpoint module and the protocol package: an unenrolled daemon loads none of that chunk
 // (endpoint-seam.ts's header). The sminos home is the one the daemon finds once for the sheet's watch.
-import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, open, stat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { STORE_FILE_MAX_BYTES } from 'org-protocol';
 import type { QuestionOptions } from '../endpoint/index';
 import { sheetCalm, type QuestionIndexed, type QuestionSheetRead, type QuestionSource } from '@shared/sheet/store-source';
-import { keeperOf } from '@shared/sheet/model';
-import { pruneSheetDirectory, recordStamp, recordsListed, sheetRoot } from '../services/sheet/reader';
+import { filesOf, keeperOf, type SheetModel } from '@shared/sheet/model';
+import { sheetRoot } from '../services/sheet/reader';
 import type { SheetStoreCalls } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
 import type { LazySpine } from './spine-seam';
-import { watchStore } from './store-watch';
+import { closedQuestionSource } from './closed-question-seam';
+import { hashOf, isRealDirectory, listSheets, sheetStamps, watchSheets } from './sheet-root';
 
 const SHA256 = /^[0-9a-f]{64}$/;
-const codeOf = (error: unknown): unknown => (error as NodeJS.ErrnoException | null)?.code;
-const isRealDirectory = async (path: string): Promise<boolean> => (await lstat(path).catch(() => null))?.isDirectory() === true;
-
-/** The records the sheet's root lists, by storage session; null: the root could not be listed, or is not there under a home that is not. */
-export async function listSheets(home: string): Promise<string[] | null> {
-  try {
-    return await recordsListed(home);
-  } catch (error) {
-    if (codeOf(error) !== 'ENOENT') return null;
-    // nothing at the root's name: a home that is there has no record yet. A root that is a link to nothing is no absence
-    if ((await lstat(sheetRoot(home)).catch(() => null)) !== null) return null;
-    return (await stat(home).catch(() => null))?.isDirectory() === true ? [] : null;
-  }
-}
-
-/** Each record listed with its files' stamp (`recordStamp`, the service's); null as `listSheets`. */
-export async function sheetStamps(home: string): Promise<Array<[string, string]> | null> {
-  const listed = await listSheets(home);
-  if (listed === null) return null;
-  const out: Array<[string, string]> = [];
-  for (const storage of listed) out.push([storage, await recordStamp(home, storage)]);
-  return out;
-}
 
 /**
- * The path of `refs/<sha256>` in a record listed that holds it as a regular file whose bytes are that hash, under a root,
- * a record and a `refs` that are each a real directory, never a link; null: none. A file under the name with other bytes
+ * The path of `refs/<sha256>`, or of `videos/<sha256>`, in a record listed that holds it as a regular file whose bytes are
+ * that hash, under a root, a record and a `refs` or `videos` that are each a real directory, never a link; null: none. A file under the name with other bytes
  * is passed over for the next record's: any record is searched, one the kind does not send among them, and the engine checks only the
  * length of what it sends. The engine opens the path again to send it: a file replaced between this check and that
  * read is sent as it is then. A candidate past `max` bytes (the store's file bound) is passed over unread, and none is
@@ -66,40 +42,14 @@ export async function refIn(home: string, sha256: string, max: number = STORE_FI
   if (!SHA256.test(sha256) || !(await isRealDirectory(sheetRoot(home)))) return null;
   for (const storage of (await listSheets(home)) ?? []) {
     const record = join(sheetRoot(home), storage);
-    const refs = join(record, 'refs');
-    if (!(await isRealDirectory(record)) || !(await isRealDirectory(refs))) continue;
-    const path = join(refs, sha256);
-    if (await refBytesAre(path, sha256, max)) return path;
+    if (!(await isRealDirectory(record))) continue;
+    for (const kept of ['refs', 'videos']) {
+      if (!(await isRealDirectory(join(record, kept)))) continue;
+      const path = join(record, kept, sha256);
+      if ((await hashOf(path, max))?.sha256 === sha256) return path;
+    }
   }
   return null;
-}
-
-/**
- * Whether `path`, opened once as itself (never through a link) and a regular file of at most `max` bytes, hashes to
- * `sha256` as read through that one handle; false the moment the read passes `max` (a file growing under the read).
- */
-async function refBytesAre(path: string, sha256: string, max: number): Promise<boolean> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
-  if (handle === null) return false;
-  try {
-    const st = await handle.stat();
-    if (!st.isFile() || st.size > max) return false;
-    const hash = createHash('sha256');
-    const chunk = Buffer.alloc(64 * 1024);
-    let read = 0;
-    for (;;) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
-      if (bytesRead === 0) break;
-      read += bytesRead;
-      if (read > max) return false;
-      hash.update(chunk.subarray(0, bytesRead));
-    }
-    return hash.digest('hex') === sha256;
-  } catch {
-    return false;
-  } finally {
-    await handle.close().catch(() => {});
-  }
 }
 
 /** What `readSheets` asks of the spine's sheet service: a record read by its storage session exactly. */
@@ -121,6 +71,18 @@ function indexedOf(index: SheetIndex | undefined, keeper: string, storage: strin
   }
 }
 
+/** The videos of a model's open questions its record holds now at their length: one that is gone would keep its whole record from ever being shown. */
+async function videosHeld(home: string, storage: string, model: SheetModel): Promise<string[]> {
+  const named = model.open.flatMap((question) => filesOf(question)).filter((file) => file.kind === 'video');
+  const videos = join(sheetRoot(home), storage, 'videos');
+  if (named.length === 0 || !(await isRealDirectory(videos))) return [];
+  const there = await Promise.all(named.map(async ({ sha256, bytes }) => {
+    const st = await lstat(join(videos, sha256)).catch(() => null);
+    return st?.isFile() === true && st.size === bytes ? [sha256] : [];
+  }));
+  return there.flat();
+}
+
 /**
  * QS9's read: every record the root lists that is not calm, each by its storage session (`readStored`: the service's
  * last verified model where its files have not moved since, else what a read of this call verifies). Null: the root
@@ -137,7 +99,7 @@ export async function readSheets(home: string, service: SheetReads, index?: Shee
     const read = await service.readStored(storage);
     if (!read.fresh) return null;
     if (read.is === 'model') {
-      if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: read.model, mark: read.mark, indexed: indexedOf(index, keeperOf(read.model), storage) });
+      if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: read.model, mark: read.mark, indexed: indexedOf(index, keeperOf(read.model), storage), videos: await videosHeld(home, storage, read.model) });
     } else if (read.is === 'unreadable') out.push({ storage, is: 'unreadable', keeper: read.kept?.keeper ?? null, keeperGen: read.kept?.keeperGen ?? 0 });
   }
   return out;
@@ -151,17 +113,7 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
       const found = await home();
       return found === null ? null : sheetStamps(found);
     },
-    watch(changed) {
-      let stop: (() => void) | null = null;
-      let stopped = false;
-      void home().then((found) => {
-        if (found !== null && !stopped) stop = watchStore({ roots: [sheetRoot(found)], prune: pruneSheetDirectory }, changed);
-      });
-      return () => {
-        stopped = true;
-        stop?.();
-      };
-    },
+    watch: (changed) => watchSheets(home, changed),
     async ref(sha256) {
       const found = await home();
       return found === null ? null : refIn(found, sha256);
@@ -203,5 +155,5 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
 export function questionExtras(spine: Pick<LazySpine, 'ensure'>, own: { home(): Promise<string | null> }, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { question: QuestionOptions } {
   const value = env.MAWS_QUESTION_STORE;
   if (value !== undefined && value !== '1' && value !== '0') log('MAWS_QUESTION_STORE is neither 1 nor 0; taken as unset');
-  return { question: { source: questionSource(spine, () => own.home()), on: value !== '0' } };
+  return { question: { source: questionSource(spine, () => own.home()), closed: closedQuestionSource(() => own.home()), on: value !== '0' } };
 }

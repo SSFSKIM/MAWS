@@ -6,8 +6,10 @@
 // cut's mark after it (the owner's look, 2026-12-01).
 import type { SheetModel, SheetQuestion } from '@shared/sheet/model';
 import { hasAnswer, questionSentence, receiptCut, receiptOf } from '@shared/sheet/words';
-import type { SheetMemory } from '../../../../src/renderer/src/sheet';
-import { OUTLINE } from '../copy';
+import { SHEET_WORDS } from '../copy';
+import type { SheetMemory } from '../memory';
+
+const OUTLINE = SHEET_WORDS.outline;
 
 export interface OutlineLine {
   id: string;

@@ -4,14 +4,16 @@
 // `[data-sheet-scroll]` and a card by `[data-sheet-question]`, and marks as current the line of the card nearest the
 // column's top as the column scrolls; choosing a line is `onChoose`, which the page hands to `SessionSheet`'s `focus`,
 // which brings the card into view and puts the keyboard on it. One row reads as chosen: while the page's `chosen` names
-// an open question, its line is the current one, whatever the column's scroll; the page keeps it (SheetView.tsx), so it
+// an open question, its line is the current one, whatever the column's scroll; the page keeps it (`useChosenLine`), so it
 // outlasts the panel closed and reopened, until the person scrolls the column themselves.
 import { useEffect, useState, type RefObject } from 'react';
 import type { SheetModel } from '@shared/sheet/model';
 import { drawnReceipt } from '@shared/sheet/words';
-import { SHEET_WORDS, type SheetMemory } from '../../../../src/renderer/src/sheet';
-import { OUTLINE } from '../copy';
+import { SHEET_WORDS } from '../copy';
+import type { SheetMemory } from '../memory';
 import { countLine, outlineLines, type OutlineLine } from './lines';
+
+const OUTLINE = SHEET_WORDS.outline;
 
 export interface SheetOutlineProps {
   model: SheetModel;

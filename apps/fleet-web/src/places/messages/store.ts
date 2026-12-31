@@ -22,6 +22,8 @@ import { refusalWords, type Pressing } from '@shared/store-client/press';
 import type { StoreRead } from 'org-protocol';
 import type { Filter, ListedProject, MessagesActs, ShownProject } from '../../../../../src/renderer/src/messages/MessagesView';
 import { createReplyDesk, type ReplyDesk } from '../../../../../src/renderer/src/messages/reply-desk';
+import * as z from 'zod';
+import type { DraftStore } from '../../drafts';
 import { HOSTED as W } from './words';
 
 /** How long a look's marks wait for the next, so one press names what was read together. */
@@ -64,6 +66,7 @@ export interface HostedMessages extends MessagesActs {
 export interface HostedDeps {
   copy: Pick<LiveCopy, 'machines' | 'rostered' | 'records' | 'read' | 'pressed' | 'ask' | 'presses' | 'subscribe' | 'live' | 'feedDown'>;
   acts: Pick<Pressing, 'press' | 'again' | 'cancelPress'>;
+  drafts?: DraftStore; // where a reply being written is kept over a reload; none: in this tab alone
 }
 
 /** What a reply being written is to, as its message stood when it was begun: it is signed for that session and no other,
@@ -155,7 +158,10 @@ function readDismissed(): Set<string> {
   }
 }
 
-export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages {
+/** A reply as the browser keeps it: the owner's words and where they go, nothing the Macs sent. */
+const ReplySchema = z.object({ text: z.string().min(1), ref: z.string(), name: z.string(), session: z.string(), from: z.string().nullable() });
+
+export function createHostedMessages({ copy, acts, drafts }: HostedDeps): HostedMessages {
   const listeners = new Set<() => void>();
   let state = EMPTY;
   let place: string | null = null;
@@ -202,6 +208,9 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     return read;
   }
 
+  /** What the messages held call a session, for a reply found again after a reload; empty where none names it. */
+  const titleOf = (session: string): string => [...projects.values()].flatMap((project) => project.entries).find((entry) => entry.session.id === session)?.session.title ?? '';
+
   function hosted(entries: readonly Entry[]): HostedMessage[] {
     const digests = new Map(copy.machines().map((machine) => [machine.ref, digestsOf(machine)]));
     const texts = new Map<string, ReadonlyMap<string, StoreRead>>();
@@ -228,7 +237,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
         coming: said === null,
         settled: held.every((read) => read !== undefined && read.digest === digests.get(mac.ref)?.get(read.envelope.id)),
         replyMax: canReply ? REPLY_TEXT_MAX : 0,
-        writingTo: to === undefined ? null : { title: to.title, moved: to.session !== session.id },
+        writingTo: to === undefined ? null : { title: to.title || titleOf(to.session), moved: to.session !== session.id },
         ...(told.replies !== undefined && told.replies.length > 0 && { replies: told.replies.map((reply) => ({ ...reply, text: said?.replies.get(reply.key) ?? '' })) }),
         ...pressedReplies(replies.get(mac.ref)!.get(name) ?? [], told, dismissed, unreturned),
       };
@@ -325,7 +334,20 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     return { ok: true, reply: { key: line.key, at: new Date().toISOString(), text, state: 'sent', why: null } };
   }
   const desk = createReplyDesk(post, () => {});
+  const written = new Map<string, string>(); // each reply's words as the browser keeps them
+  for (const [id, { text, ...to }] of drafts?.kept('reply', (value) => ReplySchema.safeParse(value).data ?? null) ?? []) {
+    addressed.set(id, { ...to, title: '' });
+    desk.begin(id);
+    desk.write(id, text);
+    written.set(id, text);
+  }
   desk.subscribe(() => {
+    for (const [id, { ref, name, session, from }] of addressed) {
+      const text = desk.draft(id)?.text ?? '';
+      if (text === (written.get(id) ?? '')) continue;
+      written.set(id, text);
+      drafts?.keep('reply', id, text === '' ? null : { text, ref, name, session, from });
+    }
     const over = [...addressed.keys()].filter((id) => desk.draft(id) === null);
     for (const id of over) addressed.delete(id);
     if (over.length > 0) read();
@@ -351,8 +373,8 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
   /** `message` as it was drawn at the press: by the time a cancel is answered its words may be on their way here again. */
   function rewrite(message: HostedMessage, { press, text }: SentReply): boolean {
     if (text === null || (desk.draft(message.id)?.text !== '' && !begin(message))) return false;
-    desk.write(message.id, text);
     addressed.get(message.id)!.from = press;
+    desk.write(message.id, text);
     return true;
   }
 
@@ -375,7 +397,7 @@ export function createHostedMessages({ copy, acts }: HostedDeps): HostedMessages
     }
     if (marking !== null) clearTimeout(marking);
     marking = list = wanted = trouble = null;
-    for (const held of [marked, owed, looked, acknowledged, addressed, unreturned]) held.clear();
+    for (const held of [marked, owed, looked, acknowledged, addressed, unreturned, written]) held.clear(); // `addressed` before the desk: what the browser keeps stays, whoever ended this (fleet.ts)
     projects = new Map();
     desk.clear();
     state = EMPTY;

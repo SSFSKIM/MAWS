@@ -4,11 +4,12 @@
 // store. Loaded through Vite's runner with the `@shared` alias (e2e/scripted-load.ts), since the hub's test support and
 // the pins import what Playwright's own transform cannot load.
 import { createHash } from 'node:crypto';
-import type { PressAnswer, SignedOrgState, SigningKey, StoreRecord, StoreStatus } from 'org-protocol';
+import type { Hex64, PressAnswer, SignedOrgState, SigningKey, StoreRecord, StoreStatus } from 'org-protocol';
 import { FILE_KEPT_MS, MESSAGE_FILE_KIND, type FileReceipt, type MessageFileBody } from '@shared/inbox-store/file';
 import { INBOX_KEPT_MS, INBOX_KIND, type InboxHead, type InboxMessage, type InboxText } from '@shared/inbox-store/records';
 import type { SheetModel } from '@shared/sheet/model';
-import { questionBody } from '@shared/sheet/store';
+import { CLOSED_KIND, closedRecord } from '@shared/sheet/closed-store';
+import { questionBody, questionBytes } from '@shared/sheet/store';
 import type { BoardTask } from '@shared/task-board/model';
 import { pinModel } from '../../../src/renderer/src/sheet/test-support/pin';
 import { pinTask as pinned } from '../../../src/renderer/src/task-board/test-support/pin';
@@ -20,8 +21,14 @@ import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-mac
 /** The admin's device and keys, as `deployment admin init` wrote them for the rig. */
 export type AdminKeys = { device: string; channel: SigningKey; stepUp: SigningKey };
 
-/** A sheet as a machine stores it: its model, kept by `keeper` (its own session where none is given). */
-export type StoredSheet = { model: SheetModel; keeper?: string };
+/** A sheet as a machine stores it: its model, kept by `keeper` (its own session where none is given), and the bytes of
+ * the files of its open questions the machine still has. */
+export type StoredSheet = { model: SheetModel; keeper?: string; files?: Uint8Array[] };
+
+/** A question that closed, asked by the main session: answered with a pick, a text and a pasted picture. */
+export type ClosedAnswer = { sheet: string; n: number; at: number; question: string; pick: string; text: string; picture: Uint8Array };
+
+const hashOf = (bytes: Uint8Array): Hex64 => createHash('sha256').update(bytes).digest('hex');
 
 /** One message of a session to the owner. `key` stands for it in a spec: its name at the hub is `nameOf(key)`. */
 export type ScriptedMessage = Pick<InboxMessage, 'unread'> &
@@ -80,6 +87,8 @@ export type Scripted = {
   tasks(tasks: BoardTask[], set: number, waits?: number, links?: Map<string, Uint8Array>): Promise<void>;
   /** One whole sync of the machine's sheets, under the question door's set; `waits` the questions it says wait. */
   sheets(sheets: StoredSheet[], waits?: number): Promise<void>;
+  /** One whole sync of the machine's closed questions. */
+  closed(answers: ClosedAnswer[]): Promise<void>;
   /** One whole sync of the machine's Messages page (the kind `inbox`), oldest first. */
   inbox(messages: ScriptedMessage[]): Promise<void>;
   /** One whole sync of the files the machine sent from its messages: none, and its messages' links open. */
@@ -138,12 +147,34 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
           throw new Error('no press asked for a file');
         },
         async sheets(sheets, waits) {
+          const held = new Map(sheets.flatMap(({ files = [] }) => files.map((bytes) => [hashOf(bytes), bytes] as const)));
           const records = sheets.map(({ model, keeper }) => {
             const body = questionBody(model, keeper ?? model.session, Object.fromEntries(model.open.map((question) => [question.id, 'a'.repeat(64)])));
             // A sheet kept by another session is that session's, read by the owners its envelope names: the admin
-            return wholeRecord('question', model.session, body, keeper === undefined ? {} : { whose: { of: 'session', session: keeper, project: null, owners: [admin.id] } });
+            const bytes = questionBytes(model, [...held.keys()]).filter(({ sha256 }) => held.has(sha256));
+            return wholeRecord('question', model.session, body, keeper === undefined ? { bytes } : { bytes, whose: { of: 'session', session: keeper, project: null, owners: [admin.id] } });
           });
-          await m.sync('question', records, new Map(), { status: status(4, waitsOf(waits)) });
+          await m.sync('question', records, held, { status: status(4, waitsOf(waits)) });
+        },
+        async closed(answers) {
+          const files = new Map<Hex64, Uint8Array>();
+          const records = answers.map(({ sheet, n, at: closedAt, question, pick, text, picture }) => {
+            const [id, at, sha256, path] = [`q${n}`, new Date(closedAt).toISOString(), hashOf(picture), `uploads/maws-${n}.png`];
+            files.set(sha256, picture);
+            const head = { id, how: 'answered' as const, at };
+            return closedRecord(
+              { session: sheet, keeper: sheet, keeperGen: 0, formerKeepers: [] },
+              {
+                line: { ...head, question, receipt: pick },
+                closed: { ...head, kept: 'whole', question: { id, revision: 1, asker: 'main', question, options: [{ label: pick }], multiSelect: false, askedAt: at, callId: `call-${n}`, references: [], handle: id }, answer: { picks: [pick], text, images: [path], at } },
+                short: { ...head, kept: 'start', asker: 'main', question },
+                files: [{ sha256, size: picture.byteLength, type: 'image/png' }],
+                pictures: [{ path, sha256, type: 'image/png' }],
+              },
+              { of: 'machine' },
+            );
+          });
+          await m.sync(CLOSED_KIND, records, files, { status: status(null) });
         },
         async handed() {
           const answered = await m.presses();

@@ -148,7 +148,9 @@ import type { StoreKind } from './store/kind';
 import { keptIn } from './fleet/kept';
 import { fleetKinds } from './fleet/kinds';
 import { FleetReader } from './fleet/reader';
-import { QuestionKind } from './question/kind';
+import type { ClosedQuestionSource } from '@shared/sheet/closed-store';
+import { ClosedQuestionKind } from './question/closed-kind';
+import { QuestionKind, type QuestionRecords } from './question/kind';
 import { InboxKind } from './inbox/kind';
 import { MessageKind } from './message/kind';
 import type { HostMessage } from './message/journal';
@@ -252,8 +254,9 @@ export type EndpointOptions = {
 
 /** Fleet View's kinds as `mawsd` gives them: the machine's source, and whether they are on (F2's `1`) or off (`0`). */
 export type FleetOptions = { source: FleetSource; on: boolean; timing?: Partial<FleetTiming> };
-/** The `question` kind as `mawsd` gives it: the machine's sheets, and whether it is on (QS2's `1`) or off (`0`). */
-export type QuestionOptions = { source: QuestionSource; on: boolean };
+/** The `question` kind as `mawsd` gives it: the machine's sheets, and whether it is on (QS2's `1`) or off (`0`); with `closed`,
+ *  the questions that closed on them, a kind of their own under the same switch. */
+export type QuestionOptions = { source: QuestionSource; on: boolean; closed?: ClosedQuestionSource };
 /** The `message` kind as `mawsd` gives it: whether it is on (MS2's `1`) or off (`0`), and the words door a reply reaches (MS12). */
 export type MessageOptions = { on: boolean; door: WordsDoor };
 /** The `inbox` kind as `mawsd` gives it: whether it is on, the machine's Messages page, and the words door a reply reaches. */
@@ -399,6 +402,8 @@ export class Endpoint implements EndpointModule {
   #restated = false;
   /** The `question` kind, where `mawsd` gave it (H4, QS2); else null. */
   readonly #question: QuestionKind | null;
+  /** The `closed-question` kind, where `mawsd` gave its source; else null. */
+  readonly #closed: ClosedQuestionKind | null;
   /** The `message` kind, where `mawsd` gave it (H5, MS2); else null. */
   readonly #message: MessageKind | null;
   /** The `inbox` kind, and with it the files sent from its messages, where `mawsd` gave it; else null. */
@@ -518,20 +523,22 @@ export class Endpoint implements EndpointModule {
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
     // H4: the `question` kind, where mawsd gave it: the machine's sheets, whose it is by the records RL10 holds
     const question = options.question;
+    const sheetRecords: QuestionRecords = {
+      sessions: () => this.rl10.members.sessions(),
+      get: (session) => this.rl10.members.get(session),
+      recordOf: (session) => this.rl10.members.recordOf(session),
+      linked: () => this.rl10.members.linked(),
+      appSessionId: (session) => this.rl10.members.appSessionId(session), // H8: the MAWS session its keeper runs as
+      onSeen: (listener) => this.rl10.members.onSeen(listener),
+    };
+    this.#closed = question?.closed === undefined ? null : new ClosedQuestionKind({ source: question.closed, on: question.on, records: sheetRecords, machineOwners: () => this.#ownersRead(), now: this.deps.now });
     this.#question =
       question === undefined
         ? null
         : new QuestionKind({
             source: question.source,
             on: question.on,
-            records: {
-              sessions: () => this.rl10.members.sessions(),
-              get: (session) => this.rl10.members.get(session),
-              recordOf: (session) => this.rl10.members.recordOf(session),
-              linked: () => this.rl10.members.linked(),
-              appSessionId: (session) => this.rl10.members.appSessionId(session), // H8: the MAWS session its keeper runs as
-              onSeen: (listener) => this.rl10.members.onSeen(listener),
-            },
+            records: sheetRecords,
             kept: { read: () => this.#state?.sheetSessions() ?? null, write: (sheets) => this.#state?.setSheetSessions(sheets) },
             machineOwners: () => this.#ownersRead(),
             // M4: `stage` reads the binding the standing check reads, and a press's lines are stamped by the device's class
@@ -589,6 +596,7 @@ export class Endpoint implements EndpointModule {
       ...(fleet === undefined ? [] : fleetKinds(this.#fleet)),
       ...(this.#tasks === null ? [] : [this.#tasks]),
       ...(this.#question === null ? [] : [this.#question.kind]),
+      ...(this.#closed === null ? [] : [this.#closed.kind]),
       ...(this.#message === null ? [] : [this.#message.kind]),
       ...(this.#inbox === null ? [] : [this.#inbox.kind, this.#inbox.files.kind]),
     ];
@@ -1419,6 +1427,7 @@ export class Endpoint implements EndpointModule {
       this.#fleet?.headMoved(); // FV2: the machine's owners, which a session's `@machine` resolves to, may have moved
       this.#tasks?.headMoved(); // H3: the machine's owners, whose the board's records are, may have moved
       this.#question?.headMoved(); // H4: likewise for whose a sheet is
+      this.#closed?.headMoved();
       this.#message?.headMoved(); // H5: likewise for whose a stream is
       this.#inbox?.headMoved(); // whether the machine has one owner, whose words its replies are
     });
@@ -2085,6 +2094,7 @@ export class Endpoint implements EndpointModule {
     this.#fleet?.headMoved();
     this.#tasks?.headMoved(); // H3: and the board's records are theirs
     this.#question?.headMoved(); // H4: likewise for whose a sheet is
+    this.#closed?.headMoved();
     this.#message?.headMoved(); // H5: likewise for whose a stream is
     this.#inbox?.headMoved();
   }

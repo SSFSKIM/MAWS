@@ -3,6 +3,7 @@
 // the signed-in page (the shell of places, M5), or the two states that are neither. The router and the service worker
 // start with the page, before any sign-in: a notification's tap that reaches the gate is kept for the shell.
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { browserDrafts } from './drafts';
 import { FleetController } from './fleet';
 import { GATE } from './session/copy';
 import { idbDeviceStore } from './session/device';
@@ -55,6 +56,7 @@ function inBrowser(): FleetController {
     push: browserPushEnv(registerServiceWorker()),
     pushKinds: PLACE_KINDS,
     pushMarks: localPushMarks(),
+    drafts: browserDrafts(),
     pushGrants: typeof indexedDB === 'undefined' ? undefined : idbGrants(indexedDB),
   });
 }

@@ -5,10 +5,12 @@ import { createContext, useContext } from 'react';
 import type { Route } from '../addresses';
 import type { PlacesState } from '../places/state';
 import type { StoreCopy } from '@shared/store-client/copy';
+import type { Outline } from '../../../../src/renderer/src/sheet';
 
 export type ShellReads = {
   copy: StoreCopy;
   places: PlacesState;
+  outline: Outline; // beside a sheet on a wide window, its button the bar's
   go(to: Route | string): void;
 };
 

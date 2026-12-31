@@ -28,7 +28,8 @@ function rig(records: StoreRead[] = []) {
   const state = { fetched: [] as unknown[], fetch: async (): Promise<Uint8Array> => new Uint8Array([1]), uploaded: [] as Uint8Array[], upload: async (bytes: Uint8Array) => (state.uploaded.push(bytes), SHA as Hex64) };
   const host = storeSheetHost({
     machine: M,
-    copy: { records: (machine, kind) => (machine === M && kind === 'question' ? records : []), presses: () => [] },
+    copy: { records: (machine, kind) => (machine === M && kind === 'question' ? records : []), presses: () => [], machines: () => [], ask: () => {}, subscribe: () => () => {}, bytesUrl: (...at) => at.join('/') },
+    scale: async (blob, mediaType) => ({ mediaType, data: btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer()))), bytes: blob.size }),
     acts: {
       press: async () => ({ sent: 'recorded', press: 'press-0001' }),
       again: () => {},
@@ -79,6 +80,16 @@ describe('a store’s sheet host', () => {
     };
     expect(await host.body(read.envelope.id, { ref })).toEqual({ kind: 'gone' });
     expect(state.fetched).toEqual([[M, ref, { kind: 'question', record: read.envelope.id }]]);
+  });
+
+  it('gives a recording the store’s own address where the sheet’s record names it as one, and none otherwise', async () => {
+    const recording = { sha256: SHA, size: 9, type: 'video/mp4' };
+    const { read } = sheetRecord([recording]);
+    const { host } = rig([read]);
+    const ask = (session: string, kind: 'video/mp4' | 'image/png') => host.file!(session, { sha256: SHA, kind }, new AbortController().signal);
+    expect(await ask(read.envelope.id, 'video/mp4')).toMatchObject({ ok: true, url: [M, 'question', read.envelope.id, SHA].join('/') });
+    expect(await ask(read.envelope.id, 'image/png')).toEqual({ ok: false, why: 'gone' });
+    expect(await ask('another-session', 'video/mp4')).toEqual({ ok: false, why: 'gone' });
   });
 
   it('decodes a reference’s bytes by its own kind and media type through `bodyOfBytes`, never by the type the route answers', async () => {

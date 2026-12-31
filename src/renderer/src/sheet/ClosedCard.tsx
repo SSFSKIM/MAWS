@@ -11,18 +11,18 @@ import { formatDateTime } from '@shared/app/date-format';
 import { drawnStart, type SheetClosedQuestion } from '@shared/sheet/closed';
 import { CARD, CardHead, CardTitle, OptionPreviews, OptionText, QueuedAnswer, ROW, ROW_PRESS, useCardSource, useUpload, type OptionHover } from './card-parts';
 import { SHEET_WORDS } from './copy';
-import type { SheetHistory, SheetHost } from './host';
+import type { KeptClosed, SheetHistory, SheetHost } from './host';
 
 const W = SHEET_WORDS.previous;
 type Whole = Extract<SheetClosedQuestion, { kept: 'whole' }>;
-type Start = Extract<SheetClosedQuestion, { kept: 'start' }>;
+type Start = Extract<KeptClosed, { kept: 'start' }>;
 
 /** What the card asks of a surface; its files are the closed question's, read through `history`. */
 export type ClosedCardHost = Pick<SheetHost, 'body' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame'>;
 
 export interface ClosedCardProps {
   session: string;
-  closed: SheetClosedQuestion;
+  closed: KeptClosed;
   host: ClosedCardHost;
   history: SheetHistory;
   model: unknown; // the sheet's, new at each reading of the record: a picture whose read failed is tried again then
@@ -32,7 +32,7 @@ export interface ClosedCardProps {
 export function ClosedCard({ closed, ...rest }: ClosedCardProps) {
   return (
     <article data-sheet-previous-card={closed.id} className="@container min-w-0">
-      {closed.kept === 'whole' ? <WholeCard closed={closed} {...rest} /> : <StartCard closed={closed} />}
+      {closed.kept === 'whole' ? <WholeCard closed={closed} {...rest} /> : <StartCard closed={closed} mac={rest.history.mac ?? null} />}
     </article>
   );
 }
@@ -94,12 +94,12 @@ function WholeCard({ session, closed, host, history, model, inView }: Omit<Close
   );
 }
 
-function StartCard({ closed }: { closed: Start }) {
+function StartCard({ closed, mac }: { closed: Start; mac: string | null }) {
   return (
     <div className={CARD}>
       <CardTitle head={<CardHead id={closed.id} header={closed.header} asker={closed.asker} />} question={drawnStart(closed.question)} />
       <p data-sheet-previous-start="" className="m-0 text-fg-muted">
-        {W.start}
+        {closed.cut === true && mac !== null ? W.cut(mac) : W.start}
       </p>
       {closed.answer !== undefined && <QueuedAnswer picks={closed.answer.picks} text={closed.answer.picks.length > 0 ? closed.answer.text : closed.answer.text || W.images} />}
       <When how={closed.how} at={closed.at} />
