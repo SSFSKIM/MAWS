@@ -25,7 +25,7 @@ function requireProof(ok: unknown): asserts ok {
 export async function mixed(n: Native, rehearsal: boolean) {
   const { app: { page }, cwd, appHost, scene } = n;
   const carrier = n.cell.path.split('/')[1] === 'direct' ? 'direct' : 'relay';
-  const planned = rehearsal ? 1 : notes.length;
+  const planned = rehearsal ? 2 : notes.length; // cross a cycle boundary in rehearsal too
   const counts = { cycles: 0, opens: 0, appChats: 0, terminalChats: 0, shellCommands: 0, savesReadBack: 0, approvals: 0 };
   const stalls: { cycle: number; step: string; ms: number }[] = [];
   let extraSearches = 0;
