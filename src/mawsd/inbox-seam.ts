@@ -210,6 +210,16 @@ export function inboxSource({ ensure, root, discover, file, now = Date.now, log 
     },
     saw: (names, holds, by) => act((messages) => (holds() ? messages.inbox.saw(names, by) : null)),
     replied: async (reply) => (await act((messages) => (messages.inbox.replied(reply), true))) !== null,
+    async file(message, path, holds) {
+      const messages = (await load())?.messages;
+      if (messages === undefined || !holds()) return null;
+      try {
+        return await messages.inbox.file(message, path);
+      } catch (error) {
+        log(`a file a message links could not be looked for (${(error as Error).name}); it is tried again`);
+        return null;
+      }
+    },
     spineState: (state) => {
       if (state !== 'releasing') follow(); // followed until its last look (`spineSettled`)
     },

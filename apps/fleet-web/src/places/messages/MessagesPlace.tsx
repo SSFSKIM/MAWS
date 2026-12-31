@@ -1,9 +1,10 @@
 // Messages (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md, section 6): the local page's own view
 // (src/renderer/src/messages/MessagesView.tsx) over every Mac's messages as the copy holds them (store.ts), with what is
-// this page's own: which Mac a message is from, how old a sleeping one's copy is, where a question is answered, and a
-// reply on its way. Under V6 a message's words are text: a diagram is its code, a file on a Mac its name, and a session's
-// name leads nowhere, since there is no MAWS here to open it.
-import { useEffect, useSyncExternalStore } from 'react';
+// this page's own: which Mac a message is from, how old a sleeping one's copy is, where a question is answered, a
+// reply on its way, and a file it links, which its Mac sends once it is pressed (files.ts). Under V6 a message's words are
+// text: a diagram is its code, a file on a Mac that does not send one its name, and a session's name leads nowhere, since
+// there is no MAWS here to open it.
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { INBOX_KIND } from '@shared/inbox-store/records';
 import { copyBehind } from '@shared/store-host/host';
 import type { MachineCopy } from '@shared/store-client/copy';
@@ -12,6 +13,7 @@ import { STORE_KINDS } from 'org-protocol';
 import { useNow } from '../../../../../src/renderer/src/app/use-now';
 import { Message } from '../../../../../src/renderer/src/messages/Message';
 import { useDraft } from '../../../../../src/renderer/src/messages/reply-desk';
+import { MessageFileLink, MessageFiles } from '../../../../../src/renderer/src/messages/MessageFileLink';
 import { MessagesView } from '../../../../../src/renderer/src/messages/MessagesView';
 import { MESSAGE } from '../../../../../src/renderer/src/messages/words';
 import { CopyAge } from '../../../../../src/renderer/src/sheet';
@@ -21,6 +23,7 @@ import type { Route } from '../../addresses';
 import { useShell } from '../../shell/context';
 import { PageLink } from '../../shell/link';
 import { useWide } from '../../shell/wide';
+import { sendsFiles, type HostedFiles } from './files';
 import { stands, unsent, type HostedMessage, type HostedMessages, type SentReply } from './store';
 import { HOSTED as W, sentWords } from './words';
 
@@ -28,7 +31,7 @@ const LINK = 'rounded-sm text-accent underline underline-offset-2 outline-accent
 const PRESS = 'flex h-7 pointer-coarse:h-11 items-center rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
 export function MessagesPlace({ route }: { route: Route }) {
-  const { copy, places: { messages } } = useShell();
+  const { copy, places: { messages, files } } = useShell();
   const project = route.at === 'messages' ? route.project : null;
   useEffect(() => {
     messages.show(project);
@@ -38,6 +41,7 @@ export function MessagesPlace({ route }: { route: Route }) {
   const { projects, shown, older, trouble } = useSyncExternalStore(messages.subscribe, messages.state);
   const syncs = (machine: MachineCopy, kind: string) => machine.store && partCopyOf(machine, kind).on;
   const many = machines.filter((machine) => syncs(machine, INBOX_KIND)).length > 1;
+  const senders = new Set(machines.filter(sendsFiles).map(({ ref }) => ref));
   const sheets = new Set(machines.filter((machine) => syncs(machine, STORE_KINDS.question)).map(({ ref }) => ref));
   return (
     <div data-fleet-messages="" className="flex h-full min-h-0 flex-col">
@@ -54,7 +58,7 @@ export function MessagesPlace({ route }: { route: Route }) {
             {children}
           </PageLink>
         )}
-        told={(message, whole, now) => <Told message={message} whole={whole} mac={many} sheets={sheets.has(message.mac.ref)} now={now} messages={messages} />}
+        told={(message, whole, now) => <Told message={message} whole={whole} mac={many} sheets={sheets.has(message.mac.ref)} files={senders.has(message.mac.ref) ? files : null} now={now} messages={messages} />}
         end={older.length > 0 && <p className="m-0 px-6 pb-10 text-center text-ui-sm text-fg-muted">{W.older(older.join(' and '))}</p>}
       />
     </div>
@@ -82,39 +86,45 @@ function Macs({ machines }: { machines: readonly MachineCopy[] }) {
   );
 }
 
-function Told({ message, whole, mac, sheets, now, messages }: { message: HostedMessage; whole: boolean; mac: boolean; sheets: boolean; now: number; messages: HostedMessages }) {
+function Told({ message, whole, mac, sheets, files, now, messages }: { message: HostedMessage; whole: boolean; mac: boolean; sheets: boolean; files: HostedFiles | null; now: number; messages: HostedMessages }) {
   const { open, sheet, sent, writingTo } = message;
+  const { ref, name } = message.mac;
+  const said = message.id.slice(ref.length + 1); // the message's own name
+  const opener = useMemo(() => (files === null ? null : { open: (path: string, signal: AbortSignal) => files.open({ ref, name, message: said }, path, signal), waiting: W.getting(name) }), [files, ref, name, said]);
   const named = (title: string) => title || MESSAGE.untitled;
   const wide = useWide(); // narrow, a machine's name beside the session's leaves that no room
   const when = (at: string) => whenOf(at, now);
   return (
-    <Message
-      message={message}
-      whole={whole || sent.length > 0}
-      when={when}
-      replies={messages.replies}
-      replyMax={message.replyMax}
-      writingTo={writingTo === null ? undefined : { title: writingTo.title, ...(writingTo.moved && { note: W.moved(named(writingTo.title), named(message.session.title)) }) }}
-      coming={message.coming}
-      diagrams={false}
-      beside={mac && wide && <span className="flex-none text-ui-sm text-fg-faint">{message.mac.name}</span>}
-      note={mac && !wide ? message.mac.name : undefined}
-      foot={
-        open !== null &&
-        (sheet !== null && sheets ? (
-          <PageLink to={{ at: 'sheet', machine: message.mac.ref, id: sheet, question: null }} className={`mt-2 inline-block ${LINK}`}>
-            {W.toSheet}
-          </PageLink>
-        ) : (
-          <p className="m-0 mt-2 text-ui-sm text-fg-muted">{W.answerOn(message.mac.name)}</p>
-        ))
-      }
-      unworded={message.settled ? W.replyOn(message.mac.name) : undefined}
-      mine={(key) => message.mine.has(key)}
-      sent={sent.length === 0 ? undefined : sent.map((reply) => (
-        <Sent key={reply.press} reply={reply} message={message} when={when} messages={messages} />
-      ))}
-    />
+    <MessageFiles.Provider value={opener}>
+      <Message
+        message={message}
+        whole={whole || sent.length > 0}
+        when={when}
+        replies={messages.replies}
+        replyMax={message.replyMax}
+        writingTo={writingTo === null ? undefined : { title: writingTo.title, ...(writingTo.moved && { note: W.moved(named(writingTo.title), named(message.session.title)) }) }}
+        coming={message.coming}
+        diagrams={false}
+        fileLink={opener === null ? null : MessageFileLink}
+        beside={mac && wide && <span className="flex-none text-ui-sm text-fg-faint">{message.mac.name}</span>}
+        note={mac && !wide ? message.mac.name : undefined}
+        foot={
+          open !== null &&
+          (sheet !== null && sheets ? (
+            <PageLink to={{ at: 'sheet', machine: message.mac.ref, id: sheet, question: null }} className={`mt-2 inline-block ${LINK}`}>
+              {W.toSheet}
+            </PageLink>
+          ) : (
+            <p className="m-0 mt-2 text-ui-sm text-fg-muted">{W.answerOn(message.mac.name)}</p>
+          ))
+        }
+        unworded={message.settled ? W.replyOn(message.mac.name) : undefined}
+        mine={(key) => message.mine.has(key)}
+        sent={sent.length === 0 ? undefined : sent.map((reply) => (
+          <Sent key={reply.press} reply={reply} message={message} when={when} messages={messages} />
+        ))}
+      />
+    </MessageFiles.Provider>
   );
 }
 

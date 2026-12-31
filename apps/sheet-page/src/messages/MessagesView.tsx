@@ -1,7 +1,7 @@
 // Messages on the page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the shared view
 // (src/renderer/src/messages/MessagesView.tsx) over this page's store, with what this page has of its own: the way to a
 // question's sheet, a file a message links, and what a press of the session's name comes to with no MAWS to show it.
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import type { ToldMessage } from '@shared/messages/model';
 import type { OpenAsk } from '@shared/sheet/asks';
 import { Message } from '../../../../src/renderer/src/messages/Message';
@@ -43,10 +43,10 @@ export function MessagesView({ store, asks = NO_ASKS, project, navigate }: { sto
 }
 
 function Told({ message, whole, closedApp, now, store, navigate }: { message: ToldMessage; whole: boolean; closedApp: boolean; now: number; store: MessagesStore; navigate(place: Place): void }) {
-  const openFile = useCallback((path: string) => store.openFile(message.id, path), [store, message.id]);
+  const files = useMemo(() => ({ open: (path: string) => store.openFile(message.id, path) }), [store, message.id]);
   const { session } = message;
   return (
-    <MessageFiles.Provider value={openFile}>
+    <MessageFiles.Provider value={files}>
       <Message
         message={message}
         whole={whole}

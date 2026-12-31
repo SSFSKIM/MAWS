@@ -19,6 +19,10 @@ export const HOSTED = {
   moved: (from: string, to: string) => (from === to ? 'Your reply still goes to the session as it was when you began it. This message’s session has changed since.' : `Your reply still goes to ${from}, as when you began it. This message’s session is ${to} now.`),
   notMarked: (why: string) => `Not marked read. ${why}`,
   notCancelled: (why: string) => `Not cancelled. ${why}`,
+  // A file a message links, which its Mac sends as it is opened
+  getting: (mac: string) => `Getting it from ${mac}…`,
+  away: (mac: string) => `${mac} can’t be reached just now. A file opens only while ${mac} is on and online.`,
+  large: (mac: string) => `This file is too large to open here. Open it on ${mac}.`,
   unsendable: 'This message’s session cannot be replied to from here.',
 } as const;
 
