@@ -30,6 +30,20 @@ async function resting() {
 }
 const launches = () => h.host.launches.length;
 
+it('stale held mail cannot reopen a session a person stopped, including an unreadable stop', async () => {
+  const { appId, sessionId, left, unreadable } = await resting();
+  const mail = () => h.service.acquire(appId, 'resume', { requireEmptyMessage: true },
+    { engineSessionId: sessionId, heldMail: true, onLaunched: () => {} });
+  left('stopped');
+  expect(await mail()).toMatchObject({ status: 'refused' });
+  unreadable();
+  expect(await mail()).toMatchObject({ status: 'refused' });
+  expect(launches()).toBe(0);
+  left('rest');
+  expect(await mail()).toMatchObject({ status: 'ready' });
+  expect(launches()).toBe(1);
+});
+
 it('a request that says nothing of its press starts a session only after MAWS’s own release', async () => {
   const { appId } = await resting();
   await expect(h.service.acquireFromAnotherMachine(appId, 'send')).rejects.toMatchObject({ why: 'older' });

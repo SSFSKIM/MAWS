@@ -1476,6 +1476,7 @@ export class Endpoint implements EndpointModule {
         if (owner === 'machine' && message.name === 'sheet.changed') this.#sheetKeeper(message.payload); // C8 (N21)
         this.calls.event(owner, message); // P5 O7 M6: a record moved under an `each-session` call in flight
         // U9: a lane B session's listing follows its record (archived, its title)
+        if (owner === 'engine-host' && message.name === 'session.status') this.rl10.members.engineStatus((message.payload as { status?: unknown })?.status);
         if (owner === 'machine' && message.name === 'session.changed') {
           const record = (message.payload as { record?: unknown } | null)?.record;
           void this.rl10.members.recordChanged(record);

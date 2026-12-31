@@ -105,6 +105,7 @@ import { isChannelId, LISTING_GONE } from 'org-protocol';
 import type { EndpointServices } from '../services';
 import type { SessionReport } from '../listings';
 import type { Access, CheckoutSource, RecordSource, SessionRecord, SessionTarget, Share } from '../sources';
+import { AppSessions } from './app-sessions';
 import { HiddenPins } from './hidden-pins';
 
 /**
@@ -211,6 +212,7 @@ export function presenceCheckouts(body: unknown): string[] | null {
 }
 
 export type MembersContext = {
+  appDir?(): string | null;
   dispatch: EndpointServices['dispatch'];
   /**
    * The listings M3 keeps: a member's report, a session's departure; and (C6.3, V21) whether the listing stored under an
@@ -269,7 +271,7 @@ const PRESTART_WORDS: ReadonlySet<string> = new Set(['hidden', 'committed', 'end
  * which includes a record whose title is only its first prompt standing in (`source: 'none'`): a rename, the engine's
  * generated title or a tool's is a title the record holds.
  */
-export type RecordSays = { archived: boolean; title: string | null };
+export type RecordSays = { archived: boolean; title: string | null; engine?: string };
 /**
  * Whether a held member that has an id to be listed under is listed: a lane B session's listing follows its record, as the
  * one the hub keeps (U9: none while it is archived), and a lane A member's state word may withdraw its own.
@@ -278,7 +280,7 @@ export const isListed = (member: Member, says: RecordSays | null): boolean => sa
 const recordSaysOf = (record: Record<string, unknown>): RecordSays => {
   const held = isObject(record.title) ? record.title : null;
   const title = held !== null && held.source !== 'none' && isText(held.text) && held.text !== '' ? held.text : null;
-  return { archived: record.archived === true, title };
+  return { archived: record.archived === true, title, ...(isId(record.engineSessionId) && { engine: record.engineSessionId }) };
 };
 
 /**
@@ -295,6 +297,12 @@ type MarkSets = { apps: Set<string>; engines: Set<string> };
 
 export class Members implements RecordSource, CheckoutSource {
   readonly #ctx: MembersContext;
+  readonly #standing: AppSessions;
+  // A host answer or a session.get in flight before an index change must
+  // not undo it, even if no member had joined yet.
+  readonly #recordRevision = new Map<string, number>();
+  readonly #statusRevision = new Map<string, number>();
+  #revision = 0;
   readonly #members = new Map<string, Member>();
   /** Lane B: engine session id → appSessionId, from `engine.sessions` (or, Decision Log 190 (b), by the record's spawn). */
   readonly #apps = new Map<string, string>();
@@ -373,6 +381,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   constructor(ctx: MembersContext) {
     this.#ctx = ctx;
+    this.#standing = new AppSessions(ctx.appDir, ctx.log);
     this.#unlinkedAt = ctx.now();
   }
 
@@ -593,8 +602,10 @@ export class Members implements RecordSource, CheckoutSource {
     // A frame held for a pin committed since is older than this one, and its replay is moot. A first frame held early
     // leaves its hold here, in the step it is processed (Decision Log 21: no decision reads it between the bridge and
     // the record), its readers told with the record (`#changed`), or here when this frame is lane A's.
-    if (member.lane === 'A') this.#dropHeld(member.session);
-    else this.#pins.drop(member.session);
+    if (member.lane === 'A') {
+      this.#standing.terminal(member.session);
+      this.#dropHeld(member.session);
+    } else this.#pins.drop(member.session);
     // A session whose project is a declared channel's id is not held (Interfaces §D): a channel is no project, and its
     // frame is not kept, restates nothing and reports no listing. A lane B frame is still a sminos record seen (P5 O12
     // M11), handed off as the join hands one off (`#refusedSight`), so a spawner's bridge ends at it as at any first
@@ -793,6 +804,8 @@ export class Members implements RecordSource, CheckoutSource {
   async recordChanged(record: unknown): Promise<void> {
     if (!isObject(record) || !isId(record.appId)) return;
     const app = record.appId;
+    const rev = ++this.#revision;
+    this.#recordRevision.set(app, rev);
     // C6.3 (the branch review): the index's word that an engine session runs under this app session passes the engine
     // session's mark to it (as the join does), so a `/clear` after it is covered with no decision's read writing anything
     if (isId(record.engineSessionId)) this.#indexPlaces(record.engineSessionId, app);
@@ -801,13 +814,18 @@ export class Members implements RecordSource, CheckoutSource {
     // session when a live row pairs the two (M4's review, finding 5: that member alone), so a session committed after its
     // member arrived is listed from Send on
     const engine = record.engineSessionId;
+    const placed = isId(engine) ? this.#members.get(engine) : undefined;
+    this.#standing.record(app, record.archived || !isId(engine) ? undefined : engine,
+      placed?.lane === 'B' && this.#keptJoins()?.get(placed.session) === app ? placed.project : undefined);
     const joining = isId(engine) && this.#members.get(engine)?.lane === 'B' && !this.#apps.has(engine) ? engine : null;
     const reporting = () => this.sessions().filter((session) => this.#members.get(session)?.lane === 'B' && this.listingId(session) === app);
     if (joining === null && reporting().length === 0) return;
     const release = this.#ctx.hold?.('a listing following its record') ?? (() => {});
     try {
       let joined: string | null = null;
-      if (joining !== null && (await this.#joinNamed(joining, app))) {
+      const live = joining !== null ? await this.#liveRows() : [];
+      if (this.#recordRevision.get(app) !== rev) return;
+      if (joining !== null && this.#joinNamed(joining, app, live)) {
         this.#changed(this.#members.get(joining)!, undefined);
         joined = joining;
       } else if (joining !== null && this.#members.get(joining)?.lane === 'B' && !this.#apps.has(joining) && this.#reconcile(joining)) {
@@ -834,6 +852,8 @@ export class Members implements RecordSource, CheckoutSource {
   // The index is authoritative for a deleted conversation. Withdraw it as for Archive even if the
   // session's last member report is still here. A later discovery will say what stands then.
   async recordRemoved(app: string): Promise<void> {
+    this.#recordRevision.set(app, ++this.#revision);
+    this.#standing.record(app);
     // A member restated after restart must not rejoin by the old binding, even if sminos was
     // away when the record went. A restored transcript can join again by its new index binding.
     const kept = [...(this.#keptJoins() ?? [])].filter(([, id]) => id === app);
@@ -842,6 +862,13 @@ export class Members implements RecordSource, CheckoutSource {
     if (joined) this.#records.set(app, { archived: true, title: null });
     else if (kept.length === 0) return;
     await this.#ctx.listings.gone(app);
+  }
+
+  engineStatus(status: unknown): void {
+    if (!isObject(status) || !isId(status.engineSessionId) || !isId(status.appSessionId)) return;
+    this.#statusRevision.set(status.appSessionId, ++this.#revision);
+    if (status.process === 'exited' && isObject(status.exit)) this.#standing.status(status.appSessionId, status.engineSessionId, status.exit.reason);
+    else if (status.process === 'ready') this.#standing.status(status.appSessionId, status.engineSessionId, null);
   }
 
   /** The appSessionId a lane B member was joined to, or null. */
@@ -1038,6 +1065,7 @@ export class Members implements RecordSource, CheckoutSource {
       this.#marksPlaced = true; // nothing to place: no read of the spine
       return;
     }
+    const before = this.#standing.snapshot();
     let response;
     try {
       response = await this.#ctx.dispatch('machine', 'session.list', { includeArchived: true });
@@ -1054,6 +1082,8 @@ export class Members implements RecordSource, CheckoutSource {
     }
     if (!isObject(response.value) || !Array.isArray(response.value.sessions)) return this.#placeMarksLater(tries);
     const sessions = response.value.sessions.filter(isObject);
+    this.#standing.prune(before, new Map(sessions.flatMap(record =>
+      isId(record.appId) && isId(record.engineSessionId) && record.archived !== true ? [[record.appId, record.engineSessionId] as const] : [])));
     const held = new Set(sessions.flatMap((record) => (isId(record.appId) ? [record.appId] : [])));
     const gone = [...durable.apps].filter((app) => !held.has(app));
     const passed: string[] = [];
@@ -1491,8 +1521,7 @@ export class Members implements RecordSource, CheckoutSource {
    * Ticket 851 (D11; M4's review, finding 5): the member `session` joined to `app` when a live row pairs them and it is
    * still unjoined; no other member is placed. Whether it was.
    */
-  async #joinNamed(session: string, app: string): Promise<boolean> {
-    const live = await this.#liveRows();
+  #joinNamed(session: string, app: string, live: readonly LiveRow[]): boolean {
     if (!live.some((row) => row.engineSessionId === session && row.appSessionId === app)) return false;
     if (this.#members.get(session)?.lane !== 'B' || this.#apps.has(session)) return false; // gone or joined meanwhile
     this.#joinTo(session, app);
@@ -1513,6 +1542,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   /** The engine host's live rows; null while it can't answer. */
   async #liveRowsRead(): Promise<LiveRow[] | null> {
+    const rev = this.#revision;
     let response;
     try {
       response = await this.#ctx.dispatch('engine-host', 'engine.sessions', undefined);
@@ -1520,7 +1550,12 @@ export class Members implements RecordSource, CheckoutSource {
       this.#ctx.log(`endpoint: engine.sessions could not be read (${(error as Error).message}); a lane B session waits for its appSessionId`);
     }
     if (response?.ok !== true || !Array.isArray(response.value)) return null;
-    return (response.value as Array<{ appSessionId?: unknown; engineSessionId?: unknown }>).flatMap((status) => (isId(status.appSessionId) && isId(status.engineSessionId) ? [{ appSessionId: status.appSessionId, engineSessionId: status.engineSessionId }] : []));
+    return response.value.flatMap((status: unknown) => {
+      if (!isObject(status) || !isId(status.appSessionId) || !isId(status.engineSessionId) ||
+          (this.#recordRevision.get(status.appSessionId) ?? 0) > rev) return [];
+      if ((this.#statusRevision.get(status.appSessionId) ?? 0) <= rev) this.engineStatus(status);
+      return [{ appSessionId: status.appSessionId, engineSessionId: status.engineSessionId }];
+    });
   }
 
   /**
@@ -1667,7 +1702,14 @@ export class Members implements RecordSource, CheckoutSource {
     // U9: a lane B session's listing follows its record: withdrawn while archived, under the record's title
     const says = member.lane === 'B' ? await this.#recordOf(session) : null;
     if (!current()) return;
-    if (says?.archived === true || this.#records.get(session)?.archived) return this.#ctx.listings.gone(session);
+    if (says?.archived === true || this.#records.get(session)?.archived) {
+      if (member.lane === 'B') this.#standing.record(session);
+      return this.#ctx.listings.gone(session);
+    }
+    if (member.lane === 'B' && this.#members.get(member.session) === member &&
+        this.#records.get(session)?.engine === member.session && this.#keptJoins()?.get(member.session) === session) {
+      this.#standing.record(session, member.session, member.project);
+    }
     if (listingWithdrawn(member)) return this.#ctx.listings.gone(session);
     await this.#ctx.listings.report({
       session,
@@ -1686,7 +1728,9 @@ export class Members implements RecordSource, CheckoutSource {
     if (known !== undefined) return known;
     const release = this.#ctx.hold?.('a listing reading its record') ?? (() => {});
     try {
+      const rev = this.#recordRevision.get(app);
       const response = await this.#ctx.dispatch('machine', 'session.get', { appSessionId: app });
+      if (this.#recordRevision.get(app) !== rev) return this.#records.get(app) ?? null;
       if (!response.ok || !isObject(response.value)) return null; // no record (or no answer): the member's report stands
       // a change heard while the read was out is the newer
       const says = this.#records.get(app) ?? recordSaysOf(response.value);

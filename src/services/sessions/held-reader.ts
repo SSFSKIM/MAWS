@@ -54,7 +54,7 @@ export interface HeldReaderDeps {
   sessions: {
     byEngineId(session: string): SessionRecord | null;
     onChange(listener: (appSessionId: AppSessionId) => void): () => void;
-    acquire(appSessionId: AppSessionId, reason: 'resume', options: { requireEmptyMessage: true }, bound: { engineSessionId: string; onLaunched: () => void }): Promise<AcquireOutcome>;
+    acquire(appSessionId: AppSessionId, reason: 'resume', options: { requireEmptyMessage: true }, bound: { engineSessionId: string; heldMail: true; onLaunched: () => void }): Promise<AcquireOutcome>;
     // the session service's word that a message retained for a session was let go with no change to its record ("Back to
     // editing"): a start refused for it may be tried again (the board waker's seam, ../task-board/waker.ts)
     onMessageCleared?(listener: (appSessionId: AppSessionId) => void): () => void;
@@ -254,7 +254,7 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
     };
     let outcome: AcquireOutcome;
     try {
-      outcome = await deps.sessions.acquire(appSessionId, 'resume', { requireEmptyMessage: true }, { engineSessionId: session, onLaunched: () => void (launches += 1) });
+      outcome = await deps.sessions.acquire(appSessionId, 'resume', { requireEmptyMessage: true }, { engineSessionId: session, heldMail: true, onLaunched: () => void (launches += 1) });
     } catch (error) {
       counted();
       return launches > 0 ? launchedAndFailed(session, `the acquisition failed: ${messageOf(error)}`, keys) : failed(session, `the acquisition failed: ${messageOf(error)}`, keys);

@@ -27,7 +27,10 @@ From a committed checkout beside doperpowers (or set `DOPERPOWERS_ROOT`), `pnpm 
 sends both plays to the Linux pool. Append `direct` or `relay` to start on just that route.
 `pnpm e2e:rw-busy build` publishes a plain build; `RW_BUSY_BUILD=<job> pnpm e2e:rw-busy`
 checks the product inputs before reusing it. No automatic retries. Read the `RW_BUSY` lines
-and the Playwright result: a missing host observation or drawing fails the play.
+and the Playwright result: a missing host observation or drawing fails the play. On failure,
+`devcloud get <job>:test-results` includes A and C's window images and message lines and B's
+per-session engine traces, bindings, relevant log lines and operation ledger. A hosted run
+should upload `test-results/**` even on failure; the scratch profiles are removed.
 
 [One profile](../../../e2e/rw.busy.ts) from paired relaunch through signed-out local work. C is
 another Electron window with its own profile, device keys and carrier; B serves both, including
@@ -35,8 +38,12 @@ the real sminos daemon taking the peer's calls; RW-Quiet is enrolled but never a
 native carriers use the impaired shape (+100 ms each way, 10 Mbit/s). During one 32 MiB
 upload, A loses the initial route, then loses the other one. Each cut requires an acknowledged
 part followed by bytes in flight; the sole resulting file must match on B. The permission
-and stream use rendered rows, and typing prices a real shell echo drawn by xterm. Peer RPC
-and mail use their own path through the private hub, not either app's shaper.
+and stream use rendered rows, and typing prices a real shell echo drawn by xterm. Each stream
+check requires one marker newer than B's sample painted in two frames and the whole rendered
+prefix to match B. A slow sample can miss the very next marker. Peer RPC and mail use their
+own path through the private hub, not either app's shaper. After both a person's Stop and an
+idle release the play waits for A's stopped listing before opening it; only the former needs
+a second explicit press to resume.
 
 For Mac apps and a Linux B, run `bash scripts/rw-busy-mac.sh` **on a fresh GitHub-hosted
 macos-15-intel runner** with this checkout, Node 22, Python 3.12 and virtualization. It sets

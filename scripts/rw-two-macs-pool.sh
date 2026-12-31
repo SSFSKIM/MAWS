@@ -22,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 export GIT_TERMINAL_PROMPT=0 CI=1 NODE_OPTIONS=--max-old-space-size=8192
-export RW_MAWS_PIN RW_SMINOS_ROOT=$root/fixture RW_SMINOS_PIN=2d32ec152b2eea36e81b40f2292e075630b7f800
+export RW_MAWS_PIN RW_SMINOS_ROOT=$root/fixture RW_SMINOS_PIN=90410d2b7083d90aedfec1728ff3a14707cf1320
 RW_MAWS_PIN=$(git rev-parse HEAD)
 git init -q "$RW_SMINOS_ROOT"
 git -C "$RW_SMINOS_ROOT" fetch -q --no-tags --depth=1 https://github.com/SSFSKIM/doperpowers.git "$RW_SMINOS_PIN"

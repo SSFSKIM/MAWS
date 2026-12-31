@@ -127,6 +127,7 @@ const UNTOUCHED: SetupResources = { worktree: null, record: 'kept', transcript: 
 /** MAWS #974: the engine session an acquisition acts for, and who is told of each process its own resume launches. */
 export type AcquireBound = {
   engineSessionId?: string;
+  heldMail?: true;
   onLaunched?: () => void;
   beforeWake?: Setup['beforeWake'];
   onBusy?(): void;
@@ -1290,6 +1291,17 @@ export class SessionService {
       const record = this.deps.index.sessions.get(appSessionId);
       if (record === null || this.deps.intents.get(appSessionId) !== null) return this.refusal(appSessionId);
       if (bound?.engineSessionId !== undefined && record.engineSessionId !== bound.engineSessionId) return { status: 'refused', appSessionId, reason: 'no_engine_session', message: `the session runs engine session ${record.engineSessionId ?? 'none'} now, not ${bound.engineSessionId}` }; // MAWS #974
+      // held.json can still name an old release when the person has just
+      // stopped the next process. Check the same durable Stop as a press
+      // here, under the app lock, even on the first pass after a restart.
+      if (bound?.heldMail && bound.engineSessionId) {
+        try {
+          await pressedWake(this.s, this.deps.userData, record, { conversation: bound.engineSessionId }, false);
+        } catch (error) {
+          if (!(error instanceof WakeRefused)) throw error;
+          return { status: 'refused', appSessionId, reason: 'busy', message: error.message };
+        }
+      }
       await bound?.mayStart?.(record);
       const captured = capturingSetup(this.s, appSessionId, registration.tagged); // its phases stream tagged: the reply tells its end
       const setup = elsewhere ? heldToCeiling(captured.setup, appSessionId) : captured.setup; // observation set 4's review

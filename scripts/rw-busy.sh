@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 part=${1:-both}
 case $part in both|direct|relay|build) ;; *) echo 'pnpm e2e:rw-busy [both|direct|relay|build]' >&2; exit 2 ;; esac
-pin=2d32ec152b2eea36e81b40f2292e075630b7f800
+pin=90410d2b7083d90aedfec1728ff3a14707cf1320
 scratch=$(mktemp -d)
 scratch=$(cd "$scratch" && pwd -P)
 if [[ -z ${DEVCLOUD_CORES:-} && -z ${MAWS_FAR:-} ]]; then
@@ -18,6 +18,7 @@ if [[ -z ${DEVCLOUD_CORES:-} && -z ${MAWS_FAR:-} ]]; then
   if [[ $(uname) == Darwin ]]; then opts=(--no-mac-metadata --no-xattrs "${opts[@]}"); fi
   COPYFILE_DISABLE=1 tar "${opts[@]}" -cf "$archive" objects shallow
   options=(--env "RW_BUSY_INPUT=${archive##*/}")
+  if [[ $part != build ]]; then options+=(--out test-results); fi
   if [[ $part == build ]]; then options+=(--out out)
   elif [[ -n ${RW_BUSY_BUILD:-} ]]; then options+=(--after "$RW_BUSY_BUILD:out" --env RW_BUSY_BUILT=1); fi
   job=$(devcloud run --detach --os linux --cores 4 --gb 9 --limit 25m --name maws-rw-busy "${options[@]}" \
