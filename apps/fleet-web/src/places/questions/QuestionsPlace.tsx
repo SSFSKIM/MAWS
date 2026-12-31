@@ -114,17 +114,17 @@ function Asking({ machine, ids }: { machine: string; ids: readonly string[] }) {
 function Sheet({ route }: { route: Extract<Route, { at: 'sheet' }> }) {
   const { copy } = useShell();
   const address = `${route.machine} ${route.id}`;
-  const [had, setHad] = useState<{ address: string; session: string } | null>(null); // the address whose sheet this page showed last, and the sheet
+  const [had, setHad] = useState<{ address: string; session: string; closed: boolean } | null>(null); // the address whose sheet this page showed last, and the sheet
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
   const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
   const held = machines.find((m) => m.ref === route.machine);
   // A Mac the roster does not name, or one that does not serve the store, has no sheet to wait for
   if (held === undefined || !held.store) return rostered ? <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allQuestions} /> : null;
-  const at = addressed(copy, held, route.id, had?.address === address ? had.session : null);
+  const at = addressed(copy, held, route.id, had?.address === address ? had : null);
   // A sheet that left with its session: the last answer this Mac refused says where it went
   const moved = at.is === 'none' || (at.is === 'sheet' && at.closed) ? movedFrom(copy, held, route.id) : null;
   if (at.is === 'none') return <Note text={moved ?? (had?.address === address ? SHELL.sheetLeft : SHELL.noSheet)(held.name)} testId="no-sheet" back={ALL} backText={SHELL.allQuestions} />;
-  if (at.is === 'sheet' && (had?.address !== address || had.session !== at.sheet.session)) setHad({ address, session: at.sheet.session });
+  if (at.is === 'sheet' && (had?.address !== address || had.session !== at.sheet.session || had.closed !== at.closed)) setHad({ address, session: at.sheet.session, closed: at.closed });
   return (
     <>
       <Asking machine={held.ref} ids={at.ask} />

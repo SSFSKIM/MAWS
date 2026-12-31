@@ -50,7 +50,7 @@ Questions asked through the older tool are not on the site. A session asks throu
 A message links files anywhere on its Mac, code and private notes among them, so nothing goes up until the owner opens one. *Weighed and lost:* sending every linked picture and video with its message, which would keep them at the hub for 30 days unasked.
 
 - Opening a link sends a press of the `inbox` kind that names the message by its stable name and the link as the message holds it. It never carries a path the browser made up.
-- The Mac answers only where, at that moment: the signer owns the machine; the message is one it still shows; the message holds exactly that link; and the press is at most two minutes old. An older one is refused and never waits for a sleeping Mac: a file that changed long after the tap must not go up. While the Mac is away the page says so and sends nothing.
+- The Mac answers only where, at that moment: the signer owns the machine; the message is one it still shows; the message holds exactly that link; and the press is at most two minutes old. An older one is refused and never waits for a sleeping Mac: a file that changed long after the tap must not go up. While the Mac is away the page says so within 15 seconds and leaves no press behind.
 - One press sends one file, the bytes as they are then, checked by the local page's rules for what a file is. A press handed again after a crash sends no second version.
 - The file is a record of its own that lapses one hour after it was sent, so the hub is rid of the bytes within about a day of the last reading, and at the message's own lapse at the latest. At most 64 MiB; a larger file says to open it on ‹Mac›.
 - It is drawn as section 2 draws a task's file, under V6.

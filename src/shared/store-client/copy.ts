@@ -83,6 +83,8 @@ export const READ_RETRY_MAX_MS = 60_000;
 const TOLD_WITHIN_MS = 250;
 /** The presses of one machine read side by side. */
 const PRESSES_AT_ONCE = 8;
+/** How long an answer to `ask` is waited for before what it asked for is read again with the rest. */
+const ASK_WAIT_MS = 30_000;
 /** The feed's close when what admitted it ended (H1's M2). */
 export const FEED_ENDED = 4403;
 
@@ -99,7 +101,7 @@ type Held = {
   /** By kind, the deferred records asked for. */
   asked: Map<string, Set<string>>;
   /** By kind, those of them being read now, with the digest they were asked for at. */
-  asking: Map<string, Map<string, string | undefined>>;
+  asking: Map<string, Map<string, { digest: string | undefined }>>;
   /** By kind, by stream (`project\nwriter`), by number. */
   streams: Map<string, Map<string, Map<number, StoreRead>>>;
   /** Presses' fates as read or answered, with the `parts` they hold, when they were noted (`#tick`), and the view's kind,
@@ -217,27 +219,37 @@ export class LiveCopy implements StoreCopy {
     held.asked.set(kind, asked);
     const lacks = ids.filter((id) => !asked.has(id));
     if (lacks.length === 0) return;
-    const asking = held.asking.get(kind) ?? new Map<string, string | undefined>();
+    const asking = held.asking.get(kind) ?? new Map<string, { digest: string | undefined }>();
     held.asking.set(kind, asking);
     const listed = held.index?.kinds.find((entry) => entry.kind === kind);
     const digests = new Map(listed?.form === 'whole' ? listed.records.map((record) => [record.id, record.digest]) : []);
-    for (const id of lacks) {
+    const mine = new Map(lacks.map((id) => [id, { digest: digests.get(id) }]));
+    for (const [id, claim] of mine) {
       asked.add(id);
-      asking.set(id, digests.get(id));
+      asking.set(id, claim);
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const over = () => {
-      for (const id of lacks) asking.delete(id);
+      clearTimeout(timer);
+      for (const [id, claim] of mine) if (asking.get(id) === claim) asking.delete(id);
     };
     const generation = this.#generation;
     const live = () => generation === this.#generation && this.#held.get(machine) === held;
+    const failed = (error: unknown) => {
+      over();
+      if (live() && this.#failed(`reading ${machine}'s records`, error)) this.#readLater(machine);
+    };
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => failed(new Error('the hub did not answer')), ASK_WAIT_MS);
+    };
+    wait();
     // Beside whatever is being read of the machine, so nothing drawn waits for its presses
-    void this.#readRecords(machine, kind, lacks, live, () => this.#publish()).then(
-      over,
-      (error: unknown) => {
-        over();
-        if (live() && this.#failed(`reading ${machine}'s records`, error)) this.#readLater(machine);
-      },
-    );
+    const landed = () => {
+      wait();
+      this.#publish();
+    };
+    void this.#readRecords(machine, kind, lacks, live, landed).then(over, failed);
   };
 
   fate = (machine: string, key: string): PressFate | null => {
@@ -517,7 +529,7 @@ export class LiveCopy implements StoreCopy {
     for (const id of asked ?? []) if (!named.has(id)) asked!.delete(id);
     const asking = held.asking.get(kind.kind); // on their way at this digest, and not to be waited for before the other kinds
     const wanted = (id: string) => this.options.deferred?.(kind.kind, id) !== true || asked?.has(id) === true;
-    await this.#readRecords(ref, kind.kind, [...named].filter(([id, digest]) => wanted(id) && records.get(id)?.digest !== digest && asking?.get(id) !== digest).map(([id]) => id), live);
+    await this.#readRecords(ref, kind.kind, [...named].filter(([id, digest]) => wanted(id) && records.get(id)?.digest !== digest && asking?.get(id)?.digest !== digest).map(([id]) => id), live);
   }
 
   /** Reads these records of a whole kind into the copy; `landed` is told after each answer. */

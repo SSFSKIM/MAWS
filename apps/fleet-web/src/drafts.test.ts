@@ -51,7 +51,8 @@ describe('an unsent draft', () => {
     expect(again.sheetMemory(M, S).drafts.get('q1')).toEqual(DRAFT);
     expect(taskMemory(again.boardMemory(), `${M}/t1`).note).toBe('Half a sen');
     at.drafts.drop('org/two'); // another account in front: the words are not its
-    expect(at.storage.length).toBe(0);
+    again.rememberSheet(M, S, (memory) => ({ ...memory, drafts: new Map([['q1', { ...DRAFT, text: 'nearer still' }]]) })); // a tab of before
+    expect(at.page('org/one').places.sheetMemory(M, S).drafts.size).toBe(0);
   });
 
   it('is let go once it is sent, and once it is emptied', () => {
@@ -81,10 +82,14 @@ describe('an unsent draft', () => {
     one.rememberBoard((memory) => ({ ...memory, tasks: { [task]: { ...taskMemory(memory, task), note: 'Half a sen' } } }));
     // the second tab, open since before: it marks what it saw, and answers another question
     two.rememberBoard((memory) => ({ ...memory, tasks: { [task]: taskMemory(memory, task) } }));
+    one.rememberSheet(M, S, (memory) => ({ ...memory, seen: new Map([['q1', 1]]) }));
+    const three = at.page('org/one').places; // open since the first words, when the question is revised
+    one.rememberSheet(M, S, (memory) => ({ ...memory, drafts: new Map([['q1', { ...DRAFT, text: 'nearer, and calmer' }]]) }));
+    three.rememberSheet(M, S, (memory) => ({ ...memory, seen: new Map([['q1', 1]]), marked: new Set(['q1']) }));
     two.rememberSheet(M, S, (memory) => ({ ...memory, seen: new Map([['q1', 1], ['q2', 1]]) }));
     two.rememberSheet(M, S, (memory) => ({ ...memory, drafts: new Map([['q2', { ...DRAFT, text: 'further' }]]) }));
     const again = at.page('org/one').places;
-    expect([...again.sheetMemory(M, S).drafts].map(([id, { text }]) => [id, text]).sort()).toEqual([['q1', 'nearer'], ['q2', 'further']]);
+    expect([...again.sheetMemory(M, S).drafts].map(([id, { text }]) => [id, text]).sort()).toEqual([['q1', 'nearer, and calmer'], ['q2', 'further']]);
     expect(taskMemory(again.boardMemory(), task).note).toBe('Half a sen');
     at.drafts.drop();
     two.rememberSheet(M, S, (memory) => ({ ...memory, drafts: new Map([['q2', { ...DRAFT, text: 'further still' }]]) }));

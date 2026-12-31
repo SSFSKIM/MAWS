@@ -30,12 +30,15 @@ export function answerOf({ drafts, seen, marked, acts }: SheetMemory, question: 
   return { draft: words, pictures: images.map((path) => ({ path, at: pasted.get(path)! })), seen: seen.get(question) ?? null, marked: marked.has(question) };
 }
 
-/** What a sheet's memory changed of its drafts, by question: null for one no longer to be kept. */
+const words = (kept: KeptAnswer | null) => JSON.stringify(kept === null ? null : [kept.draft, kept.pictures]);
+
+/** What a sheet's memory changed of its drafts, by question: null for one no longer to be kept. That a question was seen, or
+ * changed, is no change of its draft, which another tab may have written since. */
 export function changedAnswers(before: SheetMemory, after: SheetMemory): [question: string, kept: KeptAnswer | null][] {
-  if (before.drafts === after.drafts && before.seen === after.seen && before.marked === after.marked && before.acts === after.acts) return [];
+  if (before.drafts === after.drafts && before.acts === after.acts) return [];
   return [...new Set([...before.drafts.keys(), ...after.drafts.keys()])].flatMap((question): [string, KeptAnswer | null][] => {
     const [was, is] = [answerOf(before, question), answerOf(after, question)];
-    return JSON.stringify(was) === JSON.stringify(is) ? [] : [[question, is]];
+    return words(was) === words(is) ? [] : [[question, is]];
   });
 }
 

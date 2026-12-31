@@ -5,7 +5,7 @@
 // loss that finds another identity drops every one that is not theirs, as a sign-in refused to a removed browser does (fleet.ts). A session that merely ended keeps them,
 // for the owner who signs in again. One untouched for thirty days goes. A browser that keeps nothing loses them at a reload.
 const PREFIX = 'fleet.draft:';
-const ERA = 'fleet.drafts-dropped'; // which dropping of them all was the last: a tab still open from before it writes nothing more
+const ERA = 'fleet.drafts-dropped'; // the last dropping, and whose it left: a tab still open from before it writes nothing more
 const KEPT_MS = 30 * 86_400_000;
 
 export type DraftSort = 'answer' | 'comment' | 'reply';
@@ -69,8 +69,9 @@ export function browserDrafts(storage: () => Storage = () => localStorage, now: 
     },
     drop: (owner) =>
       attempt((store) => {
-        if (owner === undefined) store.setItem(ERA, crypto.randomUUID());
         for (const key of keys(store)) if (owner === undefined || readKey(key)?.owner !== owner) store.removeItem(key);
+        const era = `/${owner ?? ''}`;
+        if (owner === undefined || store.getItem(ERA)?.endsWith(era) !== true) store.setItem(ERA, crypto.randomUUID() + era);
       }, undefined),
   };
 }

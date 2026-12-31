@@ -146,13 +146,17 @@ export type Addressed = ({ is: 'reading' } | { is: 'none' } | { is: 'sheet'; she
  * to. So an address is not opened on another sheet before its own has arrived, nor said to name nothing. `shown`: the
  * sheet the page shows at this address already, which stays through such a wait.
  */
-export function addressed(copy: Pick<StoreCopy, 'records' | 'presses'>, machine: MachineCopy, id: string, shown: string | null = null): Addressed {
+export function addressed(copy: Pick<StoreCopy, 'records' | 'presses'>, machine: MachineCopy, id: string, shown: { session: string; closed: boolean } | null = null): Addressed {
   if (!machine.indexed) return { is: 'reading', ask: [] };
   const { sheets, presses } = copiedSheets(copy, machine.ref);
   const closings = closedIn(machine);
   const bodies = closedSheets(copy, machine.ref);
   const stored = new Set(sheets.map(({ session }) => session));
-  const closed = [...closings.keys()].filter((session) => !stored.has(session));
+  const held = new Set(copy.records(machine.ref, QUESTION).map((read) => read.envelope.id));
+  const kind = machine.kinds.find((entry) => entry.kind === QUESTION);
+  const coming = new Set(kind?.form === 'whole' ? kind.records.flatMap((record) => (held.has(record.id) ? [] : [record.id])) : []);
+  // One whose question record is on its way has something open, and is not drawn as if it had not: its drafts would go
+  const closed = [...closings.keys()].filter((session) => !stored.has(session) && !coming.has(session));
   const roles = sheetsAt(sheets, id);
   const ways = [
     [...(roles.own === null ? [] : [roles.own]), ...closed.filter((session) => session === id)],
@@ -170,15 +174,14 @@ export function addressed(copy: Pick<StoreCopy, 'records' | 'presses'>, machine:
     others: [...new Set(ways.flat())].filter((other) => other !== session).map(sheetOf),
     ask: stored.has(session) ? [] : [newestOf(session)], // whose its conversation is now
   });
-  const waiting = (ask: string[]): Addressed => (shown !== null && (stored.has(shown) || closings.has(shown)) ? { ...open(shown), ask } : { is: 'reading', ask });
+  const waiting = (ask: string[]): Addressed => (shown !== null && (stored.has(shown.session) || (shown.closed && closings.has(shown.session))) ? { ...open(shown.session), ask } : { is: 'reading', ask });
 
-  const held = new Set(copy.records(machine.ref, QUESTION).map((read) => read.envelope.id));
-  const kind = machine.kinds.find((entry) => entry.kind === QUESTION);
-  if (kind?.form === 'whole' && kind.records.some((record) => record.id === id) && !held.has(id)) return waiting([]);
-  const now = ways.slice(0, 3).flat()[0];
+  if (coming.has(id)) return waiting([]);
+  const now = ways.slice(0, unread(kind, held) ? 2 : 3).flat()[0]; // an open one that it keeps may be on its way
   if (now !== undefined) return open(now);
   if (unread(kind, held)) return waiting([]);
-  const ask = closed.filter((session) => !bodies.has(session)).map(newestOf);
+  const read = new Set(copy.records(machine.ref, CLOSED_KIND).map(({ envelope }) => envelope.id)); // one this build cannot read among them, which says nothing more
+  const ask = closed.filter((session) => !bodies.has(session)).map(newestOf).filter((record) => !read.has(record));
   if (ask.length > 0) return waiting(ask);
   const formerly = ways.flat()[0];
   return formerly === undefined ? { is: 'none', ask: [] } : open(formerly);
