@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { begin, clear } from './leftovers.ts';
 import { runSlots, timeLimit } from './run-slots.ts';
-import { changesByDirection, nightSlots, readNight, otherWay, type NightEvidence, ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, readAttempts, report, reportText, ROUNDS, round, runFile, simulatedReport, type PairAttempt, type Work } from './two-macs.ts';
+import { shortRehearsal, changesByDirection, nightSlots, readNight, otherWay, type NightEvidence, ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, readAttempts, report, reportText, ROUNDS, round, runFile, simulatedReport, type PairAttempt, type Work } from './two-macs.ts';
 
 const tree = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -76,7 +76,7 @@ async function run(dir: string, minutes: number): Promise<number> {
     if (end !== null) return end;
     if (turn === 0) {
       for (const slot of nightSlots(pattern)) {
-        const stop = await call([slot], rehearsal ? ATTEMPT_MINUTES : slot.minutes);
+        const stop = await call([slot], shortRehearsal(rehearsal) ? ATTEMPT_MINUTES : slot.minutes);
         if (stop !== null) return stop;
       }
     }

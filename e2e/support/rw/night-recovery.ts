@@ -166,7 +166,8 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
     return way === 'direct' || way === 'relay' ? way : null;
   };
   const target = rehearsal ? 1 : 40;
-  const freezeMs = rehearsal ? 2500 : 180_000;
+  // Rehearse a full three minutes on the hosted Mac once, beyond the heartbeat deadlines.
+  const freezeMs = rehearsal && (carrier === 'relay' || process.platform !== 'darwin') ? 2500 : 180_000;
   const samples: Sample[] = [];
   const files = new Set<string>();
   const began = performance.now();
@@ -259,7 +260,7 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
       row.draftKept = await editor.textContent() === draft && await kept(n, s, draft);
       const queue = await n.host.request<CommandOutput<'session.queue.list'>>('session.queue.list', { appSessionId: s.id });
       // The launch's seed is retained as a released entry; only unreleased entries can send themselves later.
-      row.queued = queue.entries.filter(e => e.state !== 'released').length;
+      row.queued = queue.entries.filter(e => e.state !== 'released').length + (queue.steers?.length ?? 0);
       verify(row.sameTurn && row.draftKept && !row.queued);
       stage = 'stopping the recovered turn once';
       await editor.click();

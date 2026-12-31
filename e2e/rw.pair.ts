@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { phases } from '../test/support/rw/collection';
 import { readAttempt } from '../test/support/rw/evidence';
 import { exercise } from './support/rw/night';
-import { faultAt, nightSlots, ATTEMPT_MINUTES, attemptFile, pairCells, runFile, type PairAttempt } from '../test/support/rw/two-macs';
+import { shortRehearsal, faultAt, nightSlots, ATTEMPT_MINUTES, attemptFile, pairCells, runFile, type PairAttempt } from '../test/support/rw/two-macs';
 import { journeys } from './support/rw/journeys';
 import { runNative } from './support/rw/rig';
 import { beginLoad, NotQuiet } from './support/rw/route';
@@ -18,7 +18,7 @@ test('two-Mac attempt', async () => {
   const ordinal = Number(RW_ORDINAL);
   const slotNight = nightSlots().find(s => s.key === RW_KEY);
   if (slotNight) {
-    test.setTimeout(((run.rehearsal ? ATTEMPT_MINUTES : slotNight.minutes) - 2) * 60_000);
+    test.setTimeout(((shortRehearsal(run.rehearsal) ? ATTEMPT_MINUTES : slotNight.minutes) - 2) * 60_000);
     return exercise(slotNight, run, RW_OUTPUT!);
   }
   const found = pairCells().find((c) => c.key === RW_KEY);

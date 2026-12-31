@@ -24,6 +24,10 @@ export const runFile = z.strictObject({
 });
 export type RunFile = z.infer<typeof runFile>;
 
+// Pool only: exercise the overnight counts and pacing without ever taking a load or issuing a time verdict.
+export const shortRehearsal = (rehearsal?: string) => !!rehearsal &&
+  !(process.platform === 'linux' && process.env.RW_REHEARSAL_FULL === '1');
+
 // The extension runs on its own slots of the existing two-Mac rig. Their diagnostic keys are
 // distinct from the cells that provide their fixtures: no diagnostic enters the old comparison.
 export const nightSlots = (only = '.') => (['keys', 'history-A', 'history-B', 'recovery', 'mixed'] as const).flatMap(part =>

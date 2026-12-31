@@ -3,7 +3,7 @@ import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { freezeTree } from '../../../test/support/rw/night-freeze';
 import { routeFailure } from '../../../test/support/rw/paired';
-import { faultAt, nightFile, type NightEvidence, type NightSlot, type RunFile } from '../../../test/support/rw/two-macs';
+import { shortRehearsal, faultAt, nightFile, type NightEvidence, type NightSlot, type RunFile } from '../../../test/support/rw/two-macs';
 import { B_NAME } from '../remote-scene';
 import { journeys } from './journeys';
 import { runNative } from './rig';
@@ -13,7 +13,7 @@ import { otherMac } from './two-macs';
 export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
   const { key, ordinal, part } = slot;
   const { collection } = run;
-  const rehearsal = !!run.rehearsal;
+  const rehearsal = shortRehearsal(run.rehearsal);
   const other = otherMac(run, { collection, key, ordinal });
   const file = nightFile(dir, key);
   if (existsSync(file)) throw new Error('already attempted');
@@ -27,7 +27,7 @@ export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
   write();
   try {
     await runNative({ other, collection, ordinal, cell: slot.cell, night: { switchable: part === 'recovery' } }, journeys, async n => {
-      const endLoad = rehearsal ? undefined : await beginLoad();
+      const endLoad = run.rehearsal ? undefined : await beginLoad();
       try {
         const route = n.route!;
         const peer = { ref: n.scene!.b.ref, name: B_NAME };
