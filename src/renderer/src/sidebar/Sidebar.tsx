@@ -281,7 +281,7 @@ function SidebarBody() {
   const [keepTally] = useState(() => keepSame<Tally>());
   const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records: rowRecords, teams, leading, drafts, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, rowRecords, teams, leading, drafts, openLists, limits, holding, keepLists]);
   const needed = lists.attention.groups.length > 0;
-  const coverage = useUnreported(needed, over && needed, !inProjects && openLists.has('attention'));
+  const coverage = useUnreported(needed, over && needed, !inProjects && left.open.includes('attention'));
   const tally = useMemo(() => {
     const now = placements([...places.values()].filter((listing) => listing.inAttention));
     const counts = countsOf(now);

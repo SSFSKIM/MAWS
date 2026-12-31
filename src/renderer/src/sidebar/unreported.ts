@@ -4,7 +4,7 @@
 // as soon as its feed no longer speaks. Silence says nothing of why, so neither do the words. Left out: a machine that
 // took this Mac's access away, and another person's with no session of this person's listed on it, where nobody knows
 // whether anything there is theirs to see.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { machineOf } from '@shared/machine/address';
@@ -126,18 +126,21 @@ export function useUnreported(listed: boolean, still = false, visible = true): C
     const timer = setTimeout(() => setNow(Math.max(next, Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
   }, [next]);
-  // A collapsed list (or another sidebar view) hasn't shown a new name.
-  if (!visible) return { all, silent };
-  if (drawn && (keyOf(silent) === keyOf(drawn.silent) || (still && (silent.length === 0) !== (drawn.silent.length === 0)))) return { all, silent: drawn.silent };
-  // follow keeps a Silence object only until a report or removal. Another
-  // loss, even on the same machine, starts with its own grace.
-  const shown = new Set<Silence>();
-  for (const { ref } of silent) {
-    const silence = silences.get(ref);
-    if (silence) shown.add(silence);
+  const same = drawn !== null && keyOf(silent) === keyOf(drawn.silent);
+  let said = same ? drawn.silent : silent;
+  if (visible && still && drawn !== null && (silent.length === 0) !== (drawn.silent.length === 0)) said = drawn.silent;
+  else {
+    // follow keeps a Silence object only until a report or removal. Another loss, even on the same machine, starts with
+    // its own grace. A collapsed list, or the other view, has shown nobody a new name.
+    const shown = new Set<Silence>();
+    for (const { ref } of silent) {
+      const silence = silences.get(ref);
+      if (silence && (visible || drawn?.shown.has(silence))) shown.add(silence);
+    }
+    if (!same || shown.size !== drawn.shown.size || [...shown].some((silence) => !drawn.shown.has(silence))) setDrawn({ silent: said, shown });
   }
-  setDrawn({ silent, shown });
-  return { all, silent };
+  // One answer while nothing changed: the sidebar draws every row anew for another object
+  return useMemo(() => ({ all, silent: said }), [all, said]);
 }
 
 /** The same as it is now, for an act a person waits on: each silent machine at once. `of`: that machine alone. */
