@@ -11,24 +11,25 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 ## Progress
 
 - [x] (2026-12-31) The two pages compared at master `cac6b41e58`; this document written.
-- [ ] Phase 1: links, and tasks whole.
+- [x] (2026-12-31) Phase 1: links, and tasks whole. Built with what the architectural review of this document changed in sections 1 and 2; the pull request holds its checks. Acceptance 1 and 2 against a real hub and a deployed site wait for the deploy section 5 names.
 - [ ] Phase 2: questions whole.
 - [ ] Phase 3: a message's files (section 4, answered by the owner on 2026-12-31).
 
 ## 1. The links [binding]
 
 - `mawsd` names the hosted page in the registrations it already writes, and sminos is not changed: the board's is `https://<site>/tasks`, the sheet's `https://<site>/machines/<ref>`, to which sminos adds `/s/<session>`. Both are addresses the site routes today.
-- The site is the one the hub names on the store link (`StoreAskFrame.sites`, held by `StoreEngine`); the first, where there are several. No host is written in the repository, in a setting or on disk beyond the registrations. *Why the hub's:* it is the only source that is right on every machine and moves with a deploy. *Weighed and lost:* an address set by hand on each Mac in sminos, which would outlive the site and say nothing of whether this Mac syncs.
-- A registration names the site only while this Mac syncs that kind (`task` for the board, `question` for the sheet), judged apart. Otherwise it names the local page as today. So a link never leads to a page that has nothing of this Mac.
-- A link that drops for a moment does not change the line: the site stands for ten minutes after the store link was last named, then the local page returns.
-- `reach` says `remote` where the address is the site's, so a session over SSH is given it too where sminos's rule allows.
+- The site is the one the hub names on the store link (`StoreAskFrame.sites`, held by `StoreEngine`); the first, where there are several. MAWS writes no host in the repository or in a setting, and on disk in the two registrations alone; sminos copies the address it chose into its sessions' status files. *Why the hub's:* it is the only source that is right on every machine and moves with a deploy. *Weighed and lost:* an address set by hand on each Mac in sminos, which would outlive the site and say nothing of whether this Mac syncs.
+- A registration names the site only while this Mac syncs that kind (`task` for the board, `question` for the sheet), judged apart. Otherwise it names the local page as today. So a link never leads to a page that has nothing of this Mac. One session's sheet can still be missing there (section 3's ended sessions, until phase 2): its page says that the questions may be on that Mac alone.
+- A link that drops for a moment does not change the line. A kind's site stands for ten minutes from the moment the link it synced on is lost, through the next link's first list, then the local page returns. The hub names its sites once a link and not again while nothing happens, so an idle link is no loss, however long. The ten minutes belong to one kind and one enrollment: a kind switched off, a site the hub no longer names and another enrollment bring the local address back at once. They are kept in memory, so a `mawsd` that starts again names the local page until its link is up.
+- `reach` says `remote` where the address is the site's. sminos gives the board's line to a session over SSH then; it gives no session over SSH a sheet by this registration, whatever its `reach` (a version-1 one never suits there), so those sessions' sheet lines stay as they are.
 - The local page's own server, pairing and addresses do not change, and MAWS's own windows open what they open now.
 
 ## 2. Tasks whole
 
 - A picture or a video goes with Done, Decline and Comment, as on the local page and under its limits. The shared adapter does this already where a host says it takes files.
 - A file a task links (text, Markdown, any other) opens there from the bytes the hub already holds, by the same viewer. V6 holds: it is drawn as text or by the page's own Markdown, never as HTML.
-- **Dismiss** (close without telling the session) is there, silent as the owner ruled. It is a new act of the task press. A Mac that does not know it refuses it, so the page offers it only where that Mac says it takes it, the way `reopen` and `defer` are offered.
+- **Dismiss** (close without telling the session) is there, silent as the owner ruled. It is a new act of the task press. A Mac on an older MAWS refuses it although its sminos could apply it, so the board's version says nothing of it. The Mac says so itself, in each task's record (`takesDismiss`, as `takesFiles` is said), and absent means no. A dismissal carries no file.
+- A dismissed task leaves the count while its press waits and, once applied, until the copy shows the task past it; a refusal as stale, or a later reopen, counts it again. A dismissal makes no outcome, so the task's revision says which it is.
 
 ## 3. Questions whole
 
@@ -57,7 +58,7 @@ A build of the site from master waits for a hub deploy that goes first (the RW10
 
 ## Acceptance
 
-1. On a Mac whose store link names a site, a session with an open task and an open question draws both lines with the site's addresses, and each opens the right place there. With the link gone for ten minutes, or the kind switched off, both name the local page again.
+1. On a Mac whose store link names a site, a session with an open task and an open question draws both lines with the site's addresses, and each opens the right place there. An idle link and one lost for less than ten minutes change neither. With the link gone for ten minutes both name the local page again; with one kind switched off, that kind's line does at once and the other's stays.
 2. On the site: a task is commented with a picture and closed with a video, both arriving in the session's delivery; a linked Markdown file opens; Dismiss closes a task and no session is told.
 3. A question answered yesterday shows on the site with its answer and pictures, for a sheet with nothing open; no notice is raised for it, and no count includes it.
 4. A question's video plays on the site and seeks.
