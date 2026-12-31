@@ -6,6 +6,7 @@
 // its record by S18's order; and a block of HTML in a task runs on the frame host. The page runs under the site's policy
 // throughout. The narrow layout is shell.spec.ts's; the ways back and a copy that is behind are src/shell/Shell.test.tsx's;
 // a diagram's fence drawn as code is src/places/places.test.tsx's.
+import { createHash } from 'node:crypto';
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { FRAMES, SITE } from './rig';
@@ -146,5 +147,55 @@ test('Tasks and Questions draw every Mac’s copy, press for one and read its do
   } finally {
     await context.close();
     for (const m of machines) m.close();
+  }
+});
+
+// docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, section 2 (acceptance 2)
+test('a task’s linked Markdown opens as words, a picture goes with a comment, and Dismiss closes a task by its own act', async ({ browser, admin, rig }) => {
+  test.setTimeout(120_000);
+  const scripted = await loadScripted();
+  const studio = await (await scripted.scriptedOrg(rig.hub, admin.keys)).machine('atelier');
+  const notes = Buffer.from('# What was found\n\nThe **queue** drains.\n\n<img src="/api/x" onerror="window.__ran = true"><script>window.__ran = true</script>\n');
+  const id = createHash('sha256').update(notes).digest('hex');
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const t1 = scripted.pinTask({ body: 'Read [the notes](/work/notes.md), then confirm.', links: [{ path: '/work/notes.md', id, kind: 'text/plain', bytes: notes.byteLength, at: '2026-12-30T10:00:00.000Z' }] }, 't1');
+  await studio.tasks([t1], 12, 1, new Map([[id, notes]]));
+  const { context, page } = await signedIn(browser, admin, {});
+  try {
+    const violations = await watched(page);
+    await page.goto(`${SITE}/machines/${studio.ref}/tasks/t1`);
+
+    await test.step('the linked file is drawn by the page’s own Markdown, its tags words', async () => {
+      await page.getByRole('button', { name: 'the notes' }).click({ timeout: 20_000 });
+      const copy = page.locator('[data-copy-markdown]');
+      await expect(copy.getByRole('heading', { name: 'What was found' })).toBeVisible({ timeout: 15_000 });
+      await expect(copy.getByText('queue', { exact: true })).toBeVisible(); // a word of its own, its asterisks gone
+      await expect(copy.locator('img, script, iframe')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      expect(await page.evaluate(() => '__ran' in window)).toBe(false);
+    });
+
+    await test.step('a comment brings its picture', async () => {
+      await page.locator('input[type="file"]').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: picture });
+      await page.getByRole('textbox', { name: 'Your note on t1' }).fill('This is what I see.');
+      await page.getByRole('button', { name: 'Comment', exact: true }).click();
+      await expect(page.getByText('Sent · waiting for atelier').first()).toBeVisible({ timeout: 15_000 });
+      const { press } = (await studio.handed()).find((h) => h.press.lines[0]?.act === 'comment')!;
+      const sha256 = createHash('sha256').update(picture).digest('hex');
+      expect(press).toMatchObject({ record: 't1', bytes: [sha256], lines: [{ text: 'This is what I see.', files: [{ id: sha256, name: 'screen.png' }] }] });
+    });
+
+    await test.step('Dismiss is pressed as itself, and the task stops waiting for the person', async () => {
+      await page.getByRole('textbox', { name: 'Your note on t1' }).fill('Merged already.');
+      await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+      await expect(page.getByRole('tab', { name: /^Open/ })).not.toContainText('1', { timeout: 15_000 });
+      const { press } = (await studio.handed()).find((h) => h.press.lines[0]?.act === 'dismiss')!;
+      expect(press).toMatchObject({ record: 't1', bytes: [], lines: [{ act: 'dismiss', task: 't1', revision: t1.revision, text: 'Merged already.' }] });
+    });
+
+    expect(violations()).toEqual([]);
+  } finally {
+    await context.close();
+    studio.close();
   }
 });

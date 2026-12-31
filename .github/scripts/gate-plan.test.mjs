@@ -448,6 +448,9 @@ const LIVENESS_BOUNDS = {
     'expect(goneMs).toBeLessThan(5_000);': 'the lifeline\'s end when its host is killed: a signal, against 5 s',
     "expect(elapsedMs, 'from the connector client’s kill until every member is gone').toBeLessThan(5_000);": 'the detached host\'s client-gone cleanup after its connector client\'s kill (main on the embedded shape, the profile\'s mawsd on the daemon shape, P5 O4 D10): signals, against 5 s',
   },
+  'e2e/machine-bridge.spec.ts': {
+    "expect(elapsed, 'first session discovered before the next periodic sweep').toBeLessThan(30_000);": 'sminos\'s own periodic sweep: a first session found by it, not by its start, takes longer; and no gate job runs it (MAWS_MACHINE_JOURNEY, a private Linux system on the pool)',
+  },
   'e2e/machines.spec.ts': {
     "expect(Date.parse(down.since) - exitedAt, 'B down within 2 s of its exit').toBeLessThanOrEqual(2_000);": 'the link\'s close when the far daemon stops (its clients closed before it exits): a signal, against acceptance 6\'s 2 s (P5 O6; P5 O3-D M6, B a daemon alone)',
     "expect(liveAt - servingAt, 'B’s rows live within 5 s of its services answering').toBeLessThanOrEqual(5_000);": 'the socket link\'s own 1 s retry, then one snapshot from the far daemon\'s loaded spine, against acceptance 6\'s 5 s (P5 O6; P5 O3-D M6, B a daemon alone)',
@@ -461,6 +464,10 @@ const LIVENESS_BOUNDS = {
   'e2e/dashboard-live-data.spec.ts': {
     "expect(Date.parse(scheduled.at) - Date.parse(last.at), 'the scheduled call within the schedule (and a margin)').toBeLessThanOrEqual(35_000);": 'the product\'s own 30 s schedule; and no gate job runs it (MAWS_DASHBOARD_LIVE_DATA, outside every list)',
     "expect(elapsed, 'answered within the operation’s deadline').toBeLessThan(CONNECTOR_OPERATION_DEADLINE_MS);": 'a cold spine\'s refresh against the product\'s own 180 s operation deadline (P5 O4 acceptance 3), a timer of the product\'s, which the call\'s own 200 s timeout outlasts; and no gate job runs it (MAWS_DASHBOARD_LIVE_DATA)',
+  },
+  'e2e/support/rw/cuts-wait.ts': {
+    'expect(record.wait.until - Date.now()).toBeLessThanOrEqual(86_400_000);': 'the wait\'s end is a day after the press at most: a stored date, which load only brings nearer; and no gate job runs it (e2e:rw-cuts, the pool)',
+    'expect(Date.now() - at).toBeLessThan(60_000);': 'from the link\'s return to a Cancel that lands while the send is being written, the product\'s 1 s retry against a minute; and no gate job runs it (e2e:rw-cuts, the pool)',
   },
 };
 const TIME_WORD = /Date\.now\(\)|Date\.parse\(|performance\.now\(\)|\b\w*(?:Ms|MS|_MS)\b|\bms\b|\btimings?\b|\btimes\b|\belapsed\w*|\blatency\b|\bduration\b|\b[a-z]\w*At\b/;

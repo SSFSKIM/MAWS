@@ -23,8 +23,8 @@ export const SHELL = {
   allQuestions: 'All questions',
   allTasks: 'All tasks',
   sheetLeft: (mac: string) => `These questions are no longer on this site. They are still on ${mac}.`, // shown on this page a moment ago
-  // A sheet of a session that ended stays on its Mac, and a question is here for 14 days after it closed
-  noSheet: (mac: string) => `There are no questions here at this address. Those of a session that has ended, or that closed more than 14 days ago, are only on ${mac}.`,
+  /** A sheet of a session that ended never reaches the hub, a terminal's link to one among them, and a closed question is there for 14 days. */
+  noSheet: (mac: string) => `No questions from this session are here. Those of a session that has ended, or closed more than 14 days ago, are on ${mac} alone: open its questions there.`,
   closedSheets: (n: number) => `Nothing open, closed in the last 14 days (${n})`,
   closedCount: (n: number) => (n === 1 ? '1 question' : `${n} questions`),
   stopped: 'stopped', // in the bar, on a stopped session's sheet

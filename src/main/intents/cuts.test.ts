@@ -676,6 +676,30 @@ describe('a message to another machine, cut at every point (acceptance 1)', () =
     expect(app.stands(id)).toBe('Not sent: this Mac couldn’t save it before sending');
   });
 
+  it('answers the press with the refusal even before the window hears the record change', async () => {
+    const { app } = await running();
+    app.cut();
+    await pass(3_000);
+    const id = '00000000-0000-4000-8000-0000000000bb';
+    const begun = app.book.begin({ id, to: TO, pressedAt: Date.now(), conversation: 'eng-1', draft: null, stored: false, after: false, files: false, text: 'hello', doc: null }, app.page);
+    expect(begun).toMatchObject({ id, joined: false, refused: NO_ANSWER });
+  });
+
+  it('a press during the cut leaves Sending at the deadline even if its timer wakes a millisecond early', async () => {
+    const { app, machine } = await running();
+    app.cut(); // the channel is gone, but the link still reads up
+    const id = app.press();
+    await pass(4_990);
+    vi.setSystemTime(Date.now() - 1);
+    await pass(10);
+    expect(app.stands(id)).toBe('ready');
+    await pass(1);
+    expect(app.stands(id)).toBe(NO_ANSWER);
+    app.back();
+    await pass(100);
+    expect(machine.ran).toEqual([]);
+  });
+
   it('pressed once the link is said to be down: not sent at once, whatever comes back', async () => {
     const { app, machine } = await running();
     app.cut();

@@ -112,6 +112,7 @@ import { OFFERS, withoutSheet } from './offers';
 import { SheetCards } from './sheet-cards';
 import { SheetCount, type SheetWaitingSource } from './sheet-count';
 import { SheetReachBeat, type SheetReachSink } from './sheet-reach';
+import type { HostedPage } from '../mawsd/sheet-page/hosted';
 import { EndpointRecords, Listings, RecordRetries, type RecordsContext } from './listings';
 import { Notifier } from './notify';
 import { EndpointOrg, type OrgChange } from './org-sync';
@@ -1603,6 +1604,15 @@ export class Endpoint implements EndpointModule {
   async historyEnded(conversation: string): Promise<boolean> {
     const held = await this.rl10.ownership(conversation);
     return !!held?.current() && (held.statement.standing === 'never' || held.statement.standing === 'ended');
+  }
+
+  /**
+   * Where the hosted page shows what this machine keeps of `kind` on the hub: the site's host and the ref its addresses
+   * name the machine by; null where it shows on none (`StoreEngine.site`). What `mawsd`'s registrations name.
+   */
+  hostedPage(kind: 'task' | 'question'): HostedPage | null {
+    const site = this.store?.site(kind) ?? null;
+    return site === null || this.#services === null ? null : { site, ref: this.#services.machine.ref };
   }
 
   /** The enrollment held (`machine.identity`'s project id, P5 O3-D D38); null while unenrolled, a pending provisioning and a machine the org removed (RW11 H3) included. */

@@ -2,12 +2,16 @@
 // shared adapters (src/shared/store-client/hosts/) with what is this surface's own. A file is the store's route itself,
 // under the session's cookie, so a video's ranges are the route's; a link opens in a new tab; the page is a `web-cards`
 // device; diagrams are off, since Fleet's origin draws no agent's text as HTML (S19, V6); a sheet's previous questions
-// are read from the hub; and a pasted picture is scaled down before it is sent, as the app's is.
+// are read from the hub; and a pasted picture is scaled down before it is sent, as the app's is. A file a task links is
+// read whole by the page's own fetch and handed to the board's reader as bytes, which draws it as text or by the page's
+// Markdown and saves any other kind as a download; it is never given an address a document could load.
 import { STORE_KINDS } from 'org-protocol';
 import { pressBy } from '@shared/sheet/store';
+import type { StoreClient } from '@shared/store-client/client';
 import type { StoreCopy } from '@shared/store-client/copy';
 import * as board from '@shared/store-client/hosts/board';
 import * as sheet from '@shared/store-client/hosts/sheet';
+import { saveBytes } from '../../../../../src/renderer/src/attached-files';
 import type { StoreBoardHost } from '../../../../../src/renderer/src/task-board';
 import { SHEET_WORDS, type StoreSheetHost } from '../../../../../src/renderer/src/sheet';
 import { downscaleImage } from '../../../../../src/renderer/src/composer/editor/attachments';
@@ -19,15 +23,18 @@ const warn = (line: string, error?: unknown) => console.warn(`fleet: ${line}`, e
 
 type Given = { openLink?: (url: string) => void; log?: (line: string, error?: unknown) => void };
 
-export type BoardHostDeps = Omit<board.BoardHostDeps, 'openLink' | 'diagrams' | 'file' | 'log' | 'copy'> & { copy: board.BoardHostDeps['copy'] & Pick<StoreCopy, 'bytesUrl'> } & Given;
+export type BoardHostDeps = Omit<board.BoardHostDeps, 'openLink' | 'diagrams' | 'file' | 'bytes' | 'save' | 'fileGeneration' | 'log' | 'copy'> & { copy: board.BoardHostDeps['copy'] & Pick<StoreCopy, 'bytesUrl'>; client: Pick<StoreClient, 'fileBytes'> } & Given;
 
 /** A store's board host for one machine. */
-export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
+export function storeBoardHost({ client, ...deps }: BoardHostDeps): StoreBoardHost {
   return board.storeBoardHost({
     ...deps,
+    fileGeneration: () => 0, // one sign-in: the places, this host among them, are made anew at each
     openLink: deps.openLink ?? openTab,
     diagrams: false,
     file: (record, sha256) => ({ ok: true, url: deps.copy.bytesUrl(deps.machine, STORE_KINDS.task, record, sha256), release: () => {} }),
+    bytes: (record, sha256, signal) => client.fileBytes(deps.machine, sha256, { kind: STORE_KINDS.task, record }, undefined, signal),
+    save: saveBytes,
     log: deps.log ?? warn,
   });
 }

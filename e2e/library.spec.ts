@@ -154,8 +154,11 @@ function rewindIndexTo9(path: string): void {
       for (const migration of MIGRATIONS.filter((m) => m.version <= 9)) template.exec(migration.sql);
       // the opener makes every ADDED_TABLES entry at any version, with its indexes (P5 O8 M7b), which a rewind leaves in place as the build before keeps them
       for (const added of ADDED_TABLES) template.exec(added.sql);
-      // and then adds every ADDED_COLUMNS entry, some of them to those tables (P5 O7 M4), so a version-9 index this build opened has them
-      for (const added of ADDED_COLUMNS) template.exec(`ALTER TABLE ${added.table} ADD COLUMN ${added.column} ${added.definition}`);
+      // Only tables that survive the rewind keep their added columns. For example, session_text_chunks starts at v12.
+      const present = template.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+      for (const { table, column, definition } of ADDED_COLUMNS) {
+        if (present.get(table)) template.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
       template.exec('PRAGMA user_version = 9');
       expect(schemaOf(db), 'the rewound index is a version-9 index').toEqual(schemaOf(template));
     } finally {

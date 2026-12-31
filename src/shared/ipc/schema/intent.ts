@@ -103,10 +103,10 @@ export type Remaining = z.infer<typeof RemainingSchema>;
 export const commands = {
   // The press. `files`: some of it goes up by itself first, over operations of its own that outlast a short loss. `draft` is the version these words are, or are about to be, stored under: named here before that save goes
   // (`stored`: it was answered). A press of a version that already has a record joins it: its `id` is the answer, and the
-  // window sends nothing (`joined`).
+  // window sends nothing (`joined`). A refusal at the press travels with the answer: intent.changed can arrive later.
   'intent.begin': {
     input: z.strictObject({ id: IdSchema, to: z.string().min(1), pressedAt: z.number(), conversation: z.string().nullable(), draft: z.string().nullable(), stored: z.boolean(), after: z.boolean(), files: z.boolean(), rows: RowsSchema, ...WordsShape }),
-    output: z.strictObject({ id: IdSchema, joined: z.boolean(), press: z.number().int() }),
+    output: z.strictObject({ id: IdSchema, joined: z.boolean(), press: z.number().int(), refused: z.string().optional() }),
     owner: 'main',
   },
   // Something of it goes into the session before its text does (a file to a terminal of this Mac): written down first, and

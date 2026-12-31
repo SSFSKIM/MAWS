@@ -29,6 +29,7 @@ import type { PortTarget, RemotePortHandle } from './client-port';
 import type { MachineParts } from './machine-parts';
 import type { MachineRenew } from './machine-renew';
 import { lazyRegistry } from './projects-seam';
+import type { HostedPage } from './sheet-page/hosted';
 import type { LazySpine } from './spine-seam';
 
 export const ENDPOINT_STOP_MS = 2_500;
@@ -143,6 +144,9 @@ export interface EndpointModule {
   // its policy stands when asked, refuses a session started from another machine in `mode`, which the daemon hands the
   // session service. Absent from a module that has none: every mode is refused
   aboveCeiling?(mode: string): boolean;
+  // Where the hosted page shows this machine's tasks or questions, read at each heartbeat of the page server's registrations
+  // (sheet-page/serve.ts); null where it shows none. Absent from a module that has none (a test's): none
+  hostedPage?(kind: 'task' | 'question'): HostedPage | null;
   /** On an enrolled Mac only: sminos's standing, not a grant of remote access. */
   historyEnded?(conversation: string): Promise<boolean>;
 }
@@ -204,6 +208,11 @@ export class LazyEndpoint implements EndpointModule {
    */
   aboveCeiling(mode: string): boolean {
     return this.#module?.aboveCeiling?.(mode) ?? true;
+  }
+
+  /** The loaded module's hosted page; unloaded, nothing is enrolled here or it is not started yet, and there is none. */
+  hostedPage(kind: 'task' | 'question'): HostedPage | null {
+    return this.#module?.hostedPage?.(kind) ?? null;
   }
 
   constructor(build: string, load: () => Promise<Loaded>, extras: EndpointExtras = {}) {

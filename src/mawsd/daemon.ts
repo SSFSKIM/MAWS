@@ -536,6 +536,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     board: boardOf({ ensure: (reason) => spine.ensure(reason) }), // the Task Board's B2 M2 (§9), beside the sheets
     messages: messagesOf({ ensure: (reason) => spine.ensure(reason) }, () => appPresent()), // the Messages page, beside them
     asks: asksOf({ ensure: (reason) => spine.ensure(reason) }), // the questions asked with the tool before the sheet
+    hosted: (kind) => endpoint?.hostedPage?.(kind) ?? null, // the hosted page, which the registrations name while this Mac syncs
     discovery: () => wakeForDiscovery('session.list', false, Date.now()),
     onEvent: (listener) => services.onEvent(listener),
     hold: (reason, standing) => services.hold(reason, standing),

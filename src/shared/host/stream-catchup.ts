@@ -533,7 +533,7 @@ export class SessionStreams {
         now = true;
       } else {
         // From the launch's first event; one whose start is gone from the journal is `missing`, not a snapshot.
-        const page = await this.#events(stream, null);
+        const page = await this.#events(stream, 0);
         if (gen !== stream.gen) return;
         if (page === undefined) return this.#fail(stream);
         if (!this.#gapless(page)) mode = 'missing';
@@ -1162,7 +1162,7 @@ export class SessionStreams {
       }
       if (stream.basis.build !== null) return void this.#open(stream, 'missing');
     }
-    const page = await this.#events(stream, start ? null : pastRow ? from.seq : from.seq - 1);
+    const page = await this.#events(stream, start ? 0 : pastRow ? from.seq : from.seq - 1);
     if (gen !== stream.gen) return;
     stream.reading = false;
     if (page === undefined) return this.#fail(stream);
@@ -1236,7 +1236,8 @@ export class SessionStreams {
     return out;
   }
 
-  async #events(stream: Stream, afterSeq: number | null): Promise<Page | undefined> {
+  // Journal rows start at one. Null would also ask for the disk history before this launch, which need not be bound yet.
+  async #events(stream: Stream, afterSeq: number): Promise<Page | undefined> {
     let response;
     try {
       response = await this.#options.read('session.events', { appSessionId: stream.app, afterSeq, limit: PAGE_EVENTS });

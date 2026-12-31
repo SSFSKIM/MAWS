@@ -21,6 +21,7 @@ export type CopiedBoard = {
   stubs: BoardStub[]; // `blocking` where the record's envelope carries a notice (S13)
   unread: number; // records that are neither a task this build reads nor a stub: left out, and counted
   takesFiles?: boolean;
+  takesDismiss?: boolean; // the machine reads a dismissal as a press, by every record it sent
   wakesMaws: boolean; // the records' `wakesMaws`, one for the machine as of its sync; false where none says
   card(task: string): { task: BoardTask; seq: number; set?: number; files: boolean; links: boolean } | { stub: BoardStub } | 'none';
 };
@@ -50,6 +51,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
   const stubs: BoardStub[] = [];
   let unread = 0;
   let takesFiles = status.set !== null && status.set >= SET_PRESSED;
+  let takesDismiss = setTakesDismiss(status.set ?? undefined);
   let wakesMaws: boolean | null = null;
   for (const { envelope, body } of records) {
     if (isStoreStub(body)) {
@@ -63,6 +65,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
     }
     tasks.push(carried(read.data, envelope.bytes));
     takesFiles &&= (body as TaskBody).takesFiles === true;
+    takesDismiss &&= (body as TaskBody).takesDismiss === true;
     wakesMaws ??= (body as TaskBody).wakesMaws;
   }
   const set = status.set ?? undefined;
@@ -82,6 +85,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
     stubs,
     unread,
     ...(takesFiles && tasks.length > 0 && { takesFiles: true }),
+    ...(takesDismiss && tasks.length > 0 && { takesDismiss: true }),
     wakesMaws: wakesMaws ?? false,
     card(id) {
       const stub = stubs.find((entry) => entry.id === id);

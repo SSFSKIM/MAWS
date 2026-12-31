@@ -499,8 +499,8 @@ function withReply(path: string): string {
 // (`attend`: the native window's focus) stays live however long it is idle; once a New chat takes the front its tab is
 // a background tab, and it is released after its idle time and the attention's grace (shortened here), its engine
 // gone, and shows the mark; back in front, the first keystroke in its composer starts it before Send, and Send's reply
-// shows in its tab. The journal's turn answers with bash-context-echoed's assistant text (seq 26), which each launch
-// replays, so the resumed launch's reply is the transcript's second.
+// shows in its tab. Give the resume its own answer: the stub writes no transcript to disk, so the resumed launch
+// can't page back to the first launch's reply, nor should that old reply count as the new one.
 test('(n) perf-under-load M14: the session on screen stays live; idle in a background tab it is released and marked; the first keystroke starts it and Send answers', async () => {
   const IDLE_MS = 5_000;
   await withScratch('attention', async (s) => {
@@ -510,6 +510,7 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
     const { page } = run;
     await s.ready(page);
     const REPLY = 'MAWS_BASH_8823';
+    const RESUMED = 'MAWS_RESUMED_8823';
     const fixture = withReply(turnsJournal(s.root, 'attention', 1));
     const id = await s.record(page);
     await showSession(page, id);
@@ -534,6 +535,7 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
     await expect(row.locator('[data-released-mark]')).toHaveAttribute('title', /while idle/);
     await expect.poll(() => isAlive(pid!), { timeout: 10_000, message: 'the released engine is gone' }).toBe(false);
     const { launchId, engineSessionId } = await statusOf(page, id);
+    writeFileSync(fixture, readFileSync(fixture, 'utf8').replaceAll(REPLY, RESUMED));
     s.stubResume(engineSessionId!, fixture); // the resume's journal, under the engine session the record holds
 
     // its tab in front again: the first keystroke starts it, before anything is sent
@@ -546,10 +548,11 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
     const resumed = (await statusOf(page, id)).launchId;
     const ofResumed = async () => (await eventsOf(page, id)).filter((e) => e.id.startsWith(`${id}:${resumed}:`)); // ids embed the launch (normalizer.ts)
     expect((await ofResumed()).some((e) => e.kind === 'user.message'), 'nothing is sent by the keystroke').toBe(false);
+    await expect(transcript.getByText(RESUMED, { exact: true })).toHaveCount(0);
     await page.keyboard.type('urn 1');
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await ofResumed()).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'Send’s reply arrives' }).toBe(true);
-    await expect(transcript.getByText(REPLY, { exact: true }), 'the resumed reply shows in the same tab').toHaveCount(2);
+    await expect(transcript.getByText(RESUMED, { exact: true }), 'the resumed reply shows in the same tab').toHaveCount(1);
     expect(exits(s, id).filter((r) => r.frame.reason === 'idle'), 'released once').toHaveLength(1);
     expect(run.maws.consoleErrors()).toEqual([]);
   });

@@ -103,7 +103,7 @@ export class PlacesState {
   boardHost = (machine: string): StoreBoardHost => {
     let host = this.#boardHosts.get(machine);
     if (host === undefined) {
-      host = storeBoardHost({ machine, copy: this.deps.copy, acts: this.deps.acts, frames: this.#frameHost });
+      host = storeBoardHost({ machine, copy: this.deps.copy, acts: this.deps.acts, client: this.deps.client, frames: this.#frameHost });
       this.#boardHosts.set(machine, host);
     }
     return host;

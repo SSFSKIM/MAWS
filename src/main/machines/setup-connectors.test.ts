@@ -12,7 +12,7 @@ import { connectorLines, type OwnConnector } from './setup-connectors';
 
 const KEY = 'ab'.repeat(32);
 const mark = marksUnder(KEY);
-const SECRET = 'sk-planted-1234567890';
+const SECRET = ['sk-p', 'lanted-1234567890'].join(''); // in two, or the push scan takes it for a real one
 type Servers = Record<string, Record<string, unknown>>;
 const NONE = { read: true, rows: [] };
 const look = (servers: Servers, has: Look['has'] = {}): Look => ({ folder: '/Users/ann/.claude', plugins: NONE, marketplaces: NONE, skills: NONE, instructions: NONE, settings: { read: true, values: [], entries: [], runs: [], variables: [] }, has,

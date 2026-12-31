@@ -16,8 +16,8 @@ const m = (s: number, text: string) => line(s, `[machines] ${REF}: ${text}`);
 
 // launch at 0 s, the subscriptions answered at 5 s, the stall at 10 s, the inject at 80 s, the restore at 82 s (the hub's at 84 s
 // on the direct launch); ids s1/s2 the streams, c1/c2 the checkout feeds, at/ar/sh the machine's feeds
-const IDS: Record<string, string> = { 'session B:app-1': 's1', 'session B:app-2': 's2', 'feed checkout B:app-1': 'c1', 'feed checkout B:app-2': 'c2', 'feed attention': 'at', 'feed artifacts': 'ar', 'feed sheet': 'sh' };
-const FEEDS = ['feed checkout B:app-1', 'feed checkout B:app-2', 'feed attention', 'feed artifacts', 'feed sheet'];
+const IDS: Record<string, string> = { 'session B:app-1': 's1', 'session B:app-2': 's2', 'feed checkout B:app-1': 'c1', 'feed checkout B:app-2': 'c2', 'feed attention': 'at', 'feed artifacts': 'ar', 'feed sheet': 'sh', 'feed machine': 'ma', 'feed summaries': 'su' };
+const FEEDS = ['feed checkout B:app-1', 'feed checkout B:app-2', 'feed attention', 'feed artifacts', 'feed sheet', 'feed machine', 'feed summaries'];
 function passing(carrier: 'direct' | 'relay'): WakeInput {
   const restored = 82;
   const hub = carrier === 'direct' ? 84 : restored;

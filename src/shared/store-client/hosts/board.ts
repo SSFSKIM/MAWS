@@ -8,14 +8,16 @@
 // a link and a file open, and whether a diagram draws.
 import { STORE_KINDS, type Hex64, type PressLine, type StoreRead } from 'org-protocol';
 import { checkAttached, inTurn, STAGE_LET_GO } from '@shared/attached-files/stage';
-import type { AttachedFileLoad } from '@shared/attached-files/host';
+import type { AttachedFileLoad, LinkedCopyLoad } from '@shared/attached-files/host';
 import type { AttachedKind } from '@shared/attached-files/kinds';
+import { linkedBoundOf, linkedKindOf } from '@shared/attached-files/linked';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { boardOfCopy, type CopiedBoard } from '@shared/task-board/copied';
 import { BoardActLineSchema, setNamesDeferral, setTakesDismiss, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
 import type { PartCopy, StorePress } from '@shared/store-host/host';
 import { TASK_PRESS_ACTS } from '@shared/task-store/acts';
 import type { StoreBoardHost } from '../../../renderer/src/task-board/host';
+import { StoreRefused } from '../client';
 import type { StoreCopy } from '../copy';
 import { refusalWords, type Pressing } from '../press';
 import { partCopyOf, unitPresses, type MachineStanding } from '../parts';
@@ -46,6 +48,10 @@ export type BoardHostDeps = {
   diagrams: boolean;
   /** The bytes a record's envelope names, at an address of the surface's own making. */
   file: (record: string, sha256: Hex64, kind: AttachedKind, signal: AbortSignal) => AttachedFileLoad | Promise<AttachedFileLoad>;
+  /** The bytes a record's envelope names, read whole: how a linked copy of text or of another kind opens on a surface that
+   *  reads one, with `save`, its way to save one as a download. A surface without them opens none (K63). */
+  bytes?: (record: string, sha256: Hex64, signal: AbortSignal) => Promise<Uint8Array>;
+  save?: (name: string, bytes: Uint8Array) => void;
   log: (line: string, error?: unknown) => void;
 };
 
@@ -81,6 +87,16 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
     }
   });
 
+  const readBytes = deps.bytes;
+  /** The record whose envelope names `id`, and what it says of it. */
+  const namedBy = (id: string) => {
+    for (const { envelope } of records()) {
+      const named = envelope.bytes.find((b) => b.sha256 === id);
+      if (named !== undefined) return { record: envelope.id, named };
+    }
+    return null;
+  };
+
   return {
     newKey: () => crypto.randomUUID(),
     current: (task) => {
@@ -97,17 +113,30 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
       return takesAct('defer', setNamesDeferral); // H8's T7: a press waits, so it names the deferral its card showed
     },
     get takesDismiss() {
-      return takesAct('dismiss', setTakesDismiss);
+      return takesAct('dismiss', setTakesDismiss) && copied().takesDismiss === true; // the set alone is an older MAWS's too, which refuses the press
     },
     get takesFiles() { return takesFiles(); },
     markdown: { diagrams: deps.diagrams },
     openLink: deps.openLink,
     async file(id, kind, signal) {
-      const record = records().find((r) => r.envelope.bytes.some((b) => b.sha256 === id));
-      const named = record?.envelope.bytes.find((b) => b.sha256 === id);
-      if (record === undefined || named === undefined || named.type !== kind) return { ok: false, why: 'gone' };
-      return deps.file(record.envelope.id, id, kind, signal);
+      const at = namedBy(id);
+      if (at === null || at.named.type !== kind) return { ok: false, why: 'gone' };
+      return deps.file(at.record, id, kind, signal);
     },
+    ...(readBytes !== undefined && {
+      async linked(id: string, signal: AbortSignal): Promise<LinkedCopyLoad> {
+        const at = namedBy(id);
+        if (at === null) return { ok: false, why: 'gone' };
+        try {
+          const bytes = await readBytes(at.record, id, signal);
+          const kind = linkedKindOf(bytes); // never the record's word, nor the route's (N19)
+          return bytes.length > linkedBoundOf(kind) ? { ok: false, why: 'gone' } : { ok: true, kind, bytes };
+        } catch (error) {
+          return { ok: false, why: error instanceof StoreRefused && error.error === 'not-found' ? 'gone' : 'failed' };
+        }
+      },
+    }),
+    ...(deps.save !== undefined && { save: deps.save }),
     admit() {
       const chosen = deps.fileGeneration?.();
       return () => chosen === deps.fileGeneration?.() && canStage();

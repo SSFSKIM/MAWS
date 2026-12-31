@@ -164,6 +164,14 @@ describe('the door’s step (T7)', () => {
     expect(w.source.handed).toHaveLength(2);
   });
 
+  it('hands over a dismissal as it was signed, with the hub’s time alone beside it', async () => {
+    const w = kindWorld();
+    w.source.door = 12;
+    const line = lineOf('dismiss', 't1', { revision: 1, text: 'merged already' });
+    expect(await through(w, pressOf(line))).toMatchObject({ is: 'receipt', receipt: { act: 'dismiss' } });
+    expect(w.source.handed.map((text) => JSON.parse(text) as unknown)).toEqual([{ ...line, press: { at: RECORDED } }]);
+  });
+
   it('waits board-moved where the store’s file moved after the press was admitted, handing nothing; admitted again, the new read answers', async () => {
     const w = kindWorld();
     const press = pressOf(lineOf('done'));

@@ -83,6 +83,9 @@ export interface ForwardedTabs {
   outside(tab: BrowserTab, url: string): Promise<{ url: string } | { refused: string }>;
 }
 
+// Both hooks see internal URLs too. Only requests this rule tracks have a current id at the headers stage.
+const NETWORK = /^(?:https?|wss?):/i;
+
 /** A socket's address as its page's is read: `ws:` as `http:`. */
 const asPage = (url: string): string => url.replace(/^ws(s?):/i, 'http$1:');
 const withoutHash = (url: string) => url.split('#', 1)[0]!;
@@ -387,7 +390,7 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
     elsewhere,
     rule(details, partition) {
       const { url, resourceType, webContents } = details;
-      if (!/^(?:https?|wss?):/i.test(url)) return undefined;
+      if (!NETWORK.test(url)) return undefined;
       if (!webContents) return tabless(details, partition);
       const entry = store.entryOf(webContents);
       if (entry === undefined) return storages.isMachines(partition) && isLoopbackLink(asPage(url)) ? { cancel: true } : undefined;
@@ -398,6 +401,7 @@ export function forwardedTabs({ store, forwards, storages, local, log, now = Dat
       return machine === null || shows(entry, machine);
     },
     sent({ id, url, method, requestHeaders, webContents }, cookies) {
+      if (!NETWORK.test(url)) return undefined;
       const entry = webContents ? store.entryOf(webContents) : undefined;
       if (entry && requests.get(entry) !== id) return { cancel: true }; // the tab has gone on since
       const form = entry && forms.get(entry);
