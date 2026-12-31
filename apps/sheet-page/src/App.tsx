@@ -23,10 +23,9 @@ import { pageBoardHost } from './board/host';
 import { createBoardStore, wakesMawsOf } from './board/store';
 import { createChunkGate, installChunkGate } from './chunk-gate';
 import { PAGE } from './copy';
-import { readPairing, writePairing, type StoredPairing } from './credential';
+import { readPairing, STORAGE_PREFIX, writePairing, type StoredPairing } from './credential';
 import { Frame } from './frame/Frame';
 import { connect, type Connection, type Live } from './live';
-import { useOutline } from './outline/state';
 import { pageLive } from './page-live';
 import { PairingScreen } from './pairing/PairingScreen';
 import { pathOf, placeOf, type Place } from './route';
@@ -40,6 +39,9 @@ import { pairingStored, unpairScreen, type Unpaired } from './unpair';
 // away could never be had again without a reload. Loading it with the page also means an open tab loads no code of its
 // own after the page's load but the Markdown stack's own lazy parts (a highlighter's language, a diagram's renderer).
 import Workspace from './views/Workspace';
+import { useOutline } from '../../../src/renderer/src/sheet';
+
+const OUTLINE_KEY = `${STORAGE_PREFIX}outline`; // whether the outline stands open on a wide window
 
 type Screen = 'waiting' | 'pairing' | 'frame';
 
@@ -105,7 +107,7 @@ export function App() {
   const [connection, setConnection] = useState<{ state: Connection; since: number }>(() => ({ state: 'connecting', since: Date.now() }));
   const [bar, setBar] = useState<{ title: string | null; stopped: boolean; tasks: boolean }>({ title: null, stopped: false, tasks: false });
   const awake = useAwake();
-  const outline = useOutline();
+  const outline = useOutline(OUTLINE_KEY);
   const band = useBand(connection);
 
   useEffect(() => {

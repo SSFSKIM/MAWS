@@ -53,8 +53,8 @@ export interface SheetHost {
   // with its release; made only of bytes whose first bytes are `kind`'s and within its bound, else `gone`. A read
   // `signal` ends, or whose bytes end short, is `failed` and asks for nothing more. Absent: this surface reads no file.
   file?(session: string, file: { sha256: string; kind: AttachedKind }, signal: AbortSignal): Promise<AttachedFileLoad>;
-  // C11: the session's previous questions, which only a surface of the machine that holds the record has. Absent: the
-  // sheet draws no line for them (another machine's sheet, the hosted page, the phone)
+  // C11: the session's previous questions, had by a surface of the machine that holds the record, and by the hosted page
+  // for as long as the hub keeps them. Absent: the sheet draws no line for them (another machine's sheet, the phone)
   history?: SheetHistory;
 }
 
@@ -63,6 +63,7 @@ export interface SheetHistory {
   list(session: string): Promise<SheetClosedLine[] | null>; // the one closed last first; null: not read now
   question(session: string, id: string): Promise<SheetClosedQuestion | null>; // as it stood when it closed; null: not read now
   body(session: string, id: string, ref: string): Promise<RemoteSheetBody>; // a text or an image that question captured, by its hash
+  mac?: string; // the machine that has the whole of a question the hub had no room for
   // the same picture as `SheetHost.file` answers one, where the surface reads files; a recording is never asked for
   file?(session: string, id: string, file: { sha256: string; kind: AttachedKind }, signal: AbortSignal): Promise<AttachedFileLoad>;
 }
@@ -71,7 +72,7 @@ export interface SheetHistory {
 // surface that draws a machine's sheets from a store's copy has no door that answers a put; the hub records a press, and
 // each line's verdict comes with the copy. So its host is this one, the door's without `send`, and the components tell
 // the two by `'press' in host`. What each member holds to on a store's host is that document's table under "The sheet".
-export interface StoreSheetHost extends Omit<SheetHost, 'send' | 'history'>, PressHost {
+export interface StoreSheetHost extends Omit<SheetHost, 'send'>, PressHost {
   /** One Send: one press of these lines, which the door appends together. `session` is the record's storage session;
    *  `shown` is what the sheet drew, and every bound the press signs is read from it (S16). It resolves for every
    *  outcome of a Send that left the page: a Send whose arrival is not known is `unknown` with its key, which only

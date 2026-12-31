@@ -36,6 +36,10 @@ export const SHEET_WORDS = {
     unread: 'The previous questions could not be read.',
     unreadOne: 'This question could not be read.',
     again: 'Try again', // beside either
+    // The hosted page (docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, section 3): the hub keeps them 14 days
+    cut: (mac: string) => `The whole question is on ${mac}.`, // one too large for the hub, under its start
+    older: (mac: string) => `Older ones are on ${mac}.`,
+    allOlder: (mac: string) => `Earlier questions are shown on ${mac}.`,
   },
   // A question asked with the tool before the sheet (docs/doperpowers/specs/2026-12-25-other-questions-design.md)
   ask: {
@@ -102,6 +106,7 @@ export const SHEET_WORDS = {
     close: 'Close', // the full size's close button
     play: (name: string) => `Play ${name}`, // a video's tile, its accessible name
     size: (bytes: number) => sizeOf(bytes),
+    watchOn: (mac: string) => `Watch this recording on ${mac}.`,
   },
   video: 'video', // a video's row, where a text's says its lines
   // The question sheet's C6.1 (the composite's §4, Y2): a body, a question or an outcome a remote view could not send to
@@ -117,6 +122,13 @@ export const SHEET_WORDS = {
   conflictGone: 'The queued answer you were editing is no longer there.',
   keepMine: 'Keep mine',
   discardMine: 'Discard mine',
+  // The outline (C4's F9): a sheet's open questions at a glance, beside it
+  outline: {
+    name: 'Questions', // this child's own: the panel's accessible name, never drawn
+    count: (n: number) => `${n} ${n === 1 ? 'question' : 'questions'}`, // "8 questions", "1 question"
+    drafted: (n: number) => `${n} drafted`, // after the count: "8 questions · 3 drafted"
+    queued: 'queued', // before a stopped session's queued answer
+  },
   // The overview of a machine's sheets (C4's `/`)
   overview: {
     running: 'Running',

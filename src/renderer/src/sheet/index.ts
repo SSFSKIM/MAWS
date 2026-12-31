@@ -8,6 +8,8 @@ export { OutcomeCard, type OutcomeCardProps } from './OutcomeCard';
 export { SessionSheet, type DoorSessionSheetProps, type SessionSheetProps, type StoreSessionSheetProps } from './SessionSheet';
 export { SheetKeysHint, useSheetKeys, type SheetRound } from './keys';
 export { countsOf, listed, SheetOverview, type SheetOverviewProps } from './SheetOverview';
+export { SheetOutline, type SheetOutlineProps } from './outline/SheetOutline';
+export { useChosenLine, useOutline, type Outline } from './outline/state';
 export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
 export { SheetStubView, type SheetStubViewProps } from './SheetStubView'; // the hosted store's H7: a sheet too large to send, in the sheet's place
 export { CopyAge, type CopyAgeProps } from './CopyAge'; // KS3's line, the Task Board's too

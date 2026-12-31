@@ -39,7 +39,7 @@
 // link never confirmed is offered again here as one press of the same lines, where the copy holds what they answer, and
 // a Take back of that press also withdraws each line tried over the link. Once the sheet is the link's again, what still
 // stands at the hub is drawn on its card (`carried`), with Send again over the link under the same keys.
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
@@ -95,6 +95,8 @@ export interface StoreSessionSheetProps extends SheetProps {
   presses?: readonly StorePress<SheetLine>[]; // the presses the host holds of this record, whoever made them (S4)
   settling?: ReadonlyMap<string, 'applied' | 'other'>; // by question id: a verdict the copy does not show yet (KS11)
   beside?: readonly { id: string; line: string }[]; // H8: the questions that wait which the copy does not hold, each with its line: no answer to one can be sent from here
+  recordings?: ReadonlySet<string>; // the open questions' recordings the store holds, by their hashes: another says to watch it on the machine; absent: not known here
+  previous?: { ids: ReadonlySet<string>; older: boolean }; // the closed questions the store holds of this record, and whether its Mac has more of them; absent: not known here
   sheetHref?: (session: string) => string; // the address of another sheet of the machine, by its id (S18): a note's link to the session a conversation moved on to; absent: no link
 }
 
@@ -121,6 +123,9 @@ export function SessionSheet(props: SessionSheetProps) {
   const copy = stored?.copy;
   const settling = stored?.settling ?? NONE_SETTLING;
   const sheetHref = stored?.sheetHref;
+  const recorded = stored?.recordings;
+  const macName = machine?.name ?? null;
+  const recordings = useMemo(() => (recorded === undefined || macName === null ? undefined : { held: recorded, mac: macName }), [recorded, macName]);
   const root = useRef<HTMLElement>(null);
   const store = stored?.host ?? null;
   const door = stored === null ? (host as SheetHost) : null;
@@ -290,7 +295,10 @@ export function SessionSheet(props: SessionSheetProps) {
   const hiddenRows = inline ? model.hidden.filter((hidden) => sentHere(hidden.key)) : model.hidden;
   const pending = inline ? [] : model.pending;
   const withdrawn = inline ? [] : movedAway(model.closed); // C8: the questions a fallback withdrew, which the sheet keeps saying
-  const previous = !compact && !inline && door?.history !== undefined && previousOf(model).size > 0; // C11: never in place, where the sheet is what waits
+  // C11: never in place, where the sheet is what waits
+  const closedHere = compact || inline || host.history === undefined ? null : previousOf(model, stored?.previous?.ids);
+  const previous = closedHere !== null && closedHere.size > 0;
+  const older = closedHere !== null && stored?.previous?.older === true ? mac : null;
   const beside = stored?.beside ?? [];
   const nothing = beside.length === 0 && open.length === 0 && pending.length === 0 && hiddenRows.length === 0 && withdrawn.length === 0;
 
@@ -389,6 +397,7 @@ export function SessionSheet(props: SessionSheetProps) {
               live={live}
               tooLarge={tooLarge.questions.has(question.id)}
               inView={inView}
+              recordings={recordings}
               queuedHere={question.queued !== undefined && memory.acts.some((act) => act.key === question.queued?.key)}
               onDraft={(update) => draft(question, update)}
               onDismiss={() => dismiss(question)}
@@ -437,8 +446,9 @@ export function SessionSheet(props: SessionSheetProps) {
           ))}
         </div>
       )}
-      {!compact && !inline && host.elsewhereName && <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">Earlier questions are shown on {host.elsewhereName}.</p>}
-      {previous && <PreviousQuestions model={model} host={door!} inView={inView} />}
+      {!compact && !inline && host.elsewhereName && <p className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{SHEET_WORDS.previous.allOlder(host.elsewhereName)}</p>}
+      {!previous && older !== null && <p data-sheet-older="" className="m-0 px-3 py-2 text-ui-sm text-fg-muted">{SHEET_WORDS.previous.allOlder(older)}</p>}
+      {previous && <PreviousQuestions previous={closedHere!} older={older} model={model} host={host} inView={inView} />}
     </>
   );
 

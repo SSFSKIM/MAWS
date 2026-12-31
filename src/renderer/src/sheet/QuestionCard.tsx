@@ -38,6 +38,7 @@ import { CardButton } from '../request-card/controls';
 import { CARD, CardHead, CardTitle, fromOf, InlineHead, OptionPreviews, OptionText, QueuedAnswer, QUIET, ROW, ROW_PRESS, Upload, useCardSource, type OptionHover } from './card-parts';
 import { SHEET_WORDS } from './copy';
 import type { DraftPicture, SheetHost } from './host';
+import type { StoreRecordings } from './files';
 import { Chevron } from './icons';
 import { standsOver, type CardPress } from './press-words';
 
@@ -47,13 +48,14 @@ export interface QuestionCardProps {
   draft: QuestionDraft | undefined;
   mark: 'none' | 'updated' | 'stale';
   busy: boolean; // an act of this surface on this question is in flight
-  host: Pick<SheetHost, 'body' | 'saveImage' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame' | 'file' | 'elsewhereName'>; // what both a door's and a store's host give (a store's gives no `file`: E8)
+  host: Pick<SheetHost, 'body' | 'saveImage' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame' | 'file' | 'elsewhereName'>; // what both a door's and a store's host give
   density?: 'full' | 'compact' | 'inline'; // compact: folded to its row line until chosen; inline: whole, under its question alone, in a box of the surface's own
   aside?: ReactNode; // inline: what the surface says of the card at its head's end
   foot?: ReactNode; // inline: the sheet's Send, on the line of this card's Dismiss
   queuedHere?: boolean; // the queued answer on the question is one this surface sent: a compact card mounted over it starts open
   live?: boolean | null; // whether a process holds the session (its summary's `live`); absent or null: not known. A queued answer reads stopped only when false
   tooLarge?: boolean; // a remote view's stub: its header and the sentence, nothing to act on
+  recordings?: StoreRecordings; // a store's: which recordings it holds; absent: the host's `file` alone says
   press?: CardPress; // H7: what a store's press draws (KS6, KS11): over the answer, or as the copy's queued answer in its words; absent: none
   takes?: boolean; // H7 (S14): false where the part takes no press: no Dismiss, Take back or paste. Absent: takes
   // C9's E11: false while the surface stays mounted out of view (a page over the side column, the column collapsed); an
@@ -126,7 +128,7 @@ function useRootRing(onRootFocus?: () => void) {
   };
 }
 
-export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', aside, foot, queuedHere = false, live = null, tooLarge = false, inView = true, press, takes = true, onDraft, onDismiss, onRetract, onAttach, onAgain }: QuestionCardProps) {
+export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', aside, foot, queuedHere = false, live = null, tooLarge = false, inView = true, recordings, press, takes = true, onDraft, onDismiss, onRetract, onAttach, onAgain }: QuestionCardProps) {
   // compact only. A card mounted over an answer this surface queued starts open (C3 M4's review): a session's
   // row can move to another place once its last question no longer waits, and its sheet mounts again there with the
   // person's answer and Take back in view. Every other card is folded to its line until chosen.
@@ -199,7 +201,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     })();
   };
 
-  const { source, markdown, scoped } = useCardSource({ session, question, host });
+  const { source, markdown, scoped } = useCardSource({ session, question, host, recordings });
 
   const from = fromOf(question.asker);
   const head = <CardHead id={question.id} header={question.header} asker={question.asker} updated={mark !== 'none'} />;

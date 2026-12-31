@@ -26,16 +26,23 @@ export interface SheetFiles {
   generation: string;
   idOf(sha256: string): string;
   plays: boolean;
-  elsewhereName?: string;
+  /** The machine a recording is watched on, where not here. */
+  watchOn(sha256: string): string | null;
 }
-const SheetFilesContext = createContext<SheetFiles>({ generation: '', idOf: (sha256) => sha256, plays: true });
+/** The recordings a store holds of a sheet's open questions, by their hashes; another is watched on `mac`. */
+export interface StoreRecordings {
+  held: ReadonlySet<string>;
+  mac: string;
+}
+const SheetFilesContext = createContext<SheetFiles>({ generation: '', idOf: (sha256) => sha256, plays: true, watchOn: () => null });
 export const SheetFilesProvider = SheetFilesContext.Provider;
 export const useSheetFiles = (): SheetFiles => useContext(SheetFilesContext);
 
 /** What a card's part drawing `file` is given: the host its bytes come through, none for a recording that is gone, and its words. */
 export function useFilePart(file: SheetFile, fileHost: AttachedFileHost | null): { host: AttachedFileHost | null; words: AttachedFileWords } {
-  const { plays, elsewhereName } = useSheetFiles();
-  if (file.kind === 'video' && elsewhereName) return { host: null, words: { ...SHEET_WORDS.files, cannotShow: `Watch this recording on ${elsewhereName}.` } };
+  const { plays, watchOn } = useSheetFiles();
+  const on = file.kind === 'video' && plays ? watchOn(file.sha256) : null;
+  if (on !== null) return { host: null, words: { ...SHEET_WORDS.files, cannotShow: SHEET_WORDS.files.watchOn(on) } };
   return file.kind === 'video' && !plays ? { host: null, words: RECORDING_GONE } : { host: fileHost, words: SHEET_WORDS.files };
 }
 const RECORDING_GONE: AttachedFileWords = { ...SHEET_WORDS.files, cannotShow: SHEET_WORDS.previous.recording };
@@ -67,7 +74,7 @@ function retried(counts: ReadonlyMap<string, number>, hashes: ReadonlySet<string
  * under a new id, so its place draws it afresh (a video's tile pressable again) and every read that succeeded stands.
  * The host is the same object while the surface's `file` and the session are the same, so a render reads nothing again.
  */
-export function useCardFiles(host: Pick<SheetHost, 'file' | 'elsewhereName'>, session: string, grant: string, model: unknown, plays: boolean): { fileHost: AttachedFileHost | null; files: SheetFiles } {
+export function useCardFiles(host: Pick<SheetHost, 'file' | 'elsewhereName'>, session: string, grant: string, model: unknown, plays: boolean, recordings?: StoreRecordings): { fileHost: AttachedFileHost | null; files: SheetFiles } {
   // `epoch` counts the fresh models the card was drawn from under this grant; `failed`, the files whose read failed
   // since the last, each tried again at the next. A read that began before a refresh and fails after it is tried again
   // at once: the refresh that proves the surface back has already come.
@@ -100,6 +107,6 @@ export function useCardFiles(host: Pick<SheetHost, 'file' | 'elsewhereName'>, se
     };
   }, [file, session]);
   const { counts } = now;
-  const files = useMemo((): SheetFiles => ({ generation: grant, idOf: (sha256) => (counts.has(sha256) ? `${sha256}${RETRY}${counts.get(sha256)!}` : sha256), plays, ...(elsewhereName && { elsewhereName }) }), [grant, counts, plays, elsewhereName]);
+  const files = useMemo((): SheetFiles => ({ generation: grant, idOf: (sha256) => (counts.has(sha256) ? `${sha256}${RETRY}${counts.get(sha256)!}` : sha256), plays, watchOn: (sha256) => elsewhereName ?? (recordings === undefined || recordings.held.has(sha256) ? null : recordings.mac) }), [grant, counts, plays, elsewhereName, recordings]);
   return { fileHost, files };
 }

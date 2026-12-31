@@ -119,7 +119,7 @@ function stand(pressed: (places: PlacesState) => void = () => {}) {
 
 function draw(View: typeof TasksPlace, route: Route, at = stand()) {
   render(
-    <ShellContext.Provider value={{ copy: at.copy, places: at.places, go: () => {} }}>
+    <ShellContext.Provider value={{ copy: at.copy, places: at.places, outline: { wide: false, open: false, toggle: () => {}, close: () => {} }, go: () => {} }}>
       <View route={route} />
     </ShellContext.Provider>,
   );

@@ -12,20 +12,32 @@
 // (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md, section 6), and with Messages alone there is no list of
 // places to choose from, wide or narrow.
 import { AlertDialog, DropdownMenu } from 'radix-ui';
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useOutline, type Outline } from '../../../../src/renderer/src/sheet';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
 import { waitingIn } from '../places/counts';
+import { sheetHeadAt, type SheetHead } from '../places/questions/sheets';
 import type { PlacesState } from '../places/state';
 import type { PushController, PushState } from '../push/push';
-import type { LiveCopy } from '@shared/store-client/copy';
+import type { LiveCopy, MachineCopy } from '@shared/store-client/copy';
 import { partCopyOf } from '@shared/store-client/parts';
 import { ShellContext, type ShellReads } from './context';
 import { NOTIFY, SHELL } from './copy';
-import { MenuIcon } from './icons';
+import type { Route } from '../addresses';
+import { MenuIcon, OutlineIcon } from './icons';
 import { PageLink } from './link';
 import { PLACES, placeOf, type Counts, type Place, type RecordContext } from './places';
 import type { Router } from './router';
 import { useWide } from './wide';
+
+/** Whether a sheet's outline stands open on a wide window, kept for this site. */
+const OUTLINE_KEY = 'fleet.outline';
+
+/** The tab's title: what waits where the page is, then its name (the local page's `titleOf`). */
+function tabTitle(place: Place, counts: Counts, head: SheetHead | null): string {
+  const n = head === null ? place.count(counts) : head.open;
+  return `${n > 0 ? `(${n}) ` : ''}${head?.title ?? place.title} · ${SHELL.name}`;
+}
 
 export type ShellProps = { router: Router; copy: LiveCopy; places: PlacesState; push: PushController; email: string; signingOut: boolean; onSignOut(): void };
 
@@ -100,14 +112,26 @@ function Menu({ email, push, signingOut, onSignOut }: Pick<ShellProps, 'email' |
   );
 }
 
-function Bar({ record, copy, children, ...menu }: { record: RecordContext | null; copy: LiveCopy; children?: ReactNode } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
+/** The sheet an address opens, as its bar and its tab name it. */
+function headOf(copy: LiveCopy, machines: readonly MachineCopy[], route: Route): SheetHead | null {
+  const machine = route.at === 'sheet' ? machines.find((m) => m.ref === route.machine) : undefined;
+  return machine === undefined || route.at !== 'sheet' ? null : sheetHeadAt(copy, machine, route.id);
+}
+
+function Bar({ record, head, outline, copy, children, ...menu }: { record: RecordContext | null; head: SheetHead | null; outline: Outline | null; copy: LiveCopy; children?: ReactNode } & Pick<ShellProps, 'email' | 'push' | 'signingOut' | 'onSignOut'>) {
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
-  const here = record === null ? null : 'name' in record.here ? record.here.name : (machines.find((m) => m.ref === (record.here as { machine: string }).machine)?.name ?? record.here.machine);
+  const mac = (ref: string) => machines.find((m) => m.ref === ref)?.name ?? ref;
+  const here = record === null ? null : 'name' in record.here ? record.here.name : mac(record.here.machine);
   return (
     <header
       data-fleet-bar=""
       className="flex h-[calc(var(--toolbar-h)+env(safe-area-inset-top))] flex-none items-center gap-3 border-b border-border bg-bg pt-[env(safe-area-inset-top)] pr-2 pl-[max(1rem,env(safe-area-inset-left))]"
     >
+      {outline !== null && (
+        <NamedGlyph data-outline-toggle="" label={outline.open ? SHELL.hideOutline : SHELL.showOutline} pressed={outline.open} onClick={outline.toggle} className={`${GLYPH_BUTTON} -mr-1 -ml-2`}>
+          <OutlineIcon />
+        </NamedGlyph>
+      )}
       <span className="flex-none font-medium">{SHELL.name}</span>
       <nav aria-label={SHELL.where} className="flex min-w-0 flex-1 items-baseline gap-1.5 whitespace-nowrap text-fg-muted">
         {/* No trail at a place's root (ux-wave): the list of places says which */}
@@ -119,7 +143,17 @@ function Bar({ record, copy, children, ...menu }: { record: RecordContext | null
             <span aria-hidden className="flex-none text-fg-faint">
               /
             </span>
-            <span className="min-w-0 truncate text-fg">{here}</span>
+            {head === null ? (
+              <span className="min-w-0 truncate text-fg">{here}</span>
+            ) : (
+              <>
+                <span data-fleet-title="" className="min-w-0 truncate text-fg">
+                  {head.title}
+                </span>
+                {head.stopped && <span className="flex-none text-ui-sm">{SHELL.stopped}</span>}
+                <span className="flex-none text-ui-sm max-[900px]:hidden">{here}</span>
+              </>
+            )}
           </>
         )}
       </nav>
@@ -222,15 +256,16 @@ function Ask({ push, pressed, onPress, onClose }: { push: PushController; presse
 
 export function Shell(props: ShellProps) {
   const { router, copy, places } = props;
-  const reads: ShellReads = { copy, places, go: router.go };
+  const outline = useOutline(OUTLINE_KEY);
+  const reads: ShellReads = { copy, places, outline, go: router.go };
   return (
     <ShellContext.Provider value={reads}>
-      <Page {...props} />
+      <Page {...props} outline={outline} />
     </ShellContext.Provider>
   );
 }
 
-function Page({ router, copy, places, push, ...menu }: ShellProps) {
+function Page({ router, copy, places, push, outline, ...menu }: ShellProps & { outline: Outline }) {
   const route = useSyncExternalStore(router.subscribe, router.route);
   const wide = useWide();
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
@@ -245,12 +280,17 @@ function Page({ router, copy, places, push, ...menu }: ShellProps) {
   const listed = PLACES.filter((each) => each === place || each.kind === null || machines.some((machine) => machine.store && partCopyOf(machine, each.kind!).on));
   const taskFilter = useSyncExternalStore(places.subscribe, places.taskFilter);
   const record = place.record(route, { taskFilter, projects });
+  const head = headOf(copy, machines, route);
+  const title = tabTitle(place, counts, head);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
   // Shown where something would notify, and gone once a sign-out begins: the notifications it retires are not to be
   // turned on again under it.
   const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && listed.some(({ pushKinds }) => pushKinds.length > 0) && (askPressed || pushState.kind === 'off');
   return (
     <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place.id} className="flex h-full flex-col bg-bg text-ui text-fg">
-      <Bar record={wide && place.beside ? null : record} copy={copy} push={push} {...menu}>
+      <Bar record={wide && place.beside ? null : record} head={head} outline={outline.wide && head !== null && head.open > 0 ? outline : null} copy={copy} push={push} {...menu}>
         {wide && listed.length > 1 && <BarPlaces listed={listed} current={place} counts={counts} />}
       </Bar>
       {down && <Band />}

@@ -2,8 +2,8 @@
 // row the draft as a receipt reads it, a queued answer's receipt after "queued", or the question's line.
 import { describe, expect, it } from 'vitest';
 import type { QuestionDraft } from '@shared/sheet/words';
-import { EMPTY_MEMORY, type SheetMemory } from '../../../../src/renderer/src/sheet';
-import { CLASH, FIXTURE, NOTICES, SEASON, sheetOf } from '../../../../src/renderer/src/sheet/test-support/questions';
+import { EMPTY_MEMORY, type SheetMemory } from '../memory';
+import { CLASH, FIXTURE, NOTICES, SEASON, sheetOf } from '../test-support/questions';
 import { outlineLines } from './lines';
 
 const draft = (picks: string[], text = ''): QuestionDraft => ({ revision: 1, picks, text, images: [] });

@@ -4,8 +4,9 @@
 // receipt or "Dismissed" or "Withdrawn", and when it closed; a line opens in place to the whole card as it stood
 // (./ClosedCard.tsx). A narrow sheet, as in the app's side column, puts the answer under its sentence, so both can be
 // read. The count is the model's; the list is read when it is unfolded and again when the record moves
-// under it, and a question when its line is opened, through the host's `history`, which only a surface of the record's
-// own machine has. A question that still has a card of its own above is left out.
+// under it, and a question when its line is opened, through the host's `history`, which a surface of the record's
+// own machine has. The hosted page has those the hub keeps, and says where the older ones are. A question that still
+// has a card of its own above is left out.
 import { useEffect, useState, type ReactNode } from 'react';
 import { formatClock, formatShortDate } from '@shared/app/date-format';
 import { drawnStart, type SheetClosedLine, type SheetClosedQuestion } from '@shared/sheet/closed';
@@ -22,9 +23,10 @@ const W = SHEET_WORDS.previous;
 const MARK = 'mt-[calc((1lh_-_12px)/2)] self-start'; // the fold's mark, its 12 px centred on the first row
 const LINE = 'flex w-full min-w-0 items-baseline gap-1.5 rounded-sm py-1 text-left text-fg-muted outline-accent hover:text-fg focus-visible:outline-2';
 
-/** The closed questions the sheet draws no card of: all but one whose outcome waits to be delivered and one a move withdrew. */
-export function previousOf(model: Pick<SheetModel, 'closed' | 'pending'>): ReadonlySet<string> {
-  const previous = new Set(Object.keys(model.closed));
+/** The closed questions the sheet draws no card of (`closed`: the ids, where not the model's own to say): all but one whose outcome waits to be delivered and one a move withdrew. */
+export function previousOf(model: Pick<SheetModel, 'open' | 'closed' | 'pending'>, closed: Iterable<string> = Object.keys(model.closed)): ReadonlySet<string> {
+  const previous = new Set(closed);
+  for (const question of model.open) previous.delete(question.id);
   for (const outcome of model.pending) previous.delete(outcome.id);
   for (const [id] of movedAway(model.closed)) previous.delete(id);
   return previous;
@@ -32,10 +34,9 @@ export function previousOf(model: Pick<SheetModel, 'closed' | 'pending'>): Reado
 
 type Surface = { model: SheetModel; host: ClosedCardHost; history: SheetHistory; inView: boolean };
 
-export function PreviousQuestions({ model, host, inView }: { model: SheetModel; host: ClosedCardHost & { history?: SheetHistory }; inView: boolean }) {
+export function PreviousQuestions({ previous, older = null, model, host, inView }: { previous: ReadonlySet<string>; older?: string | null /* the Mac that has more of them */; model: SheetModel; host: ClosedCardHost & { history?: SheetHistory }; inView: boolean }) {
   const [open, setOpen] = useState(false);
   const { history } = host;
-  const previous = previousOf(model);
   if (history === undefined || previous.size === 0) return null;
   return (
     <section data-sheet-previous="" className="flex min-w-0 shrink-0 flex-col gap-1 px-3 pb-3">
@@ -44,6 +45,7 @@ export function PreviousQuestions({ model, host, inView }: { model: SheetModel; 
         <span className="tabular-nums">{W.line(previous.size)}</span>
       </button>
       {open && <Previous previous={previous} model={model} host={host} history={history} inView={inView} />}
+      {open && older !== null && <Muted>{W.older(older)}</Muted>}
     </section>
   );
 }
@@ -56,6 +58,7 @@ function Previous({ previous, ...surface }: Surface & { previous: ReadonlySet<st
   const [lines, setLines] = useState<readonly SheetClosedLine[] | null>(null);
   const [unread, setUnread] = useState(false);
   const [asked, setAsked] = useState(0); // how many times the person asked again
+  const ids = [...previous].join(); // one that closes moves the list, on a surface whose model does not list it
   useEffect(() => {
     let live = true;
     const land = (read: readonly SheetClosedLine[] | null) => {
@@ -67,7 +70,7 @@ function Previous({ previous, ...surface }: Surface & { previous: ReadonlySet<st
     return () => {
       live = false;
     };
-  }, [history, session, seq, asked]);
+  }, [history, session, seq, ids, asked]);
   return (
     <>
       {unread && <Unread words={W.unread} onAgain={() => setAsked((n) => n + 1)} />}

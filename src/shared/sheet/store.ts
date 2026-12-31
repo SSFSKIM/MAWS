@@ -431,8 +431,12 @@ const IMAGE_BODY_TYPES: ReadonlySet<string> = new Set(SheetImageTypeSchema.optio
  */
 export function bodyOfBytes(reference: SheetReference, bytes: Uint8Array): SheetBody {
   if (reference.kind === 'text') return { kind: 'text', text: new TextDecoder().decode(bytes) };
-  if (!IMAGE_BODY_TYPES.has(reference.mediaType)) return { kind: 'gone' };
+  return IMAGE_BODY_TYPES.has(reference.mediaType) ? imageBody(reference.mediaType as SheetImageType, bytes) : { kind: 'gone' };
+}
+
+/** A picture's bytes as the viewer takes them. */
+export function imageBody(mediaType: SheetImageType, bytes: Uint8Array): SheetBody {
   let binary = '';
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return { kind: 'image', mediaType: reference.mediaType as SheetImageType, data: btoa(binary) };
+  return { kind: 'image', mediaType, data: btoa(binary) };
 }

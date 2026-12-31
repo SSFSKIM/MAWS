@@ -60,14 +60,6 @@ export const VIEWS = {
   noSession: 'No open questions for this session', // frame 3: a session with no record, or a path that names none
 } as const;
 
-// The outline (F9, and its settlement once drawn)
-export const OUTLINE = {
-  name: 'Questions', // this child's own: the panel's accessible name, never drawn
-  count: (n: number) => `${n} ${n === 1 ? 'question' : 'questions'}`, // "8 questions", "1 question"
-  drafted: (n: number) => `${n} drafted`, // after the count: "8 questions · 3 drafted"
-  queued: 'queued', // before a stopped session's queued answer
-} as const;
-
 // What the page itself says of the Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The
 // look"); the board's own words are its components' (src/renderer/src/task-board/)
 export const BOARD = {
