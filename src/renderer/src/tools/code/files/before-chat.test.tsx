@@ -17,7 +17,7 @@ import { placeOf } from '../../../ipc/place';
 import { panelHost, registerPanelTool } from '../../../panel/host';
 import { forgetMachineContent, forgetUnsent } from '../../../lane-b/access-forget';
 import { OPEN_IN_COPY } from '../../../open-in/copy';
-import { BEFORE_CHAT, folderNotice } from '../../../sessions/folder-words';
+import { BEFORE_CHAT, folderNotice, PLACE } from '../../../sessions/folder-words';
 import { checkToStart } from '../../../sessions/chosen-folder';
 import { connectReaderGrades } from '../../../sessions/share/reader-connect';
 import { dropTarget, resetSpawnTargets, useRemoteSpawn, type SpawnTarget } from '../../../sessions/spawn-target';
@@ -26,7 +26,7 @@ import { useAttention } from '../../../stores/attention';
 import { useHubAccess } from '../../../stores/hub-access';
 import { useNotices } from '../../../stores/notices';
 import { useSessions } from '../../../stores/sessions';
-import { fail, installFakeMain, ok } from '../../../test-support/code';
+import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
 import { leaveRl2, STUDIO } from '../../../test-support/code-disk';
 import { A, B, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { intent, resetSetupStore } from '../../../test-support/setup-intents';
@@ -57,8 +57,12 @@ const text = (content: string) => ({ mime: 'text/plain', encoding: 'utf8', bytes
 function studio() {
   const said = { now: 'one', refuse: null as string | null, content: 'studio\n', names: ['there.txt'], tools: true, holds: null as Promise<void> | null, link: 'one' /* which folder `/link` leads to */ };
   const refusedFor = (binding: unknown) => said.refuse ?? (binding === `f1.${said.now}` ? null : 'replaced');
+  const delay = new Map<string, Promise<ReturnType<typeof fail>>>();
   return Object.assign(said, {
+    delay,
     answer(name: string, input: Record<string, unknown>) {
+      const delayed = delay.get(name);
+      if (delayed) return delayed;
       if (name === 'folder.open' && input.path === '/link') return ok({ status: 'open', binding: `f1.${said.link}`, id: `id-${said.link}`, path: '/r', name: 'r', repository: null, tools: true });
       if (name === 'folder.open') {
         const reason = input.binding === undefined ? (said.refuse === 'gone' ? 'no-folder' : said.refuse === 'protected' && input.open !== true ? 'protected' : null) : refusedFor(input.binding);
@@ -248,6 +252,72 @@ describe('a chat set to another machine before it starts', () => {
     choose(STUDIO_TARGET);
     await screen.findByText(folderNotice('older', 'studio').title);
     expect([main.callsOf('folder.open'), localFiles()]).toEqual([[], []]);
+  });
+});
+
+describe('a read across a cut link', () => {
+  const roster = (state: 'up' | 'down', generation = 1) => act(() => {
+    useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { state, generation, capabilities: [FOLDERS_CAPABILITY, FOLDER_WRITES_CAPABILITY] })]);
+  });
+  const changed = () => act(() => main.emit('folder.changed', { id: 'id-one', path: '/r/there.txt', kind: 'changed' }, OTHER_MACHINE));
+  const back = () => {
+    roster('up', 2);
+    // The folder feed opens again: main invalidates each live watch.
+    act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+  };
+  const acrossCut = async (command: 'folder.read' | 'folder.list', answer = fail('studio is not reachable', 'host_unavailable')) => {
+    const next = deferred<ReturnType<typeof fail>>();
+    const before = main.callsOf(command).length;
+    there.delay.set(command, next.promise);
+    changed();
+    await waitFor(() => expect(main.callsOf(command).length).toBeGreaterThan(before));
+    roster('down');
+    await act(async () => next.resolve(answer));
+    there.delay.delete(command);
+  };
+
+  beforeEach(async () => {
+    roster('up');
+    choose(STUDIO_TARGET);
+    open();
+    await waitFor(() => expect(items()).toEqual(['r', 'there.txt']));
+  });
+
+  it('does not hide a refusal that arrives after the link goes down', async () => {
+    act(() => void openFile(A, '/r/there.txt', null));
+    const entry = () => useViewer.getState().entries.get(fileKey(OTHER_MACHINE, '/r/there.txt'));
+    await waitFor(() => expect(entry()?.status).toBe('ready'));
+    await acrossCut('folder.read', fail('file too large', 'internal', { refusal: 'too-large' }));
+    expect(entry()).toMatchObject({ status: 'error', error: 'file too large', text: '' });
+  });
+
+  it('keeps the rows beside the last-read notice and lists again when the link returns', async () => {
+    await acrossCut('folder.list');
+    expect(items()).toEqual(['r', 'there.txt']);
+    expect(screen.getByText(PLACE.asOf('studio'))).toBeTruthy();
+    there.names = ['new.txt'];
+    back();
+    await waitFor(() => expect(items()).toEqual(['r', 'new.txt']));
+  });
+
+  it.each([false, true])('keeps the same editor and handles a change on return (dirty: %s)', async (dirty) => {
+    const key = fileKey(OTHER_MACHINE, '/r/there.txt');
+    const entry = () => useViewer.getState().entries.get(key);
+    act(() => void openFile(A, '/r/there.txt', null));
+    await waitFor(() => expect(document.querySelector('.cm-content')?.textContent).toBe('studio'));
+    const editor = EditorView.findFromDOM(document.querySelector<HTMLElement>('.cm-editor')!)!;
+    if (dirty) act(() => editor.dispatch({ changes: { from: 0, insert: 'mine\n' }, userEvent: 'input.type' }));
+    editor.scrollDOM.scrollTop = 75;
+    await acrossCut('folder.read');
+    expect(entry()).toMatchObject({ status: 'ready', text: 'studio\n', dirty, pending: 0 });
+    expect(document.querySelector('.cm-editor')).toBe(editor.dom);
+    expect(editor.scrollDOM.scrollTop).toBe(75);
+    expect(editor.state.doc.toString()).toBe(dirty ? 'mine\nstudio\n' : 'studio\n');
+    expect(screen.queryByRole('alert')).toBeNull();
+    there.content = 'changed on studio\n';
+    back();
+    await waitFor(() => expect(dirty ? entry()?.theirs?.text : entry()?.text).toBe(there.content));
+    if (dirty) expect(editor.state.doc.toString()).toBe('mine\nstudio\n');
   });
 });
 

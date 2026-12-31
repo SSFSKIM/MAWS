@@ -33,6 +33,7 @@ import { ipc } from '../ipc/client';
 import { gitAt, isFolderCheckout } from '../ipc/git-at';
 import { checkoutKey, pathTarget } from '../ipc/machine';
 import { folderIssue } from '../ipc/place';
+import { readLostLink } from './machines';
 import { sameValue } from './same';
 
 export interface GitEntry {
@@ -172,8 +173,9 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         const held = get().entries.get(key);
         // perf-under-load M7: the same files as held keep the entry (nothing reads `at`), so a re-read draws nothing
         const same = result.ok && held?.error === null && held.uncommitted !== null && sameValue(held.uncommitted.files, result.value.files);
-        if (!result.ok) patch(key, { uncommitted: null, error: result.error.message });
-        else if (!same) patch(key, { uncommitted: { files: result.value.files, at: new Date().toISOString() }, error: null });
+        if (!result.ok) {
+          if (!held?.uncommitted || !readLostLink(w.machine, result.error)) patch(key, { uncommitted: null, error: result.error.message });
+        } else if (!same) patch(key, { uncommitted: { files: result.value.files, at: new Date().toISOString() }, error: null });
       }
       if (w.again) {
         w.again = false;
@@ -242,6 +244,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         else {
           hold.unanswered = UNANSWERED.has(result.error.code);
           if (w.machine !== client.localMachine && result.error.code === 'host_unavailable') hold.next = setTimeout(() => install(key, w, hold, again), awayPause((hold.refusals += 1)));
+          if (get().entries.get(key)?.status && readLostLink(w.machine, result.error)) return;
           // another hold's status stands (a kept one is no current status). RW9 F4: what its machine let go isn't so any more, unless it is only away
           const stands = again ? result.error.code === 'host_unavailable' || [...w.holds.values()].some((one) => one.watching) : folderIssue(result.error) === null;
           if (stands && get().entries.get(key)?.status && !kept.has(key)) return;

@@ -12,6 +12,7 @@
 // - RW4: a machine an answered roster named and a later one no longer does has left; its name is kept for the tabs that
 //   still stand on it (../lane-b/access.ts).
 import { create } from 'zustand';
+import type { IpcError } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
 import { nameMachines } from '../ipc/busy';
@@ -58,6 +59,15 @@ nameMachines((machine) => useMachines.getState().machines.get(machine)?.name ?? 
 
 /** One of the person's other machines, as a menu lists them: not this Mac, nor another profile's own socket. */
 export const isListed = ({ local, carrier }: MachineState): boolean => !local && carrier !== 'socket';
+
+// A remote read can lose its channel before machines.changed reaches this window. That comes back as
+// host_unavailable; a timeout alone on a live link doesn't say the link was cut. A refusal (including removal)
+// is an answer, never a reason to keep showing bytes the machine no longer gives us.
+export function readLostLink(machine: MachineRef, error: IpcError): boolean {
+  const remote = useMachines.getState().machines.get(machine);
+  if (!remote || remote.local || error.issues != null) return false;
+  return error.code === 'host_unavailable' || (error.code === 'timeout' && remote.state !== 'up');
+}
 
 // Offline: a machine the roster lists whose link is not up. A machine the roster does not name is not said to be.
 export function selectOffline(state: Pick<MachinesStore, 'machines'>, machine: MachineRef): boolean {

@@ -44,6 +44,7 @@ import { workingFolder } from '@shared/sessions/working-folder';
 import { useShownFolder } from '../../../sessions/gone-folder';
 import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
 import { useMachineMark } from '../../../app/machine-mark';
+import { useMachines } from '../../../stores/machines';
 import { Resizer } from '../../../app/Resizer';
 import { panelHost } from '../../../panel/host';
 import { followKeyShow } from '../../../panel/SurfaceRow'; // UX wave U6b-5a
@@ -447,19 +448,17 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // perf-under-load M7, Landing 2 confirming review (board 951): only while the tree is shown; a change made while it is
   // hidden is listed once when it is shown again
   const onScreen = useShown();
-  const rootsListed = useRef<string | null>(null); // the session and directories the roots were last listed for
-  useEffect(() => {
-    const asked = `${appSessionId}\n${declared}`;
-    if (!onScreen || rootsListed.current === asked) return;
-    rootsListed.current = asked;
-    useFiles.getState().list(appSessionId, null);
-  }, [appSessionId, declared, onScreen]);
-  // its machine away, the roots cannot be asked for; they are asked for again when it is back
   const mark = useMachineMark(place.at === 'session' ? appSessionId : addressOf(place.machine, 'none'));
   const offline = !mark.local && mark.offline;
+  // A session's roots have no watch to invalidate on reconnect. Ask again even if the last listing stayed drawn.
+  const generation = useMachines((s) => place.at === 'session' ? s.machines.get(place.machine)?.generation : undefined);
+  const rootsListed = useRef<string | null>(null);
   useEffect(() => {
-    if (!offline && onScreen && useFiles.getState().listing(appSessionId, null)?.status === 'error') useFiles.getState().list(appSessionId, null);
-  }, [appSessionId, offline, onScreen]);
+    const asked = `${appSessionId}\n${declared}\n${generation}`;
+    if (!onScreen || (rootsListed.current === asked && (offline || useFiles.getState().listing(appSessionId, null)?.status !== 'error'))) return;
+    rootsListed.current = asked;
+    useFiles.getState().list(appSessionId, null);
+  }, [appSessionId, declared, generation, offline, onScreen]);
   // Watches follow the expanded directories that are shown: one under a collapsed parent keeps its expansion in memory
   // but is not watched (nor listed) while hidden. Declared before the listing effect, so a first listing waits for its
   // watch.

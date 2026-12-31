@@ -19,6 +19,7 @@ import { WATCH_GRACE_MS } from '@shared/files/timing';
 import type { MachineRef } from '@shared/machine/ref';
 import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
+import { readLostLink } from '../../../stores/machines';
 import { filesAt, placeOf, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
 import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
@@ -128,12 +129,16 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
       const flight = { again: false };
       inflight.set(key, flight);
       const at = generation;
-      void settled<'files.list'>(filesAt(appSessionId, client).list(path)).then((result) => {
+      const files = filesAt(appSessionId, client);
+      void settled<'files.list'>(files.list(path)).then((result) => {
         // The flight is the key's token: a key dropped meanwhile (its watch released after the grace, or invalidated) no
         // longer holds it, and its late answer is not put back.
         if (at !== generation || inflight.get(key) !== flight) return;
         inflight.delete(key);
-        put(key, result.ok ? { status: 'ok', value: result.value } : { status: 'error', message: result.error.message, failure: failureOf(result.error) });
+        if (result.ok) put(key, { status: 'ok', value: result.value });
+        else if (get().listings.get(key)?.status !== 'ok' || !readLostLink(files.place.machine, result.error)) {
+          put(key, { status: 'error', message: result.error.message, failure: failureOf(result.error) });
+        }
         if (flight.again) list(appSessionId, path);
       });
     };
