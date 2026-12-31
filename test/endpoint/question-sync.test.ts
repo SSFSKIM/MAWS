@@ -132,6 +132,19 @@ describe('acceptance 3: a question on a quiet machine reaches the hub', () => {
   });
 });
 
+it('shows a question without a captured file that is gone, which its record would else wait for at the hub for good', async () => {
+  const m = await machine();
+  seedRecord(m.home, 'references');
+  m.records.put(keeper(S));
+  const refs = join(m.home, 'sheet', S, 'refs');
+  const [first, ...rest] = fs.readdirSync(refs);
+  fs.rmSync(join(refs, first!));
+  const { d } = await synced(m);
+  await until(() => m.hub.records(KIND)[0]?.whole === true, 'the record whole');
+  expect(heldOf(m.hub, S)!.envelope.bytes.map((b) => b.sha256).sort()).toEqual(rest.sort());
+  await d.idle();
+});
+
 describe('acceptance 6 on the double: every session’s sheet goes to its session’s owners', () => {
   it('sends a private session’s sheet as any other’s, its files and its notice with it, and nothing where the keeper has no record here', async () => {
     const m = await machine();

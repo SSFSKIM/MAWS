@@ -17,7 +17,7 @@ import type { LiveCopy } from '@shared/store-client/copy';
 import type { Pressing } from '@shared/store-client/press';
 import { createHostedMessages, type HostedDeps, type HostedMessages } from './messages/store';
 import type { DraftStore } from '../drafts';
-import { answersOf, commentOf, keptAnswers, keptComment, sameAnswers } from './kept';
+import { changedAnswers, commentOf, keptAnswer, keptComment, withAnswer } from './kept';
 import { storeBoardHost, storeSheetHost } from './hosts/surface';
 
 export type PlacesDeps = {
@@ -48,7 +48,10 @@ export class PlacesState {
 
   constructor(private readonly deps: PlacesDeps) {
     this.messages = createHostedMessages(deps);
-    this.#sheets = deps.drafts?.kept('answer', keptAnswers) ?? new Map();
+    for (const [id, kept] of deps.drafts?.kept('answer', keptAnswer) ?? []) {
+      const [machine = '', session = '', question = ''] = id.split('\n');
+      this.#sheets.set(sheetKey(machine, session), withAnswer(this.#sheets.get(sheetKey(machine, session)), question, kept));
+    }
     for (const [task, kept] of deps.drafts?.kept('comment', keptComment) ?? []) this.#board = { ...this.#board, tasks: { ...this.#board.tasks, [task]: { ...taskMemory(this.#board, task), ...kept } } };
     deps.copy.subscribe(() => {
       if (!deps.copy.live()) this.#drop();
@@ -68,7 +71,7 @@ export class PlacesState {
     const before = this.#board;
     this.#board = update(before);
     for (const task of new Set([...Object.keys(before.tasks), ...Object.keys(this.#board.tasks)])) {
-      if (before.tasks[task]?.note !== this.#board.tasks[task]?.note) this.deps.drafts?.keep('comment', task, commentOf(this.#board.tasks[task]));
+      if ((before.tasks[task]?.note ?? '') !== (this.#board.tasks[task]?.note ?? '')) this.deps.drafts?.keep('comment', task, commentOf(this.#board.tasks[task]));
     }
     this.#changed();
   };
@@ -94,7 +97,7 @@ export class PlacesState {
     const before = this.#sheets.get(key) ?? EMPTY_MEMORY;
     const after = update(before);
     this.#sheets.set(key, after);
-    if (!sameAnswers(before, after)) this.deps.drafts?.keep('answer', key, answersOf(after));
+    for (const [question, kept] of changedAnswers(before, after)) this.deps.drafts?.keep('answer', `${key}\n${question}`, kept);
     this.#changed();
   };
 

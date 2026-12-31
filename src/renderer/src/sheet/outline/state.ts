@@ -60,7 +60,7 @@ const FIELDS = 'input, textarea, select, button, [contenteditable], [role="radio
  * while the person presses and types in the card, until they scroll the column themselves: a wheel, a touch that moves, a
  * press on the scroller itself (its scrollbar), or a scrolling key outside a field or control. `holder`: what holds the sheet.
  */
-export function useChosenLine(holder: RefObject<HTMLElement | null>): readonly [string | null, (id: string) => void] {
+export function useChosenLine(holder: RefObject<HTMLElement | null>): readonly [string | null, (id: string | null) => void] {
   const [chosen, setChosen] = useState<string | null>(null);
   useEffect(() => {
     const scroller = holder.current?.querySelector<HTMLElement>('[data-sheet-scroll]');

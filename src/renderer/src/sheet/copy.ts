@@ -116,6 +116,7 @@ export const SHEET_WORDS = {
   removeImage: (n: number) => `Remove image ${n}`,
   imagesFull: 'An answer holds at most 8 images',
   pasteFailed: 'The image could not be saved.', // a paste the host could not save
+  pasteTooLarge: 'The image is over 5 MB after resizing and can’t be attached.',
   tooLong: 'An answer holds at most 20,000 characters.', // the inbox line's bound, beside a text past it
   // A draft whose card now shows another answer than the one it was written against, out of Send until the person chooses
   conflictQueued: 'Another answer was queued here while you wrote yours.',

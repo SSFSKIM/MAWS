@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { LiveCopy } from '@shared/store-client/copy';
 import { taskMemory } from '../../../src/renderer/src/task-board/memory';
 import { browserDrafts } from './drafts';
-import { answersOf, keptAnswers } from './places/kept';
+import { answerOf, keptAnswer, withAnswer } from './places/kept';
 import { PlacesState } from './places/state';
 
 class Kept {
@@ -67,9 +67,27 @@ describe('an unsent draft', () => {
   it('comes back without a picture the hub has let go, a day after it was pasted, whatever was typed since', () => {
     const memory = { drafts: new Map([['q1', { ...DRAFT, images: ['uploads/store-b.png'] }]]), seen: new Map(), marked: new Set<string>(), headers: new Map(), acts: [], sending: null };
     const [HOUR, start] = [3_600_000, 1_000_000];
-    answersOf(memory, start);
-    const typed = JSON.parse(JSON.stringify(answersOf(memory, start + 20 * HOUR))) as unknown;
-    expect(keptAnswers(typed, start + 22 * HOUR)!.drafts.get('q1')!.images).toEqual(['uploads/store-b.png']);
-    expect(keptAnswers(typed, start + 24 * HOUR)!.drafts.get('q1')).toEqual({ ...DRAFT, images: [] });
+    answerOf(memory, 'q1', start);
+    const typed = keptAnswer(JSON.parse(JSON.stringify(answerOf(memory, 'q1', start + 20 * HOUR))))!;
+    expect(withAnswer(undefined, 'q1', typed, start + 22 * HOUR).drafts.get('q1')!.images).toEqual(['uploads/store-b.png']);
+    expect(withAnswer(undefined, 'q1', typed, start + 24 * HOUR).drafts.get('q1')).toEqual({ ...DRAFT, images: [] });
+  });
+
+  it('is left alone by another tab on the same sheet and task, and no tab writes one again after a sign-out', () => {
+    const at = browser();
+    const [one, two] = [at.page('org/one').places, at.page('org/one').places];
+    const task = `${M}/t1`;
+    one.rememberSheet(M, S, (memory) => ({ ...memory, drafts: new Map([['q1', DRAFT]]) }));
+    one.rememberBoard((memory) => ({ ...memory, tasks: { [task]: { ...taskMemory(memory, task), note: 'Half a sen' } } }));
+    // the second tab, open since before: it marks what it saw, and answers another question
+    two.rememberBoard((memory) => ({ ...memory, tasks: { [task]: taskMemory(memory, task) } }));
+    two.rememberSheet(M, S, (memory) => ({ ...memory, seen: new Map([['q1', 1], ['q2', 1]]) }));
+    two.rememberSheet(M, S, (memory) => ({ ...memory, drafts: new Map([['q2', { ...DRAFT, text: 'further' }]]) }));
+    const again = at.page('org/one').places;
+    expect([...again.sheetMemory(M, S).drafts].map(([id, { text }]) => [id, text]).sort()).toEqual([['q1', 'nearer'], ['q2', 'further']]);
+    expect(taskMemory(again.boardMemory(), task).note).toBe('Half a sen');
+    at.drafts.drop();
+    two.rememberSheet(M, S, (memory) => ({ ...memory, drafts: new Map([['q2', { ...DRAFT, text: 'further still' }]]) }));
+    expect(at.page('org/one').places.sheetMemory(M, S).drafts.size).toBe(0);
   });
 });

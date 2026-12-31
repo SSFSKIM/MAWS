@@ -11,11 +11,11 @@ import { inboxSort, INBOX_KIND } from '@shared/inbox-store/records';
 import { STORE_KINDS, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { SESSION_KIND, SessionBodySchema } from '@shared/fleet/records';
 import { peerStateOf } from '@shared/peers/model';
-import { CLOSED_KIND, closedAt, closedId, closedOf } from '@shared/sheet/closed-store';
+import { CLOSED_KIND, closedAt, closedId, closedOf, type ClosedBody } from '@shared/sheet/closed-store';
 import { sentOfVerdicts, sheetOfRecord, sheetsAt, summaryOf, type CopiedSheet } from '@shared/sheet/store';
 import type { SheetLine, SheetModel } from '@shared/sheet/model';
 import type { StorePress } from '@shared/store-host/host';
-import { listed, SHEET_WORDS, type SheetPart } from '../../../../../src/renderer/src/sheet';
+import { listed, movedAway, SHEET_WORDS, type SheetPart } from '../../../../../src/renderer/src/sheet';
 import { listedClosed } from '@shared/store-client/hosts/sheet';
 import type { MachineCopy, StoreCopy } from '@shared/store-client/copy';
 import { sheetPresses } from '../hosts/surface';
@@ -76,42 +76,6 @@ export function sheetParts(copy: Pick<StoreCopy, 'records' | 'presses'>, machine
   });
 }
 
-/**
- * What `/machines/<ref>/s/<id>` opens on a machine that serves the store (S18, the composite's writer's ruling of
- * 2026-12-06): the record stored under the id, else the one the id keeps now, else one it formerly kept. `held`: the ids
- * of the question records the copy holds now. `reading` while the index lists a record stored under the id that the copy
- * does not hold yet, so the address is not opened on a sheet it only keeps before its own has arrived, and while no
- * sheet answers and the copy has not yet read every record the index lists, so an address that will open is not said to
- * name nothing; `none` once every record is read and none answers.
- */
-export function sheetAt(sheets: readonly CopiedSheet[], machine: MachineCopy, held: ReadonlySet<string>, id: string): { is: 'reading' } | { is: 'none' } | { is: 'sheet'; sheet: CopiedSheet } {
-  if (!machine.indexed) return { is: 'reading' };
-  const kind = machine.kinds.find((entry) => entry.kind === QUESTION);
-  if (kind?.form === 'whole' && kind.records.some((record) => record.id === id) && !held.has(id)) return { is: 'reading' };
-  const roles = sheetsAt(sheets, id);
-  const chosen = roles.own ?? roles.keeps[0] ?? roles.kept[0] ?? null;
-  const sheet = chosen === null ? undefined : sheets.find((entry) => entry.session === chosen);
-  if (sheet !== undefined) return { is: 'sheet', sheet };
-  return unread(kind, held) ? { is: 'reading' } : { is: 'none' };
-}
-
-/** Whether the index lists a question record the copy does not hold yet: by id where the kind is whole, by count where
- * it comes in streams. */
-function unread(kind: StoreIndexKind | undefined, held: ReadonlySet<string>): boolean {
-  if (kind === undefined) return false;
-  if (kind.form === 'whole') return kind.records.some((record) => !held.has(record.id));
-  return held.size < kind.streams.reduce((sum, stream) => sum + (stream.to - stream.from + 1), 0);
-}
-
-/** The id's other records, the conversation's sheets besides the one shown (C8's "Other sheets of this conversation"):
- * the one stored under it, those it keeps, those it formerly kept, in S18's order. */
-export function otherSheets(sheets: readonly CopiedSheet[], id: string, shown: string): CopiedSheet[] {
-  const roles = sheetsAt(sheets, id);
-  const ids = new Set([...(roles.own === null ? [] : [roles.own]), ...roles.keeps, ...roles.kept]);
-  ids.delete(shown);
-  return [...ids].flatMap((session) => sheets.find((sheet) => sheet.session === session) ?? []);
-}
-
 // ---- Closed questions --------------------------------------------------------------------------------------------------
 
 const closed = new WeakMap<readonly StoreIndexKind[], ReadonlyMap<string, readonly string[]>>();
@@ -136,50 +100,114 @@ export function closedIn(machine: Pick<MachineCopy, 'kinds'>): ReadonlyMap<strin
 export function previousIn(machine: Pick<MachineCopy, 'kinds'>, session: string, model: Pick<SheetModel, 'open' | 'hidden' | 'pending' | 'closed'>): { ids: ReadonlySet<string>; older: boolean } {
   const ids = new Set(closedIn(machine).get(session));
   const drawn = new Set([...ids, ...model.open.map(({ id }) => id), ...model.hidden.map(({ id }) => id), ...model.pending.map(({ id }) => id), ...Object.keys(model.closed)]);
-  const newest = Math.max(0, ...[...(ids.size > 0 ? ids : drawn)].map(numberOf));
-  return { ids, older: [...drawn].filter((id) => numberOf(id) <= newest).length < newest };
+  const newest = Math.max(0, ...[...drawn].map(numberOf));
+  return { ids, older: drawn.size < newest };
 }
 
-/** The record to read of a sheet for what each of its closed questions' says of the sheet itself: its newest one's. */
-const newestOf = (machine: Pick<MachineCopy, 'kinds'>): string[] => [...closedIn(machine)].map(([session, [question]]) => closedId(session, question!));
-
-/**
- * The sheet with nothing open that an address names, by S18's order as far as closed questions say it. `ask`: the records
- * to read before that can be said, since only a record names the conversation its sheet has moved to.
- */
-export function closedSheetAt(copy: Pick<StoreCopy, 'records'>, machine: MachineCopy, id: string): { is: 'sheet'; session: string } | { is: 'none' } | { is: 'reading'; ask: string[] } {
-  if (closedIn(machine).has(id)) return { is: 'sheet', session: id };
-  const read = copy.records(machine.ref, CLOSED_KIND);
-  const newest = newestOf(machine);
-  const bodies = read.flatMap((record) => closedOf(record) ?? []);
-  const session = (bodies.find(({ keeper }) => keeper === id) ?? bodies.find(({ formerKeepers }) => formerKeepers.includes(id)))?.session;
-  if (session !== undefined) return { is: 'sheet', session };
-  const held = new Set(read.map((record) => record.envelope.id));
-  const ask = newest.filter((record) => !held.has(record));
-  return ask.length > 0 ? { is: 'reading', ask } : { is: 'none' };
+const NONE_CLOSED: ReadonlyMap<string, ClosedBody> = new Map();
+const bodies = new WeakMap<readonly StoreRead[], ReadonlyMap<string, ClosedBody>>();
+/** What the closed questions read so far say of their sheets, each by its newest one read. */
+function closedSheets(copy: Pick<StoreCopy, 'records'>, machine: string): ReadonlyMap<string, ClosedBody> {
+  const records = copy.records(machine, CLOSED_KIND);
+  if (records.length === 0) return NONE_CLOSED;
+  const known = bodies.get(records);
+  if (known !== undefined) return known;
+  const sheets = new Map<string, ClosedBody>();
+  for (const record of records) {
+    const body = closedOf(record);
+    const before = body === null ? undefined : sheets.get(body.session);
+    if (body !== null && (before === undefined || numberOf(before.line.id) < numberOf(body.line.id))) sheets.set(body.session, body);
+  }
+  bodies.set(records, sheets);
+  return sheets;
 }
 
 /** What a sheet with nothing open is drawn from: with the verdicts of its last presses, whose notes stand at its head. */
-export function emptySheet(session: string, presses: readonly StorePress<SheetLine>[]): Extract<CopiedSheet, { is: 'sheet' }> {
-  const model: SheetModel = { v: 1, session, seq: 0, open: [], hidden: [], sent: sentOfVerdicts(presses), pending: [], closed: {} };
-  return { is: 'sheet', session, keeper: session, keeperGen: 0, formerKeepers: [], fellBack: false, model, tooLarge: { questions: new Set(), outcomes: new Set() }, shown: { keeper: session, keeperGen: 0, questions: {} }, settling: new Map() };
+function emptySheet(session: string, body: ClosedBody | undefined, presses: readonly StorePress<SheetLine>[]): Extract<CopiedSheet, { is: 'sheet' }> {
+  const { keeper, keeperGen, formerKeepers } = body ?? { keeper: session, keeperGen: 0, formerKeepers: [] };
+  const model: SheetModel = { v: 1, session, seq: 0, open: [], hidden: [], sent: sentOfVerdicts(presses.filter((press) => press.record === session)), pending: [], closed: {} };
+  return { is: 'sheet', session, keeper, keeperGen, formerKeepers, fellBack: false, model, tooLarge: { questions: new Set(), outcomes: new Set() }, shown: { keeper, keeperGen, questions: {} }, settling: new Map() };
 }
 
-export interface SheetHead { title: string; stopped: boolean; open: number }
+// ---- What an address opens -----------------------------------------------------------------------------------------------
+
+export type Addressed = ({ is: 'reading' } | { is: 'none' } | { is: 'sheet'; sheet: CopiedSheet; closed: boolean /* it has nothing open: its previous questions alone */; others: CopiedSheet[] }) & {
+  ask: string[]; // the closed questions to read, for what they say of their sheets
+};
+
+/**
+ * What `/machines/<ref>/s/<id>` opens on a machine that serves the store (S18, the composite's writer's ruling of
+ * 2026-12-06): the sheet stored under the id, else one the id keeps now, else one it formerly kept; of each, one with a
+ * question record before one with closed questions alone. `others`: the id's other sheets known here, in that order (C8's
+ * "Other sheets of this conversation").
+ *
+ * `reading` while what is not read yet could come before what is known: a record the index lists under the id, and, before
+ * a sheet it only formerly kept or none at all, any other, since only a record names the conversation its sheet has moved
+ * to. So an address is not opened on another sheet before its own has arrived, nor said to name nothing. `shown`: the
+ * sheet the page shows at this address already, which stays through such a wait.
+ */
+export function addressed(copy: Pick<StoreCopy, 'records' | 'presses'>, machine: MachineCopy, id: string, shown: string | null = null): Addressed {
+  if (!machine.indexed) return { is: 'reading', ask: [] };
+  const { sheets, presses } = copiedSheets(copy, machine.ref);
+  const closings = closedIn(machine);
+  const bodies = closedSheets(copy, machine.ref);
+  const stored = new Set(sheets.map(({ session }) => session));
+  const closed = [...closings.keys()].filter((session) => !stored.has(session));
+  const roles = sheetsAt(sheets, id);
+  const ways = [
+    [...(roles.own === null ? [] : [roles.own]), ...closed.filter((session) => session === id)],
+    roles.keeps,
+    closed.filter((session) => session !== id && bodies.get(session)?.keeper === id),
+    roles.kept,
+    closed.filter((session) => bodies.get(session)?.formerKeepers.includes(id)),
+  ];
+  const sheetOf = (session: string): CopiedSheet => sheets.find((sheet) => sheet.session === session) ?? emptySheet(session, bodies.get(session), presses);
+  const newestOf = (session: string) => closedId(session, closings.get(session)![0]!);
+  const open = (session: string): Addressed => ({
+    is: 'sheet',
+    sheet: sheetOf(session),
+    closed: !stored.has(session),
+    others: [...new Set(ways.flat())].filter((other) => other !== session).map(sheetOf),
+    ask: stored.has(session) ? [] : [newestOf(session)], // whose its conversation is now
+  });
+  const waiting = (ask: string[]): Addressed => (shown !== null && (stored.has(shown) || closings.has(shown)) ? { ...open(shown), ask } : { is: 'reading', ask });
+
+  const held = new Set(copy.records(machine.ref, QUESTION).map((read) => read.envelope.id));
+  const kind = machine.kinds.find((entry) => entry.kind === QUESTION);
+  if (kind?.form === 'whole' && kind.records.some((record) => record.id === id) && !held.has(id)) return waiting([]);
+  const now = ways.slice(0, 3).flat()[0];
+  if (now !== undefined) return open(now);
+  if (unread(kind, held)) return waiting([]);
+  const ask = closed.filter((session) => !bodies.has(session)).map(newestOf);
+  if (ask.length > 0) return waiting(ask);
+  const formerly = ways.flat()[0];
+  return formerly === undefined ? { is: 'none', ask: [] } : open(formerly);
+}
+
+/** Whether the index lists a question record the copy does not hold yet: by id where the kind is whole, by count where
+ * it comes in streams. */
+function unread(kind: StoreIndexKind | undefined, held: ReadonlySet<string>): boolean {
+  if (kind === undefined) return false;
+  if (kind.form === 'whole') return kind.records.some((record) => !held.has(record.id));
+  return held.size < kind.streams.reduce((sum, stream) => sum + (stream.to - stream.from + 1), 0);
+}
+
+export interface SheetHead { title: string; stopped: boolean; open: number; cards: boolean /* it draws a card of a question, one whose answer waits to be sent among them */ }
 /** What the page's bar and its tab say of the sheet an address opens; null while none is known. */
 export function sheetHeadAt(copy: Pick<StoreCopy, 'records' | 'presses'>, machine: MachineCopy, id: string): SheetHead | null {
-  if (!machine.store) return null;
-  const { sheets } = copiedSheets(copy, machine.ref);
-  const at = sheetAt(sheets, machine, new Set(copy.records(machine.ref, QUESTION).map((read) => read.envelope.id)), id);
-  const closed = at.is === 'none' ? closedSheetAt(copy, machine, id) : null;
-  const sheet = at.is === 'sheet' ? at.sheet : null;
-  const session = sheet?.session ?? (closed?.is === 'sheet' ? closed.session : null);
-  if (session === null) return null;
-  const { title, live } = sessionOf(copy, machine.ref, session, sheet?.keeper ?? session);
-  return { title: title ?? (sheet?.is === 'too-large' ? sheet.title : SHEET_WORDS.overview.untitled(session)), stopped: live === false, open: sheet?.is === 'sheet' ? summaryOf(sheet, null).open : 0 };
+  const at = machine.store ? addressed(copy, machine, id) : null;
+  if (at?.is !== 'sheet') return null;
+  const { sheet } = at;
+  const { title, live } = sessionOf(copy, machine.ref, sheet.session, sheet.keeper);
+  return {
+    title: title ?? (sheet.is === 'too-large' ? sheet.title : SHEET_WORDS.overview.untitled(sheet.session)),
+    stopped: live === false,
+    open: sheet.is === 'sheet' ? summaryOf(sheet, null).open : 0,
+    cards: sheet.is === 'sheet' && sheet.model.open.length > 0,
+  };
 }
 
-export interface ClosedRow { machine: { ref: string; name: string }; session: string; title: string; count: number; at: string | null /* null until its newest record is read */ }
+export interface ClosedRow { machine: { ref: string; name: string }; session: string; title: string; count: number; newest: string /* the record that says what the row does */; at: string | null /* null until one is read */ }
 
 /** The sheets with nothing open and something closed, of the machines given: the one closed last first, those not read yet as listed. */
 export function closedRows(copy: Pick<StoreCopy, 'records' | 'presses'>, machines: readonly MachineCopy[]): ClosedRow[] {
@@ -187,24 +215,36 @@ export function closedRows(copy: Pick<StoreCopy, 'records' | 'presses'>, machine
     const { ref, name } = machine;
     if (!machine.store) return [];
     const open = new Set(copiedSheets(copy, ref).sheets.flatMap((sheet) => (sheet.is === 'too-large' || listed(summaryOf(sheet, null)) ? [sheet.session] : [])));
-    const read = new Map(copy.records(ref, CLOSED_KIND).map((record) => [record.envelope.id, closedOf(record)]));
+    const bodies = closedSheets(copy, ref);
     return [...closedIn(machine)].flatMap(([session, questions]): ClosedRow[] => {
       if (open.has(session)) return [];
-      const newest = read.get(closedId(session, questions[0]!));
-      const title = sessionOf(copy, ref, session, newest?.keeper ?? session).title ?? SHEET_WORDS.overview.untitled(session);
-      return [{ machine: { ref, name }, session, title, count: questions.length, at: newest?.line.at ?? null }];
+      const body = bodies.get(session);
+      const title = sessionOf(copy, ref, session, body?.keeper ?? session).title ?? SHEET_WORDS.overview.untitled(session);
+      return [{ machine: { ref, name }, session, title, count: questions.length, newest: closedId(session, questions[0]!), at: body?.line.at ?? null }];
     });
   });
   return rows.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 }
 
-/** What the rows are read from, by machine. */
-export const closedAsks = (machines: readonly MachineCopy[]): [machine: string, ids: string[]][] => machines.filter(({ store }) => store).map((machine) => [machine.ref, newestOf(machine)]);
-
 const recordings = new WeakMap<StoreRead, ReadonlySet<string>>();
 const NONE: ReadonlySet<string> = new Set();
+/** What a sheet is drawn with beside its model. By the machine as the copy holds it, which is another object whenever
+ * anything of it changed: the page's compiler keeps a call's answer while what it is given is the same. */
+export function drawnWith(copy: Pick<StoreCopy, 'records' | 'presses'>, machine: MachineCopy, sheet: Extract<CopiedSheet, { is: 'sheet' }>) {
+  return {
+    live: sessionOf(copy, machine.ref, sheet.session, sheet.keeper).live,
+    previous: previousIn(machine, sheet.session, sheet.model),
+    recordings: recordingsOf(copy, machine.ref, sheet.session),
+    presses: sheetPresses(copy, machine.ref).filter((press) => press.record === sheet.session),
+  };
+}
+
+/** Where the sheet of an address went with its session, as the last answer its Mac refused says; null where none does. */
+export const movedFrom = (copy: Pick<StoreCopy, 'presses'>, machine: MachineCopy, id: string): string | null =>
+  sheetPresses(copy, machine.ref).map((press) => (press.record === id ? movedAway(press.standing) : null)).findLast((text) => text !== null) ?? null;
+
 /** The recordings the hub holds of a sheet's open questions. */
-export function recordingsOf(copy: Pick<StoreCopy, 'records'>, machine: string, session: string): ReadonlySet<string> {
+function recordingsOf(copy: Pick<StoreCopy, 'records'>, machine: string, session: string): ReadonlySet<string> {
   const record = copy.records(machine, QUESTION).find((read) => read.envelope.id === session);
   if (record === undefined) return NONE;
   let held = recordings.get(record);

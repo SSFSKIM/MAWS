@@ -271,7 +271,7 @@ export class FleetController {
         badge = keepBadge({ client: ready.client, env: this.deps.push ?? NO_BADGE, grants: this.#grants, live: copy.live, before: this.#pushRetired, log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
         // Goes with the copy: when it stops, what the places keep is dropped.
-        const places = new PlacesState({ copy, acts, client: ready.client, frameOrigin: ready.site.frames, drafts: this.deps.drafts?.of(pushOwnerOf(me.org.id, me.member.id)) });
+        const places = new PlacesState({ copy, acts, client: ready.client, frameOrigin: ready.site.frames, drafts: this.deps.drafts?.of(pushOwnerOf(me.org.id, atStart.session.member)) }); // whose session it is, whoever Access named as this start began
         // Registered only under a session, at each start of one (D11).
         const push = new PushController({
           env: this.deps.push,

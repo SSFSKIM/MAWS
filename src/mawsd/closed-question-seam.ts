@@ -3,7 +3,7 @@
 // (../services/sheet/closed.ts says why one read of the state is enough), with no spine.
 //
 // A record is read again only where its files' stamp moved, since every ask and answer on the machine asks for a read of
-// them all. Each closing names only files that are there: a record waits at the hub for every file it names, so one that is
+// them all, and a closing of it that was read whole is taken as it was: it does not change. One past its days is let go. Each closing names only files that are there: a record waits at the hub for every file it names, so one that is
 // gone would keep its question from ever being shown. A file is proved by hashing it, once while its size and time stand;
 // one the engine then finds gone clears what is held, so the next read leaves it out.
 import { lstat } from 'node:fs/promises';
@@ -64,7 +64,7 @@ export function closedQuestionSource(home: () => Promise<string | null>, now: ()
   }
 
   /** What closed in one record since `since`; null where there is none this build reads. */
-  async function sheetAt(found: string, storage: string, since: number): Promise<ClosedSheet | null> {
+  async function sheetAt(found: string, storage: string, since: number, before: readonly HeldClosing[]): Promise<ClosedSheet | null> {
     const state = await stateOf(found, storage, recordIo);
     if (state === null) return null;
     const record = join(sheetRoot(found), storage);
@@ -72,6 +72,11 @@ export function closedQuestionSource(home: () => Promise<string | null>, now: ()
     const dirs = { refs: lines.length > 0 && (await isRealDirectory(join(record, 'refs'))), uploads: lines.length > 0 && (await isRealDirectory(join(record, 'uploads'))) };
     const closings: HeldClosing[] = [];
     for (const line of lines) {
+      const known = before.find((closing) => closing.closed.kept === 'whole' && closing.line.id === line.id && closing.line.at === line.at && closing.line.how === line.how);
+      if (known !== undefined) {
+        closings.push(known);
+        continue;
+      }
       const closed = closedQuestion(state.closed, line.id, await readClosedFile(record, line.id));
       const short = closedQuestion(state.closed, line.id, null);
       if (closed !== null && short !== null) closings.push(await closing(record, dirs, line, closed, short));
@@ -94,10 +99,16 @@ export function closedQuestionSource(home: () => Promise<string | null>, now: ()
       const sheets: ClosedSheet[] = [];
       for (const [storage, stamp] of listed) {
         let known = held.get(storage);
-        if (known?.stamp !== stamp) held.set(storage, (known = { stamp, sheet: await sheetAt(found, storage, since) }));
+        if (known?.stamp !== stamp) known = { stamp, sheet: await sheetAt(found, storage, since, known?.sheet?.closings ?? []) };
         const closings = known.sheet?.closings.filter(({ line }) => Date.parse(line.at) > since) ?? [];
-        if (known.sheet !== null && closings.length > 0) sheets.push({ ...known.sheet, closings });
+        const sheet = known.sheet === null ? null : { ...known.sheet, closings };
+        held.set(storage, { stamp, sheet });
+        if (sheet !== null && closings.length > 0) sheets.push(sheet);
       }
+      const named = new Set(sheets.flatMap(({ closings }) => closings.flatMap(({ files }) => files.map(({ sha256 }) => sha256))));
+      for (const sha256 of [...where.keys()]) if (!named.has(sha256)) where.delete(sha256);
+      const paths = new Set(where.values());
+      for (const path of [...proofs.keys()]) if (!paths.has(path)) proofs.delete(path);
       return sheets;
     },
     async file(sha256) {

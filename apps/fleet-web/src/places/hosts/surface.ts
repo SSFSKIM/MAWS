@@ -14,7 +14,7 @@ import * as sheet from '@shared/store-client/hosts/sheet';
 import { saveBytes } from '../../../../../src/renderer/src/attached-files';
 import type { StoreBoardHost } from '../../../../../src/renderer/src/task-board';
 import { SHEET_WORDS, type StoreSheetHost } from '../../../../../src/renderer/src/sheet';
-import { downscaleImage } from '../../../../../src/renderer/src/composer/editor/attachments';
+import { downscaleImage, MAX_IMAGE_BYTES } from '../../../../../src/renderer/src/composer/editor/attachments';
 import type { SheetImageType } from '@shared/sheet/model';
 import { openTab } from '../../frames/host';
 
@@ -62,6 +62,8 @@ export function storeSheetHost(deps: SheetHostDeps): StoreSheetHost {
       } catch {
         return { ok: false, why: SHEET_WORDS.pasteFailed };
       }
+      // the Mac refuses a larger one, with the whole Send that names it
+      if (scaled.bytes > MAX_IMAGE_BYTES) return { ok: false, why: SHEET_WORDS.pasteTooLarge };
       return host.saveImage!(session, { mediaType: scaled.mediaType as SheetImageType, bytes: Uint8Array.from(atob(scaled.data), (c) => c.charCodeAt(0)) });
     },
   };

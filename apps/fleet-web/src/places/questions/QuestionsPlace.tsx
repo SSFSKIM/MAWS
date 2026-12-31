@@ -12,7 +12,7 @@ import { CLOSED_KIND } from '@shared/sheet/closed-store';
 import type { SheetLine } from '@shared/sheet/model';
 import type { CopiedSheet } from '@shared/sheet/store';
 import { useNow } from '../../../../../src/renderer/src/app/use-now';
-import { movedAway, SHEET_WORDS, SessionSheet, SheetOutline, SheetOverview, SheetStubView, useChosenLine, type PartCopy, type StoreMachine, type StorePress } from '../../../../../src/renderer/src/sheet';
+import { SHEET_WORDS, SessionSheet, SheetOutline, SheetOverview, SheetStubView, useChosenLine, type PartCopy, type StoreMachine, type StorePress } from '../../../../../src/renderer/src/sheet';
 import { addressOf, type Route } from '../../addresses';
 import { useShell } from '../../shell/context';
 import { SHELL } from '../../shell/copy';
@@ -22,7 +22,7 @@ import { Note } from '../Note';
 import { partCopyOf } from '@shared/store-client/parts';
 import { Unsynced } from '../Unsynced';
 import type { MachineCopy } from '@shared/store-client/copy';
-import { closedAsks, closedRows, closedSheetAt, copiedSheets, emptySheet, otherSheets, previousIn, recordingsOf, sessionOf, sheetAt, sheetParts, type ClosedRow } from './sheets';
+import { addressed, closedRows, drawnWith, movedFrom, sheetParts, type ClosedRow } from './sheets';
 
 const ALL: Route = { at: 'questions', machine: null };
 const OTHER = 'flex min-w-0 items-baseline gap-2 rounded-sm px-1.5 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2';
@@ -76,17 +76,17 @@ function ClosedSheets({ machines, many }: { machines: readonly MachineCopy[]; ma
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={`${FOLD} text-ui-sm font-semibold text-fg-muted`}>
         {SHELL.closedSheets(rows.length)}
       </button>
-      {open && <ClosedList machines={machines} rows={rows} many={many} />}
+      {open && <ClosedList rows={rows} many={many} />}
     </section>
   );
 }
 
-function ClosedList({ machines, rows, many }: { machines: readonly MachineCopy[]; rows: readonly ClosedRow[]; many: boolean }) {
+function ClosedList({ rows, many }: { rows: readonly ClosedRow[]; many: boolean }) {
   const { copy } = useShell();
   const now = useNow();
   useEffect(() => {
-    for (const [ref, ids] of closedAsks(machines)) copy.ask(ref, CLOSED_KIND, ids);
-  }, [copy, machines]);
+    for (const ref of new Set(rows.map(({ machine }) => machine.ref))) copy.ask(ref, CLOSED_KIND, rows.flatMap(({ machine, newest }) => (machine.ref === ref ? [newest] : [])));
+  }, [copy, rows]);
   return (
     <ul className="m-0 flex list-none flex-col p-0">
       {rows.map(({ machine, session, title, count, at }) => (
@@ -104,7 +104,7 @@ function ClosedList({ machines, rows, many }: { machines: readonly MachineCopy[]
 }
 const whenClosed = (at: number, now: number): string => (new Date(at).toDateString() === new Date(now).toDateString() ? formatClock(at) : formatShortDate(at, now));
 
-/** Asks for the records an address waits on, and draws nothing meanwhile. */
+/** Asks for the closed questions an address is read by, and draws nothing. */
 function Asking({ machine, ids }: { machine: string; ids: readonly string[] }) {
   const { copy } = useShell();
   useEffect(() => copy.ask(machine, CLOSED_KIND, ids), [copy, machine, ids]);
@@ -114,45 +114,37 @@ function Asking({ machine, ids }: { machine: string; ids: readonly string[] }) {
 function Sheet({ route }: { route: Extract<Route, { at: 'sheet' }> }) {
   const { copy } = useShell();
   const address = `${route.machine} ${route.id}`;
-  const [had, setHad] = useState<string | null>(null); // the address whose sheet this page showed last
+  const [had, setHad] = useState<{ address: string; session: string } | null>(null); // the address whose sheet this page showed last, and the sheet
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
   const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
   const held = machines.find((m) => m.ref === route.machine);
   // A Mac the roster does not name, or one that does not serve the store, has no sheet to wait for
   if (held === undefined || !held.store) return rostered ? <Note text={SHELL.noneNamed} testId="no-mac" back={ALL} backText={SHELL.allQuestions} /> : null;
-  const { sheets, presses } = copiedSheets(copy, route.machine);
-  const at = sheetAt(sheets, held, new Set(copy.records(route.machine, 'question').map((read) => read.envelope.id)), route.id);
-  if (at.is === 'reading') return null;
-  const closed = at.is === 'none' ? closedSheetAt(copy, held, route.id) : null;
-  if (closed?.is === 'reading') return <Asking machine={held.ref} ids={closed.ask} />;
+  const at = addressed(copy, held, route.id, had?.address === address ? had.session : null);
   // A sheet that left with its session: the last answer this Mac refused says where it went
-  const moved = at.is === 'none' ? (presses.map((press) => (press.record === route.id ? movedAway(press.standing) : null)).findLast((text) => text !== null) ?? null) : null;
-  if (closed?.is === 'none') return <Note text={moved ?? (had === address ? SHELL.sheetLeft : SHELL.noSheet)(held.name)} testId="no-sheet" back={ALL} backText={SHELL.allQuestions} />;
-  if (had !== address) setHad(address);
+  const moved = at.is === 'none' || (at.is === 'sheet' && at.closed) ? movedFrom(copy, held, route.id) : null;
+  if (at.is === 'none') return <Note text={moved ?? (had?.address === address ? SHELL.sheetLeft : SHELL.noSheet)(held.name)} testId="no-sheet" back={ALL} backText={SHELL.allQuestions} />;
+  if (at.is === 'sheet' && (had?.address !== address || had.session !== at.sheet.session)) setHad({ address, session: at.sheet.session });
+  return (
+    <>
+      <Asking machine={held.ref} ids={at.ask} />
+      {at.is === 'sheet' && <Addressed route={route} held={held} sheet={at.sheet} others={at.others} moved={moved} />}
+    </>
+  );
+}
+
+function Addressed({ route, held, sheet, others: links, moved }: { route: Extract<Route, { at: 'sheet' }>; held: MachineCopy; sheet: CopiedSheet; others: readonly CopiedSheet[]; moved: string | null }) {
+  const { copy } = useShell();
   const machine = { ref: held.ref, name: held.name };
-  const sheet = at.is === 'sheet' ? at.sheet : emptySheet(closed!.session, presses.filter((press) => press.record === closed!.session));
   const others = (
     <>
       {moved !== null && <p role="status" className="m-0 border-b border-border px-3 py-2 text-fg-muted">{moved}</p>}
-      <OtherSheets machine={machine.ref} others={otherSheets(sheets, route.id, sheet.session)} />
+      <OtherSheets machine={machine.ref} others={links} />
     </>
   );
   if (sheet.is === 'too-large') return <WithOthers others={others}><SheetStubView title={sheet.title} machine={machine} /></WithOthers>;
   if (sheet.is === 'unreadable') return <WithOthers others={others}><Note text={SHEET_WORDS.unreadable} testId="sheet-unreadable" back={ALL} backText={SHELL.allQuestions} /></WithOthers>;
-  return (
-    <OpenSheet
-      key={`${machine.ref}\n${sheet.session}`}
-      route={route}
-      sheet={sheet}
-      others={others}
-      machine={machine}
-      live={sessionOf(copy, held.ref, sheet.session, sheet.keeper).live}
-      previous={previousIn(held, sheet.session, sheet.model)}
-      recordings={recordingsOf(copy, held.ref, sheet.session)}
-      copy={partCopyOf(held, 'question')}
-      presses={presses.filter((press) => press.record === sheet.session)}
-    />
-  );
+  return <OpenSheet key={`${machine.ref}\n${sheet.session}`} route={route} sheet={sheet} others={others} machine={machine} copy={partCopyOf(held, 'question')} {...drawnWith(copy, held, sheet)} />;
 }
 
 /** C8's "Other sheets of this conversation": the address's other records, each a link to its storage session's address;
@@ -189,9 +181,12 @@ function OpenSheet({ route, sheet, others, machine, live, previous, recordings, 
   // Each move to a question's address asks for its card again, the same address tapped twice included: the router
   // makes a new route for every move
   const [asked, setAsked] = useState<{ route: Route; request: number; line: string | null }>({ route, request: 1, line: null }); // `line`: chosen in the outline since
-  if (asked.route !== route) setAsked({ route, request: asked.request + 1, line: null });
   const holder = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useChosenLine(holder);
+  if (asked.route !== route) {
+    setAsked({ route, request: asked.request + 1, line: null });
+    setChosen(null);
+  }
   const choose = (id: string) => {
     setChosen(id);
     setAsked({ route, request: asked.request + 1, line: id });

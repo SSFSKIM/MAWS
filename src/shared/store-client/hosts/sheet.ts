@@ -103,22 +103,32 @@ export function closedHistory(deps: HistoryDeps): SheetHistory & { upload(sessio
   const { machine, copy, client } = deps;
   const heldOf = (session: string) => copy.records(machine, CLOSED_KIND).filter((r) => closedAt(r.envelope.id)?.session === session);
   const heldAs = (id: string) => copy.records(machine, CLOSED_KIND).find((r) => r.envelope.id === id);
-  /** Asks for records and waits until each is read, or no longer listed. False: the hub did not answer in time. */
+  /** Asks for records and waits until each is read, or no longer listed. False: the hub sent none of them for a while. */
   const have = (ids: readonly string[]): Promise<boolean> => {
     copy.ask(machine, CLOSED_KIND, ids);
-    const settled = () => {
+    const lacking = () => {
       const listed = new Set(listedClosed(copy.machines().find((m) => m.ref === machine)));
-      return ids.every((id) => !listed.has(id) || heldAs(id) !== undefined);
+      for (const { envelope } of copy.records(machine, CLOSED_KIND)) listed.delete(envelope.id);
+      return ids.filter((id) => listed.has(id)).length;
     };
-    if (settled()) return Promise.resolve(true);
+    let left = lacking();
+    if (left === 0) return Promise.resolve(true);
     return new Promise((resolve) => {
       const end = (all: boolean) => {
         clearTimeout(timer);
         off();
         resolve(all);
       };
-      const timer = setTimeout(() => end(false), HISTORY_WAIT_MS);
-      const off = copy.subscribe(() => void (settled() && end(true)));
+      let timer = setTimeout(() => end(false), HISTORY_WAIT_MS);
+      const off = copy.subscribe(() => {
+        const now = lacking();
+        if (now === 0) return end(true);
+        if (now < left) {
+          clearTimeout(timer);
+          timer = setTimeout(() => end(false), HISTORY_WAIT_MS);
+        }
+        left = now;
+      });
     });
   };
   const bytesOf = async (record: StoreRead, sha256: string): Promise<Uint8Array | null> => {
@@ -133,10 +143,10 @@ export function closedHistory(deps: HistoryDeps): SheetHistory & { upload(sessio
   return {
     async list(session) {
       const listed = listedClosed(copy.machines().find((m) => m.ref === machine)).filter((id) => closedAt(id)!.session === session);
-      const all = await have(listed);
+      if (!(await have(listed))) return null; // a list that lacks some would read as all there are
       const lines = heldOf(session).flatMap((record) => closedOf(record)?.line ?? []);
       const number = (id: string) => Number(id.slice(1));
-      return all || lines.length > 0 ? lines.sort((a, b) => b.at.localeCompare(a.at) || number(b.id) - number(a.id)) : null;
+      return lines.sort((a, b) => b.at.localeCompare(a.at) || number(b.id) - number(a.id));
     },
     async question(session, id) {
       await have([closedId(session, id)]);

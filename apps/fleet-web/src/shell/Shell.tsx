@@ -290,7 +290,7 @@ function Page({ router, copy, places, push, outline, ...menu }: ShellProps & { o
   const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && listed.some(({ pushKinds }) => pushKinds.length > 0) && (askPressed || pushState.kind === 'off');
   return (
     <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place.id} className="flex h-full flex-col bg-bg text-ui text-fg">
-      <Bar record={wide && place.beside ? null : record} head={head} outline={outline.wide && head !== null && head.open > 0 ? outline : null} copy={copy} push={push} {...menu}>
+      <Bar record={wide && place.beside ? null : record} head={head} outline={outline.wide && head?.cards === true ? outline : null} copy={copy} push={push} {...menu}>
         {wide && listed.length > 1 && <BarPlaces listed={listed} current={place} counts={counts} />}
       </Bar>
       {down && <Band />}

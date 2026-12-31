@@ -103,6 +103,8 @@ export class QuestionKind {
   #unreadableSaid = false;
   /** Each watch's `changed`, told of what moves the stamp with no file or telling of its own: the head, the hub. */
   readonly #watchers = new Set<() => void>();
+  /** Files the engine asked for that are no longer the bytes named, while the root stands as `at` lists it: their record goes without them, as it would wait for them at the hub for good. */
+  readonly #gone = { at: null as string | null, files: new Set<string>() };
 
   constructor(deps: QuestionKindDeps) {
     this.#deps = deps;
@@ -115,7 +117,7 @@ export class QuestionKind {
       watch: (changed) => this.watch(changed),
       read: () => this.read(),
       stub: (record) => stubOf(record),
-      open: async (sha256) => (deps.on ? deps.source.ref(sha256) : null),
+      open: (sha256) => this.#open(sha256),
       // the road alone calls a kind's stage, known and door (test/endpoint/store-one-door.test.ts): handed on, not called
       admit: presses.admit.bind(presses),
       stage: presses.stage.bind(presses),
@@ -140,6 +142,16 @@ export class QuestionKind {
     if (this.#deps.on && this.#words.changed(record)) this.#tell();
   }
 
+  async #open(sha256: string): Promise<string | null> {
+    if (!this.#deps.on) return null;
+    const path = await this.#deps.source.ref(sha256);
+    if (path === null && !this.#gone.files.has(sha256)) {
+      this.#gone.files.add(sha256);
+      this.#tell();
+    }
+    return path;
+  }
+
   #tell(): void {
     for (const changed of [...this.#watchers]) changed();
   }
@@ -158,9 +170,13 @@ export class QuestionKind {
     if (call !== this.#calls || owners === null || listed === null || !this.#deps.records.linked() || !ownersRead.stands()) return null;
     bound.membership = this.#membership(owners);
     bound.listed = JSON.stringify(listed);
+    if (this.#gone.at !== bound.listed) {
+      this.#gone.at = bound.listed;
+      this.#gone.files.clear();
+    }
     bound.archived = JSON.stringify(this.#words.archived());
     bound.waits = this.#deps.hubReads();
-    return digest([QUESTION_KIND, QUESTION_PROJECTION, true, listed, bound.membership, bound.archived, bound.waits]);
+    return digest([QUESTION_KIND, QUESTION_PROJECTION, true, listed, bound.membership, bound.archived, bound.waits, [...this.#gone.files]]);
   }
 
   /** The source's watch of the sheet's root, every change of what sminos reported, and a change of the org's head. */
@@ -236,7 +252,7 @@ export class QuestionKind {
       waiting.push({ owners: whose.owners, count: waitingIds(sheet.model).length });
       const notice = questionNotice(sheet.model);
       const body = questionBody(sheet.model, keeper, digests.get(sheet.storage) ?? {}, { mark: sheet.mark, appSessionId: held.appSessionId(keeper), archived: archived.has(sheet.storage) });
-      sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: questionBytes(sheet.model, sheet.videos), ...(notice === undefined ? {} : { notice }) }, body: body as Record<string, unknown> });
+      sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: questionBytes(sheet.model, sheet.videos).filter(({ sha256 }) => !this.#gone.files.has(sha256)), ...(notice === undefined ? {} : { notice }) }, body: body as Record<string, unknown> });
     }
     // M3: the sheets whose notice exists first, then the rest, each by storage session
     const ordered = sent.sort((a, b) => Number(b.envelope.notice !== undefined) - Number(a.envelope.notice !== undefined) || (a.envelope.id < b.envelope.id ? -1 : a.envelope.id > b.envelope.id ? 1 : 0));

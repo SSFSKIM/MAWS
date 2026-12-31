@@ -24,9 +24,9 @@ const MARK = 'mt-[calc((1lh_-_12px)/2)] self-start'; // the fold's mark, its 12 
 const LINE = 'flex w-full min-w-0 items-baseline gap-1.5 rounded-sm py-1 text-left text-fg-muted outline-accent hover:text-fg focus-visible:outline-2';
 
 /** The closed questions the sheet draws no card of (`closed`: the ids, where not the model's own to say): all but one whose outcome waits to be delivered and one a move withdrew. */
-export function previousOf(model: Pick<SheetModel, 'open' | 'closed' | 'pending'>, closed: Iterable<string> = Object.keys(model.closed)): ReadonlySet<string> {
+export function previousOf(model: Pick<SheetModel, 'open' | 'hidden' | 'closed' | 'pending'>, closed: Iterable<string> = Object.keys(model.closed)): ReadonlySet<string> {
   const previous = new Set(closed);
-  for (const question of model.open) previous.delete(question.id);
+  for (const { id } of [...model.open, ...model.hidden]) previous.delete(id); // on a copy whose sheet is behind the closing
   for (const outcome of model.pending) previous.delete(outcome.id);
   for (const [id] of movedAway(model.closed)) previous.delete(id);
   return previous;

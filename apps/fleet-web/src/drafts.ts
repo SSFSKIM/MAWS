@@ -5,6 +5,7 @@
 // loss that finds another identity drops every one that is not theirs, as a sign-in refused to a removed browser does (fleet.ts). A session that merely ended keeps them,
 // for the owner who signs in again. One untouched for thirty days goes. A browser that keeps nothing loses them at a reload.
 const PREFIX = 'fleet.draft:';
+const ERA = 'fleet.drafts-dropped'; // which dropping of them all was the last: a tab still open from before it writes nothing more
 const KEPT_MS = 30 * 86_400_000;
 
 export type DraftSort = 'answer' | 'comment' | 'reply';
@@ -43,27 +44,32 @@ export function browserDrafts(storage: () => Storage = () => localStorage, now: 
     }
   };
   const keys = (store: Storage): string[] => Array.from({ length: store.length }, (_, i) => store.key(i) ?? '').filter((key) => key.startsWith(PREFIX));
+  const eraNow = () => attempt((store) => store.getItem(ERA), null);
   return {
-    of: (owner) => ({
-      kept<T extends object>(sort: DraftSort, read: (value: unknown) => T | null) {
-        return attempt((store) => {
-          const found = new Map<string, T>();
-          for (const key of keys(store)) {
-            const at = readKey(key);
-            if (at !== null && (at.owner !== owner || at.sort !== sort)) continue;
-            const entry = parsed(store.getItem(key));
-            const value = at === null || entry === null || now() - entry.at > KEPT_MS ? null : read(entry.value);
-            if (value === null) store.removeItem(key);
-            else found.set(at!.id, value);
-          }
-          return found;
-        }, new Map<string, T>());
-      },
-      keep: (sort, id, value) =>
-        attempt((store) => (value === null ? store.removeItem(keyOf(owner, sort, id)) : store.setItem(keyOf(owner, sort, id), JSON.stringify({ at: now(), value }))), undefined),
-    }),
+    of: (owner) => {
+      const era = eraNow();
+      return {
+        kept<T extends object>(sort: DraftSort, read: (value: unknown) => T | null) {
+          return attempt((store) => {
+            const found = new Map<string, T>();
+            for (const key of keys(store)) {
+              const at = readKey(key);
+              if (at !== null && (at.owner !== owner || at.sort !== sort)) continue;
+              const entry = parsed(store.getItem(key));
+              const value = at === null || entry === null || now() - entry.at > KEPT_MS ? null : read(entry.value);
+              if (value === null) store.removeItem(key);
+              else found.set(at!.id, value);
+            }
+            return found;
+          }, new Map<string, T>());
+        },
+        keep: (sort, id, value) =>
+          attempt((store) => (eraNow() !== era ? undefined : value === null ? store.removeItem(keyOf(owner, sort, id)) : store.setItem(keyOf(owner, sort, id), JSON.stringify({ at: now(), value }))), undefined),
+      };
+    },
     drop: (owner) =>
       attempt((store) => {
+        if (owner === undefined) store.setItem(ERA, crypto.randomUUID());
         for (const key of keys(store)) if (owner === undefined || readKey(key)?.owner !== owner) store.removeItem(key);
       }, undefined),
   };
