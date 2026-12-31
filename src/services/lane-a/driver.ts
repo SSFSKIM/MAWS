@@ -522,7 +522,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
             if (pid !== null && typeof line.pid === 'number' && line.pid !== pid) return stateEnded(s, stream, 'the stream opened on another bridge child than its probe found');
             s.snapshotted = true;
             s.streamed = launch;
-            s.fold.snapshot(line);
+            s.fold.snapshot(line, launch);
             s.child = { holder, launch }; // its agents replace the last child's
             s.agents.snapshot(line.agents);
             s.lane.snapshotArrived();

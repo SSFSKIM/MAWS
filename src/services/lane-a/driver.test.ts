@@ -11,6 +11,7 @@ import { endableClientRef } from '@shared/ipc/client';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { LaneAState, PlaneMessage } from '@shared/ipc/schema/lane-a';
 import type { LaneAAgent } from '@shared/lane-a/agents';
+import { askedOf, settles } from '@shared/lane-a/asked';
 import { presentedAnswerOf } from '@shared/lane-a/presented';
 import { FULL_CAPABILITIES, startFakeBridge, type FakeBridge, type FakeReply } from '../../../test/support/fake-bridge';
 import { GitFixture } from '../../../test/support/git-fixture';
@@ -983,6 +984,19 @@ describe('decisions', () => {
     b.answer('decision', () => ({ status: 200, body: { accepted: true } }));
     expect(await h.driver.answer(APP, 'toolu_1', { kind: 'permission', decision: 'deny' }, shown)).toEqual({ outcome: 'delivered' });
     expect(b.decisions.map((d) => d.body)).toEqual([{ behavior: 'deny', by: 'maws', launch: 'launch-1', appearance: 'raise-1' }]);
+  });
+
+  it('states a settlement as the one of the raise a card shows, heard live or in a later snapshot, and of no other', async () => {
+    const { b, h } = await raised({ request: 'toolu_1', tool: 'Bash', input: { command: 'ls' }, appearance: 'raise-1' });
+    const asked = await askedOf(h.state()!.pending[0]!, 'launch-1');
+    b.settle('toolu_1', 'terminal', 'allow');
+    await poll(() => h.state()?.pending).toEqual([]);
+    expect(h.state()!.settled.map((s) => settles(s, asked))).toEqual([true]);
+    expect(h.state()!.settled.map((s) => settles(s, { ...asked, appearance: 'raise-2' }))).toEqual([false]);
+    b.reset(); // a fresh stream restates it in its snapshot
+    b.raise({ request: 'toolu_2', tool: 'Bash', input: { command: 'pwd' }, appearance: 'raise-3' });
+    await poll(() => h.state()?.pending.map((p) => p.request)).toEqual(['toolu_2']);
+    expect(h.state()!.settled.map((s) => settles(s, asked))).toEqual([true]);
   });
 
   it('answers a decision on a settled request with its settlement, posting nothing', async () => {
