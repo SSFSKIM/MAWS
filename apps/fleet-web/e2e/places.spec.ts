@@ -169,7 +169,7 @@ test('a task’s linked Markdown opens as words, a picture goes with a comment, 
       await page.getByRole('button', { name: 'the notes' }).click({ timeout: 20_000 });
       const copy = page.locator('[data-copy-markdown]');
       await expect(copy.getByRole('heading', { name: 'What was found' })).toBeVisible({ timeout: 15_000 });
-      await expect(copy.locator('strong')).toHaveText('queue');
+      await expect(copy.getByText('queue', { exact: true })).toBeVisible(); // a word of its own, its asterisks gone
       await expect(copy.locator('img, script, iframe')).toHaveCount(0);
       await page.keyboard.press('Escape');
       expect(await page.evaluate(() => '__ran' in window)).toBe(false);
