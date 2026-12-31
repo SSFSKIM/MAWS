@@ -251,6 +251,8 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   const row = await stage.row(stream);
   const back = performance.now();
   await row.click();
+  await visibleText(main(page).locator('[data-transcript-scroller]:visible').first(), 'Station-', 'Station-');
+  mark('switch back during upload → readable stream', back);
   await stage.rest();
   await fresh('switch back during upload', back);
   await stage.tidy();
@@ -497,10 +499,11 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       await checkC(true);
       const unchanged = await compete(stage, ground, recovered.again);
       expect(await stage.running(stream)).toBe(true);
-      const signOut = performance.now();
-      await invoke(stage.page, 'org.signOut', undefined);
-      await localExchange(stage);
-      mark('sign out → local work and response', signOut);
+      await localExchange(stage, async () => {
+        const signOut = performance.now();
+        await invoke(stage.page, 'org.signOut', undefined);
+        mark('sign out', signOut);
+      });
       expect(await stage.running(stream)).toBe(true);
       expect(stage.reached(stream, 'launch')).toBe(1);
       unchanged();
