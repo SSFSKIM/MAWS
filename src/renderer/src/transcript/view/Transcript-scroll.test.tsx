@@ -893,6 +893,25 @@ describe('the rows a list mounts as it opens', () => {
     expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(-51);
   });
 
+  it.each([
+    [160, 120, 0], // the old position fits the estimate but not the row after it rewraps in a wider card
+    [3000, 120, 0], // it would even put the row outside the mounted range
+    [3000, 3200, -3000], // the estimate was too short: once measured, the old position still fits
+    [119, 120, -119], // a row barely in view does not jump back to its start
+  ])('restores a place %i px into a row now %i px tall', (within, height, expectedTop) => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+    layout({ row: (index) => index === 100 ? height : ROW });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = this.closest<HTMLElement>('[data-index]');
+      const top = row === null ? 0 : Number.parseFloat(row.style.top) - document.querySelector('[data-transcript-scroller]')!.scrollTop;
+      return new DOMRect(0, top, 560, this.offsetHeight);
+    });
+    open(rows, { estimate: () => 200, takeCarried: () => ({ following: false, anchor: 'row-100', within }) });
+    for (let i = 0; i < 4; i += 1) act(() => { for (const step of frames.splice(0)) step(); });
+    expect(document.querySelector('[data-row-id="row-100"]')?.getBoundingClientRect().top).toBe(expectedTop);
+  });
+
   // RW5: the line above goes in the step in which the session's own transcript takes a copy's place
   it('at a carried place: the row is where it was on screen though what stood above the list has gone', () => {
     const frames: (() => void)[] = [];

@@ -19,6 +19,13 @@ export interface Anchored {
   yielded?: () => boolean; // another owner has the scroll (the reader's drag of the scroll bar): it ends at that frame
 }
 
+// A negative gap puts the reader partway into a row. A wider pane can wrap the row so much
+// shorter that the old position is past its end. Show the row from its start then, not the next one.
+// Until the row mounts, its start is also the one place we know will bring it in to measure.
+export function visibleGap(gap: number, height: number): number {
+  return -gap >= height ? 0 : gap;
+}
+
 /** What stands above a scroller in its pane, in px: the lines that say something of its session come and go there. */
 export function aboveIn(scroller: HTMLElement): number {
   const pane = scroller.closest('[data-pane-top]');
@@ -49,14 +56,16 @@ export function keepInPlace(scroller: HTMLElement, ms: number, { element, start 
     if (done || performance.now() >= until || yielded()) return stop();
     const row = element();
     if (row !== null && rendered !== null) {
-      const moved = offsetOf(row) - (rendered - gone());
+      const target = place === undefined ? rendered : visibleGap(place, row.offsetHeight);
+      const moved = offsetOf(row) - (target - gone());
       if (moved !== 0) to(scroller.scrollTop + moved);
     } else if (row !== null) {
       rendered = offsetOf(row) + gone(); // mounted again after the list placed it: kept from here
     } else {
       const at = placed === null ? null : start();
       if (at === null || placed === null) return stop(); // gone from the list
-      const offset = at - (placed - gone());
+      const target = place === undefined ? placed : visibleGap(place, 0);
+      const offset = at - (target - gone());
       if (offset !== scroller.scrollTop) to(offset);
     }
     frame(step);

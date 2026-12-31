@@ -32,7 +32,7 @@ import type { TranscriptSource } from '../source/types';
 import { DEFAULT_ACTIONS } from './default-actions';
 import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, NO_ACTIONS, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
-import { aboveIn, keepInPlace } from './keep-in-place'; // board ticket 789
+import { aboveIn, keepInPlace, visibleGap } from './keep-in-place'; // board ticket 789
 import { VOLATILE } from '../../lane-a/view/keep-place'; // RW5
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
 import { listMounted, RETURN_MS, recordRowSizes, recordTranscriptScroll, rowSizesOf, transcriptScrollOf, type MountedList, type TranscriptScroll } from './scroll-carry'; // P4-B3
@@ -723,7 +723,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     if (comes) {
       if (opened.current) scrollRef.current?.dispatchEvent(new Event(LIST_COMMANDED)); // else the older page that brought it keeps the end in place
       changeFollow(false);
-      startGap.current = -to!.at.within;
+      // Aim within the initial estimate; the hold below tries the original offset against the measured row.
+      startGap.current = visibleGap(-to!.at.within, virtualizer.measurementsCache[index]?.size ?? 0);
       padStart();
       virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
       holdRow(rows[index]!.id, -to!.at.within, RETURN_MS);
