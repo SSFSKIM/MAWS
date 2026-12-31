@@ -11,7 +11,8 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { summaryAnswers } from '@shared/owner/ask-summary';
 import { clickTarget, linkPaths } from '@shared/files/named';
-import type { DoorReply } from '@shared/inbox-store/source';
+import { INBOX_KEPT_MS } from '@shared/inbox-store/records';
+import type { DoorReply, MessageLinkedFound } from '@shared/inbox-store/source';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
 import { PAGE, putAway, spokeAt, takesReply, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessageReplied, type MessageReply, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type MessagesWithin, type ToldMessage, type ToldReply } from '@shared/messages/model';
 import { ownWords } from '@shared/messages/reply-words';
@@ -55,6 +56,8 @@ export interface MessagesInbox {
   onMoved(listener: (soon: boolean) => void): () => void;
   /** Keeps a reply under its message as one sent from here is kept, once a key, and marks the message read; also where the message is not here yet (a new index). */
   replied(reply: DoorReply): void;
+  /** `MessagesService.file` for a message still shown, by its name. */
+  file(name: string, path: string): Promise<MessageLinkedFound>;
 }
 
 export interface MessagesDeps {
@@ -407,7 +410,22 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       marked?.();
       tellGivenUp();
     },
+    async file(name, path) {
+      const entry = namedEntries([name], counted().entries).get(name)?.entry;
+      const lapses = (entry?.at ?? 0) + INBOX_KEPT_MS;
+      if (entry === undefined || lapses <= now()) return { ok: false, why: 'gone' };
+      const found = await linked(index.channel.spoken([entry.id])[0]?.text, path);
+      return found.ok ? { ...found, lapses } : found;
+    },
   };
+
+  // The file `path` names, where these words link it by that path
+  async function linked(words: string | undefined, path: string): ReturnType<MessagesService['file']> {
+    const link = clickTarget(path, null, null); // as `linkPaths` gives each: lexically normal, a `~` as it was written
+    if (words === undefined || !linkPaths(words).includes(link)) return { ok: false, why: 'gone' };
+    const target = clickTarget(link, null, machineHome());
+    return target.startsWith('/') ? findFile(target) : { ok: false, why: 'gone' };
+  }
 
   async function sent({ key, message, text }: MessageReply): Promise<MessageReplied> {
     const entry = index.channel.spoken([Number(message)])[0];
@@ -501,13 +519,7 @@ export function createMessagesService({ index, show, marked, send, onMoved, now 
       return true;
     },
 
-    async file(message, path) {
-      const words = index.channel.spoken([Number(message)])[0]?.text;
-      const linked = clickTarget(path, null, null); // as `linkPaths` gives each: lexically normal, a `~` as it was written
-      if (words === undefined || !linkPaths(words).includes(linked)) return { ok: false, why: 'gone' };
-      const target = clickTarget(linked, null, machineHome());
-      return target.startsWith('/') ? findFile(target) : { ok: false, why: 'gone' };
-    },
+    file: (message, path) => linked(index.channel.spoken([Number(message)])[0]?.text, path),
   };
   return service;
 }

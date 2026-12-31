@@ -401,7 +401,7 @@ export class Endpoint implements EndpointModule {
   readonly #question: QuestionKind | null;
   /** The `message` kind, where `mawsd` gave it (H5, MS2); else null. */
   readonly #message: MessageKind | null;
-  /** The `inbox` kind, where `mawsd` gave it; else null. */
+  /** The `inbox` kind, and with it the files sent from its messages, where `mawsd` gave it; else null. */
   readonly #inbox: InboxKind | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
@@ -570,14 +570,27 @@ export class Endpoint implements EndpointModule {
             log,
           });
     const inbox = options.inbox;
-    this.#inbox = inbox === undefined ? null : new InboxKind({ ...inbox, machineOwners: () => this.#ownersRead(), now: this.deps.now, log });
+    this.#inbox =
+      inbox === undefined
+        ? null
+        : new InboxKind({
+            ...inbox,
+            machineOwners: () => this.#ownersRead(),
+            filesPlace: () => {
+              const state = this.#state;
+              const of = state?.refusing === null ? state.storeOf() : null;
+              return of === null ? null : { dir: state!.messageFilesDir(), of: JSON.stringify([of.org, of.hub, of.recoveryPub, of.ref]) };
+            },
+            now: this.deps.now,
+            log,
+          });
     const kinds = [
       ...(options.store?.kinds ?? []),
       ...(fleet === undefined ? [] : fleetKinds(this.#fleet)),
       ...(this.#tasks === null ? [] : [this.#tasks]),
       ...(this.#question === null ? [] : [this.#question.kind]),
       ...(this.#message === null ? [] : [this.#message.kind]),
-      ...(this.#inbox === null ? [] : [this.#inbox.kind]),
+      ...(this.#inbox === null ? [] : [this.#inbox.kind, this.#inbox.files.kind]),
     ];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the

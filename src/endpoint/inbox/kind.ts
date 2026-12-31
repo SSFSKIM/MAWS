@@ -8,7 +8,8 @@
 //
 // A press is a `read`, which marks what it names, any number of times the same; or a `reply`, which goes through the words
 // door as the `message` kind's does (../message/door.ts) and is kept under its message before its receipt, so a press
-// handed again after a daemon died between the two is kept then, from the door's kept verdict.
+// handed again after a daemon died between the two is kept then, from the door's kept verdict; or a `file`, which sends
+// one file a message links as a record of a kind of its own (./files.ts).
 //
 // Nothing here logs content.
 import { createHash } from 'node:crypto';
@@ -19,6 +20,7 @@ import type { InboxSource } from '@shared/inbox-store/source';
 import type { WordsDoor } from '@shared/message-store/reply';
 import { replyDoor } from '../message/door';
 import type { DoorAnswer, DoorContext, KindAdmit, KindRead, StoreKind } from '../store/kind';
+import { MessageFiles, type MessageFilesDeps } from './files';
 
 export type InboxKindDeps = {
   /** `false`: built and off, so the hub drops what it held. */
@@ -27,6 +29,8 @@ export type InboxKindDeps = {
   door: WordsDoor;
   /** The machine's owners as member ids under the head held now, and whether that head still stands (no spine). */
   machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
+  /** Where the files sent from messages are kept (./files.ts). */
+  filesPlace: MessageFilesDeps['place'];
   now(): number;
   log(line: string): void;
 };
@@ -35,6 +39,7 @@ const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null }, re
 
 export class InboxKind {
   readonly kind: StoreKind;
+  readonly files: MessageFiles;
   readonly #deps: InboxKindDeps;
   readonly #door: ReturnType<typeof replyDoor>;
   readonly #watchers = new Set<() => void>();
@@ -44,6 +49,7 @@ export class InboxKind {
   constructor(deps: InboxKindDeps) {
     this.#deps = deps;
     this.#door = replyDoor({ kind: INBOX_KIND, door: deps.door, now: deps.now, log: deps.log });
+    this.files = new MessageFiles({ on: deps.on, source: deps.source, place: deps.filesPlace, now: deps.now, log: deps.log });
     this.kind = {
       name: INBOX_KIND,
       form: 'whole',
@@ -103,7 +109,7 @@ export class InboxKind {
     if (!this.#deps.on) return { ok: false, refusal: 'switched-off' };
     const act = inboxActOf(press);
     if (act === null) return { ok: false, refusal: 'malformed' };
-    if (act.act === 'read') return { ok: true, target: { of: 'machine' }, stands: () => true };
+    if (act.act !== 'reply') return { ok: true, target: { of: 'machine' }, stands: () => true };
     return this.#door.admit({ of: 'converse', session: act.line.session, machine: true });
   }
 
@@ -116,6 +122,7 @@ export class InboxKind {
       if (read === null) return { is: 'wait', why: 'not-marked' };
       return { is: 'receipt', receipt: { v: 1, key: act.line.key, act: 'read', read } satisfies ReadReceipt };
     }
+    if (act.act === 'file') return this.files.run(press, act.line, ctx);
     const { line, message } = act;
     return this.#door.run(press, line, ctx, {
       may: () => true,
