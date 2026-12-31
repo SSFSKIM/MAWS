@@ -32,9 +32,9 @@ describe('the reply beside a project’s list', () => {
     writeReply(A, 'Use the second one');
     sendToSession.mockResolvedValueOnce({ disposition: 'refused', started: false, reason: 'It ended' });
     await act(() => sendReply(A));
-    expect(reply()).toEqual({ value: 'Use the second one', sending: false, told: { as: 'failed', text: 'It ended' } });
+    expect(reply()).toEqual({ value: 'Use the second one', sending: false, told: { as: 'failed', text: 'It ended' }, line: null });
     await act(() => sendReply(A));
-    expect(reply()).toEqual({ value: '', sending: false, told: { as: 'said', text: 'Sent' } });
+    expect(reply()).toEqual({ value: '', sending: false, told: { as: 'said', text: 'Sent' }, line: null });
   });
 
   it('sends once while a send is out, and leaves what was written meanwhile', async () => {
@@ -49,7 +49,7 @@ describe('the reply beside a project’s list', () => {
       answer({ disposition: 'queued', started: false });
       await out;
     });
-    expect(reply()).toEqual({ value: 'two', sending: false, told: { as: 'said', text: 'Queued' } });
+    expect(reply()).toEqual({ value: 'two', sending: false, told: { as: 'said', text: 'Queued' }, line: null });
   });
 
   // RW6: past 300 ms the words are their line's, under the field
@@ -57,7 +57,7 @@ describe('the reply beside a project’s list', () => {
     writeReply(A, 'Use the second one');
     sendToSession.mockResolvedValueOnce({ disposition: 'unconfirmed', started: false, intent: 'i-1' });
     await act(() => sendReply(A));
-    expect(reply()).toEqual({ value: '', sending: false, told: null });
+    expect(reply()).toEqual({ value: '', sending: false, told: null, line: 'i-1' });
   });
 
   // the defect: the words taken back while the next one goes are swept away with it, or it stays in the field, sent

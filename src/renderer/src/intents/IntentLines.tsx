@@ -41,15 +41,18 @@ export interface IntentLinesProps {
   // words (`take`, null: another took them) once it is free to send them, and does nothing while it isn't. Only plain
   // words can go that way. Null: it can't be sent from here at all.
   resend?: ((take: () => Promise<string | null>) => void) | null;
+  away?: true; // the conversation isn't drawn beside it: no row is waited for, and a message is over once its session has it
   repliesOnly?: true; // a hover card has room for its own replies; it says “Sent” as soon as one lands
   boxless?: true; // nothing here takes words back: what did not go can be let go instead of edited
 }
 
-export function IntentLines({ appSessionId, client = ipc, give, resend, boxless, repliesOnly }: IntentLinesProps) {
+export function IntentLines({ appSessionId, client = ipc, give, resend, boxless, away, repliesOnly }: IntentLinesProps) {
   const all = useLines(appSessionId);
-  const lines = !repliesOnly ? all : all.filter((line) => {
+  const lines = !away && !repliesOnly ? all : all.filter((line) => {
+    if (line.stands === 'landed') return false;
+    if (!repliesOnly) return true;
     const words = wordsIn(line);
-    return line.stands !== 'landed' && words?.from === 'content' && words.options.origin === 'reply';
+    return words?.from === 'content' && words.options.origin === 'reply';
   });
   if (lines.length === 0) return null;
   return (
