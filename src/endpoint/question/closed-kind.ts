@@ -28,6 +28,7 @@ export type ClosedQuestionKindDeps = {
 
 const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null }, records: [] };
 const DAY_MS = 86_400_000;
+type Made = { of: HeldClosing; as: string; record: StoreRecord };
 
 export class ClosedQuestionKind {
   readonly kind: StoreKind;
@@ -39,7 +40,7 @@ export class ClosedQuestionKind {
   /** How many files were found gone since a read named them. */
   #lost = 0;
   /** The records as they were last made: one that has not moved is given again as the same object (kind.ts, on `read`). */
-  #made = new Map<string, { of: HeldClosing; as: string; record: StoreRecord }>();
+  #made = new Map<string, Made>();
 
   constructor(deps: ClosedQuestionKindDeps) {
     this.#deps = deps;
@@ -115,7 +116,7 @@ export class ClosedQuestionKind {
     // the source moved on since the stamp: what moved it has told the watch, and the next pass reads
     if (sheets === null || now === null || now.membership !== bound.membership || now.listed !== bound.listed) return null;
     const machine = [...now.owners].sort();
-    const made: typeof this.#made = new Map();
+    const made = new Map<string, Made>();
     const all = sheets.flatMap(({ closings, ...sheet }) => {
       const whose = whoseOf(this.#deps.records, sheet.keeper, machine);
       if (whose === null) return [];
