@@ -1,6 +1,6 @@
 // The Messages page's read state (docs/doperpowers/specs/2026-12-24-messages-page-design.md) over a real index: what
 // counts as unread, and what a mark made on the page does to the record every surface of the app reads.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sheetSrc } from '@shared/ipc/schema/channel';
@@ -285,6 +285,31 @@ it('opens a file only where the message itself links it, by its bytes’ kind, a
   expect((await asked(id, file('photo.txt')))[1]).toBe('image/png');
   expect(await asked(id, file('folder'))).toBe('folder');
   for (const [message, path] of [[id, file('gone')], [id, file('secret')], [id, `${file('folder')}/../secret`], [other, file('page.html')], ['999', file('page.html')]] as const) expect(await asked(message, path), path).toBe('gone');
+});
+
+it('opens a file for the hosted page by the message’s name, also once a new index gave it another number, and only while the message is shown', async () => {
+  session(1);
+  const link = join(dir.path, 'plan.md');
+  writeFileSync(link, '# The plan\n');
+  const src = 'project-1/w/told';
+  said(1, -5, { text: 'No link.' });
+  const at = Number(said(1, -4, { src, text: `See [the plan](${link}).` }));
+  const name = nameOf(src);
+  const asked = async (message: string, path = link) => {
+    const found = await service.inbox.file(message, path);
+    return found.ok ? found.file.name : found.why;
+  };
+  expect(await asked(name)).toBe('plan.md');
+  expect(await asked(name, join(dir.path, 'index.sqlite'))).toBe('gone'); // there, and not linked
+
+  index.close();
+  rmSync(join(dir.path, 'index.sqlite'));
+  open();
+  session(1);
+  expect(Number(said(1, -4, { src, text: `See [the plan](${link}).` }))).not.toBe(at);
+  expect(await asked(name)).toBe('plan.md');
+  later = 30 * DAY * 60_000;
+  expect(await asked(name)).toBe('gone');
 });
 
 const KEY = '5eed0000-0000-4000-8000-0000000000f1';

@@ -1,15 +1,17 @@
 // The hosted Messages page's Mac side on the hub's local runtime (docs/doperpowers/specs/2026-12-27-hosted-messages-design.md,
-// acceptance 6 to 11): built `mawsd` daemons with `MAWS_INBOX_STORE=1`, their own index and Messages service behind the
+// acceptance 6 to 11, and 2026-12-31-hosted-page-whole-design.md's 7): built `mawsd` daemons with `MAWS_INBOX_STORE=1`, their own index and Messages service behind the
 // kind, enrolled on desk-hub's Worker in Miniflare as the `message` kind's scenes are (message-store.local.test.ts), with
 // the stand-in for sminos, which logs each run of its words door. A press is made by the page's own maker and signed by a
 // signed-in browser; what the Mac shows is asked over machine.sock as the app asks it. Skipped without a build.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { storeIndexPath, storeRecordsPath, type PressFate, type StoreIndex, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
-import { readIn, readPresses, replyPress, type InboxPress } from '@shared/inbox-store/press';
+import { FILE_KEPT_MS, MESSAGE_FILE_KIND, MessageFileBodySchema } from '@shared/inbox-store/file';
+import { filePress, readIn, readPresses, replyPress, type InboxPress } from '@shared/inbox-store/press';
 import { INBOX_KEPT_MS, INBOX_KIND, InboxHeadSchema, InboxTextSchema, inboxSort, wordsIn, type InboxHead, type InboxMessage, type InboxText } from '@shared/inbox-store/records';
 import type { MessageReplied, MessagesList } from '@shared/messages/model';
 import { PERSON_FACTS_VERSION } from '@shared/triage/facts';
@@ -231,6 +233,42 @@ describe.skipIf(!existsSync(MAWSD))('the hosted Messages page’s Mac on the hub
     expect(after.messages[0]).toMatchObject({ name: message.name, unread: false, replies: [{ key: line.key, state: 'sent' }] });
     expect([...wordsOf(after, after.messages[0]!).replies]).toEqual([[line.key, 'Yes, push it.']]);
     expect((await listOf(app, 'read')).map(({ replies }) => replies?.map(({ text }) => text))).toEqual([['Yes, push it.']]);
+  });
+
+  it('a file a message links is at the hub only once its owner asks for it, as it is then; one no message links and one another member asks for never are', async () => {
+    const T = session(0xa01);
+    const m = await machine('inbox-files', [held(T)], [owner.id]);
+    const [plan, secret] = [join(m.fleet.files, 'plan.md'), join(m.fleet.files, 'secret.md')];
+    writeFileSync(plan, '# As it was told');
+    writeFileSync(secret, '# Not linked');
+    say(m, T, 1, `Read [the plan](${plan}).`, 10);
+    const copy = await copyWhen(m, (c) => c.messages.length === 1, 'the message at the hub');
+    const { name } = copy.messages[0]!;
+    const sent = async (member: StoreMember) => {
+      const answer = await member.appFetch(storeIndexPath(m.ref));
+      const kind = answer.status === 200 ? (answer.body as StoreIndex).kinds.find((k) => k.kind === MESSAGE_FILE_KIND) : undefined;
+      return kind?.form === 'whole' ? kind.records.map((r) => r.id) : null;
+    };
+    await until(async () => (await sent(owner)) !== null, 'the kind at the hub');
+    expect(await sent(owner)).toEqual([]);
+
+    const unlinked = await press(owner, m, filePress(name, secret));
+    expect(receiptOf(await answered(owner, m, unlinked))).toMatchObject({ why: 'gone' });
+    const theirs = await other.press('browser', m.ref, filePress(name, plan) as never);
+    if ((await other.send('browser', theirs)).status === 201) expect(receiptOf(await answered(other, m, theirs.key))).toBeNull();
+    expect(await sent(owner)).toEqual([]);
+
+    writeFileSync(plan, '# As it is now');
+    const asked = Date.now();
+    const key = await press(owner, m, filePress(name, plan));
+    const { record } = receiptOf(await answered(owner, m, key)) as { record: string };
+    await until(async () => (await sent(owner))?.includes(record), 'the file at the hub', 30_000);
+    const read = ((await owner.appFetch(storeRecordsPath(m.ref), { body: { v: 1, kind: MESSAGE_FILE_KIND, ids: [record] } })).body as { records: StoreRead[] }).records[0]!;
+    expect(MessageFileBodySchema.parse(read.body)).toMatchObject({ name: 'plan.md', kind: 'text/plain' });
+    expect(Date.parse(read.envelope.lapses!)).toBeLessThanOrEqual(Date.now() + FILE_KEPT_MS);
+    expect(Date.parse(read.envelope.lapses!)).toBeGreaterThan(asked);
+    expect(read.envelope.bytes[0]!.sha256).toBe(createHash('sha256').update('# As it is now').digest('hex'));
+    expect(await sent(other)).toBeNull();
   });
 
   it('8, 9 and 11: who may read and press; two owners’ replies go without their words; switched off, the hub holds nothing', async () => {
