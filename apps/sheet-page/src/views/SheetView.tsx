@@ -48,6 +48,7 @@ export function SheetView({ shown, navigate, ...rest }: SheetViewProps) {
     return (
       <div data-sheet-empty="" className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-fg-muted">
         <p className="m-0">{VIEWS.noSession}</p>
+        <p className="m-0 text-ui-sm">{VIEWS.noSessionNote}</p>
         <a
           href={pathOf(overview)}
           onClick={(event) => {
