@@ -35,7 +35,7 @@ export interface Ground {
 }
 /** A path or a word as bash reads it whole. */
 export const q = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
-const hereGround = (root: string): Ground => ({
+export const hereGround = (root: string): Ground => ({
   root,
   tree: REPO_ROOT,
   node: process.execPath,

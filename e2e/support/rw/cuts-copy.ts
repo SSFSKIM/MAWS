@@ -172,7 +172,7 @@ async function signedOut(client: MawsLaunch) {
   }, within).toBe('signed-out');
 }
 
-async function localExchange(stage: TwoMachines) {
+export async function localExchange(stage: TwoMachines) {
   const { page, scratch } = stage;
   await signedOut(stage.a);
   const cwd = join(scratch, 'local-checkout');

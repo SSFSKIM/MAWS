@@ -262,7 +262,15 @@ function command(frame) {
       // reads anew at each piece: past 20 KB that alone keeps a busy Mac's window from everything else
       const words = ['the ', 'work ', 'goes ', 'on, ', 'and ', 'each ', 'part ', 'is ', 'read ', 'as ', 'it ', 'comes. '];
       const piece = ordinal === 1 ? (i) => (i % 80 === 79 ? '\n\n' : words[i % words.length]) : (i) => streamText(0, i);
-      work = setInterval(() => delta(piece(next++)), 10);
+      // RW12: numbered lines inside continuing prose, so a restored view has
+      // to draw work done after the route changed, not just a still-live Stop.
+      work = setInterval(() => {
+        if (ordinal === 2 && next % 40 === 0) {
+          trace('line', { index: next });
+          delta('\n\nStation-' + next + '-online ');
+        } else delta(ordinal === 2 ? words[next % words.length] : piece(next));
+        next++;
+      }, 10);
     } else {
       pendingStream = { number: ordinal, barriers: armed().markers };
       stream();

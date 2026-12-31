@@ -14,7 +14,8 @@ import { NativeRoute } from '../../../test/support/rw/route';
 import type { Producer } from '../../../test/support/rw/x2';
 import { launchMaws, quitForRestart, type MawsLaunch } from '../launch';
 import { linkOf } from '../remote-latency-page';
-import { startRemoteScene, type RemoteScene } from '../remote-scene';
+import type { Ground } from '../remote-folder';
+import { startRemoteScene, type Elsewhere, type RemoteScene } from '../remote-scene';
 import { showView } from '../sidebar';
 import { create, sessionRow, state } from './app-session';
 import { enrollSilent, silentName } from './machine-silent';
@@ -30,6 +31,8 @@ export interface Setting {
   clientEnv?: Record<string, string>;
   independentSecond?: boolean;
   signedIn?: boolean;
+  // A second shaped way to B and a production org session that can sign out after moving between them.
+  busy?: { other: NativeRoute; far?: { ground: Ground; elsewhere: Elsewhere; env: Record<string, string>; appHost: Native['appHost'] } };
   hostArgs?: string[];
   releaseCli?: string;
   oldClient?: boolean;
@@ -71,16 +74,30 @@ export class TwoMachines {
     if (setting.oldMachine && !input.oldRoot) throw new Error('name the older build: RW_OLD_ROOT and RW_OLD_PIN');
     for (const name of ['p', 'second']) mkdirSync(join(scratch, name));
     this.route = new NativeRoute(setting.path);
+    const { busy } = setting;
+    const far = busy?.far;
+    const first = this.route;
+    const route = busy ? {
+      direct: true,
+      pipe: (way: 'direct' | 'relay', target: string) => (way === (first.direct ? 'direct' : 'relay') ? first : busy.other).pipe(way, target),
+    } : first;
     this.scene = await startRemoteScene({
       scratch: join(scratch, 'scene'), aUserData: join(scratch, 'p'), secondUserData: join(scratch, 'second'),
-      route: this.route, silent: enrollSilent, attach: input.attach,
+      route, silent: enrollSilent, attach: input.attach, ...(far && { elsewhere: far.elsewhere }),
       ...(setting.independentSecond && { independentSecond: true }), ...(setting.signedIn && { signedIn: true }),
-      b: { root: '/tmp', ...(setting.hostArgs && { nodeArgs: setting.hostArgs }), buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env, ...(setting.releaseCli && { MAWS_SMINOS_CLI: setting.releaseCli }) } },
+      b: { root: '/tmp', ...(setting.hostArgs && { nodeArgs: setting.hostArgs }), buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: far?.env ?? { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env, ...(setting.releaseCli && { MAWS_SMINOS_CLI: setting.releaseCli }) } },
     });
     this.route.bindTarget(this.scene.b.ref);
+    if (busy) {
+      busy.other.bindTarget(this.scene.b.ref);
+      if (!first.direct) this.scene.aDirect!.cut();
+      const dir = this.scene.devOrgDir(true);
+      const { device, hub } = JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8'));
+      await this.scene.org.signInListed(join(scratch, 'p'), device, hub.url);
+    }
     if (!this.scene.producer) throw new Error('no terminal producer');
     this.producer = this.scene.producer;
-    writeFileSync(join(this.scene.b.claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.producer.cwd]: { hasTrustDialogAccepted: true } } }));
+    if (!far) writeFileSync(join(this.scene.b.claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.producer.cwd]: { hasTrustDialogAccepted: true } } }));
     // B stops no idle session: there is no sminos command here to tell of it, so the session would leave B's listings. As
     // B's own setting, since a restarted MAWS starts from that
     await this.scene.b.request('machineSettings.set', { patch: { supervisor: { idleExitMinutes: null } } });
@@ -96,7 +113,7 @@ export class TwoMachines {
     const app = () => this.a;
     return {
       cell: { scene: { id: 'B/send' } }, ordinal: 0, barrier: '', scratch: this.scratch, cwd: this.producer.cwd, project: this.producer.project,
-      scene: this.scene, route: this.route, producer: this.producer, host: this.scene.b, get app() { return app(); },
+      scene: this.scene, route: this.route, producer: this.producer, host: this.scene.b, appHost: this.setting.busy?.far?.appHost, get app() { return app(); },
     } as unknown as Native;
   }
 
@@ -104,12 +121,14 @@ export class TwoMachines {
     const second = which === 'second';
     const launch = await launchMaws({
       root: this.setting.oldClient ? this.input.oldRoot! : this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
-      requireFirst: join(__dirname, '../../../test/support/rw', this.setting.signedIn ? 'local-wire.cjs' : 'watch-main.cjs'),
+      requireFirst: join(__dirname, '../../../test/support/rw', this.setting.busy ? 'busy-wire.cjs' : this.setting.signedIn ? 'local-wire.cjs' : 'watch-main.cjs'),
       env: {
         ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
         ...(process.platform === 'linux' && { MAWS_E2E_FOREGROUND: '1' }),
         ...(second && this.setting.independentSecond && { MAWS_E2E_STEP_UP: 'accept' }),
         ...(this.setting.signedIn && !second && { MAWS_DEV_ORG: '', MAWS_E2E_REMOTE_CARRIER: 'relay', MAWS_DEV_STANDIN_USER: this.scene.org.admin.email }),
+        ...(this.setting.busy && { MAWS_E2E_STEP_UP: 'accept', RW_BUSY_MAP: this.scene.devOrgDir(true),
+          ...(!second && { MAWS_DEV_ORG: '', MAWS_DEV_STANDIN_USER: this.scene.org.admin.email }) }),
         ...(!second && this.setting.clientEnv), MAWS_MACHINE_NAME: second ? 'C' : 'A',
       },
     });
