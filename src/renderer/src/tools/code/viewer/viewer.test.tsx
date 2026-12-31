@@ -1249,7 +1249,7 @@ describe('a file outside the folders on another machine (U6f)', () => {
     await waitFor(() => expect(shown(path)).toMatchObject({ status: 'ready', editable: true }));
     await waitFor(() => expect(view().state.facet(EditorView.editable)).toBe(true));
   };
-  it('retries a cut Load more from the beginning so it cannot append to an old head', async () => {
+  it.each(['watch', 'click'])('retries a cut Load more from the beginning so it cannot append to an old head (%s)', async (by) => {
     const path = '/r/big.log';
     const main = disk({ [path]: 'one\n' });
     const part = (content: string, offset: number) => ok({ encoding: 'utf8', mime: 'text/plain', bytes: CODE_CAP + 1, offset, length: content.length, content, truncated: true, hash: null, utf8: null });
@@ -1265,7 +1265,8 @@ describe('a file outside the folders on another machine (U6f)', () => {
     expect(codeText()).toBe('one');
     main.answers.by = (name, input) => name !== 'files.read' ? null : input.offset === 0 ? part('new\n', 0) : part(input.offset === 4 ? 'two\n' : '', Number(input.offset));
     act(() => rosterSays(T, { state: 'up', generation: 2 }));
-    act(() => main.emit('files.changed', { appSessionId: THERE as AppSessionId, path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    if (by === 'click') fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    else act(() => main.emit('files.changed', { appSessionId: THERE as AppSessionId, path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
     await waitFor(() => expect(codeText()).toBe('newtwo'));
   });
 

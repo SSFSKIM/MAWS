@@ -1534,6 +1534,11 @@ export function createViewerStore(client: MawsBridge) {
       loadMore(tabId) {
         const entry = get().entries.get(tabId);
         if (!entry || entry.kind !== 'head' || entry.loadingMore || entry.loaded >= Math.min(CODE_CAP, entry.bytes)) return;
+        // A press can beat the watch's replay. Do not append another version's tail to the old head.
+        if (entry.moreOwed) {
+          if (!loadLive(tabId)) void load(tabId, 'change');
+          return;
+        }
         const generation = generations.get(tabId);
         patch(tabId, { loadingMore: true });
         const length = Math.min(FILES_READ_DEFAULT_LENGTH, CODE_CAP - entry.loaded);

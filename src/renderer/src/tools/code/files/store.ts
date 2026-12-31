@@ -152,6 +152,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
     };
 
     const install = (key: string, w: Watched) => {
+      const afterLoss = w.stopWaiting !== undefined;
       w.stopWaiting?.();
       delete w.stopWaiting;
       w.state = 'installing';
@@ -177,9 +178,6 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           w.stopWaiting = whenLinkReturns(files.place.machine, () => {
             if (w.count === 0) return; // the next holder will install it
             install(key, w);
-            // Like an invalidation from main, the viewer reads after this installation, even when a
-            // separate file read succeeded while the watch was out.
-            for (const tell of rewatched) tell({ appSessionId: w.appSessionId, path: w.path, kind: 'invalidated' });
           });
         }
         if (w.listAfter || get().listings.has(key)) {
@@ -187,6 +185,9 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           list(w.appSessionId, w.path);
         }
       });
+      // Another holder can get here before the scheduled retry. Whoever reinstalls, each viewer
+      // reads after the new watch's ready promise, as for an invalidation from main.
+      if (afterLoss) for (const tell of rewatched) tell({ appSessionId: w.appSessionId, path: w.path, kind: 'invalidated' });
     };
 
     return {

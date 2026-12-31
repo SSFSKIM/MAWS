@@ -297,7 +297,7 @@ describe('a read across a cut link', () => {
     expect(entry()).toMatchObject({ status: 'error', error: 'file too large', text: '' });
   });
 
-  it('does not depend on a watch the machine was away for', async () => {
+  it.each(['roster', 'holder'])('does not depend on a watch the machine was away for (reinstalled by %s)', async (by) => {
     // The feed reopens, then the channel drops during the watch install. The independent reads succeed.
     act(() => void openFile(A, '/r/there.txt', null));
     const entry = () => useViewer.getState().entries.get(fileKey(OTHER_MACHINE, '/r/there.txt'));
@@ -307,13 +307,19 @@ describe('a read across a cut link', () => {
     const watches = main.callsOf('folder.watch').length;
     act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
     await waitFor(() => expect(main.callsOf('folder.watch').length).toBeGreaterThan(watches));
-    roster('down');
+    if (by === 'roster') roster('down');
     await act(async () => next.resolve(fail('studio is not reachable', 'host_unavailable')));
     there.delay.clear();
     await waitFor(() => expect(useFiles.getState().listing(A, '/r')?.status).toBe('ok'));
     there.names = ['new.txt', 'there.txt'];
     there.content = 'changed on studio\n';
-    roster('up', 2); // no invalidation: main has no watch
+    // No invalidation: main has no watch. A new holder can get there first during a brief outage.
+    if (by === 'roster') roster('up', 2);
+    else await act(async () => {
+      const hold = useFiles.getState().watch(A, '/r');
+      await hold.ready;
+      hold.release();
+    });
     await waitFor(() => expect(entry()?.text).toBe(there.content));
     expect(useFiles.getState().listing(A, '/r')).toMatchObject({ status: 'ok', value: { entries: [{ name: 'new.txt' }, { name: 'there.txt' }] } });
   });

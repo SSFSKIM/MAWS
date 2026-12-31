@@ -37,10 +37,16 @@ import { SCM_COPY } from './copy';
 import { registerScmTool, SCM_TOOL_ID } from './index';
 
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+const canvas = HTMLCanvasElement.prototype.getContext;
 beforeAll(() => {
+  // As in Review’s own tests, let the diff measure its text in happy-dom.
+  HTMLCanvasElement.prototype.getContext = (() => ({ font: '', measureText: (text: string) => ({ width: text.length * 7 }) })) as never;
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-files-scroller') ? 600 : 0; } });
 });
-afterAll(() => Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight));
+afterAll(() => {
+  HTMLCanvasElement.prototype.getContext = canvas;
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
+});
 
 const TARGET: SpawnTarget = { machine: OTHER_MACHINE, name: 'studio', checkout: '/r/app', key: null, label: 'app' };
 const CHANGED = { path: 'app/a.txt', oldPath: null, index: '.', worktree: 'M', untracked: false } as const;

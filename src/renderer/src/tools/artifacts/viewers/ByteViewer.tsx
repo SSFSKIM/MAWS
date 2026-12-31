@@ -119,9 +119,10 @@ type Read<T> = { status: 'reading' } | { status: 'ready'; value: T } | { status:
 // One read per key (none while the key is null); an answer for a key no longer asked is dropped. A change of `again`
 // reads the same key afresh while its last answer stands (review scalpel-1#1: a re-read moves nothing on screen until
 // its own answer lands).
-function useRead<T>(machine: MachineRef, key: string | null, read: () => Promise<{ ok: true; value: T } | { ok: false; error: IpcError }>, again?: unknown): Read<T> {
+function useRead<T>(machine: MachineRef, key: string | null, read: () => Promise<{ ok: true; value: T } | { ok: false; error: IpcError }>, again?: unknown, keep?: (value: T) => boolean): Read<T> {
   const [answer, setAnswer] = useState<{ machine: MachineRef; key: string; read: Read<T> } | null>(null);
-  const shown = answer?.machine === machine && answer.key === key ? answer.read : null;
+  const current = answer?.machine === machine && answer.key === key ? answer.read : null;
+  const shown = current?.status === 'ready' && keep && !keep(current.value) ? null : current;
   const latest = useRef({ read, shown });
   useEffect(() => {
     latest.current = { read, shown };
@@ -172,11 +173,11 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   const revision = target?.version.seq;
   // Following a publish is a refresh, not a switch by the person. Keep the previous frame and its own
   // version together (including for Export) until the new version's content has arrived.
-  const choice = selected === 'latest' && machine !== ipc.localMachine ? 'latest' : revision;
-  const contentRead = useRead(machine, versions === null ? null : `${artifactId}@${choice}#${reloads}`, async () => {
+  const following = selected === 'latest' && machine !== ipc.localMachine;
+  const contentRead = useRead(machine, versions === null ? null : `${artifactId}#${reloads}`, async () => {
     const result = await ipc.invoke('library.content', { artifactId, ...(revision !== undefined && { revision }) }, { machine });
     return result.ok ? { ok: true, value: { content: result.value, versions, target } } : result;
-  }, revision);
+  }, revision, (old) => old.target?.version.seq === revision || (following && old.target?.latest === true));
   const loaded = contentRead.status === 'ready' ? contentRead.value : null;
   const content = loaded?.content ?? null;
   const previous = loaded && loaded.target?.version.seq !== revision ? loaded : null;
@@ -211,14 +212,14 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   // number, X12's on an imported page, else the latest), kept as the identity it names (M6b fix waves 1 to 3)
   const choose = (n: number) => ordered !== null && state.view.setState({ selected: selectionAt(ordered, n) });
   // P4-B4: a place's version (a retained version's id, a link's `#v<id>`) names the version shown; a place without one, `at`
-  const chooseAt = (at: ArtifactOpenAt, location?: ArtifactLocation) => ordered !== null && state.view.setState({ selected: selectionOfOpen(ordered, at, location) });
+  const chooseAt = (at: ArtifactOpenAt, location?: ArtifactLocation) => versions !== null && state.view.setState({ selected: selectionOfOpen(versions, at, location) });
   // M6b: the places noted for the transcript row's chip; a version asked for from outside, taken once the versions are read
   const request = useOpenRequest(artifactId, machine, scope);
   useEffect(() => {
-    if (ordered === null) return;
-    noteArtifactVersions(artifactId, ordered);
-    if (request !== null && takeOpenRequest(request.serial)) state.view.setState({ selected: selectionOfOpen(ordered, request.at, request.location) });
-  }, [artifactId, ordered, request, state.view]);
+    if (versions === null) return;
+    noteArtifactVersions(artifactId, versions);
+    if (request !== null && takeOpenRequest(request.serial)) state.view.setState({ selected: selectionOfOpen(versions, request.at, request.location) });
+  }, [artifactId, versions, request, state.view]);
 
   // the frame picking is asked of, by what keys it: another version or a Reload is another frame
   const frameKey = content ? `${artifactId}/${content.revision}#${reloads}` : null;

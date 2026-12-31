@@ -223,12 +223,21 @@ describe('the HTML viewer', () => {
     expect(main.callsOf('artifacts.export')[1]).toEqual({ artifactId: ID, format: 'pdf', ownFile: true }); // P4 (W1, L302): a file of its own
   });
 
+  it('pinning the remote page already on screen keeps its frame', async () => {
+    const { state } = mount('html', { machine: OTHER_MACHINE });
+    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html', OTHER_MACHINE)));
+    const shown = frame('html');
+    act(() => void requestArtifactOpen(ID, OTHER_MACHINE, { revision: 9 }, SCOPE));
+    await waitFor(() => expect(state.view.getState().selected).toEqual({ revision: 9 }));
+    expect(frame('html')).toBe(shown);
+  });
+
   it.each(['artifacts.versions', 'library.content'] as const)('keeps a remote page when a publish’s %s is cut and follows the publish on return', async (command) => {
     const roster = (state: 'up' | 'down', generation: number) => act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'studio', local: false, state, since: '2026-11-01T00:00:00.000Z', generation, carrier: 'direct' }]));
     roster('up', 1);
     recordArtifactMachine(ID, OTHER_MACHINE, TEST_MACHINE);
     try {
-      mount('html', { machine: OTHER_MACHINE });
+      const { state } = mount('html', { machine: OTHER_MACHINE });
       await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html', OTHER_MACHINE)));
       const shown = frame('html');
       const reread = deferred<ReturnType<typeof ok>>();
@@ -243,6 +252,10 @@ describe('the HTML viewer', () => {
       roster('down', 1);
       await act(async () => reread.resolve(fail('studio is not reachable', 'host_unavailable')));
       expect(frame('html')).toBe(shown);
+      if (command === 'library.content') {
+        act(() => void requestArtifactOpen(ID, OTHER_MACHINE, 'latest', SCOPE, { version: 3 }));
+        expect(state.view.getState().selected).toEqual({ revision: 20 });
+      }
       versionsAnswer = null;
       contentAnswer = null;
       roster('up', 2);
