@@ -1,6 +1,6 @@
 // A transient tab per file reference, or an independent snapshot of inline output. Local files go through fs.readSpill. On another machine only
 // the reference can be read: the path, if reported, is for the person. Pages follow the bytes actually answered
-// (log-model.ts), pinned to one version even when paging backwards. The host drops every Log tab at restart.
+// (log-model.ts), pinned to one version even when paging backwards; a jump to the end takes the version it finds. The host drops every Log tab at restart.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../../../app/IconButton';
@@ -13,7 +13,7 @@ import { hunkText } from '../../code/review/review-model';
 import { agentWorkClient } from '../client';
 import { LOG_COPY } from '../copy';
 import { AGENT_TOOL_IDS } from '../tool-ids';
-import { atEnd, earlierRead, formatBytes, inlinePage, LOG_PAGE_BYTES, nextRead, NO_PAGES, refreshRead, withPage, type LogPages, type PageRead } from './log-model';
+import { atEnd, earlierRead, formatBytes, INLINE_STEP, inlinePage, LOG_PAGE_BYTES, nextRead, NO_PAGES, onCharacter, refreshRead, withPage, type LogPages, type PageRead } from './log-model';
 import { machineFor } from '../../../ipc/machine';
 import type { MachineRef } from '@shared/machine/ref';
 import type { ResultRef } from '@shared/ipc/schema/history';
@@ -39,12 +39,14 @@ export interface LogState extends LogPages {
   restored: boolean;
   loading: boolean;
   error: string | null;
-  retry: PageRead | null;
+  retry: PageRead | 'end' | null;
+  ends: number; // how often the end was gone to: each time it is what is shown
   byRef: boolean;
   inline: boolean;
   scrollTop: number;
 }
 
+const FOOT = 1e9; // a scroll place below any: also of a tab that wasn't drawn when the end came
 const openTabs = new Map<string, string>();
 const keyOf = (session: AppSessionId | null, machine: MachineRef, path: string | null, ref?: ResultRef) =>
   session === null || (!ref && path === null) ? null : JSON.stringify([session, machine, ref ?? path]);
@@ -72,7 +74,7 @@ export class LogHandle {
     this.machine = params?.machine ?? machineFor(appSessionId);
     this.ref = params?.ref;
     this.inline = params?.inline;
-    this.state = { ...NO_PAGES, appSessionId, path, title: params?.title ?? LOG_COPY.title, restored, loading: false, error: null, retry: null, byRef: !!this.ref, inline: this.inline !== undefined, scrollTop: 0 };
+    this.state = { ...NO_PAGES, appSessionId, path, title: params?.title ?? LOG_COPY.title, restored, loading: false, error: null, retry: null, ends: 0, byRef: !!this.ref, inline: this.inline !== undefined, scrollTop: 0 };
     this.key = restored ? null : keyOf(appSessionId, this.machine, path, this.ref);
     if (this.key !== null) openTabs.set(this.key, instanceId);
     if (!restored && (path !== null || this.ref || this.inline !== undefined)) void this.read(nextRead(this.state));
@@ -90,28 +92,41 @@ export class LogHandle {
   }
 
   // One read at a time; a refusal is shown with the path and never retried on its own.
-  private async read(target: PageRead | null): Promise<void> {
-    const { path } = this.state;
+  private async read(target: PageRead | 'end' | null): Promise<void> {
     if (target === null || this.state.loading || this.disposed) return;
+    const end = target === 'end';
+    const shown = (answer: Parameters<typeof withPage>[2]) => (end ? { ...withPage(NO_PAGES, 0, answer), ends: this.state.ends + 1, scrollTop: FOOT } : withPage(this.state, target.index, answer));
     if (this.inline !== undefined) {
-      this.update(withPage(this.state, target.index, inlinePage(this.inline, target.offset)));
+      this.update(shown(end ? inlinePage(this.inline, Math.max(0, this.inline.length - INLINE_STEP)) : inlinePage(this.inline, target.offset, target.length)));
       return;
     }
     this.update({ loading: true });
     try {
-      const range = { offset: target.offset, length: LOG_PAGE_BYTES };
-      if (!this.ref && (!path || this.machine !== ipc.localMachine)) throw new ResultError('This result isn’t available.');
-      const answer = this.ref
-        ? await readResult(ipc, this.machine, { ...this.ref, ...range, ...(this.version && { version: this.version }) })
-        : await agentWorkClient().readSpill(this.machine, { path: path!, ...range });
+      const answer = end ? await this.last() : await this.page(target);
       if (this.disposed) return;
       if ('version' in answer && typeof answer.version === 'string') this.version = answer.version;
-      this.update({ ...withPage(this.state, target.index, answer), loading: false, error: null, retry: null });
+      this.update({ ...shown(end || target.index < 0 ? onCharacter(answer) : answer), loading: false, error: null, retry: null });
     } catch (error) {
       if (this.disposed) return;
       const retry = error instanceof ResultError ? error.retry : this.machine === ipc.localMachine;
       this.update({ loading: false, error: messageOf(error), retry: retry ? target : null });
     }
+  }
+
+  private page({ offset, length = LOG_PAGE_BYTES }: Omit<PageRead, 'index'>) {
+    const { path } = this.state;
+    if (this.ref) return readResult(ipc, this.machine, { ...this.ref, offset, length, ...(this.version && { version: this.version }) });
+    if (!path || this.machine !== ipc.localMachine) throw new ResultError('This result isn’t available.');
+    return agentWorkClient().readSpill(this.machine, { path, offset, length });
+  }
+
+  /** The file's last piece, and nothing before it. */
+  private async last() {
+    if (this.ref) return readResult(ipc, this.machine, { ...this.ref, offset: 0, length: LOG_PAGE_BYTES, tail: true });
+    // with room for what is written meanwhile, so that it is the end that is read
+    const from = (bytes: number) => ({ offset: Math.max(0, bytes - LOG_PAGE_BYTES), length: LOG_PAGE_BYTES * 2 });
+    const answer = await this.page(from(this.state.bytes ?? 0));
+    return answer.truncated || answer.offset > answer.bytes ? this.page(from(answer.bytes)) : answer;
   }
 
   retry = () => this.read(this.state.retry);
@@ -125,7 +140,8 @@ export class LogHandle {
   }
 
   loadMore = () => this.read(nextRead(this.state));
-  showEarlier = () => this.read(earlierRead(this.state));
+  showEarlier = () => this.read(earlierRead(this.state, this.inline === undefined ? LOG_PAGE_BYTES : INLINE_STEP));
+  goToEnd = () => this.read('end');
   refresh = () => this.read(refreshRead(this.state));
 
   setScrollTop = (scrollTop: number) => {
@@ -194,6 +210,14 @@ function LogBody({ state, ctx }: { state: LogHandle; ctx: PanelToolContext }) {
           )}
           {/* the word cut (T241): Refresh is the circular arrow, its word its name and tooltip; a press while a read is out
               does nothing (a named glyph is never `disabled`, which would take it out of the keyboard) */}
+          {/* the foot, where the same stands in words, is a page of the file away */}
+          {s.window !== null && !atEnd(s) && (!s.byRef || s.error === null) && (
+            <NamedGlyph label={LOG_COPY.toEnd} aria-busy={s.loading || undefined} onClick={() => !s.loading && void state.goToEnd()}>
+              <Icon className="size-3.5">
+                <path d="M8 2.5v11M3.5 9 8 13.5 12.5 9" />
+              </Icon>
+            </NamedGlyph>
+          )}
           {!s.inline && !refused && (!s.byRef || s.error === null) && (
             <NamedGlyph label={LOG_COPY.refresh} aria-busy={s.loading || undefined} onClick={() => !s.loading && void state.refresh()}>
               <Icon className="size-3.5">
@@ -247,26 +271,48 @@ function PathLine({ path }: { path: string }) {
   );
 }
 
-// The window's pages as one `<pre>` each, flush so a line cut by a page boundary reads as one line.
+// The window's pages as one inline `<pre>` each, so a line cut by a page boundary reads as one line.
 function Pages({ state, snapshot: s }: { state: LogHandle; snapshot: LogState }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [restoreTo] = useState(s.scrollTop);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = restoreTo;
   }, [restoreTo]);
+  const mountedAt = useRef(s.ends);
+  useLayoutEffect(() => {
+    if (mountedAt.current !== s.ends && scroller.current) scroller.current.scrollTop = FOOT;
+    mountedAt.current = s.ends;
+  }, [s.ends]);
+  // what was read stays where it is as the page before it comes: the reader goes up from there
+  const held = useRef<{ page: Element; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (s.loading || held.current === null) return;
+    const { page, top } = held.current;
+    held.current = null;
+    if (page.isConnected && scroller.current) scroller.current.scrollTop += page.getBoundingClientRect().top - top;
+  }, [s]);
+  const scrolled = (scrollTop: number) => {
+    state.setScrollTop(scrollTop);
+    if (held.current) held.current.top = held.current.page.getBoundingClientRect().top;
+  };
+  const showEarlier = () => {
+    const page = scroller.current?.querySelector('[data-log-page]');
+    if (page) held.current = { page, top: page.getBoundingClientRect().top };
+    void state.showEarlier();
+  };
   const shown = s.window === null ? [] : Array.from({ length: s.window.to - s.window.from + 1 }, (_, i) => s.pages.get(s.window!.from + i)).filter((p) => p !== undefined);
   const end = atEnd(s);
   const blocked = s.byRef && s.error !== null;
   return (
-    <div ref={scroller} onScroll={(e) => state.setScrollTop(e.currentTarget.scrollTop)} className="flex min-h-0 flex-1 flex-col overflow-auto">
-      {!blocked && s.window !== null && s.window.from > 0 && (
-        <button type="button" disabled={s.loading} onClick={() => void state.showEarlier()} className={`${ACTION} m-2 self-start`}>
+    <div ref={scroller} onScroll={(e) => scrolled(e.currentTarget.scrollTop)} className="flex min-h-0 flex-1 flex-col overflow-auto">
+      {!blocked && earlierRead(s) !== null && (
+        <button type="button" disabled={s.loading} onClick={showEarlier} className={`${ACTION} m-2 self-start`}>
           {LOG_COPY.showEarlier}
         </button>
       )}
-      <div className="px-3.5 py-2">
+      <div className="px-3.5 py-2 font-mono text-ui-sm">
         {shown.map((page) => (
-          <pre key={page.offset} data-log-page data-offset={page.offset} className="m-0 font-mono text-ui-sm break-words whitespace-pre-wrap text-fg">
+          <pre key={page.offset} data-log-page data-offset={page.offset} className="m-0 inline font-mono text-ui-sm break-words whitespace-pre-wrap text-fg">
             {page.text}
           </pre>
         ))}
@@ -278,6 +324,11 @@ function Pages({ state, snapshot: s }: { state: LogHandle; snapshot: LogState })
           <button type="button" disabled={end || s.loading} onClick={() => void state.loadMore()} className={ACTION}>
             {LOG_COPY.loadMore}
           </button>
+          {!end && (
+            <button type="button" disabled={s.loading} onClick={() => void state.goToEnd()} className={ACTION}>
+              {LOG_COPY.toEnd}
+            </button>
+          )}
           {end && !s.inline && <span className="text-ui-sm text-fg-muted">{LOG_COPY.endOfFile}</span>}
         </div>
       )}

@@ -235,6 +235,7 @@ export const SCHEDULED_COPY = {
 export const LOG_COPY = {
   title: 'Log',
   loadMore: 'Load more',
+  toEnd: 'Go to the end',
   showEarlier: 'Show earlier',
   refresh: 'Refresh', // the circular arrow's name and tooltip (the word cut, T241)
   refused: (message: string) => `Refused: ${message}`,

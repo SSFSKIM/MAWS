@@ -98,6 +98,7 @@ afterEach(() => {
   handles.splice(0).forEach((handle) => logTool.dispose(handle));
   setAgentWorkClient(null);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const remote = addressOf(OTHER_MACHINE, 'tab' as AppSessionId);
@@ -217,6 +218,103 @@ describe('log tool', () => {
     await mount(undefined, true);
     expect(screen.getByText('This log was not restored. Reopen it from its row')).toBeTruthy();
     expect(spill.readSpill).not.toHaveBeenCalled();
+  });
+});
+
+describe('Go to the end', () => {
+  const toEnd = () => press(screen.getAllByRole('button', { name: 'Go to the end' }).at(-1)!);
+  const press = (what: HTMLElement) => act(async () => void fireEvent.click(what));
+  const text = () => pages().map((page) => page.textContent).join('');
+  /** Up to the start and down to the end again: every piece meets the next, with no more of them held than ever. */
+  async function readsWhole(whole: string) {
+    const above = [text()];
+    while (screen.queryByRole('button', { name: 'Show earlier' })) {
+      const before = pages()[0]!.textContent!;
+      await click('Show earlier');
+      expect(pages().length).toBeLessThanOrEqual(LOG_WINDOW_PAGES);
+      expect(text().split(before)).toHaveLength(2);
+      above.push(pages()[0]!.textContent!);
+    }
+    expect(above.reverse().join('') === whole, 'every piece from the start to the end, once').toBe(true);
+    while (!button('Load more').disabled) await click('Load more');
+    expect(whole.endsWith(text())).toBe(true);
+  }
+
+  it('reads the last piece of a long file alone, in view, and what is scrolled back to from there', async () => {
+    const whole = numberedLines(4 * 1024 * 1024) + 'the last line';
+    installSpill(whole);
+    await mount({ path: PATH, title: 'Build' });
+    expect(screen.getAllByRole('button', { name: 'Go to the end' }), 'at the foot of the page, and in the head').toHaveLength(2);
+    await toEnd();
+    expect(spill.reads.slice(1)).toEqual([{ path: PATH, offset: spill.file.length - LOG_PAGE_BYTES, length: LOG_PAGE_BYTES * 2 }]);
+    expect(pages()).toHaveLength(1);
+    expect(text().endsWith('the last line')).toBe(true);
+    expect(text()).not.toContain('\uFFFD');
+    expect(pages()[0]!.parentElement!.parentElement!.scrollTop, 'as far down as there is').toBeGreaterThan(1e8);
+    expect(screen.getByText('End of file')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Go to the end' })).toBeNull();
+    await readsWhole(whole);
+  });
+
+  it('reads the last piece of what a job has written by then', async () => {
+    installSpill(numberedLines(LOG_PAGE_BYTES * 3));
+    await mount({ path: PATH, title: 'Build' });
+    installSpill(numberedLines(LOG_PAGE_BYTES * 6) + 'newest');
+    await toEnd();
+    expect(text().endsWith('newest')).toBe(true);
+    expect(spill.reads).toHaveLength(2);
+    expect(screen.getByText('End of file')).toBeTruthy();
+  });
+
+  it('is at the end also where the tab was not in front as it came', async () => {
+    installSpill(numberedLines(LOG_PAGE_BYTES * 3));
+    const { handle, unmount } = await mount({ path: PATH, title: 'Build' });
+    unmount();
+    await act(() => handle.goToEnd());
+    render(<Mounted state={handle} />);
+    expect(pages()[0]!.parentElement!.parentElement!.scrollTop).toBeGreaterThan(1e8);
+  });
+
+  it('leaves a file’s own replacement characters where they are', async () => {
+    const whole = 'a'.repeat(LOG_PAGE_BYTES) + '\uFFFD'.repeat(2) + 'b'.repeat(LOG_PAGE_BYTES - 6);
+    installSpill(whole);
+    await mount({ path: PATH, title: 'Build' });
+    await toEnd();
+    expect(text().startsWith('\uFFFD\uFFFDb')).toBe(true);
+    await readsWhole(whole);
+    cleanup();
+    const mixed = 'a'.repeat(LOG_PAGE_BYTES) + 'é\uFFFD' + 'b'.repeat(LOG_PAGE_BYTES - 4); // the piece begins inside the é
+    installSpill(mixed);
+    await mount({ path: PATH, title: 'Build' });
+    await toEnd();
+    expect(text().startsWith('\uFFFDb')).toBe(true);
+    await readsWhole(mixed);
+  });
+
+  it('asks another machine for the end alone, and for the piece before it of the same version', async () => {
+    const PAGE = LOG_PAGE_BYTES;
+    const invoke = vi.fn().mockResolvedValueOnce(part('a', 0, PAGE, 9 * PAGE))
+      .mockResolvedValueOnce({ ok: false, error: ipcError('host_unavailable', 'away') })
+      .mockResolvedValueOnce(part('\uFFFD' + 'z'.repeat(PAGE - 1), 8 * PAGE, PAGE, 9 * PAGE, 'two')).mockResolvedValueOnce(part('y', 7 * PAGE + 1, PAGE, 9 * PAGE, 'two'));
+    vi.stubGlobal('maws', { localMachine: TEST_MACHINE, invoke });
+    render(<Mounted state={create({ path: null, title: 'Build', ref: job }, remote)} />);
+    await act(async () => {});
+    await toEnd();
+    await click('Try again');
+    const last = ['history.result', { ...job, offset: 0, length: PAGE, tail: true }, OTHER_MACHINE];
+    expect(invoke.mock.calls.slice(1)).toEqual([last, last]);
+    await click('Show earlier');
+    expect(invoke.mock.lastCall).toEqual(['history.result', { ...job, offset: 7 * PAGE + 1, length: PAGE, version: 'two' }, OTHER_MACHINE]);
+    expect(text()).toBe('y' + 'z'.repeat(PAGE - 1));
+  });
+
+  it('goes to the end of a result that is here whole, and back up through it', async () => {
+    const inline = Array.from({ length: LOG_PAGE_BYTES / 6 }, (_, i) => `${i}𐀀字`).join('') + '!the end';
+    await mount({ path: null, title: 'Ran it', inline });
+    await toEnd();
+    expect(text().endsWith('!the end')).toBe(true);
+    expect(text().length).toBeLessThan(LOG_PAGE_BYTES);
+    await readsWhole(inline);
   });
 });
 
