@@ -4,7 +4,7 @@
 // as soon as its feed no longer speaks. Silence says nothing of why, so neither do the words. Left out: a machine that
 // took this Mac's access away, and another person's with no session of this person's listed on it, where nobody knows
 // whether anything there is theirs to see.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { machineOf } from '@shared/machine/address';
@@ -74,7 +74,7 @@ const tooOld = ({ ref, capabilities }: MachineState, listed: SessionsState['list
 type Read = Pick<MachinesStore, 'whole' | 'machines'> & { here: boolean } & Pick<SessionsState, 'listed'> & { silences: ReadonlyMap<MachineRef, Silence | null>; seen: SessionsState['registry']['seen'] };
 
 /** `patience`: how long each is waited for before it is named. `next`: when the answer changes by time alone. */
-function coverage({ whole, here, machines, silences, listed, seen }: Read, patience: (silence: Silence) => number, now: number): Coverage & { next: number } {
+function coverage({ whole, here, machines, silences, listed, seen }: Read, patience: (silence: Silence) => number, now: number, shown?: ReadonlySet<Silence>): Coverage & { next: number } {
   const matters = ({ ref, owner }: MachineState) => owner !== false || [...listed].some(([id, session]) => session.mine && machineOf(id) === ref);
   const silent: Unreported[] = [];
   const older: Unreported[] = [];
@@ -91,7 +91,10 @@ function coverage({ whole, here, machines, silences, listed, seen }: Read, patie
     }
     all = false;
     const last = lastWord(machine, silence.stopped ? silence.from : null, seen[machine.ref]);
-    const [named, dated] = [silence.from + patience(silence), last === null ? Infinity : last + LOST_MS];
+    // The longer grace under a list delays a new warning. A request arriving
+    // elsewhere must not take back a warning this view has already shown.
+    const named = silence.from + (shown?.has(silence) ? 0 : patience(silence));
+    const dated = last === null ? Infinity : last + LOST_MS;
     for (const at of [named, dated]) if (at > now) next = Math.min(next, at);
     if (named <= now) silent.push({ ref: machine.ref, name: machine.name, since: dated <= now ? last : null });
   }
@@ -108,7 +111,7 @@ const keyOf = (silent: readonly Unreported[]) => silent.map(({ ref, name, older,
  * Followed in a render. `listed`: something is listed over the words, which then only add to it. `still`: no line comes or
  * goes, since it would move the rows under a pointer.
  */
-export function useUnreported(listed: boolean, still = false): Coverage {
+export function useUnreported(listed: boolean, still = false, visible = true): Coverage {
   const whole = useMachines((s) => s.whole);
   const machines = useMachines((s) => s.machines);
   const here = useAttention(hereRead);
@@ -116,16 +119,28 @@ export function useUnreported(listed: boolean, still = false): Coverage {
   const sessions = useWhileShown(sessionsStore, (s) => s.listed);
   const seen = useWhileShown(sessionsStore, (s) => s.registry.seen);
   const [now, setNow] = useState(Date.now);
-  const { all, silent, next } = coverage({ whole, here, machines, silences, listed: sessions, seen }, listed ? LISTED : EMPTY, now);
+  const [drawn, setDrawn] = useState<{ silent: readonly Unreported[]; shown: Set<Silence> } | null>(null);
+  const { all, silent, next } = coverage({ whole, here, machines, silences, listed: sessions, seen }, listed ? LISTED : EMPTY, now, drawn?.shown);
   useEffect(() => {
     if (next === Infinity) return;
     const timer = setTimeout(() => setNow(Math.max(next, Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
   }, [next]);
-  const [drawn, setDrawn] = useState(silent);
-  if (keyOf(silent) === keyOf(drawn) || (still && (silent.length === 0) !== (drawn.length === 0))) return { all, silent: drawn };
-  setDrawn(silent);
-  return { all, silent };
+  const same = drawn !== null && keyOf(silent) === keyOf(drawn.silent);
+  let said = same ? drawn.silent : silent;
+  if (visible && still && drawn !== null && (silent.length === 0) !== (drawn.silent.length === 0)) said = drawn.silent;
+  else {
+    // follow keeps a Silence object only until a report or removal. Another loss, even on the same machine, starts with
+    // its own grace. A collapsed list, or the other view, has shown nobody a new name.
+    const shown = new Set<Silence>();
+    for (const { ref } of silent) {
+      const silence = silences.get(ref);
+      if (silence && (visible || drawn?.shown.has(silence))) shown.add(silence);
+    }
+    if (!same || shown.size !== drawn.shown.size || [...shown].some((silence) => !drawn.shown.has(silence))) setDrawn({ silent: said, shown });
+  }
+  // One answer while nothing changed: the sidebar draws every row anew for another object
+  return useMemo(() => ({ all, silent: said }), [all, said]);
 }
 
 /** The same as it is now, for an act a person waits on: each silent machine at once. `of`: that machine alone. */

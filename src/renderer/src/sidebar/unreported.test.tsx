@@ -7,8 +7,9 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { item, record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { at as here, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
@@ -237,6 +238,58 @@ describe('since when', () => {
 });
 
 describe('under what is listed', () => {
+  it('names the silent machine while the pointer holds back the first request', () => {
+    view();
+    roster(machine('mini'));
+    const id = here('active' as AppSessionId);
+    act(() => useSessions.setState(s => ({ records: new Map(s.records).set(id, record(id)), recordsVersion: s.recordsVersion + 1 })));
+    pass(NAMED_AFTER_MS);
+    expect(line()).toBe('mini hasn’t reported');
+    const heading = screen.getByRole('treeitem', { name: 'Needs attention, 0' });
+    fireEvent.pointerOver(heading, { pointerType: 'mouse' });
+    act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [item(id, 'question', new Date().toISOString())] }, TEST_MACHINE));
+    expect(heading.getAttribute('aria-label')).toBe('Needs attention, 1, 1 new');
+    expect(attentionRows()).toBe(0);
+    expect(line()).toBe('mini hasn’t reported');
+    fireEvent.pointerLeave(document.querySelector('.group\\/sidebar')!);
+    expect(attentionRows()).toBe(1);
+    expect(line()).toBe('mini hasn’t reported');
+  });
+
+  it('does not shorten a populated list’s grace because it was collapsed', () => {
+    view('nine-sessions');
+    const heading = screen.getByRole('treeitem', { name: /^Needs attention,/ });
+    fireEvent.click(heading);
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    roster(machine('mini'));
+    pass(NAMED_AFTER_MS);
+    fireEvent.click(heading);
+    expect(attentionRows()).toBeGreaterThan(0);
+    expect(line()).toBeNull();
+    pass(FIRST_WORD_MS - NAMED_AFTER_MS);
+    expect(line()).toBe('mini hasn’t reported');
+  });
+
+  it('a new request does not take back a silence already named to the person', () => {
+    fillStores(scenarioFile('empty'));
+    roster(machine('mini'), machine('studio', { ref: THIRD, state: 'up', generation: 1 }));
+    says(THIRD);
+    const { result, rerender } = renderHook((listed: boolean) => useUnreported(listed), { initialProps: false });
+    const names = () => result.current.silent.map(entry => entry.name);
+    pass(NAMED_AFTER_MS);
+    expect(names()).toEqual(['mini']);
+    rerender(true); // a request on studio joins the previously empty list
+    expect(names()).toEqual(['mini']);
+    pass(2_000);
+    expect(names()).toEqual(['mini']);
+    roster(machine('mini', { state: 'up', generation: 1 }), machine('studio', { ref: THIRD, state: 'up', generation: 1 }));
+    says(OTHER_MACHINE);
+    expect(names()).toEqual([]);
+    says(OTHER_MACHINE, false); // a new loss still gets the populated list's grace
+    pass(NAMED_AFTER_MS);
+    expect(names()).toEqual([]);
+  });
+
   it('the line waits as long as a start or a lost link may take', () => {
     view('nine-sessions');
     roster(machine('mini', { state: 'up', generation: 1 }));

@@ -3,7 +3,7 @@
 import process from 'node:process';
 import { performance } from 'node:perf_hooks';
 import { setInterval, clearInterval, setTimeout } from 'node:timers';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -262,7 +262,18 @@ function command(frame) {
       // reads anew at each piece: past 20 KB that alone keeps a busy Mac's window from everything else
       const words = ['the ', 'work ', 'goes ', 'on, ', 'and ', 'each ', 'part ', 'is ', 'read ', 'as ', 'it ', 'comes. '];
       const piece = ordinal === 1 ? (i) => (i % 80 === 79 ? '\n\n' : words[i % words.length]) : (i) => streamText(0, i);
-      work = setInterval(() => delta(piece(next++)), 10);
+      // RW12: numbered lines inside continuing prose, so a restored view has
+      // to draw work done after the route changed, not just a still-live Stop.
+      const prefix = ordinal === 2 ? createHash('sha256') : null;
+      work = setInterval(() => {
+        if (!prefix) return delta(piece(next++));
+        const line = next % 40 === 0;
+        const text = line ? '\n\nStation-' + next + '-online ' : words[next % words.length];
+        prefix.update(text.replace(/\s/g, ''));
+        if (line) trace('line', { index: next, prefixHash: prefix.copy().digest('hex') });
+        delta(text);
+        next++;
+      }, 10);
     } else {
       pendingStream = { number: ordinal, barriers: armed().markers };
       stream();

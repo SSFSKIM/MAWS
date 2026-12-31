@@ -15,7 +15,7 @@ const scroller = (page: Page) => main(page).locator('[data-transcript-scroller]:
 
 // A visible parent with a clipped match is not a presented marker. Price
 // only matches intersecting the scrollport in two successive frames.
-async function visibleText(scope: Locator, needle: string, content: string, budget=30_000) {
+export async function visibleText(scope: Locator, needle: string, content: string, budget=30_000) {
   await scope.evaluate(async (root, { needle, content, budget }) => {
     const deadline = performance.now() + budget;
     function seen() {

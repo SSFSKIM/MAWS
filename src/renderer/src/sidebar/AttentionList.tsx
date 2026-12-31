@@ -52,8 +52,11 @@ export function AttentionList({ lists, tally, unlisted, open, nameOf, coverage, 
   const body = (key: (typeof FOUR)[number]) => {
     const silent = key === 'attention' && coverage.silent.length > 0 && <p data-unreported className={LINE}><UnreportedWords silent={coverage.silent} /></p>;
     if (key === 'attention' && lists.attention.groups.length === 0) {
-      const words = unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : coverage.all ? SIDEBAR.nothing : silent ? null : '\u00a0'; // the line keeps its room while a machine may still report
-      return words === null ? silent : <p className={LINE}>{words}</p>;
+      // The heading counts new requests even under the pointer. Keep the
+      // warning in its line rather than swapping it out or moving a row.
+      if (silent && !reconnecting) return silent;
+      const words = unlisted > 0 ? SIDEBAR.listedSoon : reconnecting ? SIDEBAR.reconnecting : coverage.all ? SIDEBAR.nothing : '\u00a0';
+      return <p className={LINE}>{words}</p>;
     }
     return (
       <>

@@ -23,6 +23,7 @@ export interface Trace {
   barrier?: string;
   normalized?: true;
   index?: number;
+  prefixHash?: string;
   key?: string;
   cursor?: number;
   since?: number;

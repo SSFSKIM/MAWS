@@ -6,6 +6,7 @@ runs in a gate but its own unit tests. What it measured is in the design's ledge
 
 | What | How |
 |---|---|
+| [One busy workstation](#rw12s-busy-workstation): two windows, a changing route, terminal, peer and transfer at once | `pnpm e2e:rw-busy` |
 | [A working day](#rw10s-working-day): twenty sessions, both routes, faults, old builds, peer mail and life | `pnpm e2e:rw-day` |
 | [One journey between two machines](#rw8s-journey), with faults | `pnpm e2e:rw-proof` |
 | [Peers](#functional-checks-no-timing-verdict): local delivery, loopback spawn and replicated membership | `playwright test -c e2e/rw.config.ts -g 'X2:'` |
@@ -18,6 +19,32 @@ runs in a gate but its own unit tests. What it measured is in the design's ledge
 is started with. It refuses a catalog that differs from its own copy, so a changed scenario takes a new `version` there and
 in doperpowers' `sminos/tests/rw2/catalog.json.gz`. So it still lists cells that nothing plays any more (including the
 retired peer RPC cases and `machine/*` except `upload`), and shapes that nothing reads.
+
+## RW12's busy workstation
+
+From a committed checkout beside doperpowers (or set `DOPERPOWERS_ROOT`), `pnpm e2e:rw-busy`
+sends both plays to the Linux pool. Append `direct` or `relay` to start on just that route.
+`pnpm e2e:rw-busy build` publishes a plain build; `RW_BUSY_BUILD=<job> pnpm e2e:rw-busy`
+checks the product inputs before reusing it. No automatic retries. Read the `RW_BUSY` lines
+and the Playwright result: a missing host observation or drawing fails the play.
+
+[One profile](../../../e2e/rw.busy.ts) from paired relaunch through signed-out local work. C is
+another Electron window with its own profile, device keys and carrier; B serves both, including
+the real sminos daemon taking the peer's calls; RW-Quiet is enrolled but never answers. Both
+native carriers use the impaired shape (+100 ms each way, 10 Mbit/s). During one 32 MiB
+upload, A loses the initial route, then loses the other one. Each cut requires an acknowledged
+part followed by bytes in flight; the sole resulting file must match on B. The permission
+and stream use rendered rows, and typing prices a real shell echo drawn by xterm. Peer RPC
+and mail use their own path through the private hub, not either app's shaper.
+
+For Mac apps and a Linux B, run `bash scripts/rw-busy-mac.sh` **on a fresh GitHub-hosted
+macos-15-intel runner** with this checkout, Node 22, Python 3.12 and virtualization. It sets
+up a disposable Ubuntu VM without home mounts, as in RW9 F7, and builds the app. Requires
+paid Mac minutes; not a gate. The VM uses the identical MAWS build with Linux dependencies.
+SSH carries the loopback forwards and fixture controls. The app and host are then separate
+OSes, still not a WAN. On either setup the model, terminal mod, user and enrollment are
+synthetic. These are action-to-observation waits on shared machines, not a matched baseline,
+a p95, actual sleep, a deployed-hub test or a human assessment.
 
 ## RW10's working day
 

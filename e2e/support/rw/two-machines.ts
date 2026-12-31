@@ -14,7 +14,8 @@ import { NativeRoute } from '../../../test/support/rw/route';
 import type { Producer } from '../../../test/support/rw/x2';
 import { launchMaws, quitForRestart, type MawsLaunch } from '../launch';
 import { linkOf } from '../remote-latency-page';
-import { startRemoteScene, type RemoteScene } from '../remote-scene';
+import { q, type Ground } from '../remote-folder';
+import { startRemoteScene, type Elsewhere, type RemoteScene } from '../remote-scene';
 import { showView } from '../sidebar';
 import { create, sessionRow, state } from './app-session';
 import { enrollSilent, silentName } from './machine-silent';
@@ -30,6 +31,8 @@ export interface Setting {
   clientEnv?: Record<string, string>;
   independentSecond?: boolean;
   signedIn?: boolean;
+  // A second shaped way to B and a production org session that can sign out after moving between them.
+  busy?: { other: NativeRoute; second: NativeRoute; far?: { ground: Ground; elsewhere: Elsewhere; env: Record<string, string>; appHost: Native['appHost'] } };
   hostArgs?: string[];
   releaseCli?: string;
   oldClient?: boolean;
@@ -45,6 +48,7 @@ export class TwoMachines {
   route!: NativeRoute;
   a!: MawsLaunch;
   #second: MawsLaunch | null = null;
+  #secondPipe?: { close(): Promise<void> };
   readonly #ended: MawsLaunch[] = [];
   readonly #hogs: ChildProcess[] = [];
   readonly #clientHome: string;
@@ -71,16 +75,30 @@ export class TwoMachines {
     if (setting.oldMachine && !input.oldRoot) throw new Error('name the older build: RW_OLD_ROOT and RW_OLD_PIN');
     for (const name of ['p', 'second']) mkdirSync(join(scratch, name));
     this.route = new NativeRoute(setting.path);
+    const { busy } = setting;
+    const far = busy?.far;
+    const first = this.route;
+    const route = busy ? {
+      direct: true,
+      pipe: (way: 'direct' | 'relay', target: string) => (way === (first.direct ? 'direct' : 'relay') ? first : busy.other).pipe(way, target),
+    } : first;
     this.scene = await startRemoteScene({
       scratch: join(scratch, 'scene'), aUserData: join(scratch, 'p'), secondUserData: join(scratch, 'second'),
-      route: this.route, silent: enrollSilent, attach: input.attach,
+      route, silent: enrollSilent, attach: input.attach, ...(far && { elsewhere: far.elsewhere }),
       ...(setting.independentSecond && { independentSecond: true }), ...(setting.signedIn && { signedIn: true }),
-      b: { root: '/tmp', ...(setting.hostArgs && { nodeArgs: setting.hostArgs }), buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env, ...(setting.releaseCli && { MAWS_SMINOS_CLI: setting.releaseCli }) } },
+      b: { root: '/tmp', ...(setting.hostArgs && { nodeArgs: setting.hostArgs }), buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: far?.env ?? { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env, ...(setting.releaseCli && { MAWS_SMINOS_CLI: setting.releaseCli }) } },
     });
     this.route.bindTarget(this.scene.b.ref);
+    if (busy) {
+      busy.other.bindTarget(this.scene.b.ref);
+      if (!first.direct) this.scene.aDirect!.cut();
+      const dir = this.scene.devOrgDir(true);
+      const { device, hub } = JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8'));
+      await this.scene.org.signInListed(join(scratch, 'p'), device, hub.url);
+    }
     if (!this.scene.producer) throw new Error('no terminal producer');
     this.producer = this.scene.producer;
-    writeFileSync(join(this.scene.b.claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.producer.cwd]: { hasTrustDialogAccepted: true } } }));
+    if (!far) writeFileSync(join(this.scene.b.claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [this.producer.cwd]: { hasTrustDialogAccepted: true } } }));
     // B stops no idle session: there is no sminos command here to tell of it, so the session would leave B's listings. As
     // B's own setting, since a restarted MAWS starts from that
     await this.scene.b.request('machineSettings.set', { patch: { supervisor: { idleExitMinutes: null } } });
@@ -96,20 +114,37 @@ export class TwoMachines {
     const app = () => this.a;
     return {
       cell: { scene: { id: 'B/send' } }, ordinal: 0, barrier: '', scratch: this.scratch, cwd: this.producer.cwd, project: this.producer.project,
-      scene: this.scene, route: this.route, producer: this.producer, host: this.scene.b, get app() { return app(); },
+      scene: this.scene, route: this.route, producer: this.producer, host: this.scene.b, appHost: this.setting.busy?.far?.appHost, get app() { return app(); },
     } as unknown as Native;
   }
 
   async launch(which: 'first' | 'second' = 'first', hostReady = true): Promise<MawsLaunch> {
     const second = which === 'second';
+    const devOrg = this.scene.devOrgDir(this.route.direct, which);
+    if (second && this.setting.busy) {
+      // Don't let C bypass either shaper through its independent hub, or
+      // switch along with A when we cut A's own direct path.
+      const route = this.setting.busy.second;
+      route.bindTarget(this.b.ref);
+      const path = join(devOrg, 'session.json');
+      const file = JSON.parse(readFileSync(path, 'utf8'));
+      const pipe = await route.pipe(route.direct ? 'direct' : 'relay',
+        route.direct ? 'http://127.0.0.1:' + this.b.directPort : this.scene.org.url);
+      this.#secondPipe = pipe;
+      if (route.direct) file.directMap[Object.keys(file.directMap)[0]!] = pipe.url.replace(/^http:/, 'ws:');
+      else file.hub.url = pipe.url;
+      writeFileSync(path, JSON.stringify(file));
+    }
     const launch = await launchMaws({
       root: this.setting.oldClient ? this.input.oldRoot! : this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
-      requireFirst: join(__dirname, '../../../test/support/rw', this.setting.signedIn ? 'local-wire.cjs' : 'watch-main.cjs'),
+      requireFirst: join(__dirname, '../../../test/support/rw', this.setting.busy ? 'busy-wire.cjs' : this.setting.signedIn ? 'local-wire.cjs' : 'watch-main.cjs'),
       env: {
-        ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
+        ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: devOrg,
         ...(process.platform === 'linux' && { MAWS_E2E_FOREGROUND: '1' }),
         ...(second && this.setting.independentSecond && { MAWS_E2E_STEP_UP: 'accept' }),
         ...(this.setting.signedIn && !second && { MAWS_DEV_ORG: '', MAWS_E2E_REMOTE_CARRIER: 'relay', MAWS_DEV_STANDIN_USER: this.scene.org.admin.email }),
+        ...(this.setting.busy && { MAWS_E2E_STEP_UP: 'accept', RW_BUSY_MAP: this.scene.devOrgDir(true),
+          ...(!second && { MAWS_DEV_ORG: '', MAWS_DEV_STANDIN_USER: this.scene.org.admin.email }) }),
         ...(!second && this.setting.clientEnv), MAWS_MACHINE_NAME: second ? 'C' : 'A',
       },
     });
@@ -184,7 +219,12 @@ export class TwoMachines {
   /** The engine answers these words as ones it was waiting for. */
   expects(s: Session, text: string): void {
     if (s.lane === 'terminal') return;
-    const file = APP_FILE(this.scratch, s.engine, 'armed');
+    const ground = this.setting.busy?.far?.ground;
+    const file = APP_FILE(ground?.root ?? this.scratch, s.engine, 'armed');
+    if (ground) {
+      ground.sh(`printf %s ${q(JSON.stringify({ barrier: 'rw8', expected: text }))} > ${q(file)}.new; mv ${q(file)}.new ${q(file)}`);
+      return;
+    }
     writeFileSync(`${file}.new`, JSON.stringify({ barrier: 'rw8', expected: text }));
     renameSync(`${file}.new`, file);
   }
@@ -207,6 +247,8 @@ export class TwoMachines {
 
   #transcript(s: Session): string {
     const projects = join(this.b.claudeConfigDir, 'projects');
+    const far = this.setting.busy?.far;
+    if (far) return far.ground.read(join(projects, this.producer.cwd.replace(/[^a-zA-Z0-9]/g, '-'), s.engine + '.jsonl')) ?? '';
     for (const slug of existsSync(projects) ? readdirSync(projects) : []) {
       const file = join(projects, slug, `${s.engine}.jsonl`);
       if (existsSync(file)) return readFileSync(file, 'utf8');
@@ -235,31 +277,41 @@ export class TwoMachines {
     return id;
   }
 
+  #read(path: string) {
+    const far = this.setting.busy?.far;
+    return far ? far.ground.read(path) : existsSync(path) ? readFileSync(path, 'utf8') : null;
+  }
+
   /** A distinct operation, even if rejected or deduplicated later, would be another press. */
   claims(s: Session): string[] {
     if (s.lane === 'terminal') {
       const path = join(this.b.sminosHome, 'daemon', 'rpcs.json');
       type Entry = { rpc: string; session: string };
-      const ledger = (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}) as Record<string, Entry>;
+      const ledger = JSON.parse(this.#read(path) ?? '{}') as Record<string, Entry>;
       return Object.entries(ledger).filter(([, e]) => e.session === s.engine && e.rpc === 'send').map(([key]) => key);
     }
     const path = join(this.b.userData, 'supervisor', 'ops.jsonl');
     type Row = { opId: string; claim?: { target: string; name: string } };
-    return (existsSync(path) ? readFileSync(path, 'utf8') : '').split('\n').slice(0, -1)
+    return (this.#read(path) ?? '').split('\n').slice(0, -1)
       .map(line => JSON.parse(line) as Row).filter(row => row.claim?.target === s.id && row.claim.name === 'session.send').map(row => row.opId);
+  }
+
+  trace(s: Session): ReturnType<typeof appTrace> {
+    const far = this.setting.busy?.far;
+    return far ? (far.ground.read(APP_FILE(far.ground.root, s.engine, 'trace')) ?? '').split('\n').slice(0, -1).map(line => JSON.parse(line)) : appTrace(this.scratch, s.engine);
   }
 
   /** Interrupts and answers that reached the engine of an app session since it began. */
   reached(s: Session, kind: 'stop' | 'settled' | 'launch'): number {
-    return appTrace(this.scratch, s.engine).filter((event) => event.kind === kind).length;
+    return this.trace(s).filter((event) => event.kind === kind).length;
   }
   /** X2's summary proves the path but collapses repeated marks. Count its raw
    * mod observations too, from the trace selected for this turn/request. */
   async observeAction(s: Session, action: 'stop' | 'answer') {
     if (s.lane === 'app') {
-      const before = appTrace(this.scratch, s.engine).length;
+      const before = this.trace(s).length;
       return async () => {
-        const events = appTrace(this.scratch, s.engine).slice(before);
+        const events = this.trace(s).slice(before);
         if (action === 'answer') {
           expect(events.filter(e => e.kind === 'answer' || e.kind === 'misdirected').map(e => e.decision)).toEqual(['allow']);
         }
@@ -270,7 +322,7 @@ export class TwoMachines {
     const barrier = randomUUID().replaceAll('-', '') + ':A/' + action + ':' + this.setting.path + '#' + s.ordinal;
     const witness = await this.producer.arm(barrier, s.engine, null);
     const root = dirname(this.producer.cwd);
-    const arm = JSON.parse(readFileSync(join(root, 'arm-' + s.engine), 'utf8')) as { trace: string; request: string };
+    const arm = JSON.parse(this.#read(join(root, 'arm-' + s.engine))!) as { trace: string; request: string };
     const effect = action === 'stop' ? 'interrupted' : 'answered';
     return async () => {
       const result = await witness.finish();
@@ -279,7 +331,7 @@ export class TwoMachines {
       if (action === 'answer') {
         expect((await this.#terminalOnB(s)).settled).toContainEqual(expect.objectContaining({ request: arm.request, outcome: 'allow' }));
       }
-      return readFileSync(join(root, arm.trace), 'utf8').split('\n').filter(line => line.split(' ')[1] === effect).length;
+      return this.#read(join(root, arm.trace))!.split('\n').filter(line => line.split(' ')[1] === effect).length;
     };
   }
 
@@ -334,8 +386,8 @@ export class TwoMachines {
   async rest(page = this.page): Promise<void> { await page.mouse.move(700, 20); }
   /** Whether A's window ever put this session on screen: its layout keeps the last 64 shown. A reader opened without that is
    * not seen here. */
-  async openInA(s: Session): Promise<boolean> {
-    const known = await this.page.evaluate(async () => {
+  async openInA(s: Session, page = this.page): Promise<boolean> {
+    const known = await page.evaluate(async () => {
       const spaces = await window.maws.invoke('layout.get', { key: 'spaces' });
       if (!spaces.ok || spaces.value.value === null) throw new Error('A does not say which sessions it has shown');
       return JSON.stringify(spaces.value.value);
@@ -348,6 +400,7 @@ export class TwoMachines {
     const steps: (() => Promise<unknown> | void)[] = [
       () => { for (const hog of this.#hogs) hog.kill('SIGKILL'); },
       ...this.#ended.reverse().map((launch) => () => launch.cleanup()),
+      () => this.#secondPipe?.close(),
       () => this.scene?.stop(),
       () => rmSync(this.#clientHome, { recursive: true, force: true }),
     ];

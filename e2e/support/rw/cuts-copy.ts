@@ -14,6 +14,7 @@ import { menu } from '../menu';
 import { invoke, machineOf } from '../remote-page';
 import { create, main, message, tape } from './app-session';
 import type { Session, TwoMachines } from './two-machines';
+import { painted } from './native';
 import { openWarm } from './warm';
 
 const within = { timeout: 60_000 };
@@ -172,26 +173,39 @@ async function signedOut(client: MawsLaunch) {
   }, within).toBe('signed-out');
 }
 
-async function localExchange(stage: TwoMachines) {
+export async function localExchange(stage: TwoMachines, signOut?: () => Promise<void>) {
   const { page, scratch } = stage;
-  await signedOut(stage.a);
+  if (!signOut) await signedOut(stage.a);
   const cwd = join(scratch, 'local-checkout');
   mkdirSync(cwd);
   const config = join(stage.a.userData, 'claude-config');
   writeFileSync(join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [cwd]: { hasTrustDialogAccepted: true } } }));
-  const near = { ...stage.native, scratch: join(scratch, 'local'), scene: null, cwd,
+  const near = { ...stage.native, appHost: undefined, scratch: join(scratch, 'local'), scene: null, cwd,
     host: { claudeConfigDir: config, request: <T>(name: string, args?: unknown) => invoke<T>(page, name, args) } };
   const mine = await create(near, 32, 7);
   await openWarm(near, mine, 'B');
-  const text = 'Continue entirely on this computer.';
-  writeFileSync(join(near.scratch, mine.engine + '.armed'), JSON.stringify({ barrier: 'local', expected: text }));
-  await message(page).click();
-  await page.keyboard.insertText(text);
-  await page.keyboard.press('Enter');
-  await expect(main(page).getByText('RW entered', { exact: true }).first()).toBeVisible(within);
-  expect((await tape(near, mine)).filter((e) => e.kind === 'entered' && e.barrier === 'local').length).toBe(1);
-  const events = await invoke<CommandOutput<'session.events'>>(page, 'session.events', { appSessionId: mine.id, afterSeq: null, limit: null });
-  expect(events.events.filter((e) => e.kind === 'user.message' && JSON.stringify(e.content).includes(text)).length).toBe(1);
+  const send = async (text: string, barrier: string) => {
+    await expect(main(page).locator('[data-composer]:visible')).toHaveAttribute('data-composer', mine.address, within);
+    writeFileSync(join(near.scratch, mine.engine + '.armed'), JSON.stringify({ barrier, expected: text }));
+    await message(page).click();
+    await page.keyboard.insertText(text);
+    const answers = main(page).getByText('RW entered', { exact: true });
+    const count = await answers.count();
+    const start = performance.now();
+    await page.keyboard.press('Enter');
+    await expect(answers).toHaveCount(count + 1, within);
+    await painted(answers.last());
+    if (signOut) console.log('RW_BUSY local', barrier, 'Enter → answer', Math.ceil(performance.now() - start), 'ms');
+    expect((await tape(near, mine)).filter((e) => e.kind === 'entered' && e.barrier === barrier)).toHaveLength(1);
+    const events = await invoke<CommandOutput<'session.events'>>(page, 'session.events', { appSessionId: mine.id, afterSeq: null, limit: null });
+    expect(events.events.filter((e) => e.kind === 'user.message' && JSON.stringify(e.content).includes(text))).toHaveLength(1);
+  };
+  if (signOut) {
+    await send('Work on this computer.', 'before');
+    await signOut();
+    await signedOut(stage.a);
+  }
+  await send('Continue entirely on this computer.', 'signed-out');
   await signedOut(stage.a);
 }
 
