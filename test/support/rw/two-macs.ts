@@ -43,6 +43,26 @@ export function readNight(dir: string, only?: string) {
   });
 }
 
+// The two starts each change route forty times. Group by the direction of the actual change,
+// never by the initial path of a long exercise. A missing or failed trial rules out a verdict.
+export function changesByDirection(night: NightEvidence[]) {
+  const changes = night.filter(row => row.key.startsWith('night/recovery:'));
+  const shape = z.object({ samples: z.array(z.object({
+    kind: z.string(), from: z.string(), actual: z.string().nullable(), currentMs: z.number().nonnegative().optional(),
+    failedAt: z.string().optional(), upload: z.object({ finishedMs: z.number().nonnegative().optional() }).optional(),
+  })) });
+  const rows = changes.flatMap(item => shape.safeParse(item.result).data?.samples ?? []).filter(s => s.kind === 'change');
+  return ['direct', 'relay'].map(from => {
+    const to = from === 'direct' ? 'relay' : 'direct';
+    const made = rows.filter(s => s.from === from);
+    const ok = made.filter(s => !s.failedAt && s.actual === to && s.currentMs !== undefined && s.upload?.finishedMs !== undefined);
+    const enough = changes.every(item => item.complete && item.load?.valid) && ok.length === made.length && ok.length >= 40;
+    const p95 = (values: number[]) => enough ? values.sort((a, b) => a - b)[Math.ceil(.95 * values.length) - 1] : null;
+    return { from, to, made: made.length, verified: ok.length, currentP95: p95(ok.map(s => s.currentMs!)),
+      uploadP95: p95(ok.map(s => s.upload!.finishedMs!)), withinSecond: ok.filter(s => s.currentMs! <= 1000).length };
+  });
+}
+
 // Raw exceptions and screenshots can carry member data. Keep source coordinates only.
 export function faultAt(error: unknown): string {
   const stack = error instanceof Error ? error.stack ?? '' : '';

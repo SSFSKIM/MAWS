@@ -313,7 +313,7 @@ export function recoveryReport(data: Awaited<ReturnType<typeof recovery>>): stri
     lines.push(`| ${name} | ${complete.length} / ${rows.length} | ${times(s => s.awayMs)} | ${times(s => s.linkMs)} | ${times(s => s.currentMs)} | ${times(s => s.upload?.finishedMs)} |`);
   };
   show('Freeze on ' + carrier, samples.filter(s => s.kind === 'freeze'));
-  for (const way of [carrier, opposite(carrier)]) show(way + ' → ' + opposite(way), changes.filter(s => s.from === way));
+  for (const way of [carrier, opposite(carrier)] as const) show(way + ' → ' + opposite(way), changes.filter(s => s.from === way));
   lines.push('', 'Single observation, or median / slowest for repeated observations. Only verified rows are timed here. Verification requires the expected carrier, same running turn, unsent draft intact, no queued or unsolicited input and one Stop at the engine. Each change also requires a single new 8 MiB file with the original hash.');
   if (failure) {
     const failed = samples.find(s => s.failedAt);

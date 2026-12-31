@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { begin, clear } from './leftovers.ts';
 import { runSlots, timeLimit } from './run-slots.ts';
-import { nightSlots, readNight, otherWay, type NightEvidence, ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, readAttempts, report, reportText, ROUNDS, round, runFile, simulatedReport, type PairAttempt, type Work } from './two-macs.ts';
+import { changesByDirection, nightSlots, readNight, otherWay, type NightEvidence, ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, readAttempts, report, reportText, ROUNDS, round, runFile, simulatedReport, type PairAttempt, type Work } from './two-macs.ts';
 
 const tree = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -109,7 +109,8 @@ async function main() {
   const bad = attempts.filter(a => a.error || ((a.attempt?.outcome !== 'ok' || a.attempt.violations.some(v => v !== 'text-loss')) && otherWay(a) === null));
   const complete = !missing.length && (night.length > 0 || result.cells.length > 0) && (rehearsal ?
     !bad.length && result.cells.every(c => c.made === 1) : !result.unread);
-  writeFileSync(join(path, 'report.json'), JSON.stringify({ ...result, complete, rehearsal: !!rehearsal, night }, null, 2), { mode: 0o600 });
+  const recovery = night.some(n => n.key.startsWith('night/recovery:')) ? changesByDirection(night) : [];
+  writeFileSync(join(path, 'report.json'), JSON.stringify({ ...result, recovery, complete, rehearsal: !!rehearsal, night }, null, 2), { mode: 0o600 });
   console.log([
     '# RW12 · Staging 22 (191b1ff1c9) · ' + (rehearsal ? 'rehearsal only — not two-Mac timings' : 'mini to MacBook'),
     complete ? 'All selected exercises recorded.' : 'INCOMPLETE — see missing, failed or interrupted exercises below.',
@@ -117,6 +118,8 @@ async function main() {
     ...(result.cells.length ? ['## RW8 comparison', 'Same five journeys. Small samples, no p95. Marks in attempt order; no pooling.',
       reportText(result), attempts.filter(isVoid).length + ' void attempts.',
       ...bad.map(a => a.key + ' #' + a.ordinal + ': ' + (a.error ?? a.attempt?.outcome ?? 'unknown'))] : []),
+    ...(recovery.length ? ['## Recovery by direction', 'SIGSTOP/SIGCONT of the private app and daemon process trees stands in for sleep. The Macs and network stay awake. Freezes are single observations. Changes: no p95 without 40 verified, load-valid samples.',
+      ...recovery.map(r => `${r.from} → ${r.to}: ${r.verified}/${r.made} verified; current within 1 s: ${r.withinSecond}. Current p95: ${r.currentP95 ?? '—'} ms; upload p95: ${r.uploadP95 ?? '—'} ms.`)] : []),
     ...night.flatMap(n => ['## ' + n.key, [
       n.complete ? 'Recorded' : 'INCOMPLETE: ' + (n.fault ?? 'interrupted'),
       n.seconds !== undefined ? n.seconds + ' s' : '', n.hostLoad !== undefined ? 'host load ' + n.hostLoad : '',

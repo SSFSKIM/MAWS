@@ -242,7 +242,7 @@ export async function serveSlot(socket: Socket, open: (input: unknown, add: Add)
     say(closing ? 'attempt ended' : 'attempt ended: its connection went');
   } catch (error) {
     // The other side learns only that it failed; why stays in this Mac's log.
-    say('attempt failed: ' + faultAt(error));
+    say('attempt failed: ' + (error instanceof Error && error.name === 'AbortError' ? 'connection went' : faultAt(error)));
   } finally { socket.end(); }
 }
 

@@ -1,5 +1,6 @@
 // RW8's two-Mac check without either Mac: which attempts it makes, what it calls a difference, and the host half's
 // one-attempt connection. The attempts themselves need two Macs (the proposal page says what no test here shows).
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,10 +9,69 @@ import { Duplex, PassThrough } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { expect, test } from 'vitest';
 import { NativeRoute } from './route';
-import { ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
+import { freezeTree } from './night-freeze';
+import { changesByDirection, faultAt, nightSlots, readNight, ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
 import { interfacesPreload, Refused, serveSlot } from './two-macs-host';
 import { runSlots } from './run-slots';
 import { endOf, exitAfter } from './two-macs-run';
+
+test('only the saved child freezes, then resumes; an already-ended child cannot be paused', async () => {
+  const fork = () => spawn(process.execPath, ['-e', 'setInterval(()=>console.log(1),20)']);
+  const own = fork(), neighbour = fork();
+  let mine = 0, theirs = 0;
+  own.stdout.on('data', () => mine++);
+  neighbour.stdout.on('data', () => theirs++);
+  try {
+    await expect.poll(() => mine).toBeGreaterThan(0);
+    const resume = await freezeTree(own);
+    const at = mine, before = theirs;
+    try {
+      await expect.poll(() => theirs).toBeGreaterThan(before + 2);
+      expect(mine).toBe(at);
+    } finally { resume(); }
+    await expect.poll(() => mine).toBeGreaterThan(at);
+    own.kill();
+    await expect.poll(() => own.signalCode).toBe('SIGTERM');
+    await expect(freezeTree(own)).rejects.toThrow('no longer ours');
+  } finally { own.kill('SIGKILL'); neighbour.kill('SIGKILL'); }
+});
+
+test('the night report keeps missing work and partial observations separate from RW8', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rw-pair-'));
+  try {
+    const [first] = nightSlots('history-A');
+    const actual = { key: first!.key, started: true, complete: false, fault: 'link down' };
+    writeFileSync(attemptFile(dir, actual.key, 0), JSON.stringify(actual));
+    expect(readAttempts(dir)).toHaveLength(0);
+    expect(readNight(dir, 'history-A')).toEqual([actual, expect.objectContaining({ started: false, fault: 'not run' })]);
+    expect(nightSlots('A/|B/')).toHaveLength(0);
+    expect(pairCells('night/')).toHaveLength(0);
+    expect(readNight(dir)).toHaveLength(10);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('recovery p95 follows the actual direction; no pooling a reversed path, load or failed attempt', () => {
+  const rows = nightSlots('recovery').map(({ key, carrier }) => ({
+    key, started: true, complete: true, load: { valid: true },
+    result: { samples: Array.from({length: 40}, (_, i) => {
+      const direct = (i % 2 === 0) === (carrier === 'direct');
+      return { kind: 'change', from: direct ? 'direct' : 'relay', actual: direct ? 'relay' : 'direct',
+        currentMs: (direct ? 100 : 500) + i, upload: { finishedMs: 6000 } };
+    }) },
+  }));
+  expect(changesByDirection(rows).map(c => c.currentP95)).toEqual([137, 537]);
+  rows[0]!.load.valid = false;
+  expect(changesByDirection(rows).every(c => c.currentP95 === null)).toBe(true);
+  rows[0]!.load.valid = true;
+  rows[0]!.result.samples[0]!.actual = 'direct';
+  expect(changesByDirection(rows)[0]).toMatchObject({ made: 40, verified: 39, currentP95: null });
+});
+
+test('a failure names its source coordinates without quoting the exception or path', () => {
+  const error = new Error('private data');
+  error.stack = 'Error: private data\n    at fn (/private/location/example.ts:42:5)';
+  expect(faultAt(error)).toBe('fault: example.ts:42:5');
+});
 
 const send = 'A/send:macos/direct/quick', drop = 'B/short-drop:macos/relay/quick', cold = 'A/cold-long:macos/relay/quick';
 function made(key: string, ordinal: number, elapsed: Record<string, number>, more: Partial<PairAttempt> & { outcome?: string; rtt?: number; violations?: string[] } = {}): PairAttempt {
