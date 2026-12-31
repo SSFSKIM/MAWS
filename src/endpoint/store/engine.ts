@@ -278,11 +278,12 @@ export class StoreEngine {
    * The host of the site on which `kind`'s records show, null where they show on none (docs/doperpowers/specs/2026-12-31-
    * hosted-page-whole-design.md, section 1): the first the hub names on the link, while the last list of the kind said it
    * is on. A link lost, or named again with the kind's list not answered yet, leaves the site standing for `siteMs` from
-   * the last look before the loss, so a link that drops for a moment moves nothing; the kind said off, a site the hub no
-   * longer names and another enrollment end it at once. A look as `peekLink` is, and asked at every beat of its reader.
+   * the loss (`#end` looks before it lets the link go), so a link that drops for a moment moves nothing; the kind said
+   * off, a site the hub no longer names, another enrollment and one not listed (the hub serves no machine its org
+   * removed) end it at once. A look as `peekLink` is: it calls nothing.
    */
   site(kind: string): string | null {
-    const enrollment = this.#deps.enrollment();
+    const enrollment = this.#deps.target();
     const link = this.peekLink();
     const on = link === null ? null : (this.#syncs.get(kind)?.saidOn(this.#epoch) ?? null);
     const named = link?.sites[0];
@@ -354,6 +355,7 @@ export class StoreEngine {
   }
 
   #end(next: 'off' | 'ready' | 'stopped'): void {
+    for (const kind of this.#syncs.keys()) this.site(kind); // each site as the link leaves it, its time from now
     this.#epoch += 1;
     this.#lists = 0;
     this.#orgTries = 0;

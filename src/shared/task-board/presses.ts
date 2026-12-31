@@ -76,7 +76,7 @@ export function receiptOf(press: StorePress<BoardActLine>): ReceiptVerdict | nul
  * S6, as a row draws it: each task of `open` the owner's `done`, `decline` or `dismiss` keeps out of the counts, `waiting`
  * or `handed` where its press is open so and its line is held, `applied` where its press was answered by a receipt that
  * reads `applied` for one while the task stands open as before it: without the outcome that receipt names or, for a
- * dismissal, which makes none, below the revision it names. A press of unknown arrival, an
+ * dismissal, which makes none and leaves the revision, not past the revision it names, as a reopen puts it. A press of unknown arrival, an
  * open press whose lines the host does not hold, and every other answer keep nothing out.
  */
 export function awaiting(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'revision' | 'outcomes'>[]): ReadonlyMap<string, 'waiting' | 'handed' | 'applied'> {
@@ -91,7 +91,7 @@ export function awaiting(presses: readonly StorePress<BoardActLine>[], open: rea
       if (verdict === null || verdict.verdict !== 'applied' || !closes(verdict.act)) continue;
       const task = openOf(verdict.task);
       if (task === undefined || found.has(task.id)) continue;
-      const behind = 'outcome' in verdict ? !task.outcomes.some((outcome) => outcome.key === verdict.outcome) : verdict.act === 'dismiss' && task.revision < verdict.revision;
+      const behind = 'outcome' in verdict ? !task.outcomes.some((outcome) => outcome.key === verdict.outcome) : verdict.act === 'dismiss' && task.revision <= verdict.revision;
       if (behind) found.set(task.id, 'applied');
     }
   }

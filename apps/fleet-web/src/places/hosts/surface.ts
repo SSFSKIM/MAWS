@@ -30,7 +30,7 @@ export function storeBoardHost({ client, ...deps }: BoardHostDeps): StoreBoardHo
     openLink: deps.openLink ?? openTab,
     diagrams: false,
     file: (record, sha256) => ({ ok: true, url: deps.copy.bytesUrl(deps.machine, STORE_KINDS.task, record, sha256), release: () => {} }),
-    bytes: (record, sha256) => client.fileBytes(deps.machine, sha256, { kind: STORE_KINDS.task, record }),
+    bytes: (record, sha256, signal) => client.fileBytes(deps.machine, sha256, { kind: STORE_KINDS.task, record }, undefined, signal),
     save: saveBytes,
     log: deps.log ?? warn,
   });

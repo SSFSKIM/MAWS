@@ -50,7 +50,7 @@ export type BoardHostDeps = {
   file: (record: string, sha256: Hex64, kind: AttachedKind, signal: AbortSignal) => AttachedFileLoad | Promise<AttachedFileLoad>;
   /** The bytes a record's envelope names, read whole: how a linked copy of text or of another kind opens on a surface that
    *  reads one, with `save`, its way to save one as a download. A surface without them opens none (K63). */
-  bytes?: (record: string, sha256: Hex64) => Promise<Uint8Array>;
+  bytes?: (record: string, sha256: Hex64, signal: AbortSignal) => Promise<Uint8Array>;
   save?: (name: string, bytes: Uint8Array) => void;
   log: (line: string, error?: unknown) => void;
 };
@@ -124,11 +124,11 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
       return deps.file(at.record, id, kind, signal);
     },
     ...(readBytes !== undefined && {
-      async linked(id: string): Promise<LinkedCopyLoad> {
+      async linked(id: string, signal: AbortSignal): Promise<LinkedCopyLoad> {
         const at = namedBy(id);
         if (at === null) return { ok: false, why: 'gone' };
         try {
-          const bytes = await readBytes(at.record, id);
+          const bytes = await readBytes(at.record, id, signal);
           const kind = linkedKindOf(bytes); // never the record's word, nor the route's (N19)
           return bytes.length > linkedBoundOf(kind) ? { ok: false, why: 'gone' } : { ok: true, kind, bytes };
         } catch (error) {

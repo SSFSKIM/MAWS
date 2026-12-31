@@ -31,7 +31,7 @@ function rig(status: StoreIndexKind['status'] | null = { on: true, readOnly: fal
     gone: false,
     pressed: [] as PressAct[],
     uploaded: [] as Uint8Array[],
-    read: async (_at: { record: string; sha256: string }): Promise<Uint8Array> => new Uint8Array(),
+    read: async (_at: { record: string; sha256: string; signal: AbortSignal | undefined }): Promise<Uint8Array> => new Uint8Array(),
   };
   const machines = (): MachineCopy[] =>
     state.gone
@@ -46,7 +46,7 @@ function rig(status: StoreIndexKind['status'] | null = { on: true, readOnly: fal
       cancelPress: async () => ({}),
       upload: async (_m, bytes) => (state.uploaded.push(bytes), SHA as Hex64),
     },
-    client: { fileBytes: (_m, sha256, at) => state.read({ record: at.record, sha256 }) },
+    client: { fileBytes: (_m, sha256, at, _page, signal) => state.read({ record: at.record, sha256, signal }) },
     frames: { frame: async () => ({ ok: false }), open: () => {} },
     log: () => {},
   });
@@ -130,7 +130,7 @@ describe('a store’s board host', () => {
     const notes = new TextEncoder().encode('# Notes <script>');
     state.read = async (at) => (asked.push(at), notes);
     expect(await host.linked!(SHA, signal)).toEqual({ ok: true, kind: 'text/plain', bytes: notes });
-    expect(asked).toEqual([{ record: 't1', sha256: SHA }]);
+    expect(asked).toEqual([{ record: 't1', sha256: SHA, signal }]); // the signal ends the transfer once the reader closes
     expect(await host.linked!('b'.repeat(64), signal)).toEqual({ ok: false, why: 'gone' });
     state.read = () => Promise.reject(new StoreRefused(404, 'not-found'));
     expect(await host.linked!(SHA, signal)).toEqual({ ok: false, why: 'gone' });

@@ -68,11 +68,11 @@ describe('awaited (S6)', () => {
     expect(awaited(presses, [open('t7', ['t7.1', 't7.4'])]).size).toBe(0);
   });
 
-  it('keeps a dismissed task out while its press waits, and once applied until the copy is at the revision it left, there being no outcome to look for', () => {
+  it('keeps a dismissed task out while its press waits, and once applied until the copy is past its revision, which only a reopen moves: there is no outcome to look for', () => {
     const line = dismissLine({ key: KEY, task: 't7', revision: 3, text: '' });
     const at3 = [{ id: 't7', state: 'open', revision: 3, outcomes: [] }] as never;
-    const reopened = [{ id: 't7', state: 'open', revision: 5, outcomes: [] }] as never;
-    const applied = press([line], answered({ v: 1, key: KEY, act: 'dismiss', verdict: 'applied', task: 't7', revision: 4, state: 'done' }));
+    const reopened = [{ id: 't7', state: 'open', revision: 4, outcomes: [] }] as never;
+    const applied = press([line], answered({ v: 1, key: KEY, act: 'dismiss', verdict: 'applied', task: 't7', revision: 3, state: 'done' })); // the pin's `press-dismiss`: the revision stays
     expect(awaiting([press([line], { state: 'waiting' })], at3).get('t7')).toBe('waiting');
     expect(awaiting([applied], at3).get('t7')).toBe('applied');
     expect(awaiting([applied], reopened).size).toBe(0);

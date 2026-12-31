@@ -500,7 +500,22 @@ describe('the site a kind shows on', () => {
     expect(site()).toEqual([null, SITE]);
   });
 
-  it('ends at once where the hub no longer names it, and under another enrollment', async () => {
+  it('counts the ten minutes from the loss, whatever was read since: a link that synced and dropped between two looks begins them anew, and a site withdrawn on it is gone', async () => {
+    const { hub, d, site, pass } = await shown();
+    d.drop();
+    pass(9 * MINUTE);
+    d.connect();
+    await until(() => d.engine.syncs('test') && d.engine.syncs('other'), 'both kinds synced again');
+    d.drop();
+    pass(9 * MINUTE);
+    expect(site()).toEqual([SITE, SITE]);
+    hub.sites = [];
+    d.connect();
+    d.drop();
+    expect(site()).toEqual([null, null]);
+  });
+
+  it('ends at once where the hub no longer names it, under another enrollment, and for a machine its org no longer lists', async () => {
     const { hub, d, site } = await shown();
     hub.sites = [];
     d.connect();
@@ -512,6 +527,11 @@ describe('the site a kind shows on', () => {
     const { enrollment } = again.d.state.current;
     again.d.state.current.setEnrollment({ ...enrollment!, credentials: { clientId: 'another', clientSecret: 'word' } });
     expect(again.site()).toEqual([null, null]);
+
+    const removed = await shown();
+    const listed = removed.d.state.current.enrollment!;
+    removed.d.state.current.setEnrollment({ ...listed, state: 'hub-confirmed' });
+    expect(removed.site()).toEqual([null, null]);
   });
 });
 
