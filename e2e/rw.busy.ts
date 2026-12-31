@@ -37,7 +37,7 @@ async function up(stage: TwoMachines, carrier: Carrier) {
 
 async function coverage(page: Page, name: string) {
   const guard = await page.evaluateHandle((name) => {
-    const seen = { frames: 0, named: 0, grouped: 0, clear: 0, missing: 0, stopped: false };
+    const seen = { frames: 0, named: 0, grouped: 0, clear: 0, missing: 0, stopped: false, gaps: [] as { at: number; line: string; waiting: number }[] };
     const inspect = () => {
       const panel = document.querySelector<HTMLElement>('[data-region="sidebar"]');
       if (panel?.offsetHeight) {
@@ -47,7 +47,10 @@ async function coverage(page: Page, name: string) {
         const ids = notice?.querySelector('[aria-describedby]')?.getAttribute('aria-describedby');
         if (notice?.innerText.includes(name)) seen.named++;
         else if (ids?.split(' ').some(id => document.getElementById(id)?.textContent?.includes(name))) seen.grouped++;
-        else if (seen.named && panel.querySelector('[data-list="attention"]')) seen.missing++;
+        else if (seen.named && panel.querySelector('[data-list="attention"]')) {
+          seen.missing++;
+          if (seen.gaps.length < 3) seen.gaps.push({ at: Math.ceil(performance.now()), line: notice?.innerText ?? 'none', waiting: panel.querySelectorAll('[data-place="attention"]').length });
+        }
       }
       if (!seen.stopped) requestAnimationFrame(inspect);
     };
@@ -60,7 +63,7 @@ async function coverage(page: Page, name: string) {
     const record = await guard.evaluate((seen, stop) => { seen.stopped = stop; return seen; }, stop);
     expect(record.named).toBeGreaterThan(0);
     expect(record.clear).toBe(0);
-    expect(record.missing, 'D remained named, including the description when several were silent').toBe(0);
+    expect(record.missing, 'D remained named, including the description when several were silent: ' + JSON.stringify(record.gaps)).toBe(0);
     if (stop) {
       const first = await applicationOf(page).evaluate(() => (globalThis as { __busyClear?: { armed: boolean; clear: boolean } }).__busyClear);
       expect(first).toEqual({ armed: true, clear: false });
