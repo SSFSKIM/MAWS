@@ -28,7 +28,10 @@ export async function writer(stage: TwoMachines, ground: Ground, add: Add, sourc
   writeFileSync(join(here.cwd, '.smns'), ground.read(join(cwd, '.smns'))!);
   await here.up(process.env.RW_SMINOS_ROOT!);
   const caller = await here.writer(add);
-  const ask = (...args: string[]) => here.ask(args, caller);
+  const ask = (...args: string[]) => here.ask(args, caller).catch((error: { stdout?: string; stderr?: string }) => {
+    console.log('RW_BUSY peer failed', args[0], error.stdout?.slice(-700), error.stderr?.slice(-700), at('helper.err')?.slice(-700));
+    throw error;
+  });
   await until('the writer can spawn on B in this checkout', async () => {
     const { hosts } = JSON.parse(await ask('env', '--json')) as { hosts: { ref: string; start: boolean; online: boolean; checkouts: { id: string; path: string }[] }[] };
     return hosts.some(h => h.ref === b.ref && h.online && h.start && h.checkouts.some(c => c.id === project && c.path === cwd));

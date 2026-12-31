@@ -268,9 +268,11 @@ export class TwoMachines {
       .map(line => JSON.parse(line) as Row).filter(row => row.claim?.target === s.id && row.claim.name === 'session.send').map(row => row.opId);
   }
 
+  trace(s: Session) { return appTrace(this.scratch, s.engine); }
+
   /** Interrupts and answers that reached the engine of an app session since it began. */
   reached(s: Session, kind: 'stop' | 'settled' | 'launch'): number {
-    return appTrace(this.scratch, s.engine).filter((event) => event.kind === kind).length;
+    return this.trace(s).filter((event) => event.kind === kind).length;
   }
   /** X2's summary proves the path but collapses repeated marks. Count its raw
    * mod observations too, from the trace selected for this turn/request. */

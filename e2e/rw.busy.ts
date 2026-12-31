@@ -10,6 +10,8 @@ import { chooseMachine, invoke, machineOf, newChatInNoProject, placeItem, projec
 import { openSurface, surface } from './support/shell';
 import { sidebarOf, waitingRow } from './support/sidebar';
 import { commandGate, main, message, primary, state } from './support/rw/app-session';
+import { visibleText } from './support/rw/app-view';
+import { moving } from './support/rw/busy-copy';
 import { writer } from './support/rw/busy-peer';
 import { copyEnv, localExchange } from './support/rw/cuts-copy';
 import { echoProbe } from './support/rw/echo';
@@ -143,6 +145,199 @@ async function open(stage: TwoMachines, s: Session, page = stage.page) {
   await stage.tidy(page);
 }
 
+async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, other: NativeRoute,
+  stream: Session, asks: Session, app: Session, agent: Awaited<ReturnType<typeof writer>>) {
+  const { page, b, route } = stage;
+  const c = await stage.second();
+  const checkC = await coverage(c.page, stage.silentName);
+  await stage.tidy(c.page);
+  await checkC();
+  await page.bringToFront();
+  const calibration = await calibrate(route, stage.a.app, b.ref, 'busy:' + route.path + '#0');
+  console.log('RW_BUSY RTT ms', calibration().rtt);
+  const tty = await echoProbe(stage.a, b, stage.producer.cwd, stream.id);
+  const keys = async (where: string) => console.log('RW_BUSY key → echo draw ms', where, (await tty.keys(3)).map(Math.ceil));
+  const fresh = async (where: string, from = performance.now()) => {
+    const prior = stage.trace(stream).findLast(e => e.kind === 'line')?.index ?? -40;
+    const marker = 'Station-' + (prior + 40) + '-online';
+    await visibleText(main(page).locator('[data-transcript-scroller]:visible').first(), marker, marker, 15_000);
+    await controls(page, stream);
+    await expect(primary(page)).toHaveText('Stop');
+    await expect(primary(page)).toBeEnabled();
+    expect(stage.trace(stream).some(e => e.kind === 'line' && e.index === prior + 40)).toBe(true);
+    mark(where + ' → new stream line and current control', from);
+  };
+  await keys('quiet');
+  await b.request('session.send', { appSessionId: stream.id, content: 'rw work 2' });
+  await fresh('initial');
+  expect(await stage.openInA(asks)).toBe(false);
+  const copy = await moving(stage, ground, app);
+  await copy.advanced(0);
+  const concurrent = agent(mark).catch((error: unknown) => error);
+  const wait = (p: Page) => waitingRow(p, asks.address, 'Needs approval');
+  const raised = performance.now();
+  await stage.ask(asks);
+  await painted(wait(page));
+  mark('unopened request → attention on A', raised);
+  await painted(wait(c.page));
+  await wait(page).hover();
+  const allow = page.getByRole('dialog').getByRole('button', { name: 'Allow once', exact: true });
+  await painted(allow);
+  mark('request → actionable hover card on A', raised);
+  const answers = await stage.observeAction(asks, 'answer');
+  const press = performance.now();
+  await allow.click();
+  await expect(allow).toHaveCount(0, within);
+  mark('Allow → button gone', press);
+  await stage.rest();
+  await expect.poll(() => stage.waits(asks), within).toBe(0);
+  mark('Allow → settled on B', press);
+  await expect(wait(page)).toHaveCount(0, within);
+  await expect(wait(c.page)).toHaveCount(0, within);
+  mark('Allow → gone on A and C', press);
+  expect(await stage.openInA(asks)).toBe(false);
+  expect(await answers()).toBe(1);
+  await fresh('after answer');
+  await keys('during upload');
+  const job = await concurrent;
+  if (job !== undefined) throw job;
+  await copy.advanced(1);
+  const change = async (old: NativeRoute, next: NativeRoute) => {
+    const step = await copy.busy(old);
+    const from = performance.now();
+    const direct = stage.scene.aDirect!;
+    const hub = stage.scene.aHub;
+    if (next.direct) {
+      direct.restore();
+      hub.cut();
+    } else direct.cut();
+    await up(stage, next.direct ? 'direct' : 'relay');
+    hub.restore();
+    await fresh(next.direct ? 'change to direct' : 'change to relay', from);
+    await keys(next.direct ? 'on direct' : 'on relay');
+    await copy.advanced(step);
+    await checkC();
+  };
+  await change(route, other);
+  await change(other, route);
+  await up(stage, carrier);
+  await tty.close();
+  await copy.complete();
+  await fresh('transfer completed');
+  return { c, checkC };
+}
+
+async function type(stage: TwoMachines, page: Page, s: Session, text: string) {
+  stage.expects(s, text);
+  await message(page).click();
+  await page.keyboard.insertText(text);
+  await expect(message(page)).toHaveText(text);
+}
+
+async function second(stage: TwoMachines, page: Page, s: Session) {
+  await page.bringToFront();
+  await open(stage, s, page);
+  const before = stage.history(s);
+  const text = stage.words(s, 'What is new today?');
+  await type(stage, page, s, text);
+  const at = performance.now();
+  await page.keyboard.press('Enter');
+  await expect(message(page)).toHaveText('', within);
+  mark('C ' + s.lane + ' Enter → composer empty', at);
+  const additions = () => stage.history(s).slice(before.length).filter(row => row.type === 'user').map(row => row.message?.content);
+  await expect.poll(additions, within).toEqual([text]);
+  mark('C ' + s.lane + ' Enter → host entry', at);
+  await stage.atRest(s);
+  await current(stage, s, page);
+  await expect(line(page)).toHaveCount(0, within);
+  mark('C ' + s.lane + ' Enter → current', at);
+  expect(stage.history(s).slice(0, before.length)).toEqual(before);
+  expect(additions()).toEqual([text]);
+  expect(stage.claims(s)).toHaveLength(1);
+}
+
+async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awaited<ReturnType<typeof coverage>>) {
+  await stage.page.bringToFront();
+  await open(stage, s);
+  const { route, page } = stage;
+  const text = 'Make a single copy.';
+  await type(stage, page, s, text);
+  const gate = await commandGate(stage.native, s, 'send', 'hold');
+  const dropped = route.droppedBytes;
+  const at = performance.now();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await gate.read()).seen, within).toBe(true);
+  route.dropReplies();
+  await gate.release();
+  await expect.poll(() => stage.entered(s, text), within).toBe(1);
+  mark('lost Send → execution', at);
+  const op = stage.pendingSend(s);
+  expect(stage.claims(s)).toEqual([op]);
+  await expect.poll(() => route.droppedBytes, within).toBeGreaterThan(dropped);
+  expect((await gate.read()).returned).toBe(false);
+  await check(true);
+  await stage.endApp('kill');
+  route.cut();
+  route.restore();
+  const restart = performance.now();
+  await stage.launch();
+  const again = await coverage(stage.page, stage.silentName);
+  await up(stage, carrier);
+  await stage.select(s);
+  await stage.tidy();
+  await expect(line(stage.page)).toHaveCount(0, within);
+  await expect(message(stage.page)).toHaveText('', within);
+  await current(stage, s);
+  await painted(main(stage.page).locator('[data-kind="user"]:visible').filter({ hasText: text }).last());
+  mark('restart → same Send shown, no outstanding press', restart);
+  await again();
+  return { again, audit() {
+    expect(stage.claims(s)).toEqual([op]);
+    expect(stage.entered(s, text)).toBe(1);
+    expect(stage.trace(s).filter(e => ['entered', 'unexpected'].includes(e.kind)).map(e => e.kind)).toEqual(['entered']);
+    expect(stage.reached(s, 'launch')).toBe(1);
+  } };
+}
+
+async function wake(stage: TwoMachines, s: Session, reason: 'stop' | 'idle') {
+  const { page, b } = stage;
+  const launched = stage.trace(s);
+  const exit = performance.now();
+  if (reason === 'stop') await b.request('session.stop', { appSessionId: s.id, reason });
+  else await b.request('host.configure', { idleExitMs: 2500 });
+  await expect.poll(async () => (await state(stage.native, s)).exit?.reason, within).toBe(reason);
+  const stopped = await state(stage.native, s);
+  if (reason === 'idle') await b.request('host.configure', { idleExitMs: 600_000 });
+  mark(reason + ' → exited', exit);
+  await open(stage, s);
+  const text = 'Continue after ' + reason + '.';
+  await type(stage, page, s, text);
+  expect(stage.reached(s, 'launch')).toBe(1);
+  let at = performance.now();
+  await page.keyboard.press('Enter');
+  if (reason === 'stop') {
+    await expect(line(page).getByRole('status')).toHaveText('Not sent: the session was stopped on B', within);
+    const resume = line(page).getByRole('button', { name: 'Resume & send' });
+    await painted(resume);
+    mark('stopped: Enter → not sent', at);
+    expect(stage.entered(s, text)).toBe(0);
+    expect(stage.reached(s, 'launch')).toBe(1);
+    at = performance.now();
+    await resume.click();
+  }
+  await expect.poll(() => stage.entered(s, text), within).toBe(1);
+  mark(reason + ' → resumed entry', at);
+  await stage.atRest(s);
+  await current(stage, s);
+  await expect(line(page)).toHaveCount(0, within);
+  mark(reason + ' → resumed answer', at);
+  const after = stage.trace(s);
+  const launch = resumedLaunch(reason, stopped, launched, after);
+  expect(launch).toBeTruthy();
+  expect(after.filter(e => ['entered', 'unexpected'].includes(e.kind)).map(e => [e.kind, e.launch])).toEqual([['entered', launch]]);
+  expect(stage.entered(s, text)).toBe(1);
+}
+
 for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier, async () => {
   test.setTimeout(600_000);
   await isolated(async (scratch, input) => withCleanup(async add => {
@@ -176,7 +371,15 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       const app = await stage.appSession(3);
       await open(stage, stream);
       await check();
-      await agent(mark);
+      const { c, checkC } = await together(stage, ground, carrier, other, stream, asks, app, agent);
+      await second(stage, c.page, terminal);
+      await second(stage, c.page, app);
+      await checkC();
+      await up(stage, carrier);
+      const recovered = await lost(stage, await stage.appSession(4), carrier, check);
+      await wake(stage, await stage.appSession(5), 'stop');
+      await wake(stage, await stage.appSession(6), 'idle');
+      recovered.audit();
     } catch (error) {
       if (stage.a && !stage.page.isClosed()) console.log('RW_BUSY last view:', (await stage.page.locator('body').innerText()).slice(-1200));
       throw error;
