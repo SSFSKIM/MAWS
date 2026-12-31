@@ -77,12 +77,13 @@ test('packaged: a Mac’s service over SSH: the look tells launchd’s states ap
     const first = await settles('launchd starts mawsd at load', ({ pid }) => pid !== null);
     const identity = join(PROFILE, 'machine.json');
     await expect.poll(() => existsSync(identity), { timeout: 30_000, message: 'mawsd names its machine' }).toBe(true);
-    // the key a machine of an org has; nothing here enrolls
+    // the key a machine of an org has, with its ledger (a mawsd moves a key without one aside); nothing here enrolls
     const keyFile = join(PROFILE, 'mawsd', 'endpoint', 'machine-key.json');
     if (!existsSync(keyFile)) {
       mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
       const jwk = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });
       writeFileSync(keyFile, JSON.stringify({ version: 1, keyId: 'e2e-key-of-this-mac', jwk, created: new Date().toISOString() }), { mode: 0o600 });
+      writeFileSync(join(dirname(keyFile), 'grants.json'), JSON.stringify({ version: 1, heldKeys: [], grants: {}, highWater: {} }), { mode: 0o600 });
     }
     const asked: LookFor = {
       ref: (JSON.parse(readFileSync(identity, 'utf8')) as { ref: string }).ref,
