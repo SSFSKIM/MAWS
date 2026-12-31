@@ -33,8 +33,8 @@ export async function moving(stage: TwoMachines, ground: Ground, destination: Se
       }).catch((error: Error) => ({ error: error.message })).then(reply => {
         if ('error' in reply) status.error = reply.error ?? 'refused';
         return reply;
-      }).finally(off);
-    return { result, ack, hash, status };
+      });
+    return { result, ack, hash, status, off };
   }, { machine: b.ref, session: destination.id as AppSessionId, parts });
   const progress = () => sample.evaluate(s => {
     if (s.status.error) throw new Error('upload after ' + s.ack.at(-1) + ' parts: ' + s.status.error);
@@ -55,8 +55,12 @@ export async function moving(stage: TwoMachines, ground: Ground, destination: Se
     return part;
   };
   const complete = async () => {
-    const { result, ack, hash } = await sample.evaluate(async s => ({ result: await s.result, ack: s.ack, hash: s.hash }));
+    const { result, hash } = await sample.evaluate(async s => ({ result: await s.result, hash: s.hash }));
     if ('error' in result) throw new Error('upload: ' + result.error);
+    // The final notification and the invoke response cross separate IPC
+    // paths. Keep the progress observer through both, in either order.
+    await expect.poll(progress, { timeout: 5000 }).toBe(parts);
+    const ack = await sample.evaluate(s => { s.off(); return s.ack; });
     expect(ack).toEqual(Array.from({ length: parts + 1 }, (_, i) => i));
     expect(result.paths).toHaveLength(1);
     const path = result.paths[0]!;

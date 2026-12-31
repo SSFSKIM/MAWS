@@ -1,6 +1,6 @@
 // Parent-Level Acceptance, not an X1 sample. One profile all the way through;
 // no step restarts a failed fixture or turns a missing wait into a timing.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { observeResolution, resumedLaunch } from '../test/support/rw/app';
@@ -209,6 +209,15 @@ async function answer(stage: TwoMachines, asks: Session, c: Page, who: 'A' | 'C'
   expect(await answers()).toBe(1);
 }
 
+async function stillAnswered(stage: TwoMachines, c: Page, answered: Session[]) {
+  for (const s of answered) {
+    expect(await stage.waits(s)).toBe(0);
+    for (const p of [stage.page, c]) {
+      expect(await waitingRow(p, s.address, 'Needs approval').count(), 'settled request after reconnect').toBe(0);
+    }
+  }
+}
+
 async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, other: NativeRoute,
   stream: Session, asks: Session, app: Session, agent: Awaited<ReturnType<typeof writer>>) {
   const { page, b, route } = stage;
@@ -227,12 +236,22 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   const fresh = async (where: string, from = performance.now()) => {
     const prior = stage.trace(stream).findLast(e => e.kind === 'line')?.index ?? -40;
     const marker = 'Station-' + (prior + 40) + '-online';
-    await visibleText(main(page).locator('[data-transcript-scroller]:visible').first(), marker, marker, 15_000);
+    const transcript = main(page).locator('[data-transcript-scroller]:visible').first();
+    await visibleText(transcript, marker, marker, 15_000);
     await controls(page, stream);
     await expect(primary(page)).toHaveText('Stop');
     await expect(primary(page)).toBeEnabled();
-    expect(stage.trace(stream).some(e => e.kind === 'line' && e.index === prior + 40)).toBe(true);
     mark(where + ' → new stream line and current control', from);
+    // A live marker alone could follow a missing or doubled replay. Check
+    // every word up to the last complete marker against the producing turn.
+    const text = await transcript.evaluate(el => (el.textContent ?? '').replace(/\s/g, ''));
+    const lines = [...text.matchAll(/Station-(\d+)-online/g)];
+    const through = lines.at(-1)!;
+    const trace = stage.trace(stream).filter(e => e.kind === 'line').slice(0, lines.length);
+    expect(lines.map(m => Number(m[1]))).toEqual(trace.map(e => e.index));
+    expect(Number(through[1])).toBeGreaterThanOrEqual(prior + 40);
+    const words = text.slice(lines[0]!.index, through.index! + through[0].length);
+    expect(createHash('sha256').update(words).digest('hex')).toBe(trace.at(-1)?.prefixHash);
   };
   await keys('quiet');
   await b.request('session.send', { appSessionId: stream.id, content: 'rw work 2' });
@@ -242,6 +261,7 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   await copy.advanced(0);
   const concurrent = agent(mark).catch((error: unknown) => error);
   await answer(stage, asks, c.page, 'A');
+  const answered = [asks];
   await fresh('after answer');
   await keys('during upload');
   const job = await concurrent;
@@ -274,9 +294,12 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
     await keys(next.direct ? 'on direct' : 'on relay');
     await copy.advanced(step);
     await checkC();
+    await stillAnswered(stage, c.page, answered);
   };
   await change(route, other);
-  await answer(stage, await stage.terminal(9), c.page, 'C');
+  const another = await stage.terminal(9);
+  await answer(stage, another, c.page, 'C');
+  answered.push(another);
   await page.bringToFront();
   await fresh('after second responder');
   await change(other, route);
@@ -284,7 +307,7 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   await tty.close();
   await copy.complete();
   await fresh('transfer completed');
-  return { c, checkC };
+  return { c, checkC, answered };
 }
 
 async function type(stage: TwoMachines, page: Page, s: Session, text: string) {
@@ -365,7 +388,12 @@ async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awa
   await expect(line(stage.page)).toHaveCount(0, within);
   await expect(message(stage.page)).toHaveText('', within);
   await current(stage, s);
-  await painted(main(stage.page).locator('[data-kind="user"]:visible').filter({ hasText: text }).last());
+  const user = stage.history(s).filter(row => row.type === 'user' && row.message?.content === text);
+  expect(user).toHaveLength(1);
+  const shown = main(stage.page).locator('[data-transcript-scroller]:visible [data-kind="user"]').filter({ hasText: text });
+  await expect(shown).toHaveCount(1, within);
+  expect(await shown.evaluate(el => el.closest('[data-row-id]')?.getAttribute('data-row-id'))).toBe('user:' + user[0]!.uuid);
+  await painted(shown);
   expect(await stage.a.app.evaluate(() => (globalThis as unknown as { __rwResolution(): boolean }).__rwResolution()),
     'the new process received B’s successful query result for the original op').toBe(true);
   mark('restart → resolved by original ID, same Send shown, no outstanding press', restart);
@@ -491,12 +519,13 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       await open(stage, app);
       await open(stage, stream);
       await check();
-      const { c, checkC } = await together(stage, ground, carrier, other, stream, asks, app, agent);
+      const { c, checkC, answered } = await together(stage, ground, carrier, other, stream, asks, app, agent);
       await second(stage, c.page, terminal);
       await second(stage, c.page, app);
       await checkC();
       await up(stage, carrier);
       const recovered = await lost(stage, await stage.appSession(4), carrier, check);
+      await stillAnswered(stage, c.page, answered);
       await wake(stage, await stage.appSession(5), 'stop');
       await wake(stage, await stage.appSession(6), 'idle');
       await checkC(true);
