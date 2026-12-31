@@ -12,7 +12,7 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 
 - [x] (2026-12-31) The two pages compared at master `cac6b41e58`; this document written.
 - [ ] Phase 1: links, and tasks whole.
-- [ ] Phase 2: questions whole.
+- [x] (2026-12-31) Phase 2: questions whole. The closed questions' kind on the Mac, and on the site previous questions, recordings, the outline, the session's name, scaled pictures, drafts over a reload and the tab's count.
 - [x] (2026-12-31) The architectural review and the owner's two answers folded in: closed questions are a kind of their own, kept 14 days; a message's file goes when it is opened.
 - [ ] Phase 3: a message's files.
 
@@ -71,3 +71,13 @@ A build of the site from master waits for a hub deploy that goes first (the RW10
 5. A draft survives a reload and is gone after a sign-out.
 6. A Mac on the build before a phase and a page after it, and the reverse, both work as they did.
 7. A picture and a Markdown file linked in a message open from the site. Refused: a link the message does not hold, a press older than two minutes, a signer who does not own the machine.
+
+## Outcomes & Retrospective
+
+**Phase 2** (2026-12-31). Section 3 stands as built, with no change to the hub or its protocol: a kind is its records' name. Three things were learnt.
+
+- *An open question's video needed no new wire.* It is one more entry of the `question` record's envelope. The page of the build before this phase, run against a record made by this one, takes it, draws the question and signs an answer to it; the projection's number is in the Mac's stamp alone and never sent.
+- *A closed question's video is on no machine*, since sminos lets its bytes go at the closing, so the first draft's "it is on ‹Mac›" was untrue and is gone.
+- *What says older questions are on the Mac* is the numbers themselves: sminos skips none, so one missing below the newest is one the hub no longer keeps. The wire says nothing of it, and a Mac of an earlier build, which sends no closed questions, reads the same way.
+
+A page older than this phase reads every closed question at its start, since it knows no kind to read later. It draws none of them, and the site and the Macs move on their own times, so this lasts until the site is deployed.
