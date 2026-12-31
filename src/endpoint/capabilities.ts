@@ -161,7 +161,7 @@ export const FIRST_CAPABILITIES = [
   // `sub` may ask for its launch `light`, one opening in the stream's first state instead of a replay, and
   // `session.content` gives its whole events. The opening and the content go packed (deflated) to a device that asked for
   // the one, and that listed the name for the other. Where the engine host has no opening to give the stream is as before.
-  // RW8: a lane A stream's snapshot goes packed to a device that listed the name.
+  // A lane A stream's snapshot and the journal fallback (session.events) go packed to a device that listed the name.
   'rl2.light-opening',
   // RW10 G13 (docs/doperpowers/specs/2026-12-30-rw10-g13-first-answer-design.md): a `light` `sub` may ask for its launch
   // `first`, bounded: the newest of it, what is open, and the witnesses of what is older, `session.earlier` giving the rest

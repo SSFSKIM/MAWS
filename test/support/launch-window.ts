@@ -294,11 +294,15 @@ export async function playLaunch(seed: number, host: LaunchHost, window: LaunchW
     return drawn(applyEvents(createState(null, null), launches.slice(Math.max(first, 0)).flatMap(({ rows }) => rows.flat())));
   };
   // a long launch takes a hundred reads, twenty seconds of a busy runner: what fails is eight seconds that bring nothing
-  for (let until = Date.now() + 8000, last = window.state; ; ) {
+  for (let until = Date.now() + 8000, last = window.state, first = true; ; first = false) {
     await window.readAll();
-    if (window.state !== last) [until, last] = [Date.now() + 8000, window.state];
-    const isWhole = window.state.cut === null || (window.state.cut.unread.size === 0 && window.state.cut.heads.size === 0);
-    if (isWhole && isDeepStrictEqual(drawn(window.state), whole())) break;
+    const changed = window.state !== last;
+    if (changed) [until, last] = [Date.now() + 8000, window.state];
+    // Both ends of the link run on this thread. Refolding the same launch every poll starves the answer in flight.
+    if (first || changed) {
+      const { cut } = window.state;
+      if ((cut === null || (cut.unread.size === 0 && cut.heads.size === 0)) && isDeepStrictEqual(drawn(window.state), whole())) break;
+    }
     if (Date.now() > until) {
       expect(drawn(window.state), `seed ${seed}: what is drawn at the end`).toEqual(whole());
       throw new Error(`seed ${seed}: some of it is still light`);

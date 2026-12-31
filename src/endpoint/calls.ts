@@ -229,8 +229,8 @@ export type CallsContext = {
 /** RW7 (X6): an answer larger than this is bulk, where the device didn't say (a page, a diff, a file). */
 const BULK_ANSWER_BYTES = 64 * 1024;
 const OUTPUT_MAX_BYTES = MESSAGE_MAX_BYTES - 1024; // leave room for the result envelope
-/** RW5, RW10 G13: a launch's events, which go packed to a device that reads them so. */
-const PACKED_ANSWERS: ReadonlySet<string> = new Set(['session.content', 'session.recentContent', 'session.earlier']);
+/** A launch's events go packed, including the journal read that competes with the replay when a host has no opening. */
+const PACKED_ANSWERS: ReadonlySet<string> = new Set(['session.events', 'session.content', 'session.recentContent', 'session.earlier']);
 /** How many reads a `channel.history` answer may take, what one read moving before it went, before it answers `unavailable`. */
 export const HISTORY_READS = 3;
 
