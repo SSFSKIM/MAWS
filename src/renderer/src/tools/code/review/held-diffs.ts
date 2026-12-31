@@ -23,6 +23,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { gitAt } from '../../../ipc/git-at';
 import { pathTarget } from '../../../ipc/machine';
 import type { useGit } from '../../../stores/git';
+import { readLostLink } from '../../../stores/machines';
 import { REVIEW_SCOPE_BYTES_CAP, splitPatch, type PatchFile } from './review-model';
 
 export const HELD_DIFF_REFRESH_MS = 250; // trailing, like C8a's GIT_DIFF_DELAY_MS
@@ -187,10 +188,16 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     h.failed = !result.ok;
     const next: ScopeDiff = result.ok ? answered(result.value) : failedWith(result.error);
     const ofKey = fileOf(key);
-    set((s) => ({ diffs: mapWith(s.diffs, key, next), files: mapWithout(s.files, ofKey) }));
-    for (const k of [...fileLoads.keys()]) if (ofKey(k)) fileLoads.delete(k);
-    for (const k of [...failedFiles.keys()]) if (ofKey(k)) failedFiles.delete(k);
-    for (const k of [...owedFiles.keys()]) if (ofKey(k)) owedFiles.delete(k);
+    // A cut isn't a new scope: its previously drawn files belong to the diff still on screen. The new
+    // checkout watch will refresh it, including a change for which Git reports the same status.
+    if (!result.ok && readLostLink(h.target.machine, result.error)) {
+      set((s) => s.diffs.get(key)?.status === 'ok' ? s : { diffs: mapWith(s.diffs, key, next) });
+    } else {
+      set((s) => ({ diffs: mapWith(s.diffs, key, next), files: mapWithout(s.files, ofKey) }));
+      for (const k of [...fileLoads.keys()]) if (ofKey(k)) fileLoads.delete(k);
+      for (const k of [...failedFiles.keys()]) if (ofKey(k)) failedFiles.delete(k);
+      for (const k of [...owedFiles.keys()]) if (ofKey(k)) owedFiles.delete(k);
+    }
     if (h.again) {
       h.again = false;
       if (!(keeps(h) && h.answered)) void read(key);

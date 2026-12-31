@@ -1606,6 +1606,48 @@ test('a folder first: Files shows a folder on B before a chat starts there, tell
   }
 });
 
+// Put a real watch refresh across the cut. Stop at main's door, after the window sent the reads but before
+// they can reach B. Once down, let the normal handlers answer them, and check that the cut did catch each read.
+async function holdFolderReads(app: ElectronApplication, file: string, tree: boolean) {
+  const gate = await app.evaluateHandle(({ ipcMain }, { file, folder, tree }) => {
+    type Handler = (event: unknown, input: { path: string }, ...rest: unknown[]) => Promise<{ ok: boolean; error?: { code: string } }>;
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
+    const held = new Set<string>();
+    const answers: Promise<string | undefined>[] = [];
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    const reads = new Map([['maws:cmd:folder.read', file]]);
+    if (tree) reads.set('maws:cmd:folder.list', folder);
+    const originals = new Map<string, Handler>();
+    for (const [channel, path] of reads) {
+      const read = handlers.get(channel)!;
+      originals.set(channel, read);
+      handlers.set(channel, (event, input, ...rest) => {
+        if (input.path !== path) return read(event, input, ...rest);
+        held.add(channel);
+        const answer = wait.then(() => read(event, input, ...rest));
+        answers.push(answer.then((result) => result.error?.code));
+        return answer;
+      });
+    }
+    return {
+      ready: () => held.size === reads.size,
+      finish() {
+        for (const [channel, read] of originals) handlers.set(channel, read);
+        release();
+        return Promise.all(answers);
+      },
+    };
+  }, { file, folder: dirname(file), tree });
+  writeFileSync(file, readFileSync(file)); // a change event without changing the text or its hash
+  await expect.poll(() => gate.evaluate((g) => g.ready()), { timeout: 30_000, message: 'the watch has sent its refresh' }).toBe(true);
+  return async () => {
+    const codes = await gate.evaluate((g) => g.finish());
+    await gate.dispose();
+    for (const code of codes) expect(code).toBe('host_unavailable');
+  };
+}
+
 // RW9 F2 (docs/doperpowers/specs/2026-12-30-rw9-folder-before-a-chat-design.md, F2): a folder on another machine is a place
 // to leave, find and come back to, in a chat that isn't started. Both routes to the machine. The machine runs on this Mac,
 // so the folder's path is a folder here too: what is shown while the way there is cut could only be this Mac's.
@@ -1728,8 +1770,11 @@ for (const direct of [false, true]) {
         await page.keyboard.type('Redraw the coast');
         const box = async () => [await composerOf(page).boundingBox(), await main(page).getByRole('heading', { level: 1 }).boundingBox(), await treeRow(join(folder, CB_FILE)).boundingBox()];
         const before = await box();
+        const finish = await holdFolderReads(a!.app, join(folder, CB_FILE), true);
         cut();
         await says('away', 'the machine is away');
+        await finish();
+        await expect(viewer(folder)).toHaveAttribute('data-pending', '0');
         expect(await box()).toEqual(before);
         await expect(viewer(folder).getByText(CB_TEXT)).toBeVisible();
         await expect(composerOf(page)).toContainText('Redraw the coast');
@@ -1959,8 +2004,11 @@ test('F3: a file in a folder on B is edited and saved before a chat starts there
 
     await test.step('over a cut link: the text stays and is typed on, a save says so, and after the link is back it is saved once', async () => {
       await typed('before the cut');
+      const finish = await holdFolderReads(app, at(ED_FILE), false);
       scene!.aHub.cut();
       await link('down');
+      await finish();
+      await expect(viewer).toHaveAttribute('data-pending', '0');
       await typed('while away');
       await save();
       await quoting(expect(viewer.getByRole('alert')).toBeVisible({ timeout: 90_000 }), said);
