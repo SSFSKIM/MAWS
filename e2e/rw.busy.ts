@@ -233,6 +233,34 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   console.log('RW_BUSY RTT ms', calibration().rtt);
   const tty = await echoProbe(stage.a, b, stage.producer.cwd, stream.id);
   const keys = async (where: string) => console.log('RW_BUSY key → echo draw ms', where, (await tty.keys(3)).map(Math.ceil));
+  // The transcript virtualizes even within a streaming answer. Join the
+  // overlapping rendered windows, never filling a gap from the engine.
+  const replay = await page.evaluateHandle(() => {
+    let words = '';
+    let last = -1;
+    let gap = '';
+    let done = false;
+    const inspect = () => {
+      const el = Array.from(document.querySelectorAll<HTMLElement>('[data-region="main"] [data-transcript-scroller]')).find(s => s.offsetHeight);
+      const text = (el?.textContent ?? '').replace(/\s/g, '');
+      const lines = [...text.matchAll(/Station-(\d+)-online/g)];
+      const start = lines[0];
+      const end = lines.at(-1);
+      if (!start || !end || Number(end[1]) < last) return;
+      const at = words ? words.indexOf(start[0]) : 0;
+      if (at < 0) { gap ||= 'no overlap after ' + last; return; }
+      const now = words.slice(0, at) + text.slice(start.index, end.index! + end[0].length);
+      if (!now.startsWith(words)) gap ||= 'changed replay after ' + last;
+      words = now;
+      last = Number(end[1]);
+    };
+    const tick = () => { if (!done) { inspect(); requestAnimationFrame(tick); } };
+    tick();
+    return {
+      read() { inspect(); return { words, last, gap }; },
+      stop() { done = true; },
+    };
+  });
   const fresh = async (where: string, from = performance.now()) => {
     const prior = stage.trace(stream).findLast(e => e.kind === 'line')?.index ?? -40;
     const marker = 'Station-' + (prior + 40) + '-online';
@@ -244,14 +272,11 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
     mark(where + ' → new stream line and current control', from);
     // A live marker alone could follow a missing or doubled replay. Check
     // every word up to the last complete marker against the producing turn.
-    const text = await transcript.evaluate(el => (el.textContent ?? '').replace(/\s/g, ''));
-    const lines = [...text.matchAll(/Station-(\d+)-online/g)];
-    const through = lines.at(-1)!;
-    const trace = stage.trace(stream).filter(e => e.kind === 'line').slice(0, lines.length);
-    expect(lines.map(m => Number(m[1]))).toEqual(trace.map(e => e.index));
-    expect(Number(through[1])).toBeGreaterThanOrEqual(prior + 40);
-    const words = text.slice(lines[0]!.index, through.index! + through[0].length);
-    expect(createHash('sha256').update(words).digest('hex')).toBe(trace.at(-1)?.prefixHash);
+    const { words, last, gap } = await replay.evaluate(r => r.read());
+    expect(gap).toBe('');
+    expect(last).toBeGreaterThanOrEqual(prior + 40);
+    const trace = stage.trace(stream).find(e => e.kind === 'line' && e.index === last);
+    expect(createHash('sha256').update(words).digest('hex')).toBe(trace?.prefixHash);
   };
   await keys('quiet');
   await b.request('session.send', { appSessionId: stream.id, content: 'rw work 2' });
@@ -307,6 +332,8 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   await tty.close();
   await copy.complete();
   await fresh('transfer completed');
+  await replay.evaluate(r => r.stop());
+  await replay.dispose();
   return { c, checkC, answered };
 }
 
