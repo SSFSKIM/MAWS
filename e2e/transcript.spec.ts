@@ -2603,6 +2603,13 @@ test('a launch longer than one answer opens at its end and is read back a page a
       // ---- find: what is loaded, then back to the first turn
       await show(s, sought);
       await expect(pane.getByText(`Shard ${TURNS} is sound.`)).toBeVisible();
+      // This group launches quiet. Playwright can wheel a background page, but a Find menu pick
+      // goes only to the native key window (main/menu.ts), as it would after a click in the app.
+      await maws.app.evaluate(({ app, BrowserWindow }) => {
+        app.focus({ steal: true });
+        BrowserWindow.getAllWindows().find((win) => win.isVisible())?.focus();
+      });
+      await expect.poll(() => maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() !== null), { message: 'Find has a native window to act on' }).toBe(true);
       await pickTranscriptRow(maws.app, 'transcript.find');
       const bar = findBar(page);
       await findField(bar).fill(journals[1]!.phrase);

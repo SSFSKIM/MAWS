@@ -1,8 +1,8 @@
 // Where the reader was in each transcript as its last mount left it (P4-B3's Decision Log 14; RW5, "Coming back to a
 // session"). A transcript unmounts when its tab, its space or its card is left, and when a card floats or docks: whoever
 // mounts it next brings the reader back. One who followed is at the end, whatever came. One who had scrolled up is at the
-// same row, the same distance into it, whatever came after or was read before it, since none of that is theirs to be
-// moved by; and at the end where the row is no longer drawn. A row and not an offset: a pane and a card differ in width,
+// same row, the same distance into it (or its start if it rewrapped too short), whatever came after or was read before
+// it; and at the end where the row is no longer drawn. A row and not an offset: a pane and a card differ in width,
 // and a new mount knows no row's size until it measures it. Kept for the window's life, by the transcript's store key,
 // for every session: also for one whose rows nobody keeps (stores/transcript.ts keeps some, main some of other machines'),
 // whose row may then be older than what is drawn first and is read back to (`useReadBack`, source-pages.ts).
