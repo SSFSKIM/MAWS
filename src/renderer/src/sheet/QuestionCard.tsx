@@ -158,6 +158,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
       return isEmpty(next) ? null : next;
     });
   };
+  // One choice of several: a press on the picked one takes it back, which a radio group does not do by itself.
   const pick = (label: string) => edit((from) => ({ ...from, picks: [label] }));
   const toggle = (label: string, on: boolean) => edit((from) => ({ ...from, picks: on ? [...from.picks.filter((p) => p !== label), label] : from.picks.filter((p) => p !== label) }));
   const type = (text: string) => edit((from) => ({ ...from, text }));
@@ -218,7 +219,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     ) : (
       <RadioGroup.Root aria-label={question.question} value={picks[0] ?? ''} disabled={busy} onValueChange={pick} className="flex min-w-0 flex-col gap-1">
         {question.options.map((option, i) => (
-          <RadioGroup.Item key={option.label} value={option.label} aria-label={option.label} className={`${ROW} ${ROW_PRESS}`} {...carriedOf(option.label)} {...hover(option.label)}>
+          <RadioGroup.Item key={option.label} value={option.label} aria-label={option.label} onClick={() => picks.includes(option.label) && toggle(option.label, false)} className={`${ROW} ${ROW_PRESS}`} {...carriedOf(option.label)} {...hover(option.label)}>
             <OptionText n={i + 1} option={option} carried={carriedPicks.includes(option.label)} />
           </RadioGroup.Item>
         ))}
