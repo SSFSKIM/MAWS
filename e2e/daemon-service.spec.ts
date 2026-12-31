@@ -6,13 +6,13 @@
 //
 // They name the service by its one fixed label, so this installs the build's `mawsd` as the account's own, with the default
 // profile. It is therefore for a Mac that has never had MAWS: CI alone, never the mini's home instance, and refused where
-// the account has a profile, a unit or a `mawsd` already. A part of the launchd group: `pnpm e2e:daemon-unit`, alone with
-// `pnpm e2e:daemon-unit --grep "over SSH"`. The group's sweep knows only the e2e labels, so what is made here is removed here.
+// the account has a profile, a unit or a `mawsd` already. That label takes a packaged build alone, so this is a part of
+// `pnpm e2e:daemon-unit:packaged` (the hosted packaged job), on the app that names. The group's sweep knows only the e2e labels, so what is made here is removed here.
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lookAt, type LookFor } from '../src/main/upkeep/look';
 import { ACT_MS, readActed, serviceScript, type ServiceAct } from '../src/main/upkeep/service';
@@ -20,9 +20,10 @@ import { localSession } from '../src/main/ssh-add/session.fake';
 import { ciRefusal, homeInstanceRefusal, OWNER_UNIT_LABEL } from './support/daemon-unit-guard.mjs';
 import { REPO_ROOT } from './support/launch';
 import { killScratchProcesses } from './support/processes';
+import { packagedProgram } from './support/unit-daemon';
 
 const ON = process.env.MAWS_DAEMON_UNIT_E2E === '1';
-test.skip(!ON, 'the launchd group runs under pnpm e2e:daemon-unit (MAWS_DAEMON_UNIT_E2E=1), in CI only');
+test.skip(!ON, 'runs under pnpm e2e:daemon-unit:packaged (MAWS_DAEMON_UNIT_E2E=1), in CI only');
 test.skip(process.platform !== 'darwin', 'launchd is macOS’s');
 
 const HOME = homedir();
@@ -30,8 +31,8 @@ const TARGET = `gui/${process.getuid?.() ?? -1}/${OWNER_UNIT_LABEL}`;
 const PROFILE = join(HOME, 'Library', 'Application Support', 'MAWS');
 const PLIST = join(HOME, 'Library', 'LaunchAgents', `${OWNER_UNIT_LABEL}.plist`);
 const LINKS = ['mawsd', 'maws'].map((name) => join(HOME, '.local', 'bin', name));
-const MAWSD = join(REPO_ROOT, 'out', 'main', 'mawsd.js');
-const electronBinary = () => join(REPO_ROOT, 'node_modules', 'electron', 'dist', readFileSync(join(REPO_ROOT, 'node_modules', 'electron', 'path.txt'), 'utf8').trim());
+const PACKAGED = process.env.MAWS_RENDER_HOST_EXECUTABLE ? resolve(REPO_ROOT, process.env.MAWS_RENDER_HOST_EXECUTABLE) : null;
+test.skip(PACKAGED === null, 'pnpm e2e:daemon-unit:packaged names the packaged binary (MAWS_RENDER_HOST_EXECUTABLE)');
 
 const launchctl = (...args: string[]) => spawnSync('launchctl', args, { encoding: 'utf8' });
 const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
@@ -50,14 +51,15 @@ test.beforeAll(() => {
   if (has.length > 0) throw new Error(`refused: this account has had MAWS (${has.join(', ')}); nothing was touched`);
 });
 
-test('a Mac’s service over SSH: the look tells launchd’s states apart, and Start and Restart act once when two press', async () => {
+test('packaged: a Mac’s service over SSH: the look tells launchd’s states apart, and Start and Restart act once when two press', async () => {
   test.setTimeout(420_000);
-  expect(existsSync(MAWSD), 'the build has out/main/mawsd.js (scripts/e2e-build.sh plain)').toBe(true);
+  expect(existsSync(PACKAGED!), `MAWS_RENDER_HOST_EXECUTABLE exists: ${PACKAGED} (pnpm build:app)`).toBe(true);
+  const program = packagedProgram(PACKAGED!);
   const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
   delete env.MAWS_USER_DATA;
   delete env.MAWS_MAWSD_LABEL;
   const cli = (...args: string[]) => {
-    const ran = spawnSync(electronBinary(), [MAWSD, ...args], { encoding: 'utf8', env, timeout: 60_000 });
+    const ran = spawnSync(program.runtime, [program.entry, ...args], { encoding: 'utf8', env, timeout: 60_000 });
     expect(ran.status, `mawsd ${args.join(' ')}: ${ran.stdout}${ran.stderr}`).toBe(0);
   };
   const session = localSession({ HOME, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/zsh' });
@@ -75,12 +77,13 @@ test('a Mac’s service over SSH: the look tells launchd’s states apart, and S
     const first = await settles('launchd starts mawsd at load', ({ pid }) => pid !== null);
     const identity = join(PROFILE, 'machine.json');
     await expect.poll(() => existsSync(identity), { timeout: 30_000, message: 'mawsd names its machine' }).toBe(true);
-    // the key a machine of an org has; nothing here enrolls
+    // the key a machine of an org has, with its ledger (a mawsd moves a key without one aside); nothing here enrolls
     const keyFile = join(PROFILE, 'mawsd', 'endpoint', 'machine-key.json');
     if (!existsSync(keyFile)) {
       mkdirSync(dirname(keyFile), { recursive: true, mode: 0o700 });
       const jwk = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });
       writeFileSync(keyFile, JSON.stringify({ version: 1, keyId: 'e2e-key-of-this-mac', jwk, created: new Date().toISOString() }), { mode: 0o600 });
+      writeFileSync(join(dirname(keyFile), 'grants.json'), JSON.stringify({ version: 1, heldKeys: [], grants: {}, highWater: {} }), { mode: 0o600 });
     }
     const asked: LookFor = {
       ref: (JSON.parse(readFileSync(identity, 'utf8')) as { ref: string }).ref,

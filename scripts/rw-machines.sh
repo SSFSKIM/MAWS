@@ -3,15 +3,13 @@
 # Output: devcloud logs <job> for the figures and devcloud get <job> for the pictures.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# --mac is a separate leg for a clean hosted account: launchd, the receiving Mac's window and its login shell.
-# It needs no real Claude sign-in or org. daemon-service.spec.ts also refuses a profile, unit or wrapper already there.
+# --mac is a separate leg for a clean hosted account: the receiving Mac's window and its login shell. It needs no real
+# Claude sign-in or org. Its launchd service is the packaged job's (e2e/daemon-service.spec.ts).
 if [[ ${1:-} == --mac ]]; then
   [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && $(uname) == Darwin ]] || { echo 'for a hosted Mac alone' >&2; exit 2; }
   export MAWS_E2E_FOREGROUND=1
   unset MAWS_MACHINE_READY_LIVE
-  node e2e/support/daemon-unit-guard.mjs
   scripts/e2e-build.sh plain
-  MAWS_DAEMON_UNIT_E2E=1 node_modules/.bin/playwright test e2e/daemon-service.spec.ts --output=test-results/rw11-service
   MAWS_MACHINE_READY_E2E=1 node_modules/.bin/playwright test e2e/machine-ready.spec.ts --output=test-results/rw11-ready
   scripts/e2e-build.sh harness
   node_modules/.bin/playwright test e2e/org-page.spec.ts -g 'Enroll this Mac|adding Mac offers' --output=test-results/rw11-code

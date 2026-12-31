@@ -429,7 +429,8 @@ export async function startFakeBridge(options: FakeBridgeOptions): Promise<FakeB
       emit({ type: 'raised', agentId: null, ...raised });
     },
     settle(request, winner, outcome = 'allow', by = winner === 'terminal' ? 'terminal' : winner === 'web' ? 'maws' : 'cli') {
-      emit({ type: 'settled', request, winner, outcome, by });
+      const appearance = pending.get(request)?.appearance; // as sminos settles one: naming the raise it settles
+      emit({ type: 'settled', request, winner, outcome, by, ...(appearance !== undefined && { appearance }) });
     },
     setReady(next) {
       ready = next;

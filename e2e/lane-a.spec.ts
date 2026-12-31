@@ -509,7 +509,8 @@ test.describe('lane A: the app over the sminos stand-ins', () => {
     bridge.settle('toolu_allow', 'web', 'allow');
 
     // answered in the terminal: its receipt stands where the card stood, with no control, counted by nothing, and goes
-    bridge.raise({ request: 'toolu_term', tool: 'Bash', input: { command: 'git status' } });
+    // (named as sminos names every raise: a card that has read its own view takes no settlement of an unnamed one)
+    bridge.raise({ request: 'toolu_term', tool: 'Bash', input: { command: 'git status' }, appearance: 'raise-1' });
     await expect(allow).toBeVisible();
     bridge.settle('toolu_term', 'terminal', 'allow');
     await expect(end(page).locator('[data-settling]')).toHaveText('Bash: git status · Answered in the terminal: Allowed');

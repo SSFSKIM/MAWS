@@ -60,10 +60,14 @@ export class SessionFold {
   // Board 940: the bridge's word that its session left this process (sminos 1.71.1's `session` `moved`, and its snapshot's
   // `sessionInfo.moved`), with the successor and its alias once named; null while it has not said so.
   private movedTo: Moved | null = null;
+  // The process whose stream this holds. sminos names a settlement's raise and not its launch; a card is held to both
+  // (@shared/lane-a/asked's `settles`), so what is remembered says it.
+  private launch: string | null = null;
 
   constructor(private readonly session: string) {}
 
-  snapshot(snap: Event): void {
+  snapshot(snap: Event, launch: string | null = null): void {
+    this.launch = launch;
     this.mainTurns = new Set(((snap.turns as Event[] | undefined) ?? []).filter((t) => (t.agentId ?? null) === null).map((t) => String(t.turnId)));
     const info = record(snap.sessionInfo);
     if (typeof info?.model === 'string') this.model = info.model;
@@ -203,7 +207,7 @@ export class SessionFold {
 
   private remember(s: LaneASettled): void {
     this.settled.delete(s.request);
-    this.settled.set(s.request, s);
+    this.settled.set(s.request, { ...s, launch: this.launch });
     while (this.settled.size > SETTLED_KEPT) this.settled.delete(this.settled.keys().next().value as string);
   }
 }
