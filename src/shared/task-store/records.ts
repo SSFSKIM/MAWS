@@ -13,7 +13,7 @@
 // entry of `links` that does not read is passed over and fails no read: a linked copy is never worth an unsent board.
 import { createHash } from 'node:crypto';
 import { isJsonObject, isStoreBytes, STORE_KINDS, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice, type StoreRecord, type StoreStub } from 'org-protocol';
-import { SET_PRESSED, BoardLinkSchema, isFileId, isTaskId, setTakesDefer, setTakesLinks } from '@shared/task-board/model';
+import { SET_PRESSED, BoardLinkSchema, isFileId, isTaskId, setTakesDefer, setTakesDismiss, setTakesLinks } from '@shared/task-board/model';
 import type { TaskBody } from './body';
 
 export const TASK_KIND = STORE_KINDS.task;
@@ -23,7 +23,8 @@ export const TASK_KIND = STORE_KINDS.task;
  * private session or of a session the machine holds no record of among them (T4). 4: the MAWS session its target runs as (H8).
  */
 // 5: whether the endpoint can stage files for a press. Older endpoints can report set 12 too.
-export const TASK_PROJECTION = 5;
+// 6: whether the endpoint reads a dismissal as a press, which an older one refuses under the same set.
+export const TASK_PROJECTION = 6;
 /** A closed task's thirty days, as its Mac keeps it. */
 const TASK_KEPT_MS = 30 * 86_400_000;
 /** The reader's set from which a record names its files (T3): an older reader has no `sminos task file` to read one by. */
@@ -216,7 +217,7 @@ function carried(printed: Obj, set: number | null): Obj {
 export function taskRecord(printed: Record<string, unknown>, read: StoreTask, wakesMaws: boolean, set: number | null, targetApp: string | null = null): StoreRecord {
   const notice = taskNotice(read);
   const lapses = read.closedAt === null ? null : new Date(Date.parse(read.closedAt) + TASK_KEPT_MS).toISOString();
-  const body: TaskBody = { v: 1, task: carried(printed, set), wakesMaws, ...(set !== null && set >= SET_PRESSED && { takesFiles: true as const }), ...(targetApp === null ? {} : { targetAppSessionId: targetApp }) };
+  const body: TaskBody = { v: 1, task: carried(printed, set), wakesMaws, ...(set !== null && set >= SET_PRESSED && { takesFiles: true as const }), ...(setTakesDismiss(set ?? undefined) && { takesDismiss: true as const }), ...(targetApp === null ? {} : { targetAppSessionId: targetApp }) };
   return {
     envelope: { v: 1, kind: TASK_KIND, id: read.id, whose: { of: 'machine' }, lapses, bytes: read.files, ...(notice !== undefined && { notice }) },
     body,

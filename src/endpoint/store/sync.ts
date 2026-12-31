@@ -128,8 +128,8 @@ export class KindSync {
   #sent: { epoch: number; body: ListBody; finished: boolean } | null = null;
   /** The read a pass that could not finish keeps for its retries while the stamp stands; dropped when the link ends. */
   #cache: { stamp: string; prepared: Prepared } | null = null;
-  /** The epoch on which a list of the kind was answered and said the kind is on. */
-  #answeredOn: number | null = null;
+  /** The last list of the kind answered on the present link: its epoch, and whether it said the kind is on. */
+  #answered: { epoch: number; on: boolean } | null = null;
   /** A list or records call the hub refused as out of shape or too large: nothing is sent again for this stamp on this link. */
   #stuck: { epoch: number; stamp: string | null } | null = null;
   /** A hole's file was not wanted: the hub may have lost its record, so the next pass reads. */
@@ -182,7 +182,12 @@ export class KindSync {
 
   /** Whether a list of the kind sent on the link of `epoch` was answered, and said the kind is on. */
   syncsOn(epoch: number): boolean {
-    return this.#answeredOn === epoch;
+    return this.saidOn(epoch) === true;
+  }
+
+  /** What the last list answered on the link of `epoch` said of the kind, on or off; null while none was. */
+  saidOn(epoch: number): boolean | null {
+    return this.#answered?.epoch === epoch ? this.#answered.on : null;
   }
 
   /** The link ended: what was tied to it goes, the timers with it. What is kept stays. */
@@ -191,7 +196,7 @@ export class KindSync {
     this.#active = null;
     this.#sent = null;
     this.#cache = null;
-    this.#answeredOn = null;
+    this.#answered = null;
     this.#stuck = null;
     this.#readOwed = null;
     this.#again = null;
@@ -455,7 +460,7 @@ export class KindSync {
       }
       const answer = result.answer;
       if (!isStoreListAnswer(answer) || !answers(answer, list)) return this.#fail(stamp, 'the answer to its list is out of shape or names what it did not send');
-      this.#answeredOn = body.status.on ? epoch : null;
+      this.#answered = { epoch, on: body.status.on };
       if (answer.want.length === 0) return this.#finish(epoch, stamp, body);
       if (prepared === null) {
         // The one want not read for at once: the hub lacks only files this machine could not send, as far as either side

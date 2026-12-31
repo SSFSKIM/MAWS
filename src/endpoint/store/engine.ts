@@ -125,6 +125,8 @@ export class StoreEngine {
   #orgTries = 0;
   #writeFailed = false;
   #oddAsk = false;
+  /** By kind, the site its records were last seen to show on: under which enrollment, and when. */
+  readonly #shownOn = new Map<string, { site: string; of: HubTarget; at: number }>();
 
   constructor(deps: StoreEngineDeps) {
     this.#deps = deps;
@@ -270,6 +272,29 @@ export class StoreEngine {
     const state = this.#state;
     if (state.at !== 'named' || !sameTarget(this.#deps.enrollment(), state.enrollment) || this.#deps.target() === null) return null;
     return { epoch: this.#epoch, fresh: state.fresh, sites: state.sites };
+  }
+
+  /**
+   * The host of the site on which `kind`'s records show, null where they show on none (docs/doperpowers/specs/2026-12-31-
+   * hosted-page-whole-design.md, section 1): the first the hub names on the link, while the last list of the kind said it
+   * is on. A link lost, or named again with the kind's list not answered yet, leaves the site standing for `siteMs` from
+   * the last look before the loss, so a link that drops for a moment moves nothing; the kind said off, a site the hub no
+   * longer names and another enrollment end it at once. A look as `peekLink` is, and asked at every beat of its reader.
+   */
+  site(kind: string): string | null {
+    const enrollment = this.#deps.enrollment();
+    const link = this.peekLink();
+    const on = link === null ? null : (this.#syncs.get(kind)?.saidOn(this.#epoch) ?? null);
+    const named = link?.sites[0];
+    if (on === true && named !== undefined && enrollment !== null) {
+      this.#shownOn.set(kind, { site: named, of: enrollment, at: this.#deps.now() });
+      return named;
+    }
+    const held = this.#shownOn.get(kind);
+    if (held === undefined) return null;
+    const stands = on !== false && (link === null || link.sites.includes(held.site)) && enrollment !== null && sameTarget(enrollment, held.of) && this.#deps.now() - held.at < this.#timing.siteMs;
+    if (!stands) this.#shownOn.delete(kind);
+    return stands ? held.site : null;
   }
 
   /**

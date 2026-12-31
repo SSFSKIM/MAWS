@@ -13,7 +13,7 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 - [x] (2026-12-31) The two pages compared at master `cac6b41e58`; this document written.
 - [ ] Phase 1: links, and tasks whole.
 - [ ] Phase 2: questions whole.
-- [ ] Phase 3: a message's files (waits for the owner's answer, section 4).
+- [ ] Phase 3: a message's files (section 4, answered by the owner on 2026-12-31).
 
 ## 1. The links [binding]
 
@@ -43,18 +43,15 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 
 Questions asked through the older tool are left out on purpose: only sessions that started before 2026-12-24 still ask them, and MAWS and the terminal both answer them.
 
-## 4. A message's files [the owner's answer decides]
+## 4. A message's files [binding]
 
-A message links files anywhere on its Mac, code and private notes among them, and a Mac's sessions link hundreds a day. Two ways, asked on 2026-12-31:
-
-- **When it is opened** (recommended): the page asks the Mac for that one file by a press that names the message and the link, never a path the browser makes up. The Mac checks that the message holds that link, sends the bytes for that machine's owners, and the hub drops them after a day. It needs the Mac awake.
-- **Pictures and videos with the message, the rest when opened:** they show while the Mac sleeps, at the price of every linked picture lying at the hub for 30 days.
+A message links files anywhere on its Mac, code and private notes among them, and a Mac's sessions link hundreds a day. A file is fetched **when it is opened** (the owner, 2026-12-31: "Fetch it when I open it"): the page asks the Mac for that one file by a press that names the message and the link, never a path the browser makes up. The Mac checks that the message holds that link, sends the bytes for that machine's owners, and the hub drops them after a day. It needs the Mac awake. *Weighed and lost:* pictures and videos sent with the message and the rest when opened, which shows them while the Mac sleeps at the price of every linked picture lying at the hub for 30 days.
 
 ## 5. Phases
 
 1. Sections 1 and 2.
 2. Section 3. The record's change comes first, so an older page reads a newer Mac's record and the reverse.
-3. Section 4, after the answer.
+3. Section 4.
 
 A build of the site from master waits for a hub deploy that goes first (the RW10 and RW11 work); another session holds that deploy. Landing does not wait for it.
 
@@ -66,4 +63,4 @@ A build of the site from master waits for a hub deploy that goes first (the RW10
 4. A question's video plays on the site and seeks.
 5. A draft survives a reload and is gone after a sign-out.
 6. A Mac on the build before a phase and a page after it, and the reverse, both work as they did.
-7. (Section 4, once decided) A picture linked in a message opens from the site, and a press that names a link the message does not hold is refused.
+7. A picture linked in a message opens from the site, and a press that names a link the message does not hold is refused.

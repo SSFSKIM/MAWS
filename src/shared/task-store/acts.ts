@@ -6,13 +6,17 @@
 // since a deferral made meanwhile moves no revision; and no line says when it was pressed, which is the hub's clock's to
 // say and the machine's to give the door (`doorText`). The page's own sending holds a press to this same reading before it
 // signs one (src/shared/store-client/press.ts).
+//
+// A `dismiss` (docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, section 2) was not read by this kind when the
+// door first took one, so its version says nothing of whether a machine takes it as a press: a machine's records do
+// (`TaskBody.takesDismiss`), and a surface offers it by that.
 import type { Hex64, Press } from 'org-protocol';
 
 /**
  * Each act a surface may press, with the version of the board's published set whose door first takes it as a press: a
  * `defer` and an `undefer` from 12, where a line can name its deferral, though the door has taken both from 8.
  */
-export const TASK_PRESS_ACTS = { done: 1, decline: 1, comment: 1, seen: 1, reopen: 6, defer: 12, undefer: 12 } as const;
+export const TASK_PRESS_ACTS = { done: 1, decline: 1, comment: 1, seen: 1, reopen: 6, dismiss: 9, defer: 12, undefer: 12 } as const;
 
 export type TaskPressLine = { key: string; act: keyof typeof TASK_PRESS_ACTS; task: string; files: Array<{ id: Hex64; name: string }>; needs: number };
 

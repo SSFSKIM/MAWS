@@ -23,7 +23,8 @@ export const SHELL = {
   allQuestions: 'All questions',
   allTasks: 'All tasks',
   sheetLeft: 'These questions are no longer here. They may have been answered and closed.', // shown on this page a moment ago
-  noSheet: 'This machine holds no sheet at this address. It may have been answered and closed.',
+  /** Some of a Mac's sheets never reach the hub, a terminal's link to one among them, so the way to it is said. */
+  noSheet: (mac: string) => `No questions from this session are here. They may have been answered and closed, or be on ${mac} alone: open its questions there.`,
 } as const;
 
 /** Why notifications are not registered, by `PushState`'s `why`, each offering a try again. */

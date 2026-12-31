@@ -35,7 +35,8 @@
 // live connection holds a paired tab for. While the board is on, its own registration (board-registration.ts) is
 // written at each heartbeat after the sheet's, and removed at a stop after the sheet's and inside the stop's bound,
 // each in a try of its own with a log line of its own, so nothing the board's file does can skip, delay or change the
-// sheet's.
+// sheet's. Each names the hosted page while that shows this Mac's records of its kind (`hosted`, hosted.ts), so a
+// terminal's line leads there; what this server serves, its own addresses and its status do not change.
 //
 // Never in the way (T6): `start()` returns at once and nothing in it can stop or delay the daemon; each failure is a
 // state and a log line. `stop()` ends the listeners and every connection within half a second.
@@ -54,6 +55,7 @@ import { NO_BOARD, type BoardAccess } from './board-access';
 import { removeBoardRegistration, writeBoardRegistration } from './board-registration';
 import type { SheetPageChunk, SheetPageHandler } from './handler';
 import { HEADERS_MAX, pageOrigin, refusal, refusalBytes, refusalHeaders, SHEET_HOST, SHEET_PORT, type Refusal } from './headers';
+import { hostedBoardUrl, hostedSheetUrl, type HostedPage } from './hosted';
 import { NO_MESSAGES, type MessagesAccess } from './messages-access';
 import type { BrowserList, SheetPairAnswer } from './pairing';
 import { registrationName, removeRegistration, writeRegistration } from './registration';
@@ -81,6 +83,7 @@ export interface SheetPageOptions {
   board?: BoardAccess; // the Task Board's service through the spine (board-access.ts); a page given none serves no board and asks no switch
   messages?: MessagesAccess; // the Messages page's service through the spine (messages-access.ts)
   asks?: AsksAccess; // the questions asked with the tool before the sheet, through the spine (asks-access.ts)
+  hosted?(kind: 'task' | 'question'): HostedPage | null; // where the hosted page shows this Mac's records of a kind, null for nowhere: the registrations name it (registeredAt)
   discovery(): Promise<void>; // T29: the daemon's discovery wake, as for a session.list that is not the app's
   onEvent(listener: (owner: 'engine-host' | 'pty-host' | 'machine', message: { name: string; payload: unknown }) => void): () => void; // DaemonServices.onEvent
   hold(reason: string, standing?: boolean): () => void; // DaemonServices.hold (T15)
@@ -156,6 +159,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
   let written: string | null = null; // the last tick's outcome, logged when it changes
   let board: boolean | undefined; // the Task Board's switch, asked once the page listens (§11); undefined until then
   let boardWritten: string | null = null; // the last tick's outcome for the board's registration, logged when it changes
+  const namedHosted = { task: false, question: false }; // whether the last write of each registration named the hosted page
   let started = false;
   let stopping: Promise<void> | null = null;
 
@@ -340,11 +344,22 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     boardBeat();
   }
 
+  // What a registration names (docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, section 1): the hosted page
+  // while it shows this Mac's records of the kind, this page otherwise. Each kind apart, asked at each beat.
+  function registeredAt(kind: 'task' | 'question', hosted: (page: HostedPage) => string, local: string): { url: string; reach: 'local' | 'remote' } {
+    const page = options.hosted?.(kind) ?? null;
+    if ((page !== null) !== namedHosted[kind]) {
+      namedHosted[kind] = page !== null;
+      log(`the ${kind === 'task' ? 'board’s ' : ''}registration: ${page === null ? 'names this page again' : 'names the hosted page'}`);
+    }
+    return page === null ? { url: local, reach: 'local' } : { url: hosted(page), reach: 'remote' };
+  }
+
   function sheetBeat(): void {
     if (state !== 'listening' || !home) return void (registered = false);
     let outcome: string;
     try {
-      outcome = writeRegistration(home, { v: 1, name, pid: process.pid, url: pageOrigin(port), reach: 'local', heartbeatAt: new Date(now()).toISOString() });
+      outcome = writeRegistration(home, { v: 1, name, pid: process.pid, ...registeredAt('question', hostedSheetUrl, pageOrigin(port)), heartbeatAt: new Date(now()).toISOString() });
     } catch (error) {
       outcome = `could not be written (${codeOf(error) ?? messageOf(error)})`;
     }
@@ -358,7 +373,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
     if (state !== 'listening' || !home || board !== true) return;
     let outcome: string;
     try {
-      outcome = writeBoardRegistration(home, { v: 1, name, pid: process.pid, url: boardUrl(port), reach: 'local', heartbeatAt: new Date(now()).toISOString() });
+      outcome = writeBoardRegistration(home, { v: 1, name, pid: process.pid, ...registeredAt('task', hostedBoardUrl, boardUrl(port)), heartbeatAt: new Date(now()).toISOString() });
     } catch (error) {
       outcome = `could not be written (${codeOf(error) ?? messageOf(error)})`;
     }
