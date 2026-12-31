@@ -13,7 +13,8 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 - [x] (2026-12-31) The two pages compared at master `cac6b41e58`; this document written.
 - [ ] Phase 1: links, and tasks whole.
 - [ ] Phase 2: questions whole.
-- [ ] Phase 3: a message's files (waits for the owner's answer, section 4).
+- [x] (2026-12-31) The architectural review and the owner's two answers folded in: closed questions are a kind of their own, kept 14 days; a message's file goes when it is opened.
+- [ ] Phase 3: a message's files.
 
 ## 1. The links [binding]
 
@@ -32,29 +33,32 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 
 ## 3. Questions whole
 
-- **Previous questions.** A sheet's closed questions of the last 30 days go to the hub with it: what was asked, how it closed, the answer in the owner's words, and the pictures of both. A sheet with nothing open but such a question is no longer left out. 30 days is what the owner approved for messages (2026-12-27), and it is counted from when each question closed. Whose they are and private sessions follow the open questions' rule.
-- A closed question must not raise a notice, a count or a place in the list of open sheets. The list draws sheets with only closed questions folded below, as the local page's sheet draws its own.
-- **Bounds.** The store takes 2,500 records a kind and 512 KiB a record. Open questions are never left out or cut for closed ones: closed ones give way first, oldest first, and the page says older ones are on the Mac.
-- **Videos** play there in the same tile and player (MAWS #1143), read in ranges, with the store's 64 MiB bound a file; one past it says it is on the Mac.
-- **Sheets of ended sessions.** The local page lists every sheet that has something on it. The hosted one leaves out a session whose record the endpoint lacks. It is sent, readable by the machine's owners alone, and cannot be answered where no session is left to read it.
-- **The rest of the sheet:** the session's title in the bar, whether it is running, the outline of a sheet's open questions on a wide window, a sent answer's own pictures, a pasted picture scaled down before it is sent.
-- **Drafts** of an answer, a reply and a comment survive a reload, kept by the browser for this site and dropped at sign-out or when the identity changes. The copy of what the Macs sent stays in memory only.
+- **Previous questions [binding].** The hub keeps a closed question for 14 days from when it closed (the owner's answer of 2026-12-31: "yes, for 14 days"; it changes F2 of the hosted store design for closed questions alone). What goes: the question as it was asked, how it closed, the answer in the owner's words, and the pictures of both. The first sync sends those closed in the last 14 days. Who may read one is the open sheet's rule, judged by the same evidence.
+- **Each closed question is a record of its own, of a kind of its own [binding: a wire format between builds].** The `question` record's body gains no member and holds open work only; its envelope names an open question's videos beside its other files, as the hosted store's section 10a binds, which a reader of any build takes. *Why:* the hub erases a whole record at its lapse, so one record cannot keep an open question and let a closed one go; a record waits for all its files, so a lost old picture would hold back an open question; and an installed page refuses a `question` record with a member it does not know, open questions with it. A record of its own lapses on the hub at its own time with the Mac asleep, and its kind has its own bound of 2,500, past which the oldest are left out and the page says older ones are on the Mac.
+- A closed question raises no notice, enters no count and never makes a sheet look as if it waits. A sheet with only closed questions opens at its address, and is listed below the open ones, folded. A picture that cannot be had leaves its question readable, without it. The known exception of a notice that pairs a waiting question with a newer closed one (hosted store design, about line 301) stands as it is.
+- **Videos** of an open question play there in the same tile and player (MAWS #1143), read in ranges, for as long as the question is open, at the store's 64 MiB a file. One the hub does not hold says to watch it on ‹Mac›. A closed question's video is nowhere: sminos lets its bytes go when its question closes, so the site says what the local page says, that a recording is kept only while its question is open.
+- **Sheets of ended sessions stay on their Mac.** Once the endpoint holds no record of a session, nothing says for certain who may read its sheet, and a missing record is no authority to widen that. The site says so where such a sheet's address is opened. Nobody is left to read an answer there.
+- **The rest of the sheet:** the session's title in the bar, whether it runs, the outline of a sheet's open questions on a wide window, a pasted picture scaled down before it is sent.
+- **Drafts** of an answer, a reply and a comment survive a reload, kept by the browser for this site and identity, and are dropped at sign-out or when the identity changes. The copy of what the Macs sent stays in memory only.
 - **The tab's title** counts what waits, as the local page's does.
 
-Questions asked through the older tool are left out on purpose: only sessions that started before 2026-12-24 still ask them, and MAWS and the terminal both answer them.
+Questions asked through the older tool are not on the site. A session asks through it where no page suits it: one over SSH, or one started while MAWS was not running. MAWS and the terminal answer those. Counted here as a known gap, to look at again if the owner meets it.
 
-## 4. A message's files [the owner's answer decides]
+## 4. A message's files [binding: the owner's answer of 2026-12-31, "Fetch it when I open it"]
 
-A message links files anywhere on its Mac, code and private notes among them, and a Mac's sessions link hundreds a day. Two ways, asked on 2026-12-31:
+A message links files anywhere on its Mac, code and private notes among them, so nothing goes up until the owner opens one. *Weighed and lost:* sending every linked picture and video with its message, which would keep them at the hub for 30 days unasked.
 
-- **When it is opened** (recommended): the page asks the Mac for that one file by a press that names the message and the link, never a path the browser makes up. The Mac checks that the message holds that link, sends the bytes for that machine's owners, and the hub drops them after a day. It needs the Mac awake.
-- **Pictures and videos with the message, the rest when opened:** they show while the Mac sleeps, at the price of every linked picture lying at the hub for 30 days.
+- Opening a link sends a press of the `inbox` kind that names the message by its stable name and the link as the message holds it. It never carries a path the browser made up.
+- The Mac answers only where, at that moment: the signer owns the machine; the message is one it still shows; the message holds exactly that link; and the press is at most two minutes old. An older one is refused and never waits for a sleeping Mac: a file that changed long after the tap must not go up. While the Mac is away the page says so and sends nothing.
+- One press sends one file, the bytes as they are then, checked by the local page's rules for what a file is. A press handed again after a crash sends no second version.
+- The file is a record of its own that lapses one hour after it was sent, so the hub is rid of the bytes within about a day of the last reading, and at the message's own lapse at the latest. At most 64 MiB; a larger file says to open it on ‹Mac›.
+- It is drawn as section 2 draws a task's file, under V6.
 
 ## 5. Phases
 
 1. Sections 1 and 2.
-2. Section 3. The record's change comes first, so an older page reads a newer Mac's record and the reverse.
-3. Section 4, after the answer.
+2. Section 3. The closed questions' kind comes first: the `question` record does not change, so an older page and a newer Mac, and the reverse, read each other as before.
+3. Section 4, after phases 1 and 2.
 
 A build of the site from master waits for a hub deploy that goes first (the RW10 and RW11 work); another session holds that deploy. Landing does not wait for it.
 
@@ -62,8 +66,8 @@ A build of the site from master waits for a hub deploy that goes first (the RW10
 
 1. On a Mac whose store link names a site, a session with an open task and an open question draws both lines with the site's addresses, and each opens the right place there. With the link gone for ten minutes, or the kind switched off, both name the local page again.
 2. On the site: a task is commented with a picture and closed with a video, both arriving in the session's delivery; a linked Markdown file opens; Dismiss closes a task and no session is told.
-3. A question answered yesterday shows on the site with its answer and pictures, for a sheet with nothing open; no notice is raised for it, and no count includes it.
-4. A question's video plays on the site and seeks.
+3. A question answered yesterday shows on the site with its answer and pictures, for a sheet with nothing open; no notice is raised for it and no count includes it. One closed 14 days ago is gone from the hub with its Mac asleep, while an open question of the same sheet stays. A closed question whose picture is missing still shows, and holds nothing else back.
+4. An open question's video plays on the site and seeks.
 5. A draft survives a reload and is gone after a sign-out.
 6. A Mac on the build before a phase and a page after it, and the reverse, both work as they did.
-7. (Section 4, once decided) A picture linked in a message opens from the site, and a press that names a link the message does not hold is refused.
+7. A picture and a Markdown file linked in a message open from the site. Refused: a link the message does not hold, a press older than two minutes, a signer who does not own the machine.
