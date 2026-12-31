@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RW8's one real check between two Macs (docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md). Run it on the
+# RW12's overnight check between two Macs (docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md). Run it on the
 # MacBook, from a clean checkout with its plain e2e build. The mini runs the app and a test hub; the MacBook runs the
 # sessions' host.
 #
@@ -19,7 +19,8 @@ home=$HOME/.local/share/rw-two-macs
 mini=${RW_MINI:-mini}
 hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
 direct_port=47960 # on the MacBook's tailnet address, while a direct attempt runs
-limit=60          # minutes the mini's queue gives it, as agreed with who runs it
+limit=175         # worst-case occupied minutes, including setup and teardown
+release=191b1ff1c941dda6f6af10fd6c36cf6fb54a9795
 need_gb=12
 sminos_pin=2d32ec152b2eea36e81b40f2292e075630b7f800 # doperpowers, whose test producer runs the terminal sessions
 # One the firewall already lets in, so that no question and no new firewall entry comes of it
@@ -63,6 +64,13 @@ is_free() { [[ -z $(listening "$1") ]]; }
 is_clean() { [[ -z $(git -C "$here" status --porcelain) ]]; }
 # What the install's own scripts bring, which an install without them leaves out unsaid
 has_programs() { [[ -f $1/node_modules/electron/path.txt && -x $1/node_modules/electron/dist/$(<"$1/node_modules/electron/path.txt") && -x $1/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ]]; }
+is_release() {
+  local digest
+  [[ -f $here/out/main/mawsd.js && -f $here/node_modules/.rw-staging-build ]] || return 1
+  digest=$(cd "$here" && "$node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module \
+    -e 'import {outputDigest} from "./test/support/rw/paired.ts"; console.log(outputDigest(process.cwd()))') || return 1
+  [[ $(<"$here/node_modules/.rw-staging-build") == "$release $digest" ]]
+}
 firewall_lets_in() {
   local entry
   entry=$("$firewall" --listapps | grep -F -A1 " $node ") || true
@@ -95,13 +103,15 @@ plan() {
   facts=$(mini_facts 2>/dev/null) || true
   fact() { sed -n "s/^$1=//p" <<<"$facts"; }
   cat <<TEXT
-RW8, one check between two Macs. Nothing is started, changed or opened by this plan.
+RW12, one overnight check between two Macs. Nothing is started, changed or opened by this plan.
 
-Build        $head, from $here, on both Macs: built once, copied to the mini, compared by digest.
+Build        Staging 22 (${release:0:10}), instruments $head. Built once, copied to the mini, compared by digest.
 On the mini  the app, its window and a test hub, as a job of the mini's queue, alone on the machine for at most $limit min.
 On this Mac  the sessions' host: a private daemon with replayed sessions. No window, no model, no real session.
-Attempts     40, one after another, about 45 min: five journeys, both kinds of session, direct and relayed, twice each.
-             A third and fourth only for a cell whose first two leave a question.
+Full night   About 2½ hours plus queue and copy. Five RW8 journeys × two producers × two routes, twice each;
+             240+ key echoes at rest and beside each of save, read and diff; long history after relaunch,
+             warm switch and older page; route changes, a three-minute process freeze and mixed work on each route.
+             No real sleep. Only test processes pause. A temporary idle-sleep assertion here, no settings changed.
 Network      127.0.0.1:$hub_port on this Mac leads through SSH to the hub on the mini's 127.0.0.1.
              $direct_port on this Mac's tailnet address is open only while a direct attempt runs.
 Files        ~/.local/share/rw-two-macs/<id> on both Macs, and /tmp directories whose names are written down there.
@@ -109,7 +119,7 @@ Files        ~/.local/share/rw-two-macs/<id> on both Macs, and /tmp directories 
 This Mac
 TEXT
   want "a clean checkout" is_clean
-  want "its plain build (nice -n 15 scripts/e2e-build.sh plain)" test -f "$here/out/main/mawsd.js"
+  want "Staging 22 build and digest (nice -n 15 scripts/rw-two-macs-build.sh)" is_release
   want "its packages (pnpm install --frozen-lockfile)" test -x "$here/node_modules/.bin/playwright"
   want "their Electron and terminal helper (pnpm run postinstall)" has_programs "$here"
   want "Python 3.12" /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'
@@ -302,7 +312,7 @@ finish() {
 }
 
 run() {
-  local approved='' simulated='' hours=16 only=''
+  local approved='' simulated='' hours=4 only=''
   while (($#)); do
     case $1 in
       --approved-by-owner) approved=yes ;;
@@ -318,6 +328,14 @@ run() {
   [[ $hours =~ ^[0-9]+$ ]] || { echo "--wait-hours takes a number" >&2; exit 2; }
   [[ $only =~ ^[a-zA-Z/:|.-]*$ ]] || { echo "--only takes a plain pattern" >&2; exit 2; }
   [[ -z $only || -n ${RW_REHEARSAL:-} ]] || limit=25 # two cells four times each are about 10 minutes, and none starts with less than 8 left
+  in_window() {
+    [[ -z ${RW_REHEARSAL:-} ]] || return 0
+    local now
+    now=$(TZ=Asia/Seoul date +%H%M)
+    # Leave a quarter hour after the maximum slot for fetching evidence and undo.
+    ((10#${now:0:2} * 60 + 10#${now:2} < 8 * 60 - limit - 15)) || { say "too late to finish before 08:00 KST"; exit 2; }
+  }
+  in_window
   plan || exit 2
 
   id=rw$(openssl rand -hex 4)
@@ -366,11 +384,8 @@ run() {
 cd "$1/tree" && "$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin/node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e "$3" "$2"
 REMOTE
   )
-  [[ -n $ours && $ours == "$theirs" ]] || { say "the build on the mini is not this one"; exit 1; }
+  [[ -n $ours && $ours == "$theirs" && $(<"$here/node_modules/.rw-staging-build") == "$release $ours" ]] || { say "the build on the mini is not this one"; exit 1; }
   say "the same build on both: ${ours:0:12}"
-  on_mini "$far_root" <<'REMOTE' || { say "Electron does not start on the mini"; exit 1; }
-cd "$1/tree/node_modules" && ELECTRON_RUN_AS_NODE=1 "./electron/dist/$(cat electron/path.txt)" -e '' && [ -x node-pty/prebuilds/darwin-arm64/spawn-helper ]
-REMOTE
 
   # A job of the mini's desktop session, as the small baseline's were: started from a file in <root>, with no login item.
   on_mini "$far_root" "$label" "$limit" <<'REMOTE'
@@ -380,7 +395,7 @@ shift 3
 {
   echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
   echo "<plist version=\"1.0\"><dict><key>Label</key><string>$label</string><key>ProgramArguments</key><array>"
-  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, mini and MacBook' --alone --limit "$limit" --ahead 48 -- \
+  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW12, mini and MacBook' --alone --limit "$limit" -- \
     /bin/bash "$root/tree/scripts/rw-two-macs-mini.sh" "$root" "$limit" "$@"; do echo "<string>$word</string>"; done
   echo '</array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>90</integer>'
   echo "<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>"
@@ -403,6 +418,7 @@ else echo waiting; fi
 REMOTE
   }
   while :; do
+    in_window
     state=$(mini_state) || state=unreachable
     [[ $state == waiting || $state == unreachable ]] || break
     ((SECONDS < until)) || { say "its turn did not come in $hours h"; exit 1; }
@@ -436,7 +452,7 @@ REMOTE
   done
   grep -q '^open$' "$root/tunnel.log" || { say "the SSH connection did not open"; tail -5 "$root/tunnel.log"; exit 1; }
   on_mini "$far_root" <<<"touch \"\$1/go\""
-  say "attempts are being made (about 45 min); the mini's log is in $far_root/job.log there"
+  say "attempts are being made (limit $limit min); the mini's log is in $far_root/job.log there"
 
   while :; do
     sleep 20

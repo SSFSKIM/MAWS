@@ -23,12 +23,14 @@ import { depthHost, prepareDepth } from './depth-paired';
 import { begin, clear, own } from './leftovers';
 import { check, fixtureRequest, ownedDepth, pairedEndpoint, producerPython, withCleanup } from './paired';
 import { pressureHost } from './route-transfer';
-import { pairCells, runFile } from './two-macs';
+import { freezeTree } from './night-freeze';
+import { nightKeysHost } from './night-keys-host';
+import { faultAt, nightSlots, pairCells, runFile } from './two-macs';
 import { control, rl10Pin, verifyPin } from './x2';
 
 export const hostFile = z.strictObject({
   run: runFile, tree: z.string(), pin: z.string(), sminos: z.string(), sminosPin: z.string(),
-  ledger: z.string(), minutes: z.int().min(1).max(180),
+  ledger: z.string(), minutes: z.int().min(1).max(190),
 });
 type HostFile = z.infer<typeof hostFile>;
 type Add = (step: () => Promise<unknown>) => void;
@@ -56,9 +58,10 @@ const boot = z.strictObject({ key: z.string(), ordinal: z.int().nonnegative(), c
 async function start(config: HostFile, payload: unknown, add: Add, python: string) {
   const { run, tree, sminos } = config;
   const { key, ordinal, collection } = boot.parse(payload);
-  const cell = pairCells().find((c) => c.key === key);
+  const diagnostic = nightSlots().find(slot => slot.key === key);
+  const cell = diagnostic?.cell ?? pairCells().find((c) => c.key === key);
   check(cell && ordinal < cell.count && collection === run.collection);
-  const barrier = collection + ':' + key + '#' + ordinal;
+  const barrier = collection + ':' + cell.key + '#' + ordinal;
 
   // Every scratch directory is written into the ledger as it is made, so what a killed helper leaves is still found.
   begin(config.ledger);
@@ -71,7 +74,7 @@ async function start(config: HostFile, payload: unknown, add: Add, python: strin
   const paths = daemonPaths(userData, scratch);
   const app = prepareApp(scratch, cell), prepared = prepareDepth(scratch, cell, barrier);
   const preload = join(scratch, 'interfaces.cjs');
-  writeFileSync(preload, interfacesPreload(run.address, key.includes('/direct/')), { mode: 0o600 });
+  writeFileSync(preload, interfacesPreload(run.address, process.platform === 'darwin' && (key.includes('/direct/') || diagnostic?.part === 'recovery')), { mode: 0o600 });
   const args = ['--require', preload, ...app.nodeArgs, ...(prepared.preload ? ['--require', prepared.preload] : [])];
   const env = Object.assign(launchEnvironment({
     PATH: process.env.PATH, HOME: scratch, TMPDIR: scratch, SHELL: '/bin/sh', LANG: 'en_US.UTF-8',
@@ -123,6 +126,7 @@ async function start(config: HostFile, payload: unknown, add: Add, python: strin
   const bound = {
     endpoint, userData, sminosHome, claudeConfigDir, machine: machineName, rl10Path: join(paths.endpoint, 'rl10.json'),
   };
+  let thaw: (() => void) | undefined;
   let cwd = '';
   let workspace: ReturnType<typeof depthHost> | undefined, pressure: ReturnType<typeof pressureHost> | undefined;
 
@@ -130,6 +134,18 @@ async function start(config: HostFile, payload: unknown, add: Add, python: strin
     boot: { ...endpoint, userData, sminosHome, claudeConfigDir },
     async dispatch(op: string, input: Record<string, unknown>): Promise<object> {
       switch (op) {
+        case 'freeze':
+          check(diagnostic?.part === 'recovery' && !thaw);
+          thaw = await freezeTree(daemon);
+          add(async () => thaw?.());
+          return {};
+        case 'thaw': {
+          check(thaw);
+          const resume = thaw;
+          thaw = undefined;
+          resume();
+          return {};
+        }
         case 'load': return { load: +loadavg()[0]!.toFixed(2) };
         case 'status': return { value: await cli(['endpoint', 'status', '--json']) };
         case 'enroll': {
@@ -152,6 +168,10 @@ async function start(config: HostFile, payload: unknown, add: Add, python: strin
         }
         case 'request': {
           const { name, params } = z.strictObject({ name: z.string(), params: z.unknown().optional() }).parse(input);
+          if (name === 'night.keys.prepare' || name === 'night.keys.verify') {
+            check(diagnostic?.part === 'keys' && cwd && params === undefined);
+            return { value: await nightKeysHost(cwd, name) };
+          }
           fixtureRequest(name, params, cwd, name.startsWith('session.drafts.') ? seats : apps, projects);
           const session = z.object({ appSessionId: z.string() });
           if (name === 'session.start') started.add(session.parse(params).appSessionId);
@@ -222,7 +242,7 @@ export async function serveSlot(socket: Socket, open: (input: unknown, add: Add)
     say(closing ? 'attempt ended' : 'attempt ended: its connection went');
   } catch (error) {
     // The other side learns only that it failed; why stays in this Mac's log.
-    say('attempt failed: ' + (error instanceof AggregateError ? error.errors.map(String).join('; ') : String(error)));
+    say('attempt failed: ' + faultAt(error));
   } finally { socket.end(); }
 }
 

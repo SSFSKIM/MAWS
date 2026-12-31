@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Attempt } from './evidence.ts';
-import { smallRoster, smallSchedule, type Cell } from './scenarios.ts';
+import { roster, smallRoster, smallSchedule, type Cell } from './scenarios.ts';
 
 /** What the two halves and the script agree on, written once by the script. */
 export const runFile = z.strictObject({
@@ -15,9 +15,41 @@ export const runFile = z.strictObject({
   port: z.int().min(1024).max(65535),
   socket: z.string().startsWith('/').max(100), // macOS holds a Unix socket's path to 103 bytes
   only: z.string().min(1).optional(), // a short run: MOST attempts of each cell this names
-  rehearsal: z.string().optional(), // both halves on one hosted Mac, for the harness alone: no load rule, one round of every cell ('.') or MOST of the cells this names
+  rehearsal: z.string().optional(), // hosted or Linux rehearsal: one attempt of each selected cell; no load verdict
 });
 export type RunFile = z.infer<typeof runFile>;
+
+// The extension runs on its own slots of the existing two-Mac rig. Their diagnostic keys are
+// distinct from the cells that provide their fixtures: no diagnostic enters the old comparison.
+export const nightSlots = (only = '.') => (['keys', 'history-A', 'history-B', 'recovery', 'mixed'] as const).flatMap(part =>
+  (['direct', 'relay'] as const).map(carrier => {
+    const path = 'macos/' + carrier + '/quick';
+    const scene = part === 'history-A' ? 'A/older' : part === 'history-B' ? 'B/older' : 'B/send';
+    const cell = roster.find(c => c.path === path && c.scene.id === scene)!;
+    return { key: 'night/' + part + ':' + path, part, carrier, cell, ordinal: 0,
+      minutes: part === 'keys' ? 8 : part === 'mixed' ? 13 : part === 'recovery' ? 16 : 18 };
+  })).filter(slot => new RegExp(only).test(slot.key));
+export type NightSlot = ReturnType<typeof nightSlots>[number];
+export type NightEvidence = {
+  key: string; started: boolean; complete: boolean; seconds?: number;
+  load?: { valid: boolean }; hostLoad?: number; result?: unknown; summary?: string; fault?: string;
+};
+export const nightFile = (dir: string, key: string) => attemptFile(dir, key, 0);
+export function readNight(dir: string, only?: string) {
+  return nightSlots(only).map(({ key }) => {
+    const file = nightFile(dir, key);
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as NightEvidence :
+      { key, started: false, complete: false, fault: 'not run' } as NightEvidence;
+  });
+}
+
+// Raw exceptions and screenshots can carry member data. Keep source coordinates only.
+export function faultAt(error: unknown): string {
+  const stack = error instanceof Error ? error.stack ?? '' : '';
+  const locations = stack.match(/(?:[\w.-]+\.(?:ts|cjs|js)):\d+:\d+/g);
+  return (error instanceof AggregateError ? 'cleanup failed: ' : 'fault: ') +
+    (locations?.slice(0, 6).join(' ← ') ?? 'no source coordinates');
+}
 
 export const ROUNDS = 2;
 export const MOST = 4; // attempts of one cell, void ones included

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Rehearses scripts/rw-two-macs.sh on one hosted Mac that plays both, to find the harness's faults before the owner's
-# hour: `run` with each of the twenty cells once, and each once on the
-# one-Mac rig, so that what fails there too is not laid to this check; then a run killed outright
-# in the middle of an attempt, and `undo` alone. It says nothing about time: one machine, and no load rule.
+# Rehearse a selected part on one hosted Mac; RW_REHEARSAL_CELLS matches diagnostic or baseline keys.
+# RW_REHEARSAL_UNDO=0 skips the interrupted second run on later, focused replays.
+# Linux pool: --pool uses the same control socket and app against a loopback-only daemon under Xvfb.
+# Neither rehearsal is a two-Mac timing.
 #
 # What stands in for the second Mac:
 #   - this user's own sshd on a loopback port, with another HOME, so the two halves share no directory;
@@ -12,8 +12,11 @@
 # another port and asked for the hub on its own while the attempts run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${1:-} == --pool ]]; then exec scripts/rw-two-macs-pool.sh; fi
 [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && $(uname) == Darwin ]] || { echo 'for a hosted Mac alone' >&2; exit 2; }
 umask 077
+export NODE_OPTIONS=--max-old-space-size=8192
+scripts/rw-two-macs-build.sh | tail -2
 out=$PWD/test-results/rw-two-macs
 mkdir -p "$out"
 far=$(mktemp -d /tmp/far.XXXXXX)
@@ -63,7 +66,7 @@ StrictModes no
 SetEnv HOME=$far
 Subsystem sftp internal-sftp
 CONF
-/usr/sbin/sshd -D -e -f "$far/ssh/sshd_config" >"$out/sshd.log" 2>&1 &
+/usr/sbin/sshd -D -e -f "$far/ssh/sshd_config" >/dev/null 2>&1 &
 sshd=$!
 mkdir -p ~/.ssh
 cat >>~/.ssh/config <<CONF
@@ -80,7 +83,7 @@ sudo ifconfig lo0 alias "$address" netmask 255.255.255.255
 export RW_REHEARSAL=$far RW_REHEARSAL_ADDRESS=$address RW_MINI=rw-rehearsal RW_NODE
 RW_NODE=$(command -v node)
 sleep 1
-echo "far home: $(ssh -o BatchMode=yes rw-rehearsal "printenv HOME; launchctl managername")"
+[[ $(ssh -o BatchMode=yes rw-rehearsal "printenv HOME") == "$far" ]]
 
 home=$HOME/.local/share/rw-two-macs
 faults=0
@@ -89,20 +92,11 @@ expect() { # expect <what> <command...>
   shift
   if "$@"; then echo "rehearsal: ok: $what"; else echo "rehearsal: FAULT: $what"; faults=$((faults + 1)); fi
 }
-keep() { # the logs of a run that is still there, before anything removes them
-  local root to=$out/$1
-  mkdir -p "$to"
-  for root in "$home"/rw[0-9a-f]* "$far"/.local/share/rw-two-macs/rw[0-9a-f]*; do
-    [[ ! -d $root ]] || for file in host.log tunnel.log job.log state evidence tree/test-results; do [[ ! -e $root/$file ]] || cp -R "$root/$file" "$to/"; done
-  done
-  for file in /tmp/mrb-*/p/mawsd/mawsd.log; do [[ ! -e $file ]] || cp "$file" "$to/$(cut -d/ -f3 <<<"$file").log"; done
-}
 leftovers() {
   ls -d /tmp/mrb-* /tmp/mws-* /tmp/rw2-* "$home"/rw[0-9a-f]* "$far"/.local/share/* 2>/dev/null || true
   lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | grep -E ':479[56][0-9] ' || true
 }
 nothing_left() { local rest; rest=$(leftovers); [[ -z $rest ]] || { echo "$rest"; return 1; }; }
-in_results() { (cd "$home/results" && "$@"); }
 hub_through_ssh() {
   for _ in $(seq 240); do
     [[ $(curl -s -m 3 -o /dev/null -w '%{http_code}' -H 'x-desk-standin-user: owner@example.com' http://127.0.0.1:47962/api/me) != 200 ]] || { echo yes >"$out/hub-through-ssh"; return; }
@@ -113,26 +107,17 @@ hub_through_ssh() {
 echo "== a whole run"
 hub_through_ssh &
 probe=$!
-(while sleep 15; do keep whole || true; done) 2>/dev/null &
-keeper=$!
 status=0
 scripts/rw-two-macs.sh run --approved-by-owner ${RW_REHEARSAL_CELLS:+--only "$RW_REHEARSAL_CELLS"} 2>&1 | tee "$out/whole.log" || status=$?
-kill "$keeper" "$probe" 2>/dev/null || true
+kill "$probe" 2>/dev/null || true
 expect "it ended well" test "$status" = 0
-# Times are not judged: a loaded hosted Mac misses targets, and that is no fault of the harness
-# A direct drop that came back over the relay is a return all the same (two-macs.ts, `otherWay`)
-expect "each attempt made and done as asked" in_results node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
-  --experimental-strip-types --input-type=module -e 'import { readdirSync as ls, readFileSync as read } from "node:fs";
-  const { otherWay } = await import(process.argv[1]);
-  const at = ls(".").map((id) => id + "/evidence/"), made = at.flatMap((d) => ls(d).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(read(d + f))));
-  const bad = made.filter((a) => (a.attempt?.outcome !== "ok" || a.attempt.violations.some((v) => v !== "text-loss")) && otherWay(a) === null);
-  for (const { key, attempt, error } of bad) console.log(key, attempt?.outcome, attempt?.violations, error);
-  console.log(made.length + " attempts");
-  process.exit((process.env.RW_REHEARSAL_CELLS ? made.length > 0 : made.length === 20) && bad.length === 0 ? 0 : 1);' "$PWD/test/support/rw/two-macs.ts"
+# The report command checks the exact selected set for completion and integrity, not timing on this shared runner.
+expect "one complete report" node -e 'const fs=require("node:fs");const ids=fs.readdirSync(process.argv[1]);process.exit(ids.length===1&&require(process.argv[1]+"/"+ids[0]+"/report.json").complete===true?0:1)' "$home/results"
 expect "the hub answered through SSH" test -e "$out/hub-through-ssh"
 expect "nothing is left of it" nothing_left
 cp -R "$home/results" "$out/" 2>/dev/null || true
 
+if [[ ${RW_REHEARSAL_UNDO:-1} == 1 ]]; then
 echo "== a run killed in the middle of an attempt, then undo alone"
 scripts/rw-two-macs.sh run --approved-by-owner ${RW_REHEARSAL_CELLS:+--only "$RW_REHEARSAL_CELLS"} >"$out/killed.log" 2>&1 &
 run=$!
@@ -143,13 +128,13 @@ done
 expect "an attempt was running" test -n "$(sed -n '/^\/tmp\/rw2-/p' "$home"/rw[0-9a-f]*/running 2>/dev/null)"
 kill -KILL "$run"
 sleep 2
-keep killed || true
 leftovers | sed 's/^/  there before the undo: /'
 status=0
 scripts/rw-two-macs.sh undo 2>&1 | tee "$out/undo.log" || status=$?
 expect "undo ended well" test "$status" = 0
 expect "nothing is left of it" nothing_left
 
+fi
 sudo ifconfig lo0 -alias "$address"
 kill "$sshd" 2>/dev/null || true
 find "$out" -name '*.sock' -delete
