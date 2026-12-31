@@ -58,14 +58,53 @@ hold and the frames don't: the window draws about once a second there.
 
 ## Between two Macs
 
-RW8's check, run twice: [the proposal](../../../docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md). **Every run
-needs the owner's yes.** `scripts/rw-two-macs.sh` alone says what it would do and checks both Macs.
-`scripts/rw-two-macs-rehearse.sh` plays both on one hosted Mac, for the harness alone.
+**The owner starts the night, once, on the MacBook.** From a clean instrument checkout, prepare with
+`pnpm install --frozen-lockfile` and `nice -n 15 scripts/rw-two-macs-build.sh`. The latter uses a short-lived
+worktree for Staging 22 (`191b1ff1c941dda6f6af10fd6c36cf6fb54a9795`); the instruments may be newer.
+`scripts/rw-two-macs.sh plan` is read-only. It checks that the plain output still has the digest that build wrote.
 
-It takes twenty cells: `cold-long`, `switch`, `send`, `stop` and `short-drop`, for A and B, direct and relayed. An attempt
-is [the one-Mac rig](../../../e2e/support/rw/rig.ts) with B's daemon and producer on the other Mac
-([rig](../../../e2e/support/rw/two-macs.ts), [its host](two-macs-host.ts)) and routes that add nothing. A cell gets two to four
-attempts and no percentile. An attempt has 8 minutes and none starts with less left; the run exits 4 when that left any out.
+At midnight KST, with both machines on:
+
+```sh
+scripts/rw-two-macs.sh run --approved-by-owner
+```
+
+Allow about 2½ hours plus copy and queue. The mini takes one ordinary `mini-run --alone` slot, **175 minutes maximum**;
+no priority advance. The script waits at most four hours by default, and declines a start too late to finish by 08:00 KST.
+The MacBook shows just the launching terminal, with a temporary idle-sleep assertion. On the mini Electron opens
+and closes transparent, click-through windows without activating them. The hub is private, on the mini's loopback;
+port 47960 on the MacBook's tailnet address listens during direct and both route-change exercises. No real login,
+engine, profile or hub. [Network and cleanup design](../../../docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md).
+
+**Stop with Ctrl-C** and let the automatic cleanup finish. After an outright crash, run `scripts/rw-two-macs.sh undo`
+from this checkout. The script checks for leftovers on both Macs; if one is unreachable, retry undo when connected.
+The MacBook keeps the result under `~/.local/share/rw-two-macs/results/<run-id>/`: `report.md` for reading, `report.json`
+and `evidence/` for raw observations. A complete report is not a claim that latency targets passed.
+
+**What the night measures, in order.** [The instrumented app](../../../e2e/support/rw/night.ts) reaches
+[the host](two-macs-host.ts) across the real route, without artificial latency or bandwidth limits.
+
+1. One round of the [RW8 rig](../../../e2e/support/rw/rig.ts): `cold-long`, `switch`, `send`, `stop` and `short-drop`,
+   for terminal (A) and app (B) sessions, direct and relayed. Compare with
+   [30 December](../../../docs/doperpowers/ledgers/2026-12-29-rw8-integrated-proof.md#between-two-real-macs);
+   the old terminal polling could run late. No speedup inferred from the change in observer.
+2. At least 240 real PTY echoes per route and condition on the same shell: idle, 5 MiB saves, reads, and diffs.
+   Each diff is two 2.5 MiB patches because one 5 MiB message exceeds RL2's ceiling. Target: ≤100 ms extra at p95.
+3. Forty relaunches per producer and route. Press to first visible latest text, away and back, then first older page.
+   The profile and host survive; only the first opening is new to the profile. Fresh renderer is not fresh disk cache.
+4. One three-minute SIGSTOP/SIGCONT freeze of the two private process trees per starting route, **not system sleep**.
+   Then 40 alternating changes from each start, each cutting a running turn and multipart upload. Report time to
+   fresh, controllable work by actual direction, verifying the unsent draft, queue, Stop and file independently.
+5. One continuous eight-minute stretch on each route: opening, editing, saving and reading back in the shell,
+   both kinds of chat and approval from the other Mac. Counts stalls, extra searches and blocked actions separately.
+6. A second RW8 round and tie-breaks as needed. Two to four observations per cell, not percentiles:
+   40 per cell would cost over six hours just in the quiet waits. The individual freezes likewise have no percentile.
+
+**Rehearsal is functional only.** On a throwaway hosted Mac `scripts/rw-two-macs-rehearse.sh` plays both roles and
+proves undo after killing the controller. Select parts with `RW_REHEARSAL_CELLS` (`A/|B/`, `night/history|night/mixed`,
+`night/keys|night/recovery`); `RW_REHEARSAL_UNDO=0` omits a repeated interruption. On the Linux pool the same script
+with `--pool` uses Xvfb and loopback without launchd, the queue or SSH. `RW_REHEARSAL_FULL=1` there exercises
+the overnight counts; select only the exercises that fit. Neither runner speaks for the real network.
 
 - **Load.** The app's Mac has to be quiet before an attempt and through it. The other's load is written down.
 - **A route that fails** after the action is the attempt's outcome, with the `route`'s reason beside it.

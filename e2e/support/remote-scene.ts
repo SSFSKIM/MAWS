@@ -190,7 +190,7 @@ export async function startRemoteScene(opts: {
   elsewhere?: Elsewhere;
   independentSecond?: boolean; // a cut of A's relay must leave the other device online
   signedIn?: boolean; // production org session on A: the development session's sign-out does nothing
-  route?: { direct: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
+  route?: { direct: boolean; switchable?: boolean; pipe(way: 'direct' | 'relay', target: string): Promise<LoopbackPipe> };
   scratch: string; aUserData: string; secondUserData?: string; b?: { env?: Record<string, string>; prepare?: (paths: { claudeConfigDir: string; sminosHome: string }) => void; root?: string; nodeArgs?: string[]; buildRoot?: string /* UX wave U6f */; name?: string /* RW9 F2: what B is called; `B` */ }; directPipe?: boolean; ended?: string }): Promise<RemoteScene> {
   const { scratch, aUserData, elsewhere } = opts;
   const name = opts.b?.name ?? B_NAME;
@@ -277,7 +277,7 @@ export async function startRemoteScene(opts: {
     const aHub = await (opts.route?.pipe('relay', org.url) ?? pipeTo(org.url));
     undo.push(() => aHub.close());
     const target = elsewhere?.dial ?? `http://${elsewhere?.address ?? '127.0.0.1'}:${directPort}`;
-    const aDirect = opts.route?.direct ? await opts.route.pipe('direct', target) : opts.directPipe === true ? await pipeTo(target) : null;
+    const aDirect = opts.route?.direct || opts.route?.switchable ? await opts.route.pipe('direct', target) : opts.directPipe === true ? await pipeTo(target) : null;
     if (aDirect !== null) undo.push(() => aDirect.close());
     const directTarget = aDirect === null ? directPort : Number(new URL(aDirect.url).port);
 
@@ -304,7 +304,7 @@ export async function startRemoteScene(opts: {
         device: who.device,
         pins: chain.pins,
         hub: { url: client === 'second' && opts.independentSecond ? org.url : aHub.url, standinUser: who.email },
-        directMap: { [advertised]: `ws://127.0.0.1:${directMap ? directTarget : deadPort}` },
+        directMap: { [advertised]: `ws://127.0.0.1:${directMap || opts.route?.switchable ? directTarget : deadPort}` },
       };
       writeFileSync(join(dir, 'session.json'), JSON.stringify(session, null, 2));
       writeChain(dir);

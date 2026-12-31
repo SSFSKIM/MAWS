@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RW8's one real check between two Macs (docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md). Run it on the
+# RW12's overnight check between two Macs (docs/doperpowers/specs/2026-12-29-rw8-two-macs-proposal.md). Run it on the
 # MacBook, from a clean checkout with its plain e2e build. The mini runs the app and a test hub; the MacBook runs the
 # sessions' host.
 #
@@ -7,7 +7,7 @@
 #   scripts/rw-two-macs.sh run --approved-by-owner [--only <cells>] [--simulated <small-report.json>] [--wait-hours <n>]
 #   scripts/rw-two-macs.sh undo [<id>]                    ends and removes a run from its own records, on both Macs
 #
-# --only makes a short run of the cells a pattern names, four attempts each ('A/cold-long', a terminal session's opening).
+# --only selects RW8 cells (four attempts each, e.g. 'A/cold-long') and night exercises (once each, e.g. 'night/history').
 # A run always undoes itself, also when it fails or is interrupted. Its result stays in ~/.local/share/rw-two-macs/results;
 # the mini's part of it is removed there only once it is here whole.
 # `undo` exits 1, and says what it is, when something is left. RW_MINI names the mini's SSH alias (default: mini).
@@ -18,8 +18,9 @@ here=$(cd "$(dirname "$0")/.." && pwd -P)
 home=$HOME/.local/share/rw-two-macs
 mini=${RW_MINI:-mini}
 hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
-direct_port=47960 # on the MacBook's tailnet address, while a direct attempt runs
-limit=60          # minutes the mini's queue gives it, as agreed with who runs it
+direct_port=47960 # the MacBook's tailnet address during direct exercises and throughout both recovery exercises
+limit=175         # worst-case occupied minutes, including setup and teardown
+release=191b1ff1c941dda6f6af10fd6c36cf6fb54a9795
 need_gb=12
 sminos_pin=2d32ec152b2eea36e81b40f2292e075630b7f800 # doperpowers, whose test producer runs the terminal sessions
 # One the firewall already lets in, so that no question and no new firewall entry comes of it
@@ -60,9 +61,16 @@ want() { # want <what> <command...>: one line, and a problem when the command fa
 }
 at_least() { [[ ${1:-0} -ge $2 ]]; }
 is_free() { [[ -z $(listening "$1") ]]; }
-is_clean() { [[ -z $(git -C "$here" status --porcelain) ]]; }
+is_clean() { [[ -z $(git --no-optional-locks -C "$here" status --porcelain) ]]; }
 # What the install's own scripts bring, which an install without them leaves out unsaid
 has_programs() { [[ -f $1/node_modules/electron/path.txt && -x $1/node_modules/electron/dist/$(<"$1/node_modules/electron/path.txt") && -x $1/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ]]; }
+is_release() {
+  local digest
+  [[ -f $here/out/main/mawsd.js && -f $here/node_modules/.rw-staging-build ]] || return 1
+  digest=$(cd "$here" && "$node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module \
+    -e 'import {outputDigest} from "./test/support/rw/paired.ts"; console.log(outputDigest(process.cwd()))') || return 1
+  [[ $(<"$here/node_modules/.rw-staging-build") == "$release $digest" ]]
+}
 firewall_lets_in() {
   local entry
   entry=$("$firewall" --listapps | grep -F -A1 " $node ") || true
@@ -95,21 +103,23 @@ plan() {
   facts=$(mini_facts 2>/dev/null) || true
   fact() { sed -n "s/^$1=//p" <<<"$facts"; }
   cat <<TEXT
-RW8, one check between two Macs. Nothing is started, changed or opened by this plan.
+RW12, one overnight check between two Macs. Nothing is started, changed or opened by this plan.
 
-Build        $head, from $here, on both Macs: built once, copied to the mini, compared by digest.
+Build        Staging 22 (${release:0:10}), instruments $head. Built once, copied to the mini, compared by digest.
 On the mini  the app, its window and a test hub, as a job of the mini's queue, alone on the machine for at most $limit min.
 On this Mac  the sessions' host: a private daemon with replayed sessions. No window, no model, no real session.
-Attempts     40, one after another, about 45 min: five journeys, both kinds of session, direct and relayed, twice each.
-             A third and fourth only for a cell whose first two leave a question.
+Full night   About 2½ hours plus queue and copy. Five RW8 journeys × two producers × two routes, twice each;
+             240+ key echoes at rest and beside each of save, read and diff; long history after relaunch,
+             warm switch and older page; route changes, a three-minute process freeze and mixed work on each route.
+             No real sleep. Only test processes pause. A temporary idle-sleep assertion here, no settings changed.
 Network      127.0.0.1:$hub_port on this Mac leads through SSH to the hub on the mini's 127.0.0.1.
-             $direct_port on this Mac's tailnet address is open only while a direct attempt runs.
+             $direct_port on this Mac's tailnet address is open for direct exercises and throughout both recovery exercises.
 Files        ~/.local/share/rw-two-macs/<id> on both Macs, and /tmp directories whose names are written down there.
 
 This Mac
 TEXT
   want "a clean checkout" is_clean
-  want "its plain build (nice -n 15 scripts/e2e-build.sh plain)" test -f "$here/out/main/mawsd.js"
+  want "Staging 22 build and digest (nice -n 15 scripts/rw-two-macs-build.sh)" is_release
   want "its packages (pnpm install --frozen-lockfile)" test -x "$here/node_modules/.bin/playwright"
   want "their Electron and terminal helper (pnpm run postinstall)" has_programs "$here"
   want "Python 3.12" /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'
@@ -223,9 +233,17 @@ fetch() {
   theirs=$(on_mini "$far_root" <<<"set -o pipefail; cd \"\$1\" 2>/dev/null || exit 0; [ ! -e evidence ] || $files") || return 1
   [[ -n $theirs ]] || return 0
   mkdir -p "$root/result" || return 1
+  # Standalone undo may be the first fetch. Without this run's selection the report can't read its evidence.
+  cp "$root/run.json" "$root/result/" || return 1
   scp -q -r "${ssh_opts[@]}" "$mini:$far_root/evidence" "$mini:$far_root/job.log" "$root/result/" || return 1
   ours=$(cd "$root/result" && eval "$files") || return 1
   [[ $ours == "$theirs" ]]
+}
+
+write_report() {
+  # Parsing damaged evidence can echo its contents. Only the report itself belongs in the log.
+  (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
+    test/support/rw/two-macs-run.ts report "$root/result" "$@") 2>/dev/null
 }
 
 undo() {
@@ -271,6 +289,12 @@ undo() {
     return 1
   fi
   if [[ -d $root/result ]]; then
+    if [[ -d $root/result/evidence && ! -s $root/result/report.md ]]; then
+      # An incomplete report exits 1, as expected after an interruption. Keep the evidence even if unreadable.
+      local status=0
+      write_report >"$root/result/report.md" || status=$?
+      if ((status > 1)); then say "could not make the report; keeping the recovered evidence"; fi
+    fi
     if ! mkdir -p "$home/results" || [[ -e $home/results/$1 ]] || ! mv "$root/result" "$home/results/$1"; then
       say "the result could not be moved to $home/results/$1: it stays in $root/result"
       return 1
@@ -301,8 +325,21 @@ finish() {
   exit "$status"
 }
 
+selected_limit() {
+  # Reserve every diagnostic's whole slot, plus five minutes to start, three to clear and one for rounding.
+  # RW8 keeps its 25-minute allowance for a pair of cells; allow two minutes per attempt beyond that.
+  (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --input-type=module -e '
+    import { nightSlots, pairCells, MOST } from "./test/support/rw/two-macs.ts";
+    const pattern = process.argv[1], cells = pairCells(pattern).length, slots = nightSlots(pattern);
+    const minutes = (cells ? 25 + Math.max(0, cells - 2) * MOST * 2 : 9) + slots.reduce((n, s) => n + s.minutes, 0);
+    if (!cells && !slots.length) { console.error("--only matched no cells or exercises"); process.exit(2); }
+    if (minutes > Number(process.argv[2])) { console.error("--only exceeds the overnight limit; select fewer exercises"); process.exit(2); }
+    console.log(minutes);
+  ' -- "$1" "$limit")
+}
+
 run() {
-  local approved='' simulated='' hours=16 only=''
+  local approved='' simulated='' hours=4 only=''
   while (($#)); do
     case $1 in
       --approved-by-owner) approved=yes ;;
@@ -317,7 +354,15 @@ run() {
   [[ -z $simulated || -f $simulated ]] || { echo "no report at $simulated" >&2; exit 2; }
   [[ $hours =~ ^[0-9]+$ ]] || { echo "--wait-hours takes a number" >&2; exit 2; }
   [[ $only =~ ^[a-zA-Z/:|.-]*$ ]] || { echo "--only takes a plain pattern" >&2; exit 2; }
-  [[ -z $only || -n ${RW_REHEARSAL:-} ]] || limit=25 # two cells four times each are about 10 minutes, and none starts with less than 8 left
+  if [[ -n $only && -z ${RW_REHEARSAL:-} ]]; then limit=$(selected_limit "$only") || exit 2; fi
+  in_window() {
+    [[ -z ${RW_REHEARSAL:-} ]] || return 0
+    local now
+    now=$(TZ=Asia/Seoul date +%H%M)
+    # Leave a quarter hour after the maximum slot for fetching evidence and undo.
+    ((10#${now:0:2} * 60 + 10#${now:2} < 8 * 60 - limit - 15)) || { say "too late to finish before 08:00 KST"; exit 2; }
+  }
+  in_window
   plan || exit 2
 
   id=rw$(openssl rand -hex 4)
@@ -336,10 +381,11 @@ run() {
   head=$(git -C "$here" rev-parse HEAD)
   address=$(tailnet_address)
   collection=$(openssl rand -hex 16)
+  digest=$(awk '{print $2}' "$here/node_modules/.rw-staging-build")
   mkdir "$root/far"
   for it in "$root/run.json $root" "$root/far/run.json $far_root"; do # each Mac's own path to the socket
-    printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
-      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${only:+,\"only\":\"$only\"}${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
+    printf '{"build":{"release":"%s","output":"%s","instruments":"%s","producer":"%s"},"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
+      "$release" "$digest" "$head" "$sminos_pin" "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${only:+,\"only\":\"$only\"}${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
   done
 
   say "the terminal producer and a one-commit copy of the checkout"
@@ -366,11 +412,8 @@ run() {
 cd "$1/tree" && "$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin/node" --disable-warning=ExperimentalWarning --experimental-strip-types --input-type=module -e "$3" "$2"
 REMOTE
   )
-  [[ -n $ours && $ours == "$theirs" ]] || { say "the build on the mini is not this one"; exit 1; }
+  [[ -n $ours && $ours == "$theirs" && $(<"$here/node_modules/.rw-staging-build") == "$release $ours" ]] || { say "the build on the mini is not this one"; exit 1; }
   say "the same build on both: ${ours:0:12}"
-  on_mini "$far_root" <<'REMOTE' || { say "Electron does not start on the mini"; exit 1; }
-cd "$1/tree/node_modules" && ELECTRON_RUN_AS_NODE=1 "./electron/dist/$(cat electron/path.txt)" -e '' && [ -x node-pty/prebuilds/darwin-arm64/spawn-helper ]
-REMOTE
 
   # A job of the mini's desktop session, as the small baseline's were: started from a file in <root>, with no login item.
   on_mini "$far_root" "$label" "$limit" <<'REMOTE'
@@ -380,7 +423,7 @@ shift 3
 {
   echo '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
   echo "<plist version=\"1.0\"><dict><key>Label</key><string>$label</string><key>ProgramArguments</key><array>"
-  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW8, mini and MacBook' --alone --limit "$limit" --ahead 48 -- \
+  for word in "$HOME/.local/bin/mini-run" --name 'remote-workstation: RW12, mini and MacBook' --alone --limit "$limit" -- \
     /bin/bash "$root/tree/scripts/rw-two-macs-mini.sh" "$root" "$limit" "$@"; do echo "<string>$word</string>"; done
   echo '</array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string><key>ExitTimeOut</key><integer>90</integer>'
   echo "<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>"
@@ -403,6 +446,7 @@ else echo waiting; fi
 REMOTE
   }
   while :; do
+    in_window
     state=$(mini_state) || state=unreachable
     [[ $state == waiting || $state == unreachable ]] || break
     ((SECONDS < until)) || { say "its turn did not come in $hours h"; exit 1; }
@@ -436,7 +480,7 @@ REMOTE
   done
   grep -q '^open$' "$root/tunnel.log" || { say "the SSH connection did not open"; tail -5 "$root/tunnel.log"; exit 1; }
   on_mini "$far_root" <<<"touch \"\$1/go\""
-  say "attempts are being made (about 45 min); the mini's log is in $far_root/job.log there"
+  say "attempts are being made (limit $limit min); the mini's log is in $far_root/job.log there"
 
   while :; do
     sleep 20
@@ -447,15 +491,18 @@ REMOTE
   say "the mini says: $state"
 
   mkdir -p "$root/result"
-  cp "$root/host.log" "$root/run.json" "$root/result/"
+  cp "$root/host.log" "$root/result/"
+  [[ $state == done* ]] || exit 1 # undo stops it before fetching and reporting on the final evidence
   if ! fetch; then
-    say "the mini's evidence was not copied whole. The undo tries again; the report is then two-macs-run.ts report <the result>"
+    say "the mini's evidence was not copied whole. The undo tries again and reports what it recovers."
     exit 1
   fi
-  [[ $state != done* ]] || record results=copied # else its job may still be writing
+  record results=copied
   [[ -d $root/result/evidence ]] || { say "the mini made no attempt"; on_mini "$far_root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
-  (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-    test/support/rw/two-macs-run.ts report "$root/result" ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
+  local report_status=0
+  write_report ${simulated:+--simulated "$simulated"} | tee "$root/result/report.md" || report_status=$?
+  if ((report_status > 1)); then say "could not make the requested report; check the evidence and any simulated input"; fi
+  ((report_status == 0)) || exit "$report_status"
   [[ $state == 'done 0' ]] || exit 1
 }
 

@@ -34,6 +34,7 @@ trap 'exit 143' TERM INT HUP
 
 echo $$ >"$root/job.pid"
 "$HOME/actions-runner-maws/ci-kit/hooks/desktop-check.sh"
+(cd "$tree/node_modules" && ELECTRON_RUN_AS_NODE=1 "./electron/dist/$(cat electron/path.txt)" -e '' && test -x node-pty/prebuilds/darwin-arm64/spawn-helper)
 touch "$root/turn"
 for _ in $(seq 60); do # five minutes for the other Mac to notice
   [[ -e $root/go ]] && break

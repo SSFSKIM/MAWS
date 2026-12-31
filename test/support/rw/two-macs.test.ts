@@ -1,5 +1,6 @@
 // RW8's two-Mac check without either Mac: which attempts it makes, what it calls a difference, and the host half's
 // one-attempt connection. The attempts themselves need two Macs (the proposal page says what no test here shows).
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,10 +9,69 @@ import { Duplex, PassThrough } from 'node:stream';
 import { runInNewContext } from 'node:vm';
 import { expect, test } from 'vitest';
 import { NativeRoute } from './route';
-import { ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
+import { freezeTree } from './night-freeze';
+import { changesByDirection, faultAt, nightSlots, readNight, ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
 import { interfacesPreload, Refused, serveSlot } from './two-macs-host';
 import { runSlots } from './run-slots';
-import { endOf, exitAfter } from './two-macs-run';
+import { endOf, endOfNight, exitAfter, run } from './two-macs-run';
+
+test('only the saved child freezes, then resumes; an already-ended child cannot be paused', async () => {
+  const fork = () => spawn(process.execPath, ['-e', 'setInterval(()=>console.log(1),20)']);
+  const own = fork(), neighbour = fork();
+  let mine = 0, theirs = 0;
+  own.stdout.on('data', () => mine++);
+  neighbour.stdout.on('data', () => theirs++);
+  try {
+    await expect.poll(() => mine).toBeGreaterThan(0);
+    const resume = await freezeTree(own);
+    const at = mine, before = theirs;
+    try {
+      await expect.poll(() => theirs).toBeGreaterThan(before + 2);
+      expect(mine).toBe(at);
+    } finally { resume(); }
+    await expect.poll(() => mine).toBeGreaterThan(at);
+    own.kill();
+    await expect.poll(() => own.signalCode).toBe('SIGTERM');
+    await expect(freezeTree(own)).rejects.toThrow('no longer ours');
+  } finally { own.kill('SIGKILL'); neighbour.kill('SIGKILL'); }
+});
+
+test('the night report keeps missing work and partial observations separate from RW8', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rw-pair-'));
+  try {
+    const [first] = nightSlots('history-A');
+    const actual = { key: first!.key, started: true, complete: false, fault: 'link down' };
+    writeFileSync(attemptFile(dir, actual.key, 0), JSON.stringify(actual));
+    expect(readAttempts(dir)).toHaveLength(0);
+    expect(readNight(dir, 'history-A')).toEqual([actual, expect.objectContaining({ started: false, fault: 'not run' })]);
+    expect(nightSlots('A/|B/')).toHaveLength(0);
+    expect(pairCells('night/')).toHaveLength(0);
+    expect(readNight(dir)).toHaveLength(10);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('recovery p95 follows the actual direction; no pooling a reversed path, load or failed attempt', () => {
+  const rows = nightSlots('recovery').map(({ key, carrier }) => ({
+    key, started: true, complete: true, load: { valid: true },
+    result: { samples: Array.from({length: 40}, (_, i) => {
+      const direct = (i % 2 === 0) === (carrier === 'direct');
+      return { kind: 'change', from: direct ? 'direct' : 'relay', actual: direct ? 'relay' : 'direct',
+        currentMs: (direct ? 100 : 500) + i, upload: { finishedMs: 6000 } };
+    }) },
+  }));
+  expect(changesByDirection(rows).map(c => c.currentP95)).toEqual([137, 537]);
+  rows[0]!.load.valid = false;
+  expect(changesByDirection(rows).every(c => c.currentP95 === null)).toBe(true);
+  rows[0]!.load.valid = true;
+  rows[0]!.result.samples[0]!.actual = 'direct';
+  expect(changesByDirection(rows)[0]).toMatchObject({ made: 40, verified: 39, currentP95: null });
+});
+
+test('a failure names its source coordinates without quoting the exception or path', () => {
+  const error = new Error('private data');
+  error.stack = 'Error: private data\n    at fn (/private/location/example.ts:42:5)';
+  expect(faultAt(error)).toBe('fault: example.ts:42:5');
+});
 
 const send = 'A/send:macos/direct/quick', drop = 'B/short-drop:macos/relay/quick', cold = 'A/cold-long:macos/relay/quick';
 function made(key: string, ordinal: number, elapsed: Record<string, number>, more: Partial<PairAttempt> & { outcome?: string; rtt?: number; violations?: string[] } = {}): PairAttempt {
@@ -118,6 +178,48 @@ test('a run ends with its reason, on a round\'s last attempt too, and goes on pa
   // of the 57 minutes the script gives it, 49 for starting: the whole of the owner's run where an attempt takes 70 s
   expect(await call(Array.from({ length: 40 }, () => ({})), 57)).toEqual({ exit: null, ran: 40 });
   expect(await call([{}, {}, {}], ATTEMPT_MINUTES + 2)).toEqual({ exit: 4, ran: 2 });
+});
+
+test('one streak spans the comparison, separate night exercises and the next comparison round', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rw-pair-'));
+  const goodEnd = endOf(good(0));
+  const fault = endOf({ ...good(0), attempt: null, started: false });
+  const busy = endOfNight({ key: '', started: false, complete: false, fault: 'not quiet' }, 0);
+  const finding = endOfNight({ key: '', started: true, complete: false, result: {}, fault: 'incomplete history' }, 0);
+  const play = async (...ends: ReturnType<typeof endOf>[]) => {
+    let ran = 0;
+    const exit = await run(dir, 600, {
+      load: () => 0, say: () => {},
+      perform: () => ({ ...(ends[ran++] ?? goodEnd), line: '' }),
+    });
+    return { exit, ran };
+  };
+  try {
+    writeFileSync(join(dir, 'run.json'), JSON.stringify({ collection: 'a'.repeat(32), hubPort: 47_950,
+      address: '100.64.0.9', port: 47_960, socket: '/x/host.sock', only: send + '|night/history-A' }));
+    // One comparison cell, two long exercises, then the cell's other three rounds.
+    expect(await play(fault, fault)).toEqual({ exit: 1, ran: 2 });
+    expect(await play(goodEnd, busy, busy)).toEqual({ exit: 3, ran: 3 });
+    expect(await play(goodEnd, goodEnd, fault, fault)).toEqual({ exit: 1, ran: 4 });
+    expect(await play(busy, fault, busy)).toEqual({ exit: 3, ran: 3 }); // a fault gave no result either
+    expect(await play(fault, busy, finding, busy, fault)).toEqual({ exit: 1, ran: 6 });
+    expect(await play(goodEnd, finding, finding)).toEqual({ exit: 0, ran: 6 });
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+
+
+test('a failed verification is still an observation; admission, interruption and cleanup are not', () => {
+  const data = { key: nightSlots()[0]!.key, started: true, complete: false, result: { pass: false } };
+  for (const fault of ['incomplete history', 'recovery failed', 'mixed work failed', 'link down']) {
+    expect(endOfNight({ ...data, fault }, 0)).toMatchObject({ end: fault, fault: false, load: false });
+  }
+  expect(endOfNight({ ...data, started: false, result: undefined, fault: 'not quiet' }, 0)).toMatchObject({ fault: false, load: true });
+  expect(endOfNight({ ...data, fault: 'cleanup failed: file.ts:42:1' }, 0)).toMatchObject({ fault: true, cleanup: true });
+  expect(endOfNight({ ...data, fault: 'fault: file.ts:42:1' }, 0).fault).toBe(true);
+  expect(endOfNight({ ...data, fault: 'recovery failed' }, null).fault).toBe(true);
+  expect(endOfNight(data, 0).fault).toBe(true); // interrupted after writing the result but before teardown
+  expect(endOfNight(null, 1)).toMatchObject({ fault: true, refused: true });
 });
 
 test('attempts are read back from their directory, and a dead one ends the run as the harness\'s fault', () => {

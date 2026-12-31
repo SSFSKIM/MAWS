@@ -83,6 +83,13 @@ export async function auditWindow(page:Page, ordinal:number, last:number) {
     const rows = [...entries].sort(([a],[b])=>a-b).map(([,row])=>row);
     const end = rows.findIndex(r=>r.text === text(ordinal,last));
     if (end >= 31 && windowRows(rows.slice(end-31,end+1),ordinal,last)) return true;
+    // Under Xvfb a row remeasurement repeatedly returns a programmatic scroll to the live
+    // end before the 32nd row mounts. Give the list a real upward gesture to release follow.
+    // This audit starts after the timed paint; keep the Mac comparison unchanged.
+    if (step === 0 && process.platform === 'linux') {
+      await list.hover();
+      await page.mouse.wheel(0, -60);
+    }
     const moved = await list.evaluate(async el => {
       if (el.scrollTop <= 0) return false;
       el.scrollTop -= Math.max(1,el.clientHeight*0.6);
