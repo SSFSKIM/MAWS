@@ -26,6 +26,16 @@ export function endOf(record: PairAttempt | null) {
   return { end, fault, refused: false, load: busy, cleanup: /cleanup/.test(record.error ?? '') };
 }
 
+/** A returned diagnostic can fail its checks. Keep that failure in the report without treating it as a broken rig.
+ * The result alone isn't enough: the child writes it before teardown, which can still throw (faultAt) or be killed. */
+export function endOfNight(data: NightEvidence | null, status: number | null) {
+  const load = status === 0 && data?.fault === 'not quiet';
+  const cleanup = /cleanup/.test(data?.fault ?? '');
+  const finding = data?.result != null && data.fault && !data.fault.startsWith('fault: ') && !cleanup;
+  const fault = status !== 0 || cleanup || (!data?.complete && !load && !finding);
+  return { end: data?.fault ?? (fault ? 'incomplete' : 'observed'), fault, refused: !data, load, cleanup };
+}
+
 /** The run's exit after some of its attempts, or null where it goes on: past faults that were not two in a row. */
 export const exitAfter = ({ exit, stop }: { exit: number; stop?: string }) => stop === undefined ? null : stop === timeLimit ? 4 : exit;
 
@@ -40,29 +50,29 @@ function attempt(dir: string, ledger: string, { key, ordinal }: Work, slot: numb
   const record = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
   const seconds = ((performance.now() - start) / 1000).toFixed(0);
   if (key.startsWith('night/')) {
-    const data = record as NightEvidence | null;
-    const fault = !data?.complete || child.status !== 0;
-    return { fault, refused: !data, load: false, cleanup: /cleanup/.test(data?.fault ?? ''),
-      line: key + ' ' + (fault ? data?.fault ?? 'incomplete' : 'observed') + ': ' + seconds + ' s' };
+    const { end, ...rest } = endOfNight(record as NightEvidence | null, child.status);
+    return { ...rest, line: `${key} ${end}: ${seconds} s` };
   }
   const { end, ...rest } = endOf(record as PairAttempt | null);
   return { ...rest, line: `${key}#${ordinal} ${end}: ${seconds} s, round trip ${record?.attempt?.rtt ?? '–'} ms` };
 }
 
-async function run(dir: string, minutes: number): Promise<number> {
+export async function run(dir: string, minutes: number, { perform, load, say }: {
+  perform: typeof attempt; load: () => number; say: (line: string) => void;
+}): Promise<number> {
   const { rehearsal, only } = runFile.parse(JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')));
   const pattern = rehearsal ?? only ?? '.';
   const out = join(dir, 'evidence');
   mkdirSync(out, { recursive: true, mode: 0o700 });
   const ledger = join(realpathSync(dir), 'running'), until = performance.now() + minutes * 60_000;
-  const say = (line: string) => console.log(new Date().toISOString().slice(11, 19) + 'Z ' + line);
   let failed = false;
+  const streak = { fault: 0, load: 0 };
   const call = async (items: Work[], slot: number) => {
     if (!items.length) return null;
     const result = await runSlots(items, {
-      minutes: (until - performance.now()) / 60_000, slot,
-      run: async item => attempt(dir, ledger, item, slot), clear: () => clear(ledger),
-      now: () => performance.now(), sleep: async ms => { await wait(ms); }, load: () => rehearsal ? 0 : +loadavg()[0]!.toFixed(2), say,
+      minutes: (until - performance.now()) / 60_000, slot, streak,
+      run: async item => perform(dir, ledger, item, slot), clear: () => clear(ledger),
+      now: () => performance.now(), sleep: async ms => { await wait(ms); }, load: rehearsal ? () => 0 : load, say,
     });
     if (result.faults) failed = true;
     return exitAfter(result);
@@ -89,7 +99,13 @@ async function main() {
   const { positionals: [command, path], values } = parseArgs({ allowPositionals: true,
     options: { minutes: { type: 'string' }, simulated: { type: 'string' } } });
   if (!path) throw new Error('two-macs-run.ts run|report|clear PATH');
-  if (command === 'run') { process.exitCode = await run(path, Number(values.minutes)); return; }
+  if (command === 'run') {
+    process.exitCode = await run(path, Number(values.minutes), {
+      perform: attempt, load: () => +loadavg()[0]!.toFixed(2),
+      say: line => console.log(new Date().toISOString().slice(11, 19) + 'Z ' + line),
+    });
+    return;
+  }
   if (command === 'clear') {
     const { ended, left } = await clear(path);
     for (const line of ended) console.log('ended ' + line);

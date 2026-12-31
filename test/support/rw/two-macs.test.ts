@@ -13,7 +13,7 @@ import { freezeTree } from './night-freeze';
 import { changesByDirection, faultAt, nightSlots, readNight, ATTEMPT_MINUTES, attemptFile, isVoid, MOST, noticed, owed, pairCells, readAttempts, report, reportText, round, runFile, type PairAttempt } from './two-macs';
 import { interfacesPreload, Refused, serveSlot } from './two-macs-host';
 import { runSlots } from './run-slots';
-import { endOf, exitAfter } from './two-macs-run';
+import { endOf, endOfNight, exitAfter, run } from './two-macs-run';
 
 test('only the saved child freezes, then resumes; an already-ended child cannot be paused', async () => {
   const fork = () => spawn(process.execPath, ['-e', 'setInterval(()=>console.log(1),20)']);
@@ -178,6 +178,48 @@ test('a run ends with its reason, on a round\'s last attempt too, and goes on pa
   // of the 57 minutes the script gives it, 49 for starting: the whole of the owner's run where an attempt takes 70 s
   expect(await call(Array.from({ length: 40 }, () => ({})), 57)).toEqual({ exit: null, ran: 40 });
   expect(await call([{}, {}, {}], ATTEMPT_MINUTES + 2)).toEqual({ exit: 4, ran: 2 });
+});
+
+test('one streak spans the comparison, separate night exercises and the next comparison round', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rw-pair-'));
+  const goodEnd = endOf(good(0));
+  const fault = endOf({ ...good(0), attempt: null, started: false });
+  const busy = endOfNight({ key: '', started: false, complete: false, fault: 'not quiet' }, 0);
+  const finding = endOfNight({ key: '', started: true, complete: false, result: {}, fault: 'incomplete history' }, 0);
+  const play = async (...ends: ReturnType<typeof endOf>[]) => {
+    let ran = 0;
+    const exit = await run(dir, 600, {
+      load: () => 0, say: () => {},
+      perform: () => ({ ...(ends[ran++] ?? goodEnd), line: '' }),
+    });
+    return { exit, ran };
+  };
+  try {
+    writeFileSync(join(dir, 'run.json'), JSON.stringify({ collection: 'a'.repeat(32), hubPort: 47_950,
+      address: '100.64.0.9', port: 47_960, socket: '/x/host.sock', only: send + '|night/history-A' }));
+    // One comparison cell, two long exercises, then the cell's other three rounds.
+    expect(await play(fault, fault)).toEqual({ exit: 1, ran: 2 });
+    expect(await play(goodEnd, busy, busy)).toEqual({ exit: 3, ran: 3 });
+    expect(await play(goodEnd, goodEnd, fault, fault)).toEqual({ exit: 1, ran: 4 });
+    expect(await play(busy, fault, busy)).toEqual({ exit: 3, ran: 3 }); // a fault gave no result either
+    expect(await play(fault, busy, finding, busy, fault)).toEqual({ exit: 1, ran: 6 });
+    expect(await play(goodEnd, finding, finding)).toEqual({ exit: 0, ran: 6 });
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+
+
+test('a failed verification is still an observation; admission, interruption and cleanup are not', () => {
+  const data = { key: nightSlots()[0]!.key, started: true, complete: false, result: { pass: false } };
+  for (const fault of ['incomplete history', 'recovery failed', 'mixed work failed', 'link down']) {
+    expect(endOfNight({ ...data, fault }, 0)).toMatchObject({ end: fault, fault: false, load: false });
+  }
+  expect(endOfNight({ ...data, started: false, result: undefined, fault: 'not quiet' }, 0)).toMatchObject({ fault: false, load: true });
+  expect(endOfNight({ ...data, fault: 'cleanup failed: file.ts:42:1' }, 0)).toMatchObject({ fault: true, cleanup: true });
+  expect(endOfNight({ ...data, fault: 'fault: file.ts:42:1' }, 0).fault).toBe(true);
+  expect(endOfNight({ ...data, fault: 'recovery failed' }, null).fault).toBe(true);
+  expect(endOfNight(data, 0).fault).toBe(true); // interrupted after writing the result but before teardown
+  expect(endOfNight(null, 1)).toMatchObject({ fault: true, refused: true });
 });
 
 test('attempts are read back from their directory, and a dead one ends the run as the harness\'s fault', () => {
