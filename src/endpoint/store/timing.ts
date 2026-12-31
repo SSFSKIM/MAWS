@@ -23,6 +23,8 @@ export type StoreTiming = {
   stallMs: number;
   /** How old a press's judgment may be at its step (M2). */
   judgedMs: number;
+  /** How long a kind's site stands once the link that named it is lost (`StoreEngine.site`). */
+  siteMs: number;
 };
 
 export const STORE_TIMING: StoreTiming = {
@@ -35,6 +37,7 @@ export const STORE_TIMING: StoreTiming = {
   keepMs: 7 * 86_400_000,
   stallMs: 30_000,
   judgedMs: 10_000,
+  siteMs: 10 * 60_000,
 };
 
 /** The wait before try `tries` (1, 2, …) is made again: `firstMs` doubling to `capMs`. */

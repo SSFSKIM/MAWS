@@ -25,8 +25,8 @@ export interface Registration {
   v: 1;
   name: string;
   pid: number;
-  url: string; // the page's origin, no path, no trailing slash: a reader appends `/s/<session>`
-  reach: 'local';
+  url: string; // no trailing slash: a reader appends `/s/<session>` to the sheet's. The page's origin, or the hosted page's (hosted.ts)
+  reach: 'local' | 'remote'; // `remote` where the address is the hosted page's
   heartbeatAt: string; // toISOString()
 }
 

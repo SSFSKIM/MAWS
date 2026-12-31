@@ -447,6 +447,23 @@ describe('the board’s registration, beside the sheet’s (§10; H1)', () => {
     expect(existsSync(sheetFile())).toBe(false);
   });
 
+  // docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, section 1
+  it('names the hosted page while that shows this Mac’s records of its kind, each registration apart, and this page again once it does not', async () => {
+    const shows = { task: true, question: false };
+    const made = page({ hosted: (kind) => (shows[kind] ? { site: 'fleet.test', ref: 'mref-store-0000001' } : null) });
+    const port = await listening(made);
+    const names = () => [read(boardFile()), read(sheetFile())].map(({ url, reach }) => [url, reach]);
+    const localBoard = [`http://sheet.localhost:${port}/tasks`, 'local'];
+    const localSheet = [`http://sheet.localhost:${port}`, 'local'];
+    await until(() => existsSync(boardFile()), 'the board’s registration');
+    expect(names()).toEqual([['https://fleet.test/tasks', 'remote'], localSheet]);
+    shows.task = false;
+    shows.question = true;
+    await until(() => read(boardFile()).reach === 'local' && read(sheetFile()).reach === 'remote', 'the next beat');
+    expect(names()).toEqual([localBoard, ['https://fleet.test/machines/mref-store-0000001', 'remote']]);
+    expect(made.status().url).toBe(`http://sheet.localhost:${port}`);
+  });
+
   it('is not written while the board is off, nor while the port is taken with the handler loaded', async () => {
     const off = page({}, { MAWS_TASK_BOARD: '0' });
     await listening(off);

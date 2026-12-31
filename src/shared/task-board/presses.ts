@@ -49,7 +49,7 @@ export function verdictOfReceipt(receipt: Record<string, unknown>): ReceiptVerdi
   return null;
 }
 
-const closes = (act: string): boolean => act === 'done' || act === 'decline';
+const closes = (act: string): boolean => act === 'done' || act === 'decline' || act === 'dismiss';
 
 type Answered = Extract<PressFate, { state: 'answered' }>;
 
@@ -73,12 +73,13 @@ export function receiptOf(press: StorePress<BoardActLine>): ReceiptVerdict | nul
 }
 
 /**
- * S6, as a row draws it: each task of `open` the owner's `done` or `decline` keeps out of the counts, `waiting` or
- * `handed` where its press is open so and its line is held, `applied` where its press was answered by a receipt that reads
- * `applied` for one while the task stands open without the outcome that receipt names. A press of unknown arrival, an
+ * S6, as a row draws it: each task of `open` the owner's `done`, `decline` or `dismiss` keeps out of the counts, `waiting`
+ * or `handed` where its press is open so and its line is held, `applied` where its press was answered by a receipt that
+ * reads `applied` for one while the task stands open as before it: without the outcome that receipt names or, for a
+ * dismissal, which makes none and leaves the revision, not past the revision it names, as a reopen puts it. A press of unknown arrival, an
  * open press whose lines the host does not hold, and every other answer keep nothing out.
  */
-export function awaiting(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlyMap<string, 'waiting' | 'handed' | 'applied'> {
+export function awaiting(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'revision' | 'outcomes'>[]): ReadonlyMap<string, 'waiting' | 'handed' | 'applied'> {
   const found = new Map<string, 'waiting' | 'handed' | 'applied'>();
   const openOf = (id: string) => open.find((task) => task.id === id && task.state === 'open');
   for (const press of presses) {
@@ -87,16 +88,18 @@ export function awaiting(presses: readonly StorePress<BoardActLine>[], open: rea
       for (const line of press.lines ?? []) if (closes(line.act) && openOf(line.task) !== undefined) found.set(line.task, standing.state);
     } else {
       const verdict = receiptOf(press);
-      if (verdict === null || verdict.verdict !== 'applied' || !closes(verdict.act) || !('outcome' in verdict)) continue;
+      if (verdict === null || verdict.verdict !== 'applied' || !closes(verdict.act)) continue;
       const task = openOf(verdict.task);
-      if (task !== undefined && !task.outcomes.some((outcome) => outcome.key === verdict.outcome) && !found.has(task.id)) found.set(task.id, 'applied');
+      if (task === undefined || found.has(task.id)) continue;
+      const behind = 'outcome' in verdict ? !task.outcomes.some((outcome) => outcome.key === verdict.outcome) : verdict.act === 'dismiss' && task.revision <= verdict.revision;
+      if (behind) found.set(task.id, 'applied');
     }
   }
   return found;
 }
 
-/** Z7's M2, S6: the tasks of a part the owner's `done` or `decline` keeps out of the counts (`awaiting`'s), which
- *  `boardCounts` takes as its second argument. */
-export function awaited(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'outcomes'>[]): ReadonlySet<string> {
+/** Z7's M2, S6: the tasks of a part the owner's `done`, `decline` or `dismiss` keeps out of the counts (`awaiting`'s),
+ *  which `boardCounts` takes as its second argument. */
+export function awaited(presses: readonly StorePress<BoardActLine>[], open: readonly Pick<BoardTask, 'id' | 'state' | 'revision' | 'outcomes'>[]): ReadonlySet<string> {
   return new Set(awaiting(presses, open).keys());
 }

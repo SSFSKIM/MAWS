@@ -76,8 +76,8 @@ async function signedIn(browser = new SuiteBrowser(hub, owner.email)) {
   return { browser, view: view as Extract<FleetView, { at: 'signed-in' }> };
 }
 
-const hostOf = (view: Extract<FleetView, { at: 'signed-in' }>) =>
-  storeBoardHost({ machine: machine.ref, copy: view.copy, acts: view.acts, frames: { frame: async () => ({ ok: false }), open: () => {} }, log: () => {} });
+const hostOf = (browser: SuiteBrowser, view: Extract<FleetView, { at: 'signed-in' }>) =>
+  storeBoardHost({ machine: machine.ref, copy: view.copy, acts: view.acts, client: new StoreClient(browser.transport), frames: { frame: async () => ({ ok: false }), open: () => {} }, log: () => {} });
 
 const done = (text: string): BoardActLine => ({ v: 1, key: crypto.randomUUID(), act: 'done', task: 't1', revision: 1, text, wake: null });
 
@@ -93,8 +93,8 @@ async function until<T>(read: () => T | undefined | false | null | 0, what: stri
 
 describe('the board’s host over the store', () => {
   it('records a Done, holds it in its part’s presses with its line from the moment it settled, and another page of the member reads it with its line', async () => {
-    const { view } = await signedIn();
-    const host = hostOf(view);
+    const { browser, view } = await signedIn();
+    const host = hostOf(browser, view);
     const line = done('shipped');
     const pressed = await host.press(line);
     if (pressed.sent !== 'recorded') throw new Error(JSON.stringify(pressed));
@@ -108,7 +108,7 @@ describe('the board’s host over the store', () => {
 
   it('gives a task’s file at the store’s route for the record that names it, which serves the bytes the machine stored', async () => {
     const { browser, view } = await signedIn();
-    const host = hostOf(view);
+    const host = hostOf(browser, view);
     const load = await host.file!(sha(PNG), 'image/png', new AbortController().signal);
     if (!load.ok) throw new Error(JSON.stringify(load));
     const response = await browser.transport.fetch(load.url, {});

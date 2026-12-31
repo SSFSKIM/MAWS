@@ -74,14 +74,15 @@ export type Scripted = {
   ref: string;
   name: string;
   /** One whole sync of the machine's tasks, under the kind's `set`; `waits` the blocking tasks its status says wait (H5's
-   * MS14), whose sum the hub gives the icon. */
-  tasks(tasks: BoardTask[], set: number, waits?: number): Promise<void>;
+   * MS14), whose sum the hub gives the icon. `links`: the bytes of the copies the tasks link, by their ids. The Mac's MAWS
+   * takes a file and a dismissal as presses. */
+  tasks(tasks: BoardTask[], set: number, waits?: number, links?: Map<string, Uint8Array>): Promise<void>;
   /** One whole sync of the machine's sheets, under the question door's set; `waits` the questions it says wait. */
   sheets(sheets: StoredSheet[], waits?: number): Promise<void>;
   /** One whole sync of the machine's Messages page (the kind `inbox`), oldest first. */
   inbox(messages: ScriptedMessage[]): Promise<void>;
   /** The presses the hub hands the machine: each one handed from then on. */
-  handed(): Promise<Array<{ press: { key: string; kind: string; record: string | null; lines: Array<{ key: string; act?: string; [field: string]: unknown }> } }>>;
+  handed(): Promise<Array<{ press: { key: string; kind: string; record: string | null; lines: Array<{ key: string; act?: string; [field: string]: unknown }>; bytes: string[] } }>>;
   answer(answers: PressAnswer[]): Promise<void>;
   /** Moves the machine's store clock on by `ms`: its next call is heard then. */
   clockOn(ms: number): Promise<void>;
@@ -104,8 +105,9 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
       return {
         ref: m.ref,
         name,
-        async tasks(tasks, set, waits) {
-          await m.sync('task', tasks.map((task) => wholeRecord('task', task.id, { v: 1, task, wakesMaws: false })), new Map(), { status: status(set, waitsOf(waits)) });
+        async tasks(tasks, set, waits, links = new Map()) {
+          const record = (task: BoardTask) => wholeRecord('task', task.id, { v: 1, task, wakesMaws: false, takesFiles: true, takesDismiss: true }, { bytes: (task.links ?? []).map((link) => ({ sha256: link.id, size: link.bytes, type: link.kind })) });
+          await m.sync('task', tasks.map(record), links, { status: status(set, waitsOf(waits)) });
         },
         async inbox(messages) {
           await m.sync(INBOX_KIND, inboxRecords(messages), new Map(), { status: status(null) });

@@ -6,7 +6,7 @@ import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { boardCounts } from './counts';
-import { commentLine, declineLine, deferLine, doneLine, reopenLine, seenLine, undeferLine } from './lines';
+import { commentLine, declineLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine } from './lines';
 import type { BoardActLine } from './model';
 import { awaited, awaiting, receiptOf, taskKey, verdictOfReceipt } from './presses';
 
@@ -68,6 +68,18 @@ describe('awaited (S6)', () => {
     expect(awaited(presses, [open('t7', ['t7.1', 't7.4'])]).size).toBe(0);
   });
 
+  it('keeps a dismissed task out while its press waits, and once applied until the copy is past its revision, which only a reopen moves: there is no outcome to look for', () => {
+    const line = dismissLine({ key: KEY, task: 't7', revision: 3, text: '' });
+    const at3 = [{ id: 't7', state: 'open', revision: 3, outcomes: [] }] as never;
+    const reopened = [{ id: 't7', state: 'open', revision: 4, outcomes: [] }] as never;
+    const applied = press([line], answered({ v: 1, key: KEY, act: 'dismiss', verdict: 'applied', task: 't7', revision: 3, state: 'done' })); // the pin's `press-dismiss`: the revision stays
+    expect(awaiting([press([line], { state: 'waiting' })], at3).get('t7')).toBe('waiting');
+    expect(awaiting([applied], at3).get('t7')).toBe('applied');
+    expect(awaiting([applied], reopened).size).toBe(0);
+    const stale = press([line], answered({ v: 1, key: KEY, act: 'dismiss', verdict: 'stale', task: 't7', revision: 4, state: 'open' }));
+    expect(awaiting([stale], at3).size).toBe(0);
+  });
+
   it('puts the task back at once for any other answer: a refusal, a stale or unknown verdict, the hub’s end, a receipt it cannot read', () => {
     const otherwise: PressStanding[] = [
       { key: 'p', state: 'answered', at, refusal: 'read-only' },
@@ -117,7 +129,7 @@ describe('verdictOfReceipt', () => {
 
 describe('receiptOf: the one reading of a receipt that folding, drawing and counting share (M3)', () => {
   const OTHER = '00000000-0000-4000-8000-0000000000ff';
-  const t7 = { id: 't7', state: 'open' as const, outcomes: [] };
+  const t7 = { id: 't7', state: 'open' as const, revision: 3, outcomes: [] };
 
   it('reads none for a receipt of another line, another act or another task, and the counts then keep nothing out', () => {
     const otherKey = press([done()], answered({ ...appliedDone('t7', 't7.4'), key: OTHER }));

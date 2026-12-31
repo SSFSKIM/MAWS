@@ -125,6 +125,8 @@ export class StoreEngine {
   #orgTries = 0;
   #writeFailed = false;
   #oddAsk = false;
+  /** By kind, the site its records were last seen to show on: under which enrollment, and when. */
+  readonly #shownOn = new Map<string, { site: string; of: HubTarget; at: number }>();
 
   constructor(deps: StoreEngineDeps) {
     this.#deps = deps;
@@ -273,6 +275,30 @@ export class StoreEngine {
   }
 
   /**
+   * The host of the site on which `kind`'s records show, null where they show on none (docs/doperpowers/specs/2026-12-31-
+   * hosted-page-whole-design.md, section 1): the first the hub names on the link, while the last list of the kind said it
+   * is on. A link lost, or named again with the kind's list not answered yet, leaves the site standing for `siteMs` from
+   * the loss (`#end` looks before it lets the link go), so a link that drops for a moment moves nothing; the kind said
+   * off, a site the hub no longer names, another enrollment and one not listed (the hub serves no machine its org
+   * removed) end it at once. A look as `peekLink` is: it calls nothing.
+   */
+  site(kind: string): string | null {
+    const enrollment = this.#deps.target();
+    const link = this.peekLink();
+    const on = link === null ? null : (this.#syncs.get(kind)?.saidOn(this.#epoch) ?? null);
+    const named = link?.sites[0];
+    if (on === true && named !== undefined && enrollment !== null) {
+      this.#shownOn.set(kind, { site: named, of: enrollment, at: this.#deps.now() });
+      return named;
+    }
+    const held = this.#shownOn.get(kind);
+    if (held === undefined) return null;
+    const stands = on !== false && (link === null || link.sites.includes(held.site)) && enrollment !== null && sameTarget(enrollment, held.of) && this.#deps.now() - held.at < this.#timing.siteMs;
+    if (!stands) this.#shownOn.delete(kind);
+    return stands ? held.site : null;
+  }
+
+  /**
    * The named link, while the enrollment written is the one it was named under and is listed. Another enrollment ends the
    * link now, as `enrollmentChanged`; the same one not listed pauses it. Either way null is answered, and every look at
    * the link goes through here, so no call starts after. A pause that ends asks the passes and the sweep again.
@@ -329,6 +355,7 @@ export class StoreEngine {
   }
 
   #end(next: 'off' | 'ready' | 'stopped'): void {
+    for (const kind of this.#syncs.keys()) this.site(kind); // each site as the link leaves it, its time from now
     this.#epoch += 1;
     this.#lists = 0;
     this.#orgTries = 0;

@@ -35,6 +35,11 @@ describe('readPressLine (T7)', () => {
     for (const line of [lineOf('done'), DEFER]) expect(readPressLine(pressOf({ ...line, press: { at: '2026-12-05T10:00:00.000Z' } }))).toBeNull();
   });
 
+  it('reads a dismissal from the door’s version 9, with no file: it tells nobody, so there is nothing to bring', () => {
+    const dismiss = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000003', act: 'dismiss', task: 't1', revision: 2, text: 'merged already' };
+    expect(readPressLine(pressOf(dismiss))).toEqual({ key: dismiss.key, act: 'dismiss', task: 't1', files: [], needs: 9 });
+  });
+
   it('refuses a deliverer’s act, a line for another task, a key that is no UUID, and files that are not the press’s bytes', () => {
     const done = lineOf('done');
     const withFile = lineOf('done', true);

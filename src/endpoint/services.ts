@@ -11,6 +11,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from '../mawsd/client-port';
 import type { MachineParts } from '../mawsd/machine-parts';
+import type { HostedPage } from '../mawsd/sheet-page/hosted';
 import type { MachineRenew } from '../mawsd/machine-renew';
 
 export interface EndpointServices {
@@ -143,6 +144,8 @@ export interface EndpointModule {
    * it is allocated. Absent from a module that has none: every mode is refused.
    */
   aboveCeiling?(mode: string): boolean;
+  /** Where the hosted page shows this machine's tasks or questions, which `mawsd`'s registrations name; null: nowhere. */
+  hostedPage?(kind: 'task' | 'question'): HostedPage | null;
   /** On an enrolled Mac only: sminos's standing, not a grant of remote access. */
   historyEnded?(conversation: string): Promise<boolean>;
 }

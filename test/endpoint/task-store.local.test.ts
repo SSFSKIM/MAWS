@@ -276,7 +276,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     t.write(storeOf([{ ...PIN.tasks.t1!, links: [linkedLog] }, closed], PIN));
     const assigned = await copyWhen(t, (c) => c.tasks.has('t1'), 'the blocking task read');
     const read = assigned.tasks.get('t1')!;
-    expect(bodyOf(read)).toEqual({ v: 1, task: t.printedTask('t1'), wakesMaws: false, takesFiles: true }); // set 12, with a door that takes files
+    expect(bodyOf(read)).toEqual({ v: 1, task: t.printedTask('t1'), wakesMaws: false, takesFiles: true, takesDismiss: true }); // set 12, with a door that takes files and a dismissal
     expect(read.envelope).toMatchObject({ kind: TASK_KIND, id: 't1', whose: { of: 'machine' }, lapses: null });
     const files = PIN.tasks.t1!.files as BoardFile[];
     const bytesOf = (f: BoardFile) => readFileSync(join(TASK_BOARD_FIXTURES, 'comment-with-a-file', 'before', 'tasks', 'files', `${f.id}${f.kind === 'image/png' ? '.png' : '.mp4'}`));

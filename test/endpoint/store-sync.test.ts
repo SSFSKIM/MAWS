@@ -450,6 +450,91 @@ describe('a pass and what moves it', () => {
   });
 });
 
+// docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, section 1: what a terminal's line may name
+describe('the site a kind shows on', () => {
+  const MINUTE = 60_000;
+  const SITE = 'fleet.test';
+  /** A daemon given two kinds, both synced on a link that names a site; `site`: what a beat reads of each. */
+  async function shown() {
+    const { root, hub, stateDir, kind } = await world();
+    const other = new TestKind(join(root, 'other'), { name: 'other' });
+    kind.write('t1', task());
+    other.write('q1', task());
+    hub.sites = [SITE];
+    let clock = Date.parse('2026-12-31T10:00:00.000Z');
+    const d = daemon(stateDir, hub, [kind, other], { now: () => clock });
+    cleanups.push(() => d.stop());
+    const site = () => [d.engine.site('test'), d.engine.site('other')];
+    expect(site()).toEqual([null, null]);
+    d.connect();
+    await until(() => d.engine.syncs('test') && d.engine.syncs('other'), 'both kinds synced');
+    expect(site()).toEqual([SITE, SITE]);
+    return { hub, kind, d, site, pass: (ms: number) => void (clock += ms) };
+  }
+
+  it('stands on an idle link however long, through a short loss and the next link’s first list, and for ten minutes once lost', async () => {
+    const { hub, d, site, pass } = await shown();
+    pass(3 * 60 * MINUTE); // no `store-ask` comes on a link where nothing happens
+    expect(site()).toEqual([SITE, SITE]);
+    d.drop();
+    pass(9 * MINUTE);
+    expect(site()).toEqual([SITE, SITE]);
+    const list = hub.hold('list');
+    d.connect();
+    await list.reached; // named, its lists not answered yet
+    expect(site()).toEqual([SITE, SITE]);
+    list.release();
+    await until(() => d.engine.syncs('test') && d.engine.syncs('other'), 'both kinds synced again');
+    expect(site()).toEqual([SITE, SITE]);
+    d.drop();
+    pass(10 * MINUTE);
+    expect(site()).toEqual([null, null]);
+  });
+
+  it('ends at once for a kind switched off, and for that one alone', async () => {
+    const { hub, kind, site } = await shown();
+    kind.switch(false);
+    kind.changed();
+    await until(() => hub.list('test')?.status.on === false, 'the list that says off');
+    await until(() => site()[0] === null, 'the end of its site');
+    expect(site()).toEqual([null, SITE]);
+  });
+
+  it('counts the ten minutes from the loss, whatever was read since: a link that synced and dropped between two looks begins them anew, and a site withdrawn on it is gone', async () => {
+    const { hub, d, site, pass } = await shown();
+    d.drop();
+    pass(9 * MINUTE);
+    d.connect();
+    await until(() => d.engine.syncs('test') && d.engine.syncs('other'), 'both kinds synced again');
+    d.drop();
+    pass(9 * MINUTE);
+    expect(site()).toEqual([SITE, SITE]);
+    hub.sites = [];
+    d.connect();
+    d.drop();
+    expect(site()).toEqual([null, null]);
+  });
+
+  it('ends at once where the hub no longer names it, under another enrollment, and for a machine its org no longer lists', async () => {
+    const { hub, d, site } = await shown();
+    hub.sites = [];
+    d.connect();
+    expect(site()).toEqual([null, null]);
+
+    const again = await shown();
+    again.d.drop();
+    expect(again.site()).toEqual([SITE, SITE]);
+    const { enrollment } = again.d.state.current;
+    again.d.state.current.setEnrollment({ ...enrollment!, credentials: { clientId: 'another', clientSecret: 'word' } });
+    expect(again.site()).toEqual([null, null]);
+
+    const removed = await shown();
+    const listed = removed.d.state.current.enrollment!;
+    removed.d.state.current.setEnrollment({ ...listed, state: 'hub-confirmed' });
+    expect(removed.site()).toEqual([null, null]);
+  });
+});
+
 describe('what is kept across a restart', () => {
   it('a store-synced.json out of shape is nothing held: the next start reads', async () => {
     const { hub, kind, start, stateDir } = await world();
