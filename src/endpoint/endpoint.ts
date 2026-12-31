@@ -406,7 +406,7 @@ export class Endpoint implements EndpointModule {
   readonly #closed: ClosedQuestionKind | null;
   /** The `message` kind, where `mawsd` gave it (H5, MS2); else null. */
   readonly #message: MessageKind | null;
-  /** The `inbox` kind, where `mawsd` gave it; else null. */
+  /** The `inbox` kind, and with it the files sent from its messages, where `mawsd` gave it; else null. */
   readonly #inbox: InboxKind | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
@@ -577,7 +577,20 @@ export class Endpoint implements EndpointModule {
             log,
           });
     const inbox = options.inbox;
-    this.#inbox = inbox === undefined ? null : new InboxKind({ ...inbox, machineOwners: () => this.#ownersRead(), now: this.deps.now, log });
+    this.#inbox =
+      inbox === undefined
+        ? null
+        : new InboxKind({
+            ...inbox,
+            machineOwners: () => this.#ownersRead(),
+            filesPlace: () => {
+              const state = this.#state;
+              const of = state?.refusing === null ? state.storeOf() : null;
+              return of === null ? null : { dir: state!.messageFilesDir(), of: JSON.stringify([of.org, of.hub, of.recoveryPub, of.ref]) };
+            },
+            now: this.deps.now,
+            log,
+          });
     const kinds = [
       ...(options.store?.kinds ?? []),
       ...(fleet === undefined ? [] : fleetKinds(this.#fleet)),
@@ -585,7 +598,7 @@ export class Endpoint implements EndpointModule {
       ...(this.#question === null ? [] : [this.#question.kind]),
       ...(this.#closed === null ? [] : [this.#closed.kind]),
       ...(this.#message === null ? [] : [this.#message.kind]),
-      ...(this.#inbox === null ? [] : [this.#inbox.kind]),
+      ...(this.#inbox === null ? [] : [this.#inbox.kind, this.#inbox.files.kind]),
     ];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
@@ -1666,6 +1679,7 @@ export class Endpoint implements EndpointModule {
         this.#fleet?.enrollmentChanged();
         this.#tasks?.enrollmentChanged();
         this.#message?.enrollmentChanged(); // H5: the journal held is the enrollment before's
+        this.#inbox?.files.enrollmentChanged(); // and the files sent from messages
         void this.hub.stop();
         this.hub.reset();
         this.links.hub = { connected: false };
@@ -1718,6 +1732,7 @@ export class Endpoint implements EndpointModule {
     this.#fleet?.enrollmentChanged();
     this.#tasks?.enrollmentChanged();
     this.#message?.enrollmentChanged(); // H5: the journal was destroyed with the enrollment (M2)
+    this.#inbox?.files.enrollmentChanged(); // and the files sent from messages
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;

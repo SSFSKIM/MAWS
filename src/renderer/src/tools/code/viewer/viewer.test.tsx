@@ -1249,6 +1249,66 @@ describe('a file outside the folders on another machine (U6f)', () => {
     await waitFor(() => expect(shown(path)).toMatchObject({ status: 'ready', editable: true }));
     await waitFor(() => expect(view().state.facet(EditorView.editable)).toBe(true));
   };
+  it.each(['watch', 'click'])('retries a cut Load more from the beginning so it cannot append to an old head (%s)', async (by) => {
+    const path = '/r/big.log';
+    const main = disk({ [path]: 'one\n' });
+    const part = (content: string, offset: number) => ok({ encoding: 'utf8', mime: 'text/plain', bytes: CODE_CAP + 1, offset, length: content.length, content, truncated: true, hash: null, utf8: null });
+    main.answers.by = (name) => name === 'files.read' ? part('one\n', 0) : null;
+    show(path);
+    await waitFor(() => expect(codeText()).toBe('one'));
+    const gate = main.hold('files.read');
+    main.answers.by = (name) => name === 'files.read' ? fail('studio is not reachable', 'host_unavailable') : null;
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(reads(main)).toHaveLength(2));
+    act(() => rosterSays(T, { state: 'down' }));
+    await act(async () => gate.release());
+    expect(codeText()).toBe('one');
+    main.answers.by = (name, input) => name !== 'files.read' ? null : input.offset === 0 ? part('new\n', 0) : part(input.offset === 4 ? 'two\n' : '', Number(input.offset));
+    act(() => rosterSays(T, { state: 'up', generation: 2 }));
+    if (by === 'click') fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    else act(() => main.emit('files.changed', { appSessionId: THERE as AppSessionId, path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    await waitFor(() => expect(codeText()).toBe('newtwo'));
+  });
+
+  it('retries a named file even when the link comes back inside the grace and the roster stays up', async () => {
+    const main = disk({ [OUT]: 'first\n' }, { names: [OUT] });
+    show();
+    await editable();
+    const gate = main.hold('files.read');
+    main.answers.by = (name) => name === 'files.read' ? fail('studio is not reachable', 'host_unavailable') : null;
+    act(() => useViewer.getState().revisit(tab(OUT).id));
+    await waitFor(() => expect(reads(main)).toHaveLength(2));
+    await act(async () => gate.release());
+    expect(codeText()).toBe('first');
+    main.answers.by = () => null;
+    main.files[OUT] = 'new\n';
+    await waitFor(() => expect(codeText()).toBe('new'), { timeout: 5000 });
+  });
+
+  it('keeps a PDF and its token across a cut during the new preview, and replaces it on return', async () => {
+    const path = '/r/ledger.pdf';
+    const main = disk({ [path]: '%PDF-1.4 first\n' });
+    show(path);
+    await waitFor(() => expect(shown(path).frame?.status).toBe('ready'));
+    const frame = document.querySelector('iframe');
+    const gate = main.hold('layout.frameFile');
+    main.files[path] = '%PDF-1.4 rewritten\n';
+    main.answers.by = (name) => name === 'layout.frameFile' ? fail('studio is not reachable', 'host_unavailable') : null;
+    const changed = () => act(() => main.emit('files.changed', { appSessionId: THERE as AppSessionId, path, kind: 'changed' }, OTHER_MACHINE));
+    changed();
+    await waitFor(() => expect(main.callsOf('layout.frameFile')).toHaveLength(2));
+    act(() => rosterSays(T, { state: 'down' }));
+    await act(async () => gate.release());
+    expect(shown(path).frame).toMatchObject({ status: 'ready', token: main.issued[0] });
+    expect(main.released()).toEqual([]);
+    expect(document.querySelector('iframe')).toBe(frame);
+    main.answers.by = () => null;
+    act(() => rosterSays(T, { state: 'up', generation: 2 }));
+    changed();
+    await waitFor(() => expect(main.released()).toEqual([main.issued[0]]));
+    expect(shown(path).frame).toMatchObject({ status: 'ready', token: main.issued[1] });
+  });
+
   const protectedThere = 'This file is in a folder macOS protects on studio. Opening it may show a privacy prompt on studio’s own screen.';
   const protectedThrough = 'This path goes through a link into another folder macOS protects on studio. Choose the file with Open File… to open it.';
   // studio's answer to a read inside a private folder that did not carry `open`, as main's adapter words it
@@ -1923,6 +1983,33 @@ describe('the notice of a file that cannot be read (U6b-4b)', () => {
     expect(reads(main, CODE)).toHaveLength(before + 1);
     expect(shown(CODE)).toMatchObject({ status: 'ready', error: null, failure: null, retrying: false, pending: 0 });
     expect(block()).toBeNull();
+  });
+
+  it('keeps a File artifact’s drawn first page when the next loses the link, then completes it without a session watch', async () => {
+    const artifactId = '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b';
+    const tabId = `artifact:${artifactId}:3`;
+    overRl2(T);
+    recordArtifactMachine(artifactId, OTHER_MACHINE, TEST_MACHINE);
+    const pending = deferred<ReturnType<typeof fail>>();
+    const page = (content: string, offset: number, truncated: boolean) => ok({ encoding: 'utf8', content, bytes: 8, offset, length: content.length, truncated, mime: 'text/plain', hash: null, utf8: null });
+    let back = false;
+    installFakeMain((name, input) => {
+      if (name !== 'library.read') return fail(`unexpected ${name}`);
+      if (back) return page('one\ntwo\n', 0, false);
+      return input.offset === 0 ? page('one\n', 0, true) : pending.promise;
+    });
+    try {
+      render(<FileBody tabId={tabId} appSessionId={null} path="/r/notes.txt" readOnly artifactView artifact={{ artifactId, machine: OTHER_MACHINE, revision: 3 }} />);
+      await waitFor(() => expect(codeText()).toBe('one'));
+      act(() => rosterSays(T, { state: 'down' }));
+      await act(async () => pending.resolve(unreachable()));
+      expect(codeText()).toBe('one');
+      back = true;
+      act(() => rosterSays(T, { state: 'up', generation: 2 }));
+      await waitFor(() => expect(codeText()).toBe('onetwo'));
+    } finally {
+      resetArtifactMachines();
+    }
   });
 
   // The branch review: a File artifact of another machine, read by the artifact alone (its session not in the window),

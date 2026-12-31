@@ -35,13 +35,16 @@ const MOVED = ['grants.json', 'enrollment.json', 'org.json', 'legacy.json', 'lis
  */
 export const MESSAGES = 'messages';
 
+/** The copies of the files sent from the hosted Messages page (src/endpoint/inbox/files.ts), destroyed likewise. */
+export const MESSAGE_FILES = 'message-files';
+
 /**
- * Removes `dir/messages/` and everything under it where it is a private directory of its own; true where it removed
+ * Removes `dir/messages/` (or `name`) and everything under it where it is a private directory of its own; true where it removed
  * one. Where it is absent it makes nothing; where it is a link, another uid's or more open than 0700 it is left as it is
  * and the reason thrown as a PrivatePathError, so nothing is followed. A link under it is removed, never followed.
  */
-export function removeMessagesDirectory(dir: string, uid?: number): boolean {
-  const path = join(dir, MESSAGES);
+export function removeMessagesDirectory(dir: string, uid?: number, name = MESSAGES): boolean {
+  const path = join(dir, name);
   if (fs.lstatSync(path, { throwIfNoEntry: false }) === undefined) return false;
   assertPrivateDirectory(path, { uid });
   fs.rmSync(path, { recursive: true, force: true });

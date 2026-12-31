@@ -15,13 +15,14 @@ import { openTab, pageFrames } from '../frames/host';
 import type { StoreClient } from '@shared/store-client/client';
 import type { LiveCopy } from '@shared/store-client/copy';
 import type { Pressing } from '@shared/store-client/press';
+import { createHostedFiles, type HostedFiles } from './messages/files';
 import { createHostedMessages, type HostedDeps, type HostedMessages } from './messages/store';
 import type { DraftStore } from '../drafts';
 import { changedAnswers, commentOf, keptAnswer, keptComment, withAnswer } from './kept';
 import { storeBoardHost, storeSheetHost } from './hosts/surface';
 
 export type PlacesDeps = {
-  copy: HostedDeps['copy'] & Pick<LiveCopy, 'bytesUrl' | 'ask'>;
+  copy: HostedDeps['copy'] & Pick<LiveCopy, 'bytesUrl' | 'fate'>;
   acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
   client: Pick<StoreClient, 'fileBytes'>;
   /** The frame host's origin (`SiteInfo.frames`); its frames are made at the first a card asks for. */
@@ -45,9 +46,12 @@ export class PlacesState {
 
   /** Every Mac's messages; it empties itself when the copy stops. */
   readonly messages: HostedMessages;
+  /** The files those messages link; it holds nothing. */
+  readonly files: HostedFiles;
 
   constructor(private readonly deps: PlacesDeps) {
     this.messages = createHostedMessages(deps);
+    this.files = createHostedFiles(deps);
     for (const [id, kept] of deps.drafts?.kept('answer', keptAnswer) ?? []) {
       const [machine = '', session = '', question = ''] = id.split('\n');
       this.#sheets.set(sheetKey(machine, session), withAnswer(this.#sheets.get(sheetKey(machine, session)), question, kept));

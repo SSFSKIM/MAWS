@@ -14,7 +14,7 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 - [x] (2026-12-31) Phase 1: links, and tasks whole. Built with what the architectural review of this document changed in sections 1 and 2; the pull request holds its checks. Acceptance 1 and 2 against a real hub and a deployed site wait for the deploy section 5 names.
 - [x] (2026-12-31) Phase 2: questions whole. The closed questions' kind on the Mac, and on the site previous questions, recordings, the outline, the session's name, scaled pictures, drafts over a reload and the tab's count.
 - [x] (2026-12-31) The architectural review and the owner's two answers folded in: closed questions are a kind of their own, kept 14 days; a message's file goes when it is opened.
-- [ ] Phase 3: a message's files.
+- [x] (2026-12-31) Phase 3: a message's files. The records are a kind of their own, `message-file` (`src/shared/inbox-store/file.ts`), which a Mac that knows the act lists and an older one does not; the press stays `inbox`'s. The pull request holds its checks; a real Mac against a deployed site waits for the deploy section 5 names.
 
 ## 1. The links [binding]
 

@@ -33,6 +33,7 @@ import type { LiveCopy } from './copy';
 export type PressAct = {
   machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: Hex64[];
   tried?: true; // H8: its lines were tried over the Mac's link before; no part of what is signed
+  until?: AbortSignal; // nobody waits for it once this ends: it is not sent after, and where it was, is told as unknown at once, for whoever made it to cancel; no part of what is signed
 };
 
 /** A press whose arrival is not known: sent within its minute without an answer, and not found by its key after it.
@@ -79,6 +80,7 @@ export type Pressing = {
 
 /** A press asked of a session that has ended: nothing was sent. */
 const SIGNED_OUT = 'Signed out: nothing was sent.';
+const LET_GO = 'Nobody waits for it any more: nothing was sent.';
 /** A task's line its machine would not read as a press: a fault of the surface that made it, told as not sent. */
 const NOT_A_PRESS = 'The act does not say what it was pressed on: nothing was sent.';
 
@@ -134,7 +136,7 @@ export function pressing(deps: PressDeps): Pressing {
       const press = await signPress(unsigned, session.key, session.certified ?? undefined);
       await deps.before?.(press.key, act);
       const text = JSON.stringify({ v: 1, press });
-      const until = Date.parse(press.signed) + STORE_CLOCK_MS;
+      const inTime = Date.parse(press.signed) + STORE_CLOCK_MS;
       const done = { key: press.key };
       /** A send went unanswered: the press may stand at the hub from then on. */
       let unanswered = false;
@@ -179,24 +181,34 @@ export function pressing(deps: PressDeps): Pressing {
 
       // Signed while the session may have ended: nothing has left yet.
       if (!live()) throw new StoreUnreachable(SIGNED_OUT);
-      try {
-        for (;;) {
-          if (await send()) return done;
-          if (now() + RESEND_MS > until) break;
-          await wait(RESEND_MS);
-          // A tab suspended in the wait sends nothing past its minute; a session that ended meanwhile, nothing more.
-          if (now() > until) break;
+      if (act.until?.aborted) throw new Error(LET_GO);
+      const sending = async (): Promise<{ key: string }> => {
+        try {
+          for (;;) {
+            if (await send()) return done;
+            if (now() + RESEND_MS > inTime) break;
+            await wait(RESEND_MS);
+            if (act.until?.aborted) throw unknown();
+            // A tab suspended in the wait sends nothing past its minute; a session that ended meanwhile, nothing more.
+            if (now() > inTime) break;
+            if (!live()) throw unknown();
+          }
+          // Past the minute the hub takes a press in, by the page's clock.
+          if (now() <= inTime) await wait(inTime - now() + 1);
           if (!live()) throw unknown();
+          if (await found()) return done;
+        } catch (error) {
+          // Refused only where nothing of it can have arrived: no send before went unanswered.
+          if (error instanceof PressUnknown || !unanswered) throw error;
         }
-        // Past the minute the hub takes a press in, by the page's clock.
-        if (now() <= until) await wait(until - now() + 1);
-        if (!live()) throw unknown();
-        if (await found()) return done;
-      } catch (error) {
-        // Refused only where nothing of it can have arrived: no send before went unanswered.
-        if (error instanceof PressUnknown || !unanswered) throw error;
-      }
-      throw unknown();
+        throw unknown();
+      };
+      const until = act.until;
+      if (until === undefined) return sending();
+      return new Promise((resolve, reject) => {
+        until.addEventListener('abort', () => reject(unknown()), { once: true });
+        sending().then(resolve, reject);
+      });
     },
 
     async cancelPress(machine, key) {
@@ -232,7 +244,7 @@ export function pressing(deps: PressDeps): Pressing {
         pressed = await acts.pressAct(act);
       } catch (error) {
         if (!(error instanceof PressUnknown)) return { sent: 'no', message: refusalWords(error) };
-        if (live()) unknown.set(error.key, error.retry);
+        if (live() && act.until?.aborted !== true) unknown.set(error.key, error.retry);
         sent(error.key, 'unknown');
         return { sent: 'unknown', press: error.key };
       }

@@ -60,7 +60,7 @@ import { FolderStanding } from '../../../panel/FolderStanding';
 import { useUnstartedFolder } from '../../../panel/unstarted-folder';
 import { PLACE } from '../../../sessions/folder-words'; // RW9 F2
 import { useGit } from '../../../stores/git';
-import { useMachines } from '../../../stores/machines';
+import { useMachines, whenLinkReturns } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
 import { useLayout } from '../../../stores/layout';
 import { paramsHoldFile } from '../../../stores/layout-model';
@@ -460,6 +460,10 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   useEffect(() => {
     if (!offline && onScreen && useFiles.getState().listing(appSessionId, null)?.status === 'error') useFiles.getState().list(appSessionId, null);
   }, [appSessionId, offline, onScreen]);
+  // A session's roots have no watch to invalidate on reconnect. An interrupted refresh still has rows.
+  useEffect(() => {
+    if (onScreen && roots?.status === 'ok' && roots.interrupted) return whenLinkReturns(place.machine, () => useFiles.getState().list(appSessionId, null));
+  }, [appSessionId, onScreen, place.machine, roots]);
   // Watches follow the expanded directories that are shown: one under a collapsed parent keeps its expansion in memory
   // but is not watched (nor listed) while hidden. Declared before the listing effect, so a first listing waits for its
   // watch.

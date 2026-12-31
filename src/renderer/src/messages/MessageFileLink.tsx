@@ -3,6 +3,9 @@
 // Markdown file drawn, any other at the line the link names), and for any other kind the same reader's Download. Nothing is
 // asked for before the press, and each press asks anew. The surface says how a file is had (`MessageFiles`); where it says
 // nothing, the message draws the link as its plain name.
+//
+// A surface that waits on another Mac for the file (the hosted page) gives `waiting`: the reader then stands from the
+// press on, saying what is waited for, and closing it lets the asking go.
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { formatDayTime } from '@shared/app/date-format';
 import { isAttachedKind } from '@shared/attached-files/linked';
@@ -11,8 +14,13 @@ import { CopyReader, FullSizeDialog, FullSizeHeld, type CopyReaderState } from '
 import { COPY_SHOWN_MAX, CopyText } from '../task-board/LinkedCopy';
 import { MESSAGE_FILE as W } from './copy';
 
-/** Asks the surface for the file at `path`, which the message standing here links. */
-export const MessageFiles = createContext<((path: string) => Promise<MessageFile>) | null>(null);
+/** A file the surface had. `url`: a picture's or a video's bytes. `text` and `save`: a surface's own way to the rest, where its address is not to be fetched or opened. */
+type HadFile = Omit<Extract<MessageFile, { ok: true }>, 'url'> & { url: string; text?(): Promise<string>; save?(): Promise<void> };
+/** `said`: the surface's own words for why there is none. */
+export type OpenedFile = HadFile | (Extract<MessageFile, { ok: false }> & { said?: string });
+/** Asks the surface for the file at `path`, which the message standing here links; `signal` ends once nobody waits for it. */
+export interface MessageFileOpener { open(path: string, signal: AbortSignal): Promise<OpenedFile>; waiting?: string }
+export const MessageFiles = createContext<MessageFileOpener | null>(null);
 
 export interface MessageFileLinkProps {
   path: string; // as a press on the link reads it: decoded, its line taken off
@@ -20,20 +28,23 @@ export interface MessageFileLinkProps {
   children?: ReactNode;
 }
 
-type Shown = { state: CopyReaderState; why?: 'gone' | 'folder'; file: Extract<MessageFile, { ok: true }> | null; text: string };
+type Shown = { state: CopyReaderState; said?: string; file: HadFile | null; text: string };
+const FAILED: Shown = { state: 'failed', file: null, text: '' };
 
 /** How a link to a file reads in a message, wherever a press opens it. */
 export const FILE_LINK = 'cursor-pointer rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2 aria-busy:cursor-progress';
 
-async function had(answer: MessageFile): Promise<Shown> {
-  if (!answer.ok) return { state: answer.why === 'failed' ? 'failed' : 'gone', ...(answer.why !== 'failed' && { why: answer.why }), file: null, text: '' };
+async function had(answer: OpenedFile): Promise<Shown> {
+  if (!answer.ok) return { state: answer.why === 'failed' ? 'failed' : 'gone', said: answer.said ?? (answer.why === 'folder' ? W.folder : undefined), file: null, text: '' };
   if (answer.kind !== 'text/plain') return { state: 'unshown', file: answer, text: '' };
   if (answer.bytes > COPY_SHOWN_MAX) return { state: 'too-long', file: answer, text: '' };
+  if (answer.text !== undefined) return { state: 'text', file: answer, text: await answer.text() };
   const response = await fetch(answer.url, { credentials: 'omit', cache: 'no-store' });
-  return response.ok ? { state: 'text', file: answer, text: await response.text() } : { state: 'failed', file: null, text: '' };
+  return response.ok ? { state: 'text', file: answer, text: await response.text() } : FAILED;
 }
 
-function save({ url, name }: { url: string; name: string }): void {
+async function save({ url, name, save: own }: HadFile): Promise<void> {
+  if (own !== undefined) return own();
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = name;
@@ -41,25 +52,32 @@ function save({ url, name }: { url: string; name: string }): void {
 }
 
 /** A path within the session's own folder says no place to a surface that holds no session: it stays a plain name. */
-export const MessageFileLink = (props: MessageFileLinkProps) => (/^~?\//.test(props.path) ? <OpenedFile {...props} /> : <span data-message-file-link="">{props.children}</span>);
+export const MessageFileLink = (props: MessageFileLinkProps) => (/^~?\//.test(props.path) ? <FileOpening {...props} /> : <span data-message-file-link="">{props.children}</span>);
 
-function OpenedFile({ path, line, children }: MessageFileLinkProps) {
-  const open = useContext(MessageFiles);
+function FileOpening({ path, line, children }: MessageFileLinkProps) {
+  const files = useContext(MessageFiles);
   const [shown, setShown] = useState<Shown | null>(null); // kept once closed, so the dialog closes into the link it opened from
   const [standing, setStanding] = useState(false);
   const [asking, setAsking] = useState(false);
-  const latest = useRef(0);
-  useEffect(() => () => void (latest.current += 1), []);
+  const out = useRef<AbortController | null>(null); // the asking still out
+  useEffect(() => () => out.current?.abort(), []);
 
   const press = () => {
-    if (open === null) return;
-    const asked = (latest.current += 1);
+    if (files === null) return;
+    out.current?.abort();
+    const asked = (out.current = new AbortController());
     setAsking(true);
-    open(path)
+    if (files.waiting !== undefined) {
+      setShown({ state: 'loading', file: null, text: '' });
+      setStanding(true);
+    }
+    files
+      .open(path, asked.signal)
       .then(had)
-      .catch((): Shown => ({ state: 'failed', file: null, text: '' }))
+      .catch(() => FAILED)
       .then((next) => {
-        if (asked !== latest.current) return;
+        if (asked.signal.aborted) return;
+        out.current = null;
         setAsking(false);
         setShown(next);
         setStanding(true);
@@ -73,7 +91,11 @@ function OpenedFile({ path, line, children }: MessageFileLinkProps) {
     press();
   };
   const onOpenChange = (next: boolean) => {
-    if (!next) setStanding(false);
+    if (next) return;
+    setStanding(false);
+    out.current?.abort();
+    out.current = null;
+    setAsking(false);
   };
   const trigger = (
     <button type="button" data-message-file={path} title={W.open(path)} aria-busy={asking || undefined} onClick={onClick} className={FILE_LINK}>
@@ -97,8 +119,8 @@ function OpenedFile({ path, line, children }: MessageFileLinkProps) {
       name={file?.name ?? (path.split('/').at(-1) || path)}
       about={file === null ? path : `${W.size(file.bytes)} · ${changed}`}
       state={shown.state}
-      words={shown.why === 'folder' ? { ...W, gone: W.folder } : W}
-      onSave={file === null ? undefined : () => save(file)}
+      words={{ ...W, loading: files?.waiting ?? W.loading, ...(shown.said !== undefined && { gone: shown.said, failed: shown.said }) }}
+      onSave={file === null ? undefined : () => void save(file).catch(() => setShown(FAILED))}
       trigger={trigger}
       open={standing}
       onOpenChange={onOpenChange}

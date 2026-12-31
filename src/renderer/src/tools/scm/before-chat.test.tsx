@@ -22,7 +22,7 @@ import { useSetup } from '../../sessions/store';
 import { useGit } from '../../stores/git';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { fail, installFakeMain, ok } from '../../test-support/code';
+import { deferred, fail, installFakeMain, ok } from '../../test-support/code';
 import { leaveRl2, STUDIO } from '../../test-support/code-disk';
 import { A, resetPanelStores, TestHost } from '../../test-support/panel';
 import { branchCommitsOf, statusOf } from '../../test-support/scm';
@@ -37,10 +37,16 @@ import { SCM_COPY } from './copy';
 import { registerScmTool, SCM_TOOL_ID } from './index';
 
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+const canvas = HTMLCanvasElement.prototype.getContext;
 beforeAll(() => {
+  // As in Review’s own tests, let the diff measure its text in happy-dom.
+  HTMLCanvasElement.prototype.getContext = (() => ({ font: '', measureText: (text: string) => ({ width: text.length * 7 }) })) as never;
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-files-scroller') ? 600 : 0; } });
 });
-afterAll(() => Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight));
+afterAll(() => {
+  HTMLCanvasElement.prototype.getContext = canvas;
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
+});
 
 const TARGET: SpawnTarget = { machine: OTHER_MACHINE, name: 'studio', checkout: '/r/app', key: null, label: 'app' };
 const CHANGED = { path: 'app/a.txt', oldPath: null, index: '.', worktree: 'M', untracked: false } as const;
@@ -54,6 +60,7 @@ function studio() {
     refuse: null as string | null,
     status: statusOf({ repoRoot: '/r', gitDir: '/r/.git', commonDir: '/r/.git', branch: 'studio-branch', files: [CHANGED] }) as GitStatus,
     line: 'two',
+    delay: null as Promise<ReturnType<typeof fail>> | null,
     branch: branchCommitsOf({ all: 3, notPushed: 1 }),
   };
   return Object.assign(said, {
@@ -67,8 +74,8 @@ function studio() {
       if (name === 'folder.git.watch') return ok({ status: 'watching', id: 'id-app', value: { ...said.status, checkedAt: new Date().toISOString() } });
       if (name === 'folder.git.branchCommits') return ok({ status: 'read', value: said.branch });
       const diff = { patch: patchOf(said.line), files: [DIFF] };
-      if (name === 'folder.git.diff') return ok({ status: 'read', value: diff });
-      if (name === 'folder.git.changesSince') return ok({ status: 'read', value: { ...diff, untracked: [] } });
+      if (name === 'folder.git.diff') return said.delay ?? ok({ status: 'read', value: diff });
+      if (name === 'folder.git.changesSince') return said.delay ?? ok({ status: 'read', value: { ...diff, untracked: [] } });
       if (name === 'folder.git.commitDiff') return ok({ status: 'read', value: { ...diff, commit: { sha: String(input.commit), shortSha: String(input.commit).slice(0, 7), author: 'Ada', authoredAt: '2026-10-06T10:00:00.000Z', subject: 'A commit there', parents: [] }, onHead: true } });
       return fail(`unexpected ${name}`);
     },
@@ -232,6 +239,27 @@ describe('Source control of a folder before its chat', () => {
     await waitFor(() => expect(standing()).toContain(SESSION_STANDING.tooOld('Source control', 'studio')));
     expect(main.calls.filter((c) => c.name.startsWith('folder.git.'))).toEqual([]);
   });
+});
+
+it.each([SCM_TOOL_ID, 'review'])('keeps the last diff in %s when its refresh loses the link', async (tool) => {
+  open(tool);
+  const row = () => document.querySelector(tool === SCM_TOOL_ID ? '[data-scm-uncommitted]' : '[data-review-file="app/a.txt"] [data-review-file-header]');
+  await waitFor(() => expect(row()?.textContent).toContain(tool === SCM_TOOL_ID ? '+1' : 'a.txt'));
+  const shown = row()!.textContent;
+  const next = deferred<ReturnType<typeof fail>>();
+  there.delay = next.promise;
+  const command = tool === SCM_TOOL_ID ? 'folder.git.diff' : 'folder.git.changesSince';
+  const before = main.callsOf(command).length;
+  told({ ...there.status, checkedAt: new Date().toISOString() }, 'worktree');
+  await waitFor(() => expect(main.callsOf(command).length).toBeGreaterThan(before));
+  act(() => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { state: 'down', capabilities: undefined })]));
+  await act(async () => next.resolve(fail('studio is not reachable', 'host_unavailable')));
+  expect(row()?.textContent).toBe(shown);
+  there.delay = null;
+  const asked = main.callsOf(command).length;
+  act(() => roster([FOLDERS_CAPABILITY, FOLDER_GIT_CAPABILITY, 'rl2.git-reads']));
+  told(null, 'initial');
+  await waitFor(() => expect(main.callsOf(command).length).toBeGreaterThan(asked));
 });
 
 describe('Review of a folder before its chat', () => {

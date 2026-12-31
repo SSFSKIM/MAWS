@@ -37,7 +37,7 @@ describe('dispatch over an RL2 link', () => {
   it('maps each refusal (§F)', async () => {
     const mapped = async (code: string) => (await dispatchOverLink(link({ ok: false, error: { code, message: 'm' } }), STATUS, { appSessionId: 'a' })) as { ok: false; error: unknown };
     expect((await mapped('offline')).error).toMatchObject({ code: 'host_unavailable' });
-    expect((await mapped('unavailable')).error).toMatchObject({ code: 'host_unavailable' });
+    expect((await mapped('unavailable')).error).toMatchObject({ code: 'host_unavailable', issues: { answered: true } });
     expect((await mapped('timeout')).error).toMatchObject({ code: 'timeout' });
     expect((await mapped('invalid_input')).error).toMatchObject({ code: 'invalid_input' });
     expect((await mapped('grade')).error).toEqual({ code: 'internal', message: 'session.status: refused grade by machine mini', issues: { refusal: 'grade' } });

@@ -5,6 +5,7 @@
 // the pins import what Playwright's own transform cannot load.
 import { createHash } from 'node:crypto';
 import type { Hex64, PressAnswer, SignedOrgState, SigningKey, StoreRecord, StoreStatus } from 'org-protocol';
+import { FILE_KEPT_MS, MESSAGE_FILE_KIND, type FileReceipt, type MessageFileBody } from '@shared/inbox-store/file';
 import { INBOX_KEPT_MS, INBOX_KIND, type InboxHead, type InboxMessage, type InboxText } from '@shared/inbox-store/records';
 import type { SheetModel } from '@shared/sheet/model';
 import { CLOSED_KIND, closedRecord } from '@shared/sheet/closed-store';
@@ -90,6 +91,10 @@ export type Scripted = {
   closed(answers: ClosedAnswer[]): Promise<void>;
   /** One whole sync of the machine's Messages page (the kind `inbox`), oldest first. */
   inbox(messages: ScriptedMessage[]): Promise<void>;
+  /** One whole sync of the files the machine sent from its messages: none, and its messages' links open. */
+  files(sent: { press: string; name: string; kind: MessageFileBody['kind']; bytes: Buffer }[]): Promise<void>;
+  /** The machine takes the one `file` press handed to it, says that it sends the file, and sends it. */
+  sendFile(file: { name: string; kind: MessageFileBody['kind']; bytes: Buffer }): Promise<{ message: string; path: string }>;
   /** The presses the hub hands the machine: each one handed from then on. */
   handed(): Promise<Array<{ press: { key: string; kind: string; record: string | null; lines: Array<{ key: string; act?: string; [field: string]: unknown }>; bytes: string[] } }>>;
   answer(answers: PressAnswer[]): Promise<void>;
@@ -111,7 +116,7 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
     async machine(name) {
       const m = await StoreMachine.listed(org, name);
       await m.ready();
-      return {
+      const scripted: Scripted = {
         ref: m.ref,
         name,
         async tasks(tasks, set, waits, links = new Map()) {
@@ -120,6 +125,26 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
         },
         async inbox(messages) {
           await m.sync(INBOX_KIND, inboxRecords(messages), new Map(), { status: status(null) });
+        },
+        async files(sent) {
+          const hashed = sent.map((file) => ({ ...file, sha256: createHash('sha256').update(file.bytes).digest('hex') }));
+          const records = hashed.map(({ press, name, kind, bytes, sha256 }) =>
+            wholeRecord(MESSAGE_FILE_KIND, `file/${press}`, { v: 1, name, kind, bytes: bytes.length, changedAt: '2026-12-30T10:00:00.000Z' } satisfies MessageFileBody, { lapses: new Date(Date.now() + FILE_KEPT_MS).toISOString(), bytes: [{ sha256, size: bytes.length, type: kind }] }));
+          await m.sync(MESSAGE_FILE_KIND, records, new Map(hashed.map(({ sha256, bytes }) => [sha256, bytes])), { status: status(null) });
+        },
+        async sendFile(file) {
+          for (let tries = 0; tries < 60; tries += 1) {
+            const asked = (await scripted.handed()).map(({ press }) => press).find(({ lines }) => lines[0]!.act === 'file');
+            if (asked === undefined) {
+              await new Promise((resolve) => setTimeout(resolve, 250));
+              continue;
+            }
+            const { key, message, path } = asked.lines[0]!;
+            await scripted.answer([{ v: 1, key: asked.key, at: new Date().toISOString(), part: 'receipt', receipt: { v: 1, key, act: 'file', record: `file/${asked.key}` } satisfies FileReceipt }]);
+            await scripted.files([{ press: asked.key, ...file }]);
+            return { message: message as string, path: path as string };
+          }
+          throw new Error('no press asked for a file');
         },
         async sheets(sheets, waits) {
           const held = new Map(sheets.flatMap(({ files = [] }) => files.map((bytes) => [hashOf(bytes), bytes] as const)));
@@ -165,6 +190,7 @@ export async function scriptedOrg(hub: LocalHub, keys: AdminKeys): Promise<{ mac
         },
         close: () => m.close(),
       };
+      return scripted;
     },
   };
 }

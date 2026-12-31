@@ -25,7 +25,7 @@ import { useSessions } from '../../../stores/sessions';
 import { useLayout } from '../../../stores/layout'; // UX wave U6b-4b
 import { allTabs } from '../../../stores/layout-model';
 import { EMPTY_STRIP, LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { deferred, installFakeMain, ok } from '../../../test-support/code';
+import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
 import { registerCommentComposer, type CommentContext } from '../../code/anchor/anchor';
 import { useViewer } from '../../code/viewer/viewer-store';
 import { byteViewer, type ByteViewerState } from './ByteViewer';
@@ -57,6 +57,7 @@ let row: LibraryRow;
 let versions: ArtifactVersion[];
 let names: Record<number, string>; // the stored file's name by revision
 let main: ReturnType<typeof installFakeMain>;
+let contentAnswer: Promise<ReturnType<typeof ok>> | null = null;
 let versionsAnswer: (() => Promise<ReturnType<typeof ok>>) | null; // fix wave 1: a read answered when the case says
 let connectorMain: ((name: string, input: Record<string, unknown>) => ReturnType<typeof ok> | null) | null = null; // P3-H H4
 const offs: (() => void)[] = [];
@@ -107,6 +108,7 @@ beforeEach(() => {
     if (name === 'library.get') return ok({ row });
     if (name === 'artifacts.versions') return versionsAnswer ? versionsAnswer() : ok({ versions });
     if (name === 'library.content') {
+      if (contentAnswer) return contentAnswer;
       const revision = (input.revision as number | undefined) ?? 9;
       return ok({ revision, kind: row.kind, name: names[revision], path: `/store/${revision}/${names[revision]}` });
     }
@@ -219,6 +221,50 @@ describe('the HTML viewer', () => {
     act(() => header().exports!.find((e) => e.label === 'PDF')!.onSelect());
     await waitFor(() => expect(main.callsOf('artifacts.export')).toHaveLength(2));
     expect(main.callsOf('artifacts.export')[1]).toEqual({ artifactId: ID, format: 'pdf', ownFile: true }); // P4 (W1, L302): a file of its own
+  });
+
+  it('pinning the remote page already on screen keeps its frame', async () => {
+    const { state } = mount('html', { machine: OTHER_MACHINE });
+    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html', OTHER_MACHINE)));
+    const shown = frame('html');
+    act(() => void requestArtifactOpen(ID, OTHER_MACHINE, { revision: 9 }, SCOPE));
+    await waitFor(() => expect(state.view.getState().selected).toEqual({ revision: 9 }));
+    expect(frame('html')).toBe(shown);
+  });
+
+  it.each(['artifacts.versions', 'library.content'] as const)('keeps a remote page when a publish’s %s is cut and follows the publish on return', async (command) => {
+    const roster = (state: 'up' | 'down', generation: number) => act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'studio', local: false, state, since: '2026-11-01T00:00:00.000Z', generation, carrier: 'direct' }]));
+    roster('up', 1);
+    recordArtifactMachine(ID, OTHER_MACHINE, TEST_MACHINE);
+    try {
+      const { state } = mount('html', { machine: OTHER_MACHINE });
+      await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html', OTHER_MACHINE)));
+      const shown = frame('html');
+      const reread = deferred<ReturnType<typeof ok>>();
+      if (command === 'artifacts.versions') versionsAnswer = () => reread.promise;
+      else contentAnswer = reread.promise;
+      versions = [...versions, version(3, 20)];
+      names[20] = 'index.html';
+      row = { ...row, revision: 20 };
+      const before = main.callsOf(command).length;
+      await act(async () => main.emit('library.changed', { revision: 2 }, OTHER_MACHINE));
+      await waitFor(() => expect(main.callsOf(command).length).toBeGreaterThan(before));
+      roster('down', 1);
+      await act(async () => reread.resolve(fail('studio is not reachable', 'host_unavailable')));
+      expect(frame('html')).toBe(shown);
+      if (command === 'library.content') {
+        act(() => void requestArtifactOpen(ID, OTHER_MACHINE, 'latest', SCOPE, { version: 3 }));
+        expect(state.view.getState().selected).toEqual({ revision: 20 });
+      }
+      versionsAnswer = null;
+      contentAnswer = null;
+      roster('up', 2);
+      await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(20, 'index.html', OTHER_MACHINE)));
+    } finally {
+      contentAnswer = null;
+      resetArtifactMachines();
+      useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
+    }
   });
 
   // P5 O7 M5a (A10): another machine's page reads there, opens externally as a copy paged here, and Reveal is greyed

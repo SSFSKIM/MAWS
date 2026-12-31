@@ -87,13 +87,13 @@ The kind watches the service's own word of a change, and sends a list only when 
 ### 6. The page
 
 - **The local page's views, not a second drawing.** The project list, the project view and the reply desk become shared between `apps/sheet-page` and `apps/fleet-web`, over a store each gives. Fleet Web's store reads the copy: heads first, and a text record only when a message of it is drawn.
-- **V6 binds** (`apps/fleet-web/CLAUDE.md`). A message's words reach no HTML sink: a Mermaid fence and any other extension that renders to HTML is drawn as code, as FV4's G7 has it. A link to a file on a Mac is its name and leads nowhere. A web link is kept.
+- **V6 binds** (`apps/fleet-web/CLAUDE.md`). A message's words reach no HTML sink: a Mermaid fence and any other extension that renders to HTML is drawn as code, as FV4's G7 has it. A link to a file on a Mac opens the file, which that Mac sends as it is pressed (`2026-12-31-hosted-page-whole-design.md`, section 4); a Mac of an older build sends none, and there it is its name and leads nowhere. A web link is kept.
 - **Places.** `/` and `/messages` are the list, `/messages/<project>` a project. Questions and Tasks are shown only where some Mac syncs that kind. Channels, its addresses and its picker are not reachable, and Fleet's own inbox is removed.
 - A session's name is plain text: there is no MAWS here to open it.
 
 ## What it does not do
 
-No notifications, phone layout work or install prompt beyond what the site has; no images in a reply; no files a message links; no other Mac's messages in the app or on the local page; no switching on of the `task`, `question`, `message`, `session` or `channel` kinds in these landings. The `task` and `question` kinds, both built, are switched on after this unit's staging run, by the owner's words of 2026-12-27: "Ultimately, questions asked, message sent, tasks assigned from agent running on any machine should show up on centralized webpage". So the page must work with Questions and Tasks beside Messages. `message`, `session` and `channel` stay off.
+No notifications, phone layout work or install prompt beyond what the site has; no images in a reply; no other Mac's messages in the app or on the local page; no switching on of the `task`, `question`, `message`, `session` or `channel` kinds in these landings. The `task` and `question` kinds, both built, are switched on after this unit's staging run, by the owner's words of 2026-12-27: "Ultimately, questions asked, message sent, tasks assigned from agent running on any machine should show up on centralized webpage". So the page must work with Questions and Tasks beside Messages. `message`, `session` and `channel` stay off.
 
 ## Acceptance
 

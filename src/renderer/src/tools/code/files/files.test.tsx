@@ -1501,6 +1501,31 @@ describe('the Files list’s menu for a session on another machine (U6f)', () =>
     expect(main.callsOf('layout.openFile')).toEqual([]);
   });
 
+  it('keeps a session’s roots when their refresh loses the link, then asks again without a watch on the roots', async () => {
+    const pending = deferred<ReturnType<typeof answer>>();
+    let roots = ['/r'];
+    let delay = false;
+    main = installFakeMain((name, input) => {
+      if (QUIET[name]) return QUIET[name];
+      if (name !== 'files.list') return answer();
+      if (input.path === undefined) return delay ? pending.promise : answer({ root: null, path: '', entries: roots.map((root) => dir(root)), truncated: false });
+      return answer({ root: '/r', path: input.path, entries: [file('/r/a.ts')], truncated: false });
+    });
+    act(() => useLayout.getState().goTo(T));
+    render(<TestHost />);
+    act(() => void panelHost.addTool('files', { appSessionId: T }));
+    await waitFor(() => expect(item('a.ts')).toBeTruthy());
+    delay = true;
+    act(() => useFiles.getState().list(T, null));
+    act(() => rosterSays(T, { state: 'down' }));
+    await act(async () => pending.resolve(fail('studio did not answer', 'timeout')));
+    expect(item('a.ts')).toBeTruthy();
+    roots = ['/r', '/new'];
+    delay = false;
+    act(() => rosterSays(T, { state: 'up', generation: 2 }));
+    await waitFor(() => expect(item('new')).toBeTruthy());
+  });
+
   // The right sidebar's five states: a machine that is away is no failure to read, and its files come back with it
   it('says its machine is away where the folders cannot be asked for, and lists them when it is back, unasked', async () => {
     let up = false;
