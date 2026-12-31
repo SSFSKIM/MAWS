@@ -2,7 +2,7 @@
 // no step restarts a failed fixture or turns a missing wait into a timing.
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { appTrace, resumedLaunch } from '../test/support/rw/app';
+import { resumedLaunch } from '../test/support/rw/app';
 import { withCleanup } from '../test/support/rw/paired';
 import { NativeRoute } from '../test/support/rw/route';
 import { hereGround, q, type Ground } from './support/remote-folder';
@@ -57,8 +57,8 @@ async function coverage(page: Page, name: string) {
   };
 }
 
-async function folder(stage: TwoMachines, ground: Ground) {
-  const { page, producer: { cwd } } = stage;
+async function folder(stage: TwoMachines, ground: Ground, page = stage.page) {
+  const { producer: { cwd } } = stage;
   const file = join(cwd, 'notes.txt');
   const from = performance.now();
   await newChatInNoProject(page);
@@ -338,15 +338,55 @@ async function wake(stage: TwoMachines, s: Session, reason: 'stop' | 'idle') {
   expect(stage.entered(s, text)).toBe(1);
 }
 
+async function compete(stage: TwoMachines, ground: Ground, check: (stop?: boolean) => Promise<void>) {
+  const { b, page, scene } = stage;
+  const a = await folder(stage, ground);
+  await a.edit('pending on A');
+  const c = await stage.second();
+  const other = await folder(stage, ground, c.page);
+  await other.edit('saved on C');
+  const from = performance.now();
+  await other.save();
+  await expect(other.viewer).toHaveAttribute('data-dirty', 'false', within);
+  const written = 'saved on C\nfirst edit\noriginal\n';
+  expect(ground.read(a.file)).toBe(written);
+  await page.bringToFront();
+  await expect(a.viewer.locator('[data-theirs-notice]')).toHaveText('Changed on disk', within);
+  await a.save();
+  await expect(a.viewer).toHaveAttribute('data-theirs', 'merge', within);
+  mark('C save → A conflict on Save', from);
+  expect(ground.read(a.file)).toBe(written);
+  await a.viewer.getByRole('button', { name: 'Keep mine', exact: true }).click();
+  await expect(a.first).toHaveText('pending on A');
+  await painted(a.first);
+  const revoke = performance.now();
+  await scene.org.amend('Give B to another member', head => {
+    const id = 'ab'.repeat(16);
+    head.members.push({ id, email: 'new-owner@example.invalid', role: 'member', devices: [] });
+    head.machines.find(m => m.ref === b.ref)!.owners = [id];
+  });
+  await scene.orgMoved();
+  await painted(main(page).locator('[data-place-line="owners-only"]'));
+  await a.save();
+  await expect(a.viewer.getByText(/^Not saved:/)).toBeVisible(within);
+  await expect(a.first).toHaveText('pending on A');
+  expect(ground.read(a.file)).toBe(written);
+  mark('owner changed → denied save with text intact', revoke);
+  await check(true);
+  return () => expect(ground.read(a.file)).toBe(written);
+}
+
 for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier, async () => {
   test.setTimeout(600_000);
   await isolated(async (scratch, input) => withCleanup(async add => {
     const ground = hereGround(scratch);
     const other = new NativeRoute(carrier === 'relay' ? 'macos/direct/impaired' : 'macos/relay/impaired');
+    let spawned = '';
+    const attach: typeof input.attach = binding => input.attach(binding, async () => ({ engine: spawned, alias: 'reader' }));
     const stage = await TwoMachines.start(scratch, {
       name: carrier, path: `macos/${carrier}/impaired`, independentSecond: true, clientEnv: copyEnv(scratch),
       releaseCli: join(process.env.RW_SMINOS_ROOT!, 'sminos/bin/sminos'), busy: { other },
-    }, input);
+    }, { ...input, attach });
     add(() => stage.stop());
     try {
       const start = performance.now();
@@ -364,7 +404,10 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       await check();
       mark(carrier + ' relaunch → up, silence named', restart);
       await beforeChat(stage, ground);
-      const agent = await writer(stage, ground, add, process.env.RW_SMINOS_ROOT!);
+      const agent = await writer(stage, ground, add, process.env.RW_SMINOS_ROOT!, async session => {
+        spawned = session;
+        expect((await stage.producer.peer(8, 'open')).engine).toBe(session);
+      });
       const stream = await stage.appSession(0);
       const asks = await stage.terminal(1);
       const terminal = await stage.terminal(2);
@@ -379,7 +422,18 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       const recovered = await lost(stage, await stage.appSession(4), carrier, check);
       await wake(stage, await stage.appSession(5), 'stop');
       await wake(stage, await stage.appSession(6), 'idle');
+      await checkC(true);
+      const unchanged = await compete(stage, ground, recovered.again);
+      expect(await stage.running(stream)).toBe(true);
+      const signOut = performance.now();
+      await invoke(stage.page, 'org.signOut', undefined);
+      await localExchange(stage);
+      mark('sign out → local work and response', signOut);
+      expect(await stage.running(stream)).toBe(true);
+      expect(stage.reached(stream, 'launch')).toBe(1);
+      unchanged();
       recovered.audit();
+      await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
     } catch (error) {
       if (stage.a && !stage.page.isClosed()) console.log('RW_BUSY last view:', (await stage.page.locator('body').innerText()).slice(-1200));
       throw error;

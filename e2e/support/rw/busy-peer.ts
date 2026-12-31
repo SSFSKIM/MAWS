@@ -8,21 +8,14 @@ import { q, type Ground } from '../remote-folder';
 import { Machine, until, type Add } from './life-machine';
 import type { TwoMachines } from './two-machines';
 
-export async function writer(stage: TwoMachines, ground: Ground, add: Add, source: string) {
+export async function writer(stage: TwoMachines, ground: Ground, add: Add, source: string, attach: (session: string) => Promise<void>) {
   const { b, producer: { cwd, project } } = stage;
   const jobs = join(dirname(cwd), 'jobs');
   const at = (name: string) => ground.read(join(jobs, name));
   const here = await Machine.enroll(stage.scratch, stage.scene.org, 'writer', process.env.RW_PRODUCT_ROOT ?? REPO_ROOT, add);
   const policy = ['daemon', 'policy', '--ceiling', 'auto', '--peer-rpc', 'on'];
   await here.ask(policy);
-  // X2 supplies wake_engine in its private bin. Use G8's extension, with a
-  // controllable hold before a launch returns and a real inbox and bridge.
-  const bin = join(dirname(cwd), 'bin/claude');
-  const launch = '#!/bin/sh\nexport LIFE_ROOT=' + q(source) + '\nexec ' + q(join(ground.tree, 'e2e/support/rw/life-engine.py')) + ' "$@"\n';
   ground.sh(`cd ${q(cwd)}
-    test -L ${q(bin)}
-    printf %s ${q(launch)} > ${q(bin + '.new')}
-    chmod +x ${q(bin + '.new')}; mv ${q(bin + '.new')} ${q(bin)}
     HOME=${q(dirname(cwd))} SMINOS_HOME=${q(b.sminosHome)} CLAUDE_CONFIG_DIR=${q(b.claudeConfigDir)} MAWS_USER_DATA=${q(b.userData)} DAEMON_HOST=B \
       python3 -B ${q(join(source, 'sminos/skills/sminos/scripts/sminos.py'))} ${policy.join(' ')}`);
   writeFileSync(join(here.cwd, '.smns'), ground.read(join(cwd, '.smns'))!);
@@ -55,10 +48,12 @@ export async function writer(stage: TwoMachines, ground: Ground, add: Add, sourc
     const count = (message: string) => (ground.read(transcript) ?? '').split('\n').filter(line => line.includes(message) && JSON.parse(line).type === 'user').length;
     await until('the spawn reached the requested process', () => count('Check the new report.') === 1);
     mark('peer spawn → inbox and entry', from);
-    const hold = q(join(jobs, 'hold'));
+    await attach(session);
+    const hold = q(join(jobs, 'process-gate'));
     ground.sh('touch ' + hold);
-    const waiting = () => at('waiting') !== null;
-    const beside = spawn('other', 'hold-another-call').catch((error: unknown) => error);
+    let done = false;
+    const waiting = () => at('launches')?.trim() === '2' && !done;
+    const beside = spawn('other', 'hold-another-call').catch((error: unknown) => error).finally(() => { done = true; });
     try {
       await until('second launch in progress', waiting, 20_000);
       const text = 'Check the projections too.';

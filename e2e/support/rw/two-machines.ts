@@ -14,7 +14,7 @@ import { NativeRoute } from '../../../test/support/rw/route';
 import type { Producer } from '../../../test/support/rw/x2';
 import { launchMaws, quitForRestart, type MawsLaunch } from '../launch';
 import { linkOf } from '../remote-latency-page';
-import type { Ground } from '../remote-folder';
+import { q, type Ground } from '../remote-folder';
 import { startRemoteScene, type Elsewhere, type RemoteScene } from '../remote-scene';
 import { showView } from '../sidebar';
 import { create, sessionRow, state } from './app-session';
@@ -203,7 +203,12 @@ export class TwoMachines {
   /** The engine answers these words as ones it was waiting for. */
   expects(s: Session, text: string): void {
     if (s.lane === 'terminal') return;
-    const file = APP_FILE(this.scratch, s.engine, 'armed');
+    const ground = this.setting.busy?.far?.ground;
+    const file = APP_FILE(ground?.root ?? this.scratch, s.engine, 'armed');
+    if (ground) {
+      ground.sh(`printf %s ${q(JSON.stringify({ barrier: 'rw8', expected: text }))} > ${q(file)}.new; mv ${q(file)}.new ${q(file)}`);
+      return;
+    }
     writeFileSync(`${file}.new`, JSON.stringify({ barrier: 'rw8', expected: text }));
     renameSync(`${file}.new`, file);
   }
@@ -226,6 +231,8 @@ export class TwoMachines {
 
   #transcript(s: Session): string {
     const projects = join(this.b.claudeConfigDir, 'projects');
+    const far = this.setting.busy?.far;
+    if (far) return far.ground.read(join(projects, this.producer.cwd.replace(/[^a-zA-Z0-9]/g, '-'), s.engine + '.jsonl')) ?? '';
     for (const slug of existsSync(projects) ? readdirSync(projects) : []) {
       const file = join(projects, slug, `${s.engine}.jsonl`);
       if (existsSync(file)) return readFileSync(file, 'utf8');
@@ -254,21 +261,29 @@ export class TwoMachines {
     return id;
   }
 
+  #read(path: string) {
+    const far = this.setting.busy?.far;
+    return far ? far.ground.read(path) : existsSync(path) ? readFileSync(path, 'utf8') : null;
+  }
+
   /** A distinct operation, even if rejected or deduplicated later, would be another press. */
   claims(s: Session): string[] {
     if (s.lane === 'terminal') {
       const path = join(this.b.sminosHome, 'daemon', 'rpcs.json');
       type Entry = { rpc: string; session: string };
-      const ledger = (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}) as Record<string, Entry>;
+      const ledger = JSON.parse(this.#read(path) ?? '{}') as Record<string, Entry>;
       return Object.entries(ledger).filter(([, e]) => e.session === s.engine && e.rpc === 'send').map(([key]) => key);
     }
     const path = join(this.b.userData, 'supervisor', 'ops.jsonl');
     type Row = { opId: string; claim?: { target: string; name: string } };
-    return (existsSync(path) ? readFileSync(path, 'utf8') : '').split('\n').slice(0, -1)
+    return (this.#read(path) ?? '').split('\n').slice(0, -1)
       .map(line => JSON.parse(line) as Row).filter(row => row.claim?.target === s.id && row.claim.name === 'session.send').map(row => row.opId);
   }
 
-  trace(s: Session) { return appTrace(this.scratch, s.engine); }
+  trace(s: Session): ReturnType<typeof appTrace> {
+    const far = this.setting.busy?.far;
+    return far ? (far.ground.read(APP_FILE(far.ground.root, s.engine, 'trace')) ?? '').split('\n').slice(0, -1).map(line => JSON.parse(line)) : appTrace(this.scratch, s.engine);
+  }
 
   /** Interrupts and answers that reached the engine of an app session since it began. */
   reached(s: Session, kind: 'stop' | 'settled' | 'launch'): number {
@@ -278,9 +293,9 @@ export class TwoMachines {
    * mod observations too, from the trace selected for this turn/request. */
   async observeAction(s: Session, action: 'stop' | 'answer') {
     if (s.lane === 'app') {
-      const before = appTrace(this.scratch, s.engine).length;
+      const before = this.trace(s).length;
       return async () => {
-        const events = appTrace(this.scratch, s.engine).slice(before);
+        const events = this.trace(s).slice(before);
         if (action === 'answer') {
           expect(events.filter(e => e.kind === 'answer' || e.kind === 'misdirected').map(e => e.decision)).toEqual(['allow']);
         }
@@ -291,7 +306,7 @@ export class TwoMachines {
     const barrier = randomUUID().replaceAll('-', '') + ':A/' + action + ':' + this.setting.path + '#' + s.ordinal;
     const witness = await this.producer.arm(barrier, s.engine, null);
     const root = dirname(this.producer.cwd);
-    const arm = JSON.parse(readFileSync(join(root, 'arm-' + s.engine), 'utf8')) as { trace: string; request: string };
+    const arm = JSON.parse(this.#read(join(root, 'arm-' + s.engine))!) as { trace: string; request: string };
     const effect = action === 'stop' ? 'interrupted' : 'answered';
     return async () => {
       const result = await witness.finish();
@@ -300,7 +315,7 @@ export class TwoMachines {
       if (action === 'answer') {
         expect((await this.#terminalOnB(s)).settled).toContainEqual(expect.objectContaining({ request: arm.request, outcome: 'allow' }));
       }
-      return readFileSync(join(root, arm.trace), 'utf8').split('\n').filter(line => line.split(' ')[1] === effect).length;
+      return this.#read(join(root, arm.trace))!.split('\n').filter(line => line.split(' ')[1] === effect).length;
     };
   }
 

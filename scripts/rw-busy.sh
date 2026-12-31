@@ -22,6 +22,7 @@ if [[ -z ${DEVCLOUD_CORES:-} && -z ${MAWS_FAR:-} ]]; then
   elif [[ -n ${RW_BUSY_BUILD:-} ]]; then options=(--after "$RW_BUSY_BUILD:out" --env RW_BUSY_BUILT=1); fi
   job=$(devcloud run --detach --os linux --cores 4 --gb 9 --limit 25m --name maws-rw-busy "${options[@]}" \
     --env "RW_BUSY_INPUT=${archive##*/}" -- "pnpm e2e:rw-busy $part")
+  rm -f "$archive"
   echo "RW12 busy: pool job $job"
   devcloud logs -f "$job"
   exit
