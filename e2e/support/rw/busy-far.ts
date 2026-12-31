@@ -2,10 +2,12 @@
 // even on a fast connection the Mac may not impersonate its disk, bridge,
 // pid, or sminos. The extra SSH channel carries only fixture commands.
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import type { AppHost } from '../../../test/support/rw/app-host';
 import { attachProducer, rl10Pin, type Binding } from '../../../test/support/rw/x2';
+import { REPO_ROOT } from '../launch';
 import { q } from '../remote-folder';
 import { farMachine } from './far-machine';
 import type { Add } from './life-machine';
@@ -36,7 +38,7 @@ export async function linuxHost(config: string, add: Add) {
     if (!binding.rl10Path) throw new Error('X2 needs the remote endpoint');
     const endpoint = await rl10Pin(binding.endpoint, binding.rl10Path, daemon.request, path => ground.read(path)!);
     const expected = sh('cat ' + q(join(tree, 'out/rw-busy-build')));
-    expect(expected).toBe(process.env.RW_MAWS_PIN);
+    expect(expected).toBe(readFileSync(join(REPO_ROOT, 'out/rw-busy-build'), 'utf8').trim());
     // startRemoteScene checked this binary's digest in the machine welcome.
     // As in rl10Pin, attest the separate version + commit descriptor too.
     const child = spawn('ssh', [...ssh, `cd ${q(binding.userData)} && exec env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=${q(binding.sminosHome)} TMPDIR=${q(binding.userData)} PYTHONNOUSERSITE=1 python3 -B ${q(join(source, 'sminos/tests/rw2/producer.py'))}`]);
