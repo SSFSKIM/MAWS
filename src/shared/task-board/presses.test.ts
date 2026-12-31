@@ -129,7 +129,7 @@ describe('verdictOfReceipt', () => {
 
 describe('receiptOf: the one reading of a receipt that folding, drawing and counting share (M3)', () => {
   const OTHER = '00000000-0000-4000-8000-0000000000ff';
-  const t7 = { id: 't7', state: 'open' as const, outcomes: [] };
+  const t7 = { id: 't7', state: 'open' as const, revision: 3, outcomes: [] };
 
   it('reads none for a receipt of another line, another act or another task, and the counts then keep nothing out', () => {
     const otherKey = press([done()], answered({ ...appliedDone('t7', 't7.4'), key: OTHER }));

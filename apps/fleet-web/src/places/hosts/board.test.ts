@@ -31,7 +31,7 @@ function rig(status: StoreIndexKind['status'] | null = { on: true, readOnly: fal
     gone: false,
     pressed: [] as PressAct[],
     uploaded: [] as Uint8Array[],
-    read: async (_at: { record: string; sha256: string; signal: AbortSignal | undefined }): Promise<Uint8Array> => new Uint8Array(),
+    read: (async () => new Uint8Array()) as (at: { record: string; sha256: string; signal: AbortSignal | undefined }) => Promise<Uint8Array>,
   };
   const machines = (): MachineCopy[] =>
     state.gone
