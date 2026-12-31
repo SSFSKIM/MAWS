@@ -22,6 +22,24 @@ async function call(r: Remote, name: string, input: unknown): Promise<Msg> {
 }
 
 describe('a call', () => {
+  it.each([false, true])('carries the journal of a host without an opening, packed only for a device that reads it (packed: %s)', async (packed) => {
+    const f = await startEndpoint(org, started);
+    f.host.light = false;
+    const session = f.host.add('app-1');
+    f.records.set({ lane: 'B', session: session.engineSessionId!, owners: ['@machine'] }, 'app-1');
+    const text = 'What was found, and what is still to be looked at. '.repeat(400);
+    const events = Array.from({ length: 50 }, (_, i) => f.host.event(session, i + 1, 0, { kind: 'notice.posted', level: 'info', text: `${i}: ${text}`, key: null }));
+    session.rows.push(...events.map((event) => [event]));
+    const device = await openRemote(f, org.a1, org.A, { capabilities: packed ? ['rl2.light-opening'] : [] });
+    let bytes = 0;
+    device.carrier().onBytes((part) => void (bytes += part.length));
+    const result = await call(device, 'session.events', { appSessionId: 'app-1', afterSeq: null, limit: null });
+    expect(result).toMatchObject({ ok: true, output: { events, lastSeq: events.length, complete: true } });
+    const plain = Buffer.byteLength(JSON.stringify(events));
+    if (packed) expect(bytes).toBeLessThan(plain / 5);
+    else expect(bytes).toBeGreaterThan(plain);
+  });
+
   it('sends lane A’s rows, diff, output and read down RL10 on the caller’s own upstream subscription, the answer in its stream', async () => {
     const f = await startEndpoint(org, started);
     const s = await sminos(f);
