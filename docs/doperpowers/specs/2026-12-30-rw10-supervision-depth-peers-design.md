@@ -194,4 +194,30 @@ This document gets one architectural review. G4 and G7 get specs of their own. R
 
 ## Outcomes & Retrospective
 
-Pending: written after Recomposition verifies Parent-Level Acceptance.
+**What stands.** From one Mac a person sees which session on any machine needs them, answers it without opening it, finds what was said last week, opens and reads a conversation of any length at once, sends pictures and files, reads what a job printed, and starts, stops and wakes sessions elsewhere. An agent's message to another machine has a fate that is told. Where a terminal session or an older machine can't do a thing, the app says so and why.
+
+**Parent-Level Acceptance, point by point** (January 2027):
+
+| Point | Where it was played | Verdict |
+|---|---|---|
+| 1. What needs you | Each kind of request in unopened sessions of both kinds, answered here, there and on a third device (#1402, #1422, [the day](https://github.com/SSFSKIM/MAWS/pull/1477), [the busy machine](https://github.com/SSFSKIM/MAWS/pull/1524)); on hosted Macs too | Met. macOS's own notice for another machine's request rests on unit tests |
+| 2. What a row says | Sidebar, Fleet, hover card, Recent (#1427, #1477, #1525) | Met |
+| 3. Finding it again | Both kinds, ended ones among them, at the words, and taken up again there (#1429, #1430, #1525) | Met. Archived sessions stay out |
+| 4. Long conversations | 3, 30 and 300 MB open in 0.14 s direct and 0.25 to 0.3 s over the relay at the median on hosted Macs (#1444) | Met but for the first opening after the app's launch over the relay, 0.41 s against 0.34. Scrolling back slows with what is loaded, from 70 ms a page to over a second after 550 |
+| 5. Files, results, jobs | Any size, both kinds (#1406 to #1419); the end of a long output in one press (#1526) | Met. A background shell of a terminal session is ended at its terminal |
+| 6. A press acts on what was shown | Launches ending before and after the press, opposite answers on two devices, a stale Stop (#1443, #1503) | Met. An older Mac still starts a stopped session on a plain Send |
+| 7. An agent's message, a session's whole life | Two real sminos daemons and hosts (#1459, #1477, #1525) | Met |
+| 8. Older versions | An older app, host and sminos on either side (#1477) | Met; the rest is refused with why |
+
+**Costs at rest** are those of the day's quiet ten minutes on Linux: the app's processes 10% more CPU than before this child on the direct route and 3% on the relay, the same bytes. Wakes on a Mac weren't counted.
+
+**Recomposition.** Lineage and the review across parts were done for the whole of RW10 to RW12 together ([ledger](../ledgers/2026-12-31-rw12-integration-review.md)): thirteen faults, all mended. Then two journeys no part was given were played on both routes ([#1525](https://github.com/SSFSKIM/MAWS/pull/1525), `scripts/rw-cuts.sh again` and `between`): last week's conversation taken up again, and an agent, a person and a restart on one session. With the busy machine they found what follows:
+
+- On a Linux machine a terminal session's request reached nobody: Claude Code writes the start of its process there in another form, so every such session was taken for a dead one (#1525).
+- An app session stopped by a person, or whose engine had ended in a crash or with its machine, was gone from the other Mac's lists after 5 s and couldn't be opened there; one slow to start again was refused with "no longer lets you open this session". Its membership now ends when MAWS says that the session is over, not when its process is gone (doperpowers #1131, #1527).
+- A machine known to be silent lost its name for up to 8.5 s when the first request came from another one (#1524).
+- A reply from Fleet stood at "Sending…" for good (#1525), "Send again" was offered where it could only fail, and an ended conversation didn't say how it goes on (#1526).
+
+**What it taught.** The two gravest had passed every scene because the stand-ins were kinder than the world: a process record in the Mac's form on Linux, and a stop followed at once by the next step, inside the 5 s in which nothing had yet been cleared away. A stand-in has to be checked against the real program on each system, and a state has to be looked at after it has been left alone.
+
+**Left, and known:** the limits named in each child's row; after a session moved to another machine, Send again goes to the old one; milliseconds between the last check and the removal of a worktree; the setup of another machine can lose a change that another program makes between the last look and the write; sminos before 1.166.10 drops stopped app sessions as before, and those already dropped come back when they are opened on their own machine.

@@ -20,7 +20,8 @@ unset MAWS_E2E_EXECUTABLE MAWS_E2E_BUILD_CACHE MAWS_E2E_BUILD_KEY MAWS_E2E_BUILD
 # A checkout reused after another job can have its install marker but no root toolchain.
 if [[ ! -x node_modules/.bin/vitest || ! -x node_modules/.bin/playwright ]]; then pnpm install --frozen-lockfile --prefer-offline | tail -4; fi
 (cd "$peer"; ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile --prefer-offline | tail -4)
-node scripts/rw-transition-stores.mjs "$peer"
+# Its assertions are the forms Staging 21 and earlier write; a later build writes this one's
+if git merge-base --is-ancestor "$pin" 700945310f70951ac78573158d6f0b620f308a7c; then node scripts/rw-transition-stores.mjs "$peer"; fi
 for tree in "$PWD" "$peer"; do
   (cd "$tree"; if [[ ! -x node_modules/electron/dist/electron || ! -f node_modules/electron/path.txt ]]; then
     env -u ELECTRON_SKIP_BINARY_DOWNLOAD node node_modules/electron/install.js
