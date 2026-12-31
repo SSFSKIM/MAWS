@@ -37,18 +37,17 @@ async function up(stage: TwoMachines, carrier: Carrier) {
 
 async function coverage(page: Page, name: string) {
   const guard = await page.evaluateHandle((name) => {
-    const seen = { frames: 0, named: 0, clear: 0, missing: 0, stopped: false, other: {} as Record<string, number> };
+    const seen = { frames: 0, named: 0, grouped: 0, clear: 0, missing: 0, stopped: false };
     const inspect = () => {
       const panel = document.querySelector<HTMLElement>('[data-region="sidebar"]');
       if (panel?.offsetHeight) {
         seen.frames++;
         if (panel.innerText.includes('Nothing needs you right now.')) seen.clear++;
-        if (panel.querySelector<HTMLElement>('[data-unreported]')?.innerText.includes(name)) seen.named++;
-        else if (seen.named && panel.querySelector('[data-list="attention"]')) {
-          seen.missing++;
-          const text = panel.querySelector<HTMLElement>('[data-unreported]')?.innerText ?? 'none';
-          seen.other[text] = (seen.other[text] ?? 0) + 1;
-        }
+        const notice = panel.querySelector<HTMLElement>('[data-unreported]');
+        const ids = notice?.querySelector('[aria-describedby]')?.getAttribute('aria-describedby');
+        if (notice?.innerText.includes(name)) seen.named++;
+        else if (ids?.split(' ').some(id => document.getElementById(id)?.textContent?.includes(name))) seen.grouped++;
+        else if (seen.named && panel.querySelector('[data-list="attention"]')) seen.missing++;
       }
       if (!seen.stopped) requestAnimationFrame(inspect);
     };
@@ -61,6 +60,7 @@ async function coverage(page: Page, name: string) {
     const record = await guard.evaluate((seen, stop) => { seen.stopped = stop; return seen; }, stop);
     expect(record.named).toBeGreaterThan(0);
     expect(record.clear).toBe(0);
+    expect(record.missing, 'D remained named, including the description when several were silent').toBe(0);
     if (stop) {
       const first = await applicationOf(page).evaluate(() => (globalThis as { __busyClear?: { armed: boolean; clear: boolean } }).__busyClear);
       expect(first).toEqual({ armed: true, clear: false });
@@ -430,7 +430,7 @@ async function compete(stage: TwoMachines, ground: Ground, check: (stop?: boolea
   await expect(a.viewer).toHaveAttribute('data-theirs', 'merge', within);
   mark('C save → A conflict on Save', from);
   expect(ground.read(a.file)).toBe(written);
-  await a.viewer.getByRole('button', { name: 'Keep mine', exact: true }).click();
+  await a.viewer.locator('[data-editor-controls]').getByRole('button', { name: 'Keep mine', exact: true }).click();
   await expect(a.first).toHaveText('pending on A');
   await painted(a.first);
   const revoke = performance.now();
