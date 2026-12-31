@@ -37,14 +37,18 @@ async function up(stage: TwoMachines, carrier: Carrier) {
 
 async function coverage(page: Page, name: string) {
   const guard = await page.evaluateHandle((name) => {
-    const seen = { frames: 0, named: 0, clear: 0, missing: 0, stopped: false };
+    const seen = { frames: 0, named: 0, clear: 0, missing: 0, stopped: false, other: {} as Record<string, number> };
     const inspect = () => {
       const panel = document.querySelector<HTMLElement>('[data-region="sidebar"]');
       if (panel?.offsetHeight) {
         seen.frames++;
         if (panel.innerText.includes('Nothing needs you right now.')) seen.clear++;
         if (panel.querySelector<HTMLElement>('[data-unreported]')?.innerText.includes(name)) seen.named++;
-        else if (seen.named && panel.querySelector('[data-list="attention"]')) seen.missing++;
+        else if (seen.named && panel.querySelector('[data-list="attention"]')) {
+          seen.missing++;
+          const text = panel.querySelector<HTMLElement>('[data-unreported]')?.innerText ?? 'none';
+          seen.other[text] = (seen.other[text] ?? 0) + 1;
+        }
       }
       if (!seen.stopped) requestAnimationFrame(inspect);
     };
@@ -65,14 +69,19 @@ async function coverage(page: Page, name: string) {
   };
 }
 
-async function folder(stage: TwoMachines, ground: Ground, page = stage.page) {
+async function folder(stage: TwoMachines, ground: Ground, page: Page, firstVisit = false) {
   const { producer: { cwd } } = stage;
   const file = join(cwd, 'notes.txt');
   const from = performance.now();
-  await newChatInNoProject(page);
-  await chooseMachine(page, 'B');
-  await projectChip(page, null).click();
-  await placeItem(page, 'work').first().click();
+  if (firstVisit) {
+    await newChatInNoProject(page);
+    await chooseMachine(page, 'B');
+    await projectChip(page, null).click();
+    await placeItem(page, 'work').first().click();
+  } else {
+    // New chat inherits the current session’s project and machine.
+    await sidebarOf(page).getByRole('button', { name: 'New chat', exact: true }).click();
+  }
   await painted(main(page).locator('[data-place-line="here"]'));
   await openSurface(page, 'Files');
   const row = (path: string) => surface(page, 'files').locator(`[role="treeitem"]:not([data-changed-row])[data-path="${path}"]`);
@@ -103,7 +112,7 @@ async function beforeChat(stage: TwoMachines, ground: Ground) {
   const { page, b, producer: { cwd } } = stage;
   ground.sh(`cd ${q(cwd)}; echo original > notes.txt; git add notes.txt; git commit -qm Initial`);
   await b.request('session.projects.add', { directory: cwd });
-  const d = await folder(stage, ground);
+  const d = await folder(stage, ground, page, true);
   await d.edit('first edit');
   const save = performance.now();
   await d.save();
@@ -380,7 +389,7 @@ async function wake(stage: TwoMachines, s: Session, reason: 'stop' | 'idle') {
 
 async function compete(stage: TwoMachines, ground: Ground, check: (stop?: boolean) => Promise<void>) {
   const { b, page, scene } = stage;
-  const a = await folder(stage, ground);
+  const a = await folder(stage, ground, page);
   await a.edit('pending on A');
   const c = await stage.second();
   const other = await folder(stage, ground, c.page);
