@@ -171,7 +171,7 @@ export async function keys(n: Native, rehearsal: boolean) {
     }
   } catch (error) {
     const reason = error instanceof Error && error.message.match(/checkout not open|terminal not started|command refused: [a-z.]+|missing echo|no terminal data|bulk failed|save mismatch|read mismatch|diff mismatch/i)?.[0];
-    throw new Error('keys: failed while ' + stage + (reason ? ' (' + reason + ')' : ''));
+    throw new Error('keys: failed while ' + stage + (reason ? ' (' + reason + ')' : ''), { cause: error });
   }
 }
 

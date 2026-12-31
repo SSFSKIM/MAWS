@@ -15,6 +15,7 @@ type Way = 'direct' | 'relay';
 const opposite = (way: Way) => way === 'direct' ? 'relay' : 'direct';
 const elapsed = (start: number) => Math.ceil(performance.now() - start);
 const MiB = 1024 ** 2;
+const WINDOW_FLOOR_MS = 10_000; // Staging 22, src/main/net/reach.ts
 
 interface Sample {
   kind: 'freeze' | 'change';
@@ -182,12 +183,12 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
     const editor = message(page);
     const enabled = (kind: 'stop' | 'send') => main(page).locator('[data-submit-state="' + kind + '"]:visible:enabled:not([aria-disabled=true])');
     let from: Way = carrier;
-    let lastCut = 0;
+    let restored = 0;
     for (let i = 0; i <= target; i++) {
-      if (i > 1 && elapsed(began) > 550_000) { failure = 'time budget'; break; }
-      // Both endpoints budget five new direct handshakes/minute. One
-      // alternating pair needs one token. Pace *between* trials, not inside.
-      if (lastCut) await wait(Math.max(0, 6100 - elapsed(lastCut)));
+      if (i > 1 && elapsed(began) > 760_000) { failure = 'time budget'; break; }
+      // Each trial starts on a healthy channel. Cutting a channel younger than the link's floor
+      // counts as flapping and carries the previous retry budget over to the next trial.
+      if (restored) await wait(Math.max(0, WINDOW_FLOOR_MS + 250 - elapsed(restored)));
       const expected: Way = i ? opposite(from) : from;
       const row: Sample = { kind: i ? 'change' : 'freeze', from, expected, before: null, actual: null };
       samples.push(row);
@@ -219,7 +220,6 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
       let thaw: Awaited<ReturnType<typeof freeze>> | undefined;
       if (i) {
         stage = 'cutting both paths';
-        lastCut = away;
         route.cut();
         await wait(2000);
       } else {
@@ -237,6 +237,7 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
         return row.actual === expected;
       }, 30_000);
       row.linkMs = elapsed(start);
+      if (i) restored = performance.now();
       stage = 'seeing new, consecutive text and a live composer';
       // Require an event *after* the break, not old output in a socket at
       // freeze time. Charge the independent observation to this upper bound.

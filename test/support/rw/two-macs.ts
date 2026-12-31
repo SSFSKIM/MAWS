@@ -36,7 +36,7 @@ export const nightSlots = (only = '.') => (['keys', 'history-A', 'history-B', 'r
     const scene = part === 'history-A' ? 'A/older' : part === 'history-B' ? 'B/older' : 'B/send';
     const cell = roster.find(c => c.path === path && c.scene.id === scene)!;
     return { key: 'night/' + part + ':' + path, part, carrier, cell, ordinal: 0,
-      minutes: part === 'keys' ? 8 : part === 'mixed' ? 13 : part === 'recovery' ? 16 : 18 };
+      minutes: part === 'keys' ? 8 : part === 'mixed' ? 13 : 18 };
   })).filter(slot => new RegExp(only).test(slot.key));
 export type NightSlot = ReturnType<typeof nightSlots>[number];
 export type NightEvidence = {
