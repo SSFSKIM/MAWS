@@ -41,6 +41,7 @@ import { docOf, paragraph } from '../../../composer/editor/doc';
 import { rememberRemoteDraft, resetRemoteDrafts } from '../../../composer/editor/drafts';
 import { layoutDepartures } from '../../../shell/removed-machine';
 import { useNotices } from '../../../stores/notices';
+import '../viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 // P5 O6 M2: the page's ids (S, and the panel's A and B) are addresses; the fake main is asked and emits with bare ids.
 const MAIN_S = 'app-a' as AppSessionId;
@@ -1018,7 +1019,6 @@ describe('a file beside the chat as an editor', () => {
   const KEY = (path: string) => `file:${TEST_MACHINE}:${path}`;
   const offs: (() => void)[] = [];
   let disk: ReturnType<typeof installDisk>;
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     resetPanelStores();
     useLayout.setState({ ...showing(mainShowing(B)) });

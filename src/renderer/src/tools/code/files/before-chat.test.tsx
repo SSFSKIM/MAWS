@@ -42,8 +42,8 @@ import { PlaceLine } from '../../../sessions/PlaceLine';
 import { filesTool } from './FilesTool';
 import { useFiles } from './store';
 import { resetTreeState } from './tree-state';
+import '../viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
-beforeAll(() => import('../viewer/CodeView')); // its chunk loaded once up front, so no case's first wait pays for it
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-files-scroller') ? 600 : 0; } });

@@ -26,6 +26,7 @@ import { filesTool } from './FilesTool';
 import { connectGoToFile } from './finder';
 import { useFiles } from './store';
 import { FILE_WIDTH_MIN, resetTreeState, treeOf, TREE_WIDTH_DEFAULT, useTreeState } from './tree-state';
+import '../viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 const APP = '/r/src/app.ts';
 const KEY = (path: string) => `file:${TEST_MACHINE}:${path}`;
@@ -54,7 +55,6 @@ beforeAll(() => {
   });
 });
 afterAll(() => Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight));
-beforeAll(() => import('../viewer/CodeView')); // the editor's chunk, loaded once before the cases that draw a file
 
 function finderMain(stored: unknown = null) {
   return installFakeMain((name, input) => {

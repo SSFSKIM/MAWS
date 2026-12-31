@@ -37,10 +37,10 @@ import { currentSet } from '../../../stores/layout-model';
 import { accessibleDescription } from '../../../test-support/accessible-text';
 import { showing } from '../../../test-support/spaces';
 import { mainShowing } from '../../../test-support/panel';
+import './CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 // UX wave U6b-2: happy-dom knows no `maws-artifact:` scheme, so a file's frame only takes its URL (child-frame navigation off)
 beforeAll(() => void ((window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true));
-beforeAll(() => import('./CodeView')); // its chunk loaded once up front, so no case's first wait pays for it
 const text = { encoding: 'utf8' as const };
 const binary = { encoding: 'base64' as const };
 

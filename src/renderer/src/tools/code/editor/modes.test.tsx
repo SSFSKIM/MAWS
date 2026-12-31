@@ -5,7 +5,7 @@ import { getChunks, getOriginalDoc } from '@codemirror/merge';
 import { isolateHistory } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { at, TEST_MACHINE } from '../../../../../../test/support/machine';
@@ -18,6 +18,7 @@ import { openFile } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
 import { useViewer } from '../viewer/viewer-store';
 import { showing } from '../../../test-support/spaces';
+import '../viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 // P5 O6 M2: the page's id is an address and its file tabs name their machine; the fake disk (main) is told MAIN_A.
 const MAIN_A = 'app-a' as AppSessionId;
@@ -46,7 +47,6 @@ const replaceLine = (n: number, text: string) =>
 
 describe('editor modes', () => {
   const offs: (() => void)[] = [];
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();

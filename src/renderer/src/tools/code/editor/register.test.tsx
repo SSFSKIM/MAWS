@@ -5,7 +5,7 @@ import { isolateHistory } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
@@ -30,6 +30,7 @@ import { existingViewState, useViewer } from '../viewer/viewer-store';
 import { EditorDialogs, useEditorDialog } from './EditorDialogs';
 import { focusedFile, registerEditor, sideFilesViewer } from './register';
 import { showing } from '../../../test-support/spaces';
+import '../viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's address
 const APP = '/r/app.ts';
@@ -44,8 +45,6 @@ const sheet = () => document.querySelector<HTMLElement>('[data-editor-close]');
 
 describe('editor registrations', () => {
   const offs: (() => void)[] = [];
-  // CodeView's chunk loaded once up front, so no case's first wait pays for it.
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
@@ -364,7 +363,6 @@ describe('a file beside the chat as an editor', () => {
   const LIB_ID = `file:${TEST_MACHINE}:${LIB}`;
   const offs: (() => void)[] = [];
   let disk: ReturnType<typeof installDisk>;
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     resetPanelStores();
     resetKeptOpens();
@@ -538,7 +536,6 @@ describe('a file outside the folders on another machine, closed while its save i
   const OUT_ID = `file:${OTHER_MACHINE}:${OUT}`;
   const offs: (() => void)[] = [];
   let disk: ReturnType<typeof installDisk>;
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     resetPanelStores();
     resetKeptOpens();

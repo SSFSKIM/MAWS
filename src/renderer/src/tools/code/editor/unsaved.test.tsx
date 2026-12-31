@@ -5,7 +5,7 @@
 import { isolateHistory } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { at, TEST_MACHINE } from '../../../../../../test/support/machine';
@@ -22,6 +22,7 @@ import { FileViewer } from '../viewer/FileViewer';
 import { useViewer } from '../viewer/viewer-store';
 import { sideFilesViewer } from './register';
 import { showing } from '../../../test-support/spaces';
+import '../viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's address; its file tabs name their machine
 const FILE = (path: string) => `file:${TEST_MACHINE}:${path}`;
@@ -33,8 +34,6 @@ const entry = (path: string) => useViewer.getState().entries.get(FILE(path))!;
 
 describe('unsaved files for the quit guard', () => {
   const offs: (() => void)[] = [];
-  // CodeView's chunk loaded once up front, so no case's first wait pays for it.
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
@@ -150,7 +149,6 @@ describe('unsaved files for the quit guard', () => {
 // with no change of its own; pinned here because the prune now decides what an entry outlives (Decision 20a).
 describe('a file beside the chat in the quit guard', () => {
   const offs: (() => void)[] = [];
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     resetPanelStores();
     resetKeptOpens();
