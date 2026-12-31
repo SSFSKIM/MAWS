@@ -7,7 +7,7 @@ import { isolateHistory, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { registerShellActions } from '../app/shell-actions';
@@ -37,6 +37,7 @@ import { existingViewState, useViewer } from '../tools/code/viewer/viewer-store'
 import { showing } from '../test-support/spaces';
 import { TabBodies } from './tab-bodies';
 import { moveTab } from './transfer';
+import '../tools/code/viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -48,7 +49,6 @@ const KEY = (path: string) => `file:${TEST_MACHINE}:${path}`;
 
 const offs: (() => void)[] = [];
 let disk: ReturnType<typeof installDisk>;
-beforeAll(() => import('../tools/code/viewer/CodeView'));
 beforeEach(async () => {
   resetPanelStores();
   // Review in view beside A's chat, so the column is drawn before a file is beside it.

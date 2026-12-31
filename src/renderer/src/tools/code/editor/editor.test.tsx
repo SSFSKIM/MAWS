@@ -5,7 +5,7 @@ import { isolateHistory, undo } from '@codemirror/commands';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FILES_READ_MAX_LENGTH } from '@shared/ipc/schema/files';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
@@ -22,6 +22,7 @@ import { useViewer, VIEWER_ENTRIES_MAX } from '../viewer/viewer-store';
 import { sideFilesViewer } from './register';
 import { showing } from '../../../test-support/spaces';
 import { HOME, stripOfSpace } from '../../../stores/spaces';
+import '../viewer/CodeView'; // a lazy chunk: loaded with the file, which no limit times (test/support/dom-settled-setup.ts)
 
 // P5 O6 M2: the page's ids are addresses and its file tabs name their machine; the fake disk (main) is asked and
 // answers with the bare MAIN_A and MAIN_B.
@@ -63,8 +64,6 @@ const selections = () => {
 
 describe('editor', () => {
   const offs: (() => void)[] = [];
-  // CodeView's chunk loaded once up front, so no case's first wait pays for it.
-  beforeAll(() => import('../viewer/CodeView'));
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
