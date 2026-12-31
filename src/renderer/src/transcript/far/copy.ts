@@ -15,6 +15,8 @@ export const FAR = {
   tab: 'Conversation', // to be read, in a tab of its own
   on: (machine: string) => `on ${inside(machine)}`,
   ended: (when: string | null, machine: string) => (when === null ? `Ended · on ${inside(machine)}` : `Ended ${when} · on ${inside(machine)}`),
+  goesOnAt: (machine: string) => `It can go on in a terminal on ${inside(machine)}, in its folder`,
+  openSession: 'Open the session',
   back: 'Back to now',
   backToConversation: 'Back to the conversation',
   newMessages: 'New messages',

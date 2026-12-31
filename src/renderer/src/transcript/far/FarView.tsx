@@ -7,6 +7,7 @@ import { useStore } from 'zustand';
 import { formatDate } from '@shared/app/date-format';
 import type { AgentId, AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { usePromptAuthor } from '../../sessions/share/reader';
+import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
 import { selectWaitingRequests, useAttention } from '../../stores/attention';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -31,7 +32,7 @@ import { Transcript, type TranscriptListHandle } from '../view/Transcript';
 import { LIVE_LINE_ALONE, useViewLane } from '../view/TranscriptSlot';
 import { beyondOf } from './beyond';
 import { FAR, noPlaceWords } from './copy';
-import { conversationIn, goToAgent, nameOfMachine } from './go';
+import { conversationIn, goToAgent, listedTitleOf, nameOfMachine, sessionReading } from './go';
 import { handOver, rowsInView, seamAt } from './seam';
 import { closeFarAgent, discard, lastOf, leaveFar, NO_FAR, setFar, useFar, type FarOpen } from './store';
 import { historyHost } from './ask';
@@ -324,8 +325,11 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
 
   const back = useCallback(() => leaveFar(tab), [tab]);
   const other = session !== null && now !== null && window.held.conversation !== now;
-  const over = state.session.is === 'ended' && !other ? state.session : null; // of a session's earlier conversation, that it isn't this one says more
-  const heading = agent ? FAR.headingAgent(shown.title) : other ? FAR.headingOther : over !== null || session === null ? FAR.headingEnded(over?.title ?? null) : FAR.heading;
+  // in a tab of its own: the session that is in this conversation again, or still
+  const again = useSessions(() => (session === null && !agent ? sessionReading(window) : null));
+  const title = useSessions(() => (again === null ? null : listedTitleOf(again)));
+  const over = state.session.is === 'ended' && !other && again === null ? state.session : null; // of a session's earlier conversation, that it isn't this one says more
+  const heading = agent ? FAR.headingAgent(shown.title) : other ? FAR.headingOther : over !== null || session === null ? FAR.headingEnded(title ?? over?.title ?? null) : FAR.heading;
   const where = over !== null ? FAR.ended(over.at === null ? null : formatDate(Date.parse(over.at)), machine) : session === null || window.machine !== machineFor(session) ? FAR.on(machine) : null;
   const trouble = state.lost !== null ? noPlaceWords(state.lost, machine) : state.away ? FAR.away(link ?? silentWords(machine)) : null;
   const foot = (
@@ -346,7 +350,8 @@ function FarWindowView({ tab, session, shown, agent }: { tab: string; session: A
           {agent && <button type="button" className="far-back-up" onClick={() => closeFarAgent(tab)}>‹ {FAR.backToConversation}</button>}
           <h2>{heading}</h2>
           {where !== null && <span className="min-w-0 truncate">{where}</span>}
-          <span role="status" data-far-note="">{trouble}</span>
+          <span role="status" data-far-note="">{trouble ?? (over !== null && session === null && !agent ? FAR.goesOnAt(machine) : null)}</span>
+          {again !== null && <button type="button" className="far-back-up" onClick={() => useLayout.getState().goToChat(again)}>{FAR.openSession}</button>}
         </div>
       </header>
       <ResultWindow.Provider value={window}><FindBeyondProvider value={beyond}>
