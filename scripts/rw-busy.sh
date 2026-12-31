@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 part=${1:-both}
 case $part in both|direct|relay|build) ;; *) echo 'pnpm e2e:rw-busy [both|direct|relay|build]' >&2; exit 2 ;; esac
-pin=5d00e5190674ce0d6637f2819479be7d3af1f66e
+pin=90410d2b7083d90aedfec1728ff3a14707cf1320
 scratch=$(mktemp -d)
 scratch=$(cd "$scratch" && pwd -P)
 if [[ -z ${DEVCLOUD_CORES:-} && -z ${MAWS_FAR:-} ]]; then

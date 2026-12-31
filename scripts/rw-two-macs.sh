@@ -22,7 +22,7 @@ direct_port=47960 # the MacBook's tailnet address during direct exercises and th
 limit=175         # worst-case occupied minutes, including setup and teardown
 release=191b1ff1c941dda6f6af10fd6c36cf6fb54a9795
 need_gb=12
-sminos_pin=2d32ec152b2eea36e81b40f2292e075630b7f800 # doperpowers, whose test producer runs the terminal sessions
+sminos_pin=90410d2b7083d90aedfec1728ff3a14707cf1320 # doperpowers, whose test producer runs the terminal sessions
 # One the firewall already lets in, so that no question and no new firewall entry comes of it
 node=${RW_NODE:-$HOME/.nvm/versions/node/v22.23.2/bin/node}
 firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
