@@ -24,15 +24,22 @@ export async function moving(stage: TwoMachines, ground: Ground, destination: Se
       if (ref === machine && e.appSessionId === session && e.name === file && e.parts === parts) ack.push(e.sent);
     });
     const start = performance.now();
+    const status = { error: '' };
     const result = window.maws.invoke('files.upload', { appSessionId: session, files: [{ name: file, bytes: chunks.join('') }] }, machine)
       .then(r => {
         if (!r.ok) return { error: r.error.message };
         if (r.value.status !== 'ok') return { error: r.value.status };
         return { paths: r.value.paths, ms: Math.ceil(performance.now() - start) };
-      }).catch((error: Error) => ({ error: error.message })).finally(off);
-    return { result, ack, hash };
+      }).catch((error: Error) => ({ error: error.message })).then(reply => {
+        if ('error' in reply) status.error = reply.error ?? 'refused';
+        return reply;
+      }).finally(off);
+    return { result, ack, hash, status };
   }, { machine: b.ref, session: destination.id as AppSessionId, parts });
-  const progress = () => sample.evaluate(s => s.ack.at(-1) ?? -1);
+  const progress = () => sample.evaluate(s => {
+    if (s.status.error) throw new Error('upload after ' + s.ack.at(-1) + ' parts: ' + s.status.error);
+    return s.ack.at(-1) ?? -1;
+  });
   const advanced = async (after: number) => {
     await expect.poll(progress, { intervals: [20, 40], timeout: 40_000, message: 'B acknowledged another upload part' }).toBeGreaterThan(after);
     const now = await progress();

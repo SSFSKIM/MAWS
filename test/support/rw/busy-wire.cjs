@@ -16,3 +16,14 @@ Socket.prototype.connect = function (...args) {
   return connect.apply(this, args);
 };
 module.require('./watch-main.cjs');
+
+// The page handle arrives after the first frame. A false all-clear at
+// launch matters even if the roster corrected it before the first check.
+const { app, ipcMain } = module.require('electron');
+const state = globalThis.__busyClear = { armed: false, clear: false };
+ipcMain.on('busy-coverage', (_, key) => {
+  if (key === 'armed' || key === 'clear') state[key] = true;
+});
+app.on('session-created', session => session.registerPreloadScript({
+  type: 'frame', id: 'busy-coverage', filePath: module.require('node:path').join(module.path, 'busy-coverage.cjs'),
+}));

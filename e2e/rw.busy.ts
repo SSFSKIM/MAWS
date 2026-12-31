@@ -1,10 +1,12 @@
 // Parent-Level Acceptance, not an X1 sample. One profile all the way through;
 // no step restarts a failed fixture or turns a missing wait into a timing.
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { resumedLaunch } from '../test/support/rw/app';
 import { withCleanup } from '../test/support/rw/paired';
 import { NativeRoute } from '../test/support/rw/route';
+import { applicationOf } from './support/launch';
 import { hereGround, q, type Ground } from './support/remote-folder';
 import { chooseMachine, invoke, machineOf, newChatInNoProject, placeItem, projectChip, shownTerminal, terminalRows, typeInTerminal } from './support/remote-page';
 import { openSurface, surface } from './support/shell';
@@ -55,7 +57,11 @@ async function coverage(page: Page, name: string) {
     const record = await guard.evaluate((seen, stop) => { seen.stopped = stop; return seen; }, stop);
     expect(record.named).toBeGreaterThan(0);
     expect(record.clear).toBe(0);
-    if (stop) console.log('RW_BUSY checked sidebar frames', record);
+    if (stop) {
+      const first = await applicationOf(page).evaluate(() => (globalThis as { __busyClear?: { armed: boolean; clear: boolean } }).__busyClear);
+      expect(first).toEqual({ armed: true, clear: false });
+      console.log('RW_BUSY checked sidebar frames', record);
+    }
   };
 }
 
@@ -187,10 +193,23 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   await painted(allow);
   mark('request → actionable hover card on A', raised);
   const answers = await stage.observeAction(asks, 'answer');
+  const feedback = await allow.evaluateHandle(button => {
+    let ms: number | null = null;
+    button.addEventListener('click', () => {
+      const start = performance.now();
+      const shown = () => {
+        if (!button.isConnected || !button.getClientRects().length || button.matches(':disabled,[aria-disabled=true]')) ms = performance.now() - start;
+        else requestAnimationFrame(shown);
+      };
+      requestAnimationFrame(shown);
+    }, { capture: true, once: true });
+    return () => ms;
+  });
   const press = performance.now();
   await allow.click();
+  await expect.poll(() => feedback.evaluate(ms => ms()), within).not.toBeNull();
+  console.log('RW_BUSY Allow click → feedback', await feedback.evaluate(ms => Math.ceil(ms()!)), 'ms');
   await expect(allow).toHaveCount(0, within);
-  mark('Allow → button gone', press);
   await stage.rest();
   await expect.poll(() => stage.waits(asks), within).toBe(0);
   mark('Allow → settled on B', press);
@@ -252,6 +271,9 @@ async function second(stage: TwoMachines, page: Page, s: Session) {
   const before = stage.history(s);
   const text = stage.words(s, 'What is new today?');
   await type(stage, page, s, text);
+  const witness = s.lane === 'terminal'
+    ? await stage.producer.arm(randomUUID().replaceAll('-', '') + ':A/send:' + stage.setting.path + '#' + s.ordinal, s.engine, null)
+    : null;
   const at = performance.now();
   await page.keyboard.press('Enter');
   await expect(message(page)).toHaveText('', within);
@@ -266,6 +288,12 @@ async function second(stage: TwoMachines, page: Page, s: Session) {
   expect(stage.history(s).slice(0, before.length)).toEqual(before);
   expect(additions()).toEqual([text]);
   expect(stage.claims(s)).toHaveLength(1);
+  if (witness) {
+    const delivery = await witness.finish();
+    expect(delivery.final).toMatchObject({ entered: 1, fault: null });
+    expect(delivery.executor.result).toBe('entered');
+    console.log('RW_BUSY terminal bridge marks ms', delivery.executor.marks);
+  } else expect(stage.trace(s).filter(e => e.kind === 'entered')).toHaveLength(1);
 }
 
 async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awaited<ReturnType<typeof coverage>>) {
@@ -447,7 +475,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
     } catch (error) {
       if (stage.a && !stage.page.isClosed()) {
         await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit')).catch(() => {});
-        console.log('RW_BUSY last view:', (await stage.page.locator('body').innerText()).slice(-1200));
+        console.log('RW_BUSY stopped with A traffic', stage.route.traffic, 'other', other.traffic);
       }
       throw error;
     }
