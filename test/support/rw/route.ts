@@ -116,7 +116,9 @@ function forward(from: Socket, to: Socket, clock: WireClock, accept: (chunk: Buf
 }
 
 export class NativeRoute {
-  readonly direct: boolean;
+  private via: Carrier;
+  get direct() { return this.via === 'direct'; }
+  readonly switchable: boolean;
   readonly path: string;
   private readonly now: () => number;
   private readonly up: WireClock;
@@ -133,9 +135,10 @@ export class NativeRoute {
   private readonly real: boolean;
 
   // `real`: the path crosses a real network (two-macs.ts), so the pipes only count and cut; they add no delay and no limit.
-  constructor(path: string, now = () => performance.now(), real = false) {
+  constructor(path: string, now = () => performance.now(), real = false, switchable = false) {
     if (!paths.includes(path) || !path.includes('/')) throw new Error('expected a remote X1 path');
-    this.direct = path.includes('/direct/');
+    this.switchable = switchable;
+    this.via = path.includes('/direct/') ? 'direct' : 'relay';
     this.path = path;
     this.now = now;
     this.real = real;
@@ -172,6 +175,14 @@ export class NativeRoute {
   restore() {
     if (this.losing) throw new Error('cut the damaged connection before restore');
     for (const pipe of this.pipes) pipe.restore();
+  }
+
+  // The night diagnostic cuts both ways first. Restore discovery regardless of
+  // which way can now carry the session; gate just B's machine socket below.
+  restoreOn(way: Carrier) {
+    if (!this.switchable) throw new Error('fixed carrier');
+    this.via = way;
+    this.restore();
   }
 
   // Arm on the disconnected subject, not its matched calibration pair. Exactly
@@ -296,6 +307,7 @@ export class NativeRoute {
     if ((url.hostname !== '127.0.0.1' && !elsewhere) || !url.port) throw new Error('loopback target required');
     const live = new Set<() => void>();
     const server = createServer({ allowHalfOpen: true }, client => {
+      if (this.switchable && !this.direct && way === 'direct') return void client.destroy();
       const host = connect({ host: url.hostname, port: Number(url.port), allowHalfOpen: true });
       let carrier = false;
       let header: string | null = '';
@@ -313,6 +325,10 @@ export class NativeRoute {
             if (!header.includes('\n') && header.length < 1024) return true;
             const match = /^GET \/api\/machines\/([^/? ]+)\/socket[? ]/.exec(header);
             carrier = !!match && this.targets.has(match[1]);
+            if (carrier && this.switchable && this.direct) {
+              client.destroy();
+              return false;
+            }
           }
           if (selected()) this.generation++;
           header = null;
