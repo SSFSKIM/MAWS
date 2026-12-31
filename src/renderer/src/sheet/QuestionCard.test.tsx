@@ -47,6 +47,10 @@ describe('QuestionCard', () => {
     fireEvent.click(option('Keep the longer route'));
     expect(onDraft).toHaveLastReturnedWith(draft(1, { picks: ['Keep the longer route'] }));
     cleanup();
+    const again = card(CLASH, { draft: draft(1, { picks: ['Keep the longer route'] }) });
+    fireEvent.click(option('Keep the longer route')); // the picked one of a single choice is taken back
+    expect(again.onDraft).toHaveLastReturnedWith(null);
+    cleanup();
     const multi = card(NOTICES, { draft: draft(1, { picks: ['Tidal restrictions'] }) });
     fireEvent.click(screen.getByRole('checkbox', { name: /Vehicle deck limits/ }));
     expect(multi.onDraft).toHaveLastReturnedWith(draft(1, { picks: ['Tidal restrictions', 'Vehicle deck limits'] }));
