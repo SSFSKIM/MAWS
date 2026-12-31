@@ -208,7 +208,7 @@ export function historyReport(data: Awaited<ReturnType<typeof history>>): string
       const ms = sample[field];
       return ms !== undefined && ms <= (field === 'warmMs' ? 100 : sample.rttMs + 300);
     });
-    return `| ${name} | ${values.length}/${goal} | ${rank(values, .5)} | ${rank(values, .95)} | ${target} | ${field === 'rttMs' ? '—' : within.length} |`;
+    return `| ${name} | ${values.length}/${goal} | ${rank(values, .5)} | ${values.length >= 40 ? rank(values, .95) : '—'} | ${target} | ${field === 'rttMs' ? '—' : within.length} |`;
   };
   return [
     `**${lane === 'A' ? 'Terminal' : 'App'} · ${carrier}${rehearsal ? ' · rehearsal' : ''}** (ms)`,
@@ -224,7 +224,7 @@ export function historyReport(data: Awaited<ReturnType<typeof history>>): string
       'Fresh renderer, retained profile and host caches: neither launch time nor a guaranteed cold open. ' +
       (samples[0]?.firstMs === undefined ? '' : `Only the first selection in the run (${samples[0].firstMs.toFixed(1)} ms) is new to this profile. `) +
       'Wheel to the first visible row earlier than the opening window, not the deep X1 traversal. Two stable frames, content only, not control readiness. ' +
-      '“Within” uses each cycle’s own RTT. The G13 app paging target is a comparison for terminal history too.',
+      'No p95 below 40 witnesses. “Within” uses each cycle’s own RTT. The G13 app paging target is a comparison for terminal history too.',
     ...(failedAt ? [`Stopped at ${failedAt}; timings cover witnessed actions only.`] : samples.length < goal ? ['Stopped at the time budget.'] : []),
   ].join('\n');
 }

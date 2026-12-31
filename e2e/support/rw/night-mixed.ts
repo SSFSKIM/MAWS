@@ -268,7 +268,8 @@ export async function mixed(n: Native, rehearsal: boolean) {
     failure = { cycle, step, blocked: visible };
   }
   const blocked = Number(failure?.blocked === true);
-  const interventions = stalls.length + extraSearches + blocked;
+  // A slow action that completes without help is a stall, not another press.
+  const interventions = extraSearches + blocked;
   const pass = !failure && counts.cycles === planned;
   return { carrier, rehearsal, planned, elapsedMs: Math.ceil(performance.now() - start), pass,
     verdict: pass ? 'PASS' : 'FAIL', counts, interventions, stalls, extraSearches, blocked, failure };
@@ -279,7 +280,7 @@ export function mixedReport(data: Awaited<ReturnType<typeof mixed>>): string {
   return [
     `**${carrier}: ${rehearsal ? 'rehearsal, ' : ''}${verdict}.** ${c.cycles}/${data.planned} mixed cycles in ${(data.elapsedMs / 1000).toFixed(1)} s, one window and checkout.`,
     `${c.opens} chat opens, ${c.appChats} app sends and replies, ${c.terminalChats} terminal sends, ${c.shellCommands} shell commands, ${c.savesReadBack} edits and saves read back in that shell, ${c.approvals} approvals answered across Macs.`,
-    `Interventions: ${data.interventions} (${stalls.length} completed waits of at least 1 s, ${data.extraSearches} extra searches, ${data.blocked} blocked actions). No retry of a send, save or approval.`,
+    `Interventions: ${data.interventions} (${data.extraSearches} extra searches, ${data.blocked} blocked actions). Separately, ${stalls.length} waits of at least 1 s completed without help. No retry of a send, save or approval.`,
     ...stalls.map(s => `- ${s.cycle ? 'Cycle ' + s.cycle : 'Opening'}: ${s.step}, ${s.ms} ms.`),
     ...(failure ? [`Stopped at ${failure.step} (${failure.blocked ? 'blocked action' : 'unverified setup or result'}).`] : []),
     'Pass means the work completed and was verified, not that it was uninterrupted. Scripted chat fixtures, real shell; device confirmation simulated. Reading pauses and host audits excluded from stall counts.',
