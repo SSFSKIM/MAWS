@@ -33,6 +33,7 @@ import type { LiveCopy } from './copy';
 export type PressAct = {
   machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: Hex64[];
   tried?: true; // H8: its lines were tried over the Mac's link before; no part of what is signed
+  until?: AbortSignal; // nobody waits for it once this ends: it is not sent again after; no part of what is signed
 };
 
 /** A press whose arrival is not known: sent within its minute without an answer, and not found by its key after it.
@@ -184,6 +185,7 @@ export function pressing(deps: PressDeps): Pressing {
           if (await send()) return done;
           if (now() + RESEND_MS > until) break;
           await wait(RESEND_MS);
+          if (act.until?.aborted) throw unknown();
           // A tab suspended in the wait sends nothing past its minute; a session that ended meanwhile, nothing more.
           if (now() > until) break;
           if (!live()) throw unknown();

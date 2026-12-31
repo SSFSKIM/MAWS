@@ -2,27 +2,27 @@
 // section 4). Its bytes are on the Mac until the owner taps it: a `file` press asks for it, and the Mac answers in the few
 // seconds the page waits, with a record whose bytes are then read as a task's file is.
 //
-// A press left at the hub would be handed to a Mac that wakes much later. The Mac refuses it by its age; the page takes
-// it back all the same, once the Mac has not taken it in `AWAY_MS` or nobody waits for the file, and makes none for a Mac
-// that is not heard from.
+// Whether a Mac is there is learned only by asking it: the hub says when it last heard of one, and one that is awake with
+// nothing to send is not heard from for hours. So a press is made, and one its Mac has not taken in `AWAY_MS`, or whose
+// file nobody waits for any more, is taken back. One a page left behind (it was closed, or lost its connection) would
+// stand at the hub for 30 days: the Mac refuses it by its age, and the next page here that sees it takes it back.
 //
 // V6: a picture and a video are drawn from the store's route. Text and every other kind are read as bytes, which are drawn
 // as text or by the page's own Markdown, or saved; neither is ever given an address a document could load.
 import { INBOX_KIND } from '@shared/inbox-store/records';
 import { FILE_PRESS_MS, FileReceiptSchema, MESSAGE_FILE_KIND, MessageFileBodySchema } from '@shared/inbox-store/file';
-import { filePress } from '@shared/inbox-store/press';
+import { FILE_ACT, filePress } from '@shared/inbox-store/press';
 import type { StoreClient } from '@shared/store-client/client';
 import type { LiveCopy, MachineCopy } from '@shared/store-client/copy';
 import { partCopyOf } from '@shared/store-client/parts';
 import type { Pressing } from '@shared/store-client/press';
-import { copyBehind } from '@shared/store-host/host';
 import type { StoreRead } from 'org-protocol';
 import { saveBytes } from '../../../../../src/renderer/src/attached-files';
 import type { OpenedFile } from '../../../../../src/renderer/src/messages/MessageFileLink';
 import { HOSTED as W } from './words';
 
 /** How long a press waits for its Mac to take it. One that is linked to the hub takes it at once. */
-export const AWAY_MS = 20_000;
+export const AWAY_MS = 15_000;
 /** How long a Mac that took a press may take to answer: past this it refuses it. */
 const ANSWER_MS = FILE_PRESS_MS + 15_000;
 /** How long the largest file may take to come up once the Mac said that it sends it. */
@@ -32,7 +32,7 @@ export interface HostedFiles {
   open(at: { ref: string; name: string; message: string }, path: string, signal: AbortSignal): Promise<OpenedFile>;
 }
 export interface FilesDeps {
-  copy: Pick<LiveCopy, 'machines' | 'records' | 'fate' | 'bytesUrl' | 'subscribe' | 'live' | 'feedDown'>;
+  copy: Pick<LiveCopy, 'machines' | 'records' | 'presses' | 'fate' | 'bytesUrl' | 'subscribe' | 'live' | 'feedDown'>;
   acts: Pick<Pressing, 'press' | 'cancelPress'>;
   client: Pick<StoreClient, 'fileBytes'>;
 }
@@ -46,6 +46,18 @@ export function sendsFiles(machine: MachineCopy): boolean {
 const FAILED: OpenedFile = { ok: false, why: 'failed' };
 
 export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFiles {
+  const takingBack = new Set<string>();
+  copy.subscribe(() => {
+    if (!copy.live()) return takingBack.clear();
+    for (const { ref } of copy.machines()) {
+      for (const { key, recorded, lines, standing } of copy.presses(ref, INBOX_KIND)) {
+        if (standing.state !== 'waiting' || lines?.[0]?.act !== FILE_ACT || recorded === null || Date.now() - Date.parse(recorded) <= FILE_PRESS_MS || takingBack.has(key)) continue;
+        takingBack.add(key);
+        acts.cancelPress(ref, key).catch(() => takingBack.delete(key)); // tried again as the copy next moves
+      }
+    }
+  });
+
   /** What `read` first answers as the copy moves; null once `ms` passed, nobody waits or the copy stopped. */
   function when<T>(read: () => T | null, ms: number, signal: AbortSignal): Promise<T | null> {
     return new Promise((resolve) => {
@@ -86,9 +98,9 @@ export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFile
       const away: OpenedFile = { ...FAILED, said: W.away(name) };
       const machine = copy.machines().find((each) => each.ref === ref);
       if (machine === undefined || copy.feedDown()) return FAILED; // no answer would be heard: the page says it is not connected
-      if (copyBehind(partCopyOf(machine, INBOX_KIND), Date.now())) return away;
+      if (partCopyOf(machine, INBOX_KIND).gone) return away; // not heard from for thirty days
 
-      const pressed = await acts.press({ machine: ref, ...filePress(message, path) });
+      const pressed = await acts.press({ machine: ref, ...filePress(message, path), until: signal });
       if (pressed.sent === 'no') return FAILED;
       const key = pressed.press;
       const takeBack = () => acts.cancelPress(ref, key).catch(() => null);

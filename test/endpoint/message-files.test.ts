@@ -101,6 +101,38 @@ it('lets a file go an hour after it was sent, or with its message, with no link 
   expect(readdirSync(dir)).toEqual([]);
 });
 
+it('never sends a file whose pages are of two versions, and sends one that is still again', async () => {
+  const [old, rewritten] = [Buffer.alloc(3 * 1024 * 1024, 'a'), Buffer.alloc(3 * 1024 * 1024, 'b')];
+  let writes = 1;
+  let changed = 0;
+  const source = async (): Promise<MessageLinkedFound> => ({
+    ok: true, lapses: NOW + 86_400_000,
+    file: { name: 'report.txt', bytes: old.length, changedAt: new Date(NOW + changed).toISOString(), read: async (offset, length) => {
+      if (offset > 0 && writes > 0) (writes -= 1), (changed += 1);
+      return (changed === 0 ? old : rewritten).subarray(offset, offset + length);
+    } },
+  });
+  const run = async () => {
+    const files = new MessageFiles({ on: true, source: { file: source }, place: () => ({ dir, of: 'org-a' }), now: Date.now, log: () => {} });
+    const answer = await files.run(...press());
+    await files.kind.stamp();
+    const read = await files.kind.read();
+    return [answer.is === 'receipt' && answer.receipt.why, read?.form === 'whole' && read.records.map(({ envelope }) => envelope.bytes[0]!.sha256)];
+  };
+  writes = 100; // written all the while
+  expect(await run()).toEqual(['failed', []]);
+  [writes, changed] = [1, 0];
+  expect(await run()).toEqual([undefined, [sha(rewritten)]]);
+});
+
+it('begins with none under an enrollment like the one before, whose copies were destroyed', async () => {
+  const { files, read } = daemon({ bytes: Buffer.from('x') });
+  await files.run(...press());
+  for (const name of readdirSync(dir)) rmSync(join(dir, name));
+  files.enrollmentChanged();
+  expect(await read()).toEqual([]);
+});
+
 it('says a file past the store’s 64 MiB is too large, and tells a picture and other bytes by what they are', async () => {
   const told = async (bytes: Buffer, size?: number) => {
     const { files, read } = daemon({ bytes, size });

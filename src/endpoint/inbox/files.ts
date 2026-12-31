@@ -37,6 +37,10 @@ export type MessageFilesDeps = {
 const KEPT_FILE = 'files.json';
 /** What the copies may take of this machine's disk: past it the oldest goes, from the hub too. */
 const HELD_MAX = 1024 * 1024 * 1024;
+/** And how many: a list of a kind takes 2,500. */
+const COUNT_MAX = 1_000;
+/** How often a file that is written while it is copied is copied again before its press is told it could not be read. */
+const COPIES = 3;
 
 const KeptSchema = z.strictObject({
   press: z.string().min(1),
@@ -108,6 +112,12 @@ export class MessageFiles {
     };
   }
 
+  /** The copies went with the enrollment they were made under; one like it later begins with none. */
+  enrollmentChanged(): void {
+    this.#bound = null;
+    this.#forget();
+  }
+
   /** The `file` press's door. */
   async run(press: Press, line: FileLine, ctx: DoorContext): Promise<DoorAnswer> {
     const receipt = (told: { record: string } | { why: FileTold }): DoorAnswer => ({ is: 'receipt', receipt: { v: 1, key: line.key, act: 'file', ...told } satisfies FileReceipt });
@@ -118,16 +128,26 @@ export class MessageFiles {
     const late = () => this.#deps.now() - tapped > FILE_PRESS_MS;
     const stands = () => !late() && ctx.holds();
     const over = (): DoorAnswer => (late() ? TOO_OLD : { is: 'wait', why: 'not-read' }); // what no longer stands is judged anew
-    if (late()) return TOO_OLD;
-    const found = await this.#deps.source.file(line.message, line.path, stands);
+    if (late() || place === null) return over(); // with no place, whether this press sent its file before is not known
+    const look = () => this.#deps.source.file(line.message, line.path, stands);
+    let found = await look();
     if (found === null) return over();
     if (!found.ok) return receipt({ why: found.why });
     if (found.file.bytes > STORE_FILE_MAX_BYTES) return receipt({ why: 'large' });
-    if (place === null) return receipt({ why: 'failed' });
     const copy = join(place.dir, copyName(press.key));
     const part = `${copy}.part`;
     try {
-      const read = await copied(found.file, part);
+      let read: Awaited<ReturnType<typeof copied>> = null;
+      for (let tries = 0; tries < COPIES && read === null; tries += 1) {
+        read = await copied(found.file, part);
+        if (found.file.bytes <= ATTACHED_PAGE_BYTES) break; // had in one read
+        // written meanwhile, its pages are of two versions
+        const after = await look();
+        if (after === null) return over();
+        if (!after.ok || after.file.bytes > STORE_FILE_MAX_BYTES) return receipt({ why: after.ok ? 'large' : after.why });
+        if (after.file.changedAt !== found.file.changedAt || after.file.bytes !== found.file.bytes) read = null;
+        found = after;
+      }
       if (read === null) return receipt({ why: 'failed' });
       if (!stands() || this.#place()?.of !== place.of) return over();
       const { name, bytes, changedAt } = found.file;
@@ -172,13 +192,14 @@ export class MessageFiles {
 
   /** Takes what was kept under this enrollment, and removes everything else that is there: another's, and what a daemon that died left half made. */
   #load({ dir, of }: { dir: string; of: string }): void {
-    let kept: Kept[] = [];
+    let text: string | null = null;
     try {
-      const read = KeptFileSchema.safeParse(JSON.parse(readFileSync(join(dir, KEPT_FILE), 'utf8')));
-      if (read.success && read.data.of === of && this.#deps.on) kept = read.data.files;
-    } catch {
-      // none was kept
+      text = readFileSync(join(dir, KEPT_FILE), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; // read later: it says which presses sent their file already
     }
+    const read = KeptFileSchema.safeParse(parsed(text));
+    const kept = read.success && read.data.of === of && this.#deps.on ? read.data.files : [];
     const names = new Set([...(kept.length === 0 ? [] : [KEPT_FILE]), ...kept.map(({ press }) => copyName(press))]);
     for (const name of readdirSync(dir)) if (!names.has(name)) rmSync(join(dir, name), { recursive: true, force: true });
     this.#of = of;
@@ -186,11 +207,11 @@ export class MessageFiles {
     this.#arm();
   }
 
-  /** `sent` as what is held from now on, written before anything is removed, the oldest let go past `HELD_MAX`. */
+  /** `sent` as what is held from now on, written before anything is removed, the oldest let go past `HELD_MAX` and `COUNT_MAX`. */
   #keep(sent: Sent[], { dir, of }: { dir: string; of: string }): void {
     let bytes = sent.reduce((sum, each) => sum + each.bytes, 0);
     const held = [...sent];
-    while (bytes > HELD_MAX) bytes -= held.shift()!.bytes;
+    while (bytes > HELD_MAX || held.length > COUNT_MAX) bytes -= held.shift()!.bytes;
     atomicWriteFileSync(join(dir, KEPT_FILE), JSON.stringify({ v: 1, of, files: held.map(({ record: _, ...kept }) => kept) } satisfies z.infer<typeof KeptFileSchema>));
     for (const { press } of this.#sent) if (!held.some((each) => each.press === press)) rmSync(join(dir, copyName(press)), { force: true });
     this.#sent = held;
@@ -209,6 +230,14 @@ export class MessageFiles {
       for (const changed of [...this.#watchers]) changed();
     }, Math.max(1_000, next - this.#deps.now()));
     this.#timer.unref?.();
+  }
+}
+
+function parsed(text: string | null): unknown {
+  try {
+    return text === null ? null : JSON.parse(text);
+  } catch {
+    return null;
   }
 }
 

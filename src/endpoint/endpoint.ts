@@ -1670,6 +1670,7 @@ export class Endpoint implements EndpointModule {
         this.#fleet?.enrollmentChanged();
         this.#tasks?.enrollmentChanged();
         this.#message?.enrollmentChanged(); // H5: the journal held is the enrollment before's
+        this.#inbox?.files.enrollmentChanged(); // and the files sent from messages
         void this.hub.stop();
         this.hub.reset();
         this.links.hub = { connected: false };
@@ -1722,6 +1723,7 @@ export class Endpoint implements EndpointModule {
     this.#fleet?.enrollmentChanged();
     this.#tasks?.enrollmentChanged();
     this.#message?.enrollmentChanged(); // H5: the journal was destroyed with the enrollment (M2)
+    this.#inbox?.files.enrollmentChanged(); // and the files sent from messages
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;
