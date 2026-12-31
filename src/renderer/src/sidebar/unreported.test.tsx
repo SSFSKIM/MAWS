@@ -237,6 +237,26 @@ describe('since when', () => {
 });
 
 describe('under what is listed', () => {
+  it('a new request does not take back a silence already named to the person', () => {
+    fillStores(scenarioFile('empty'));
+    roster(machine('mini'), machine('studio', { ref: THIRD, state: 'up', generation: 1 }));
+    says(THIRD);
+    const { result, rerender } = renderHook((listed: boolean) => useUnreported(listed), { initialProps: false });
+    const names = () => result.current.silent.map(entry => entry.name);
+    pass(NAMED_AFTER_MS);
+    expect(names()).toEqual(['mini']);
+    rerender(true); // a request on studio joins the previously empty list
+    expect(names()).toEqual(['mini']);
+    pass(2_000);
+    expect(names()).toEqual(['mini']);
+    roster(machine('mini', { state: 'up', generation: 1 }), machine('studio', { ref: THIRD, state: 'up', generation: 1 }));
+    says(OTHER_MACHINE);
+    expect(names()).toEqual([]);
+    says(OTHER_MACHINE, false); // a new loss still gets the populated list's grace
+    pass(NAMED_AFTER_MS);
+    expect(names()).toEqual([]);
+  });
+
   it('the line waits as long as a start or a lost link may take', () => {
     view('nine-sessions');
     roster(machine('mini', { state: 'up', generation: 1 }));

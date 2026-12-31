@@ -74,7 +74,7 @@ const tooOld = ({ ref, capabilities }: MachineState, listed: SessionsState['list
 type Read = Pick<MachinesStore, 'whole' | 'machines'> & { here: boolean } & Pick<SessionsState, 'listed'> & { silences: ReadonlyMap<MachineRef, Silence | null>; seen: SessionsState['registry']['seen'] };
 
 /** `patience`: how long each is waited for before it is named. `next`: when the answer changes by time alone. */
-function coverage({ whole, here, machines, silences, listed, seen }: Read, patience: (silence: Silence) => number, now: number): Coverage & { next: number } {
+function coverage({ whole, here, machines, silences, listed, seen }: Read, patience: (silence: Silence) => number, now: number, shown?: ReadonlySet<Silence>): Coverage & { next: number } {
   const matters = ({ ref, owner }: MachineState) => owner !== false || [...listed].some(([id, session]) => session.mine && machineOf(id) === ref);
   const silent: Unreported[] = [];
   const older: Unreported[] = [];
@@ -91,7 +91,10 @@ function coverage({ whole, here, machines, silences, listed, seen }: Read, patie
     }
     all = false;
     const last = lastWord(machine, silence.stopped ? silence.from : null, seen[machine.ref]);
-    const [named, dated] = [silence.from + patience(silence), last === null ? Infinity : last + LOST_MS];
+    // The longer grace under a list delays a new warning. A request arriving
+    // elsewhere must not take back a warning this view has already shown.
+    const named = silence.from + (shown?.has(silence) ? 0 : patience(silence));
+    const dated = last === null ? Infinity : last + LOST_MS;
     for (const at of [named, dated]) if (at > now) next = Math.min(next, at);
     if (named <= now) silent.push({ ref: machine.ref, name: machine.name, since: dated <= now ? last : null });
   }
@@ -116,15 +119,22 @@ export function useUnreported(listed: boolean, still = false): Coverage {
   const sessions = useWhileShown(sessionsStore, (s) => s.listed);
   const seen = useWhileShown(sessionsStore, (s) => s.registry.seen);
   const [now, setNow] = useState(Date.now);
-  const { all, silent, next } = coverage({ whole, here, machines, silences, listed: sessions, seen }, listed ? LISTED : EMPTY, now);
+  const [drawn, setDrawn] = useState<{ silent: readonly Unreported[]; shown: Set<Silence> } | null>(null);
+  const { all, silent, next } = coverage({ whole, here, machines, silences, listed: sessions, seen }, listed ? LISTED : EMPTY, now, drawn?.shown);
   useEffect(() => {
     if (next === Infinity) return;
     const timer = setTimeout(() => setNow(Math.max(next, Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
   }, [next]);
-  const [drawn, setDrawn] = useState(silent);
-  if (keyOf(silent) === keyOf(drawn) || (still && (silent.length === 0) !== (drawn.length === 0))) return { all, silent: drawn };
-  setDrawn(silent);
+  if (drawn && (keyOf(silent) === keyOf(drawn.silent) || (still && (silent.length === 0) !== (drawn.silent.length === 0)))) return { all, silent: drawn.silent };
+  // follow keeps a Silence object only until a report or removal. Another
+  // loss, even on the same machine, starts with its own grace.
+  const shown = new Set<Silence>();
+  for (const { ref } of silent) {
+    const silence = silences.get(ref);
+    if (silence) shown.add(silence);
+  }
+  setDrawn({ silent, shown });
   return { all, silent };
 }
 
