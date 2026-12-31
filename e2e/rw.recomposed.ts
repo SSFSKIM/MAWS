@@ -48,6 +48,7 @@ async function again(s: Recomposed) {
   s.plan({
     'Look at the breakwater': [{ say: OLD }, { fill: 500, of: 8192 }, { say: 'That is the whole survey.' }],
     'Draw the harbour': [{ say: 'The harbour is drawn.' }],
+    'Paint the buoys': [{ say: 'The buoys are painted.' }],
     [NEWS]: [{ say: 'I will measure it.' }, { permit: 'survey pile north --depth 6', why: 'Measure the north pile' }, { job: 'bpiles01', command: 'survey piles --all', why: 'Check every pile', lines: 60000 }, { wait: 'working' }, { say: DONE }],
     'Close the survey': [{ end: 'bpiles01' }, { say: 'It is closed.' }],
   });
@@ -73,6 +74,7 @@ async function again(s: Recomposed) {
     await s.shoot('found');
     await hit.click();
     await expect(main(page).locator('[data-landed]').filter({ hasText: 'cracked below' })).toBeInViewport(within);
+    await expect(main(page).getByText('It can go on in a terminal on B, in its folder')).toBeInViewport();
     await s.shoot('read');
   });
   const reader = main(page).locator('[data-far]:visible [data-transcript-scroller]');
@@ -100,6 +102,10 @@ async function again(s: Recomposed) {
   await test.step('the person takes it up at B while it is read here', async () => {
     await b.types(['--bg', '--resume', old]);
     await expect.poll(() => s.listed(old), within).toBeTruthy();
+    const heading = main(page).locator('.far-heading:visible');
+    await expect(heading.getByRole('button', { name: 'Open the session' })).toBeVisible(within);
+    await expect(heading).not.toContainText(/Ended|can go on/);
+    await expect(heading).toContainText('Look at the breakwater');
     await page.waitForTimeout(3000);
     await s.shoot('taken-up-there');
     await reader.hover();
@@ -199,17 +205,20 @@ async function again(s: Recomposed) {
     await expect(page.getByText('pile 000000 checked').first()).toBeVisible(within);
     await s.shoot('output');
     const log = page.locator('[data-log]:visible');
-    const [end, next] = [log.getByText('End of file'), log.getByRole('button', { name: 'Load more', exact: true })];
-    let more = 0;
-    for (;; more++) {
-      await expect.poll(async () => await end.isVisible() || await next.isEnabled(), within).toBe(true);
-      if (await end.isVisible()) break;
-      await next.click();
-    }
-    console.log('RW10 its end took', more, 'presses');
-    await end.scrollIntoViewIfNeeded();
+    await log.getByRole('button', { name: 'Go to the end' }).first().click();
+    await expect(log.getByText('End of file')).toBeInViewport(within);
     await expect(log).toContainText('The last pile is done.');
+    await expect(log.locator('[data-log-page]'), 'nothing between is kept').toHaveCount(1);
     await s.shoot('output-end');
+    const pages = log.locator('[data-log-page]');
+    const earlier = log.getByRole('button', { name: 'Show earlier' });
+    await earlier.scrollIntoViewIfNeeded();
+    const [first, top] = [await pages.first().textContent(), (await pages.first().boundingBox())!.y];
+    await earlier.click();
+    await expect(pages).toHaveCount(2, within);
+    expect((await pages.nth(1).textContent()) === first).toBe(true);
+    expect(Math.abs((await pages.nth(1).boundingBox())!.y - top), 'what was read stands where it stood').toBeLessThan(3);
+    await s.shoot('output-earlier');
   });
 
   await test.step('the job ends there', async () => {
@@ -244,6 +253,23 @@ async function again(s: Recomposed) {
     await expect(main(page).getByText('It is closed.').last()).toBeInViewport(within);
     await onceEach(page);
     await s.shoot('now');
+  });
+
+  await test.step('one that would only stop to ask is not offered the same press again', async () => {
+    const asking = await s.session('Paint the buoys.', 'default');
+    await b.personStops(asking);
+    await expect.poll(async () => (await s.listed(asking))?.state, within).toBe('stopped');
+    await (await stage.row({ lane: 'terminal', id: asking, address: s.address(asking) } as never)).click();
+    await stage.tidy();
+    await expect(message(page)).toBeEditable(within);
+    await message(page).click();
+    await page.keyboard.insertText('Paint them red.');
+    await expect(main(page).getByRole('button', { name: 'Send', exact: true }).filter({ visible: true })).toBeEnabled(within); // how it stands is known a moment after its tab opens
+    await page.keyboard.press('Enter');
+    const line = main(page).locator('[data-intent]:visible');
+    await expect(line).toContainText('would stop to ask for approval as soon as it starts', within);
+    await expect(line.getByRole('button')).toHaveText(['Edit']);
+    await s.shoot('would-ask');
   });
 
   const texts = s.rows(old).filter((row) => row.type === 'user' && row.message?.content === NEWS);
