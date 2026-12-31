@@ -28,10 +28,11 @@ export async function watchMessageLines(page: Page) {
   });
 }
 
-export async function keepBusyFailure(stage: TwoMachines, ground: Ground) {
+export async function keepBusyFailure(stage: TwoMachines, ground: Ground, display: unknown[]) {
   const dir = test.info().outputDir;
   mkdirSync(dir, { recursive: true });
   const save = (name: string, value: unknown) => writeFileSync(join(dir, name + '.json'), JSON.stringify(value, null, 2));
+  save('display', display);
   const report = (e: unknown) => console.warn('RW_BUSY evidence', String(e));
   async function windowAt(name: string, page: Page | undefined) {
     if (!page || page.isClosed()) return;

@@ -15,6 +15,7 @@ import { commandGate, main, message, primary, state } from './support/rw/app-ses
 import { visibleText } from './support/rw/app-view';
 import { linuxHost } from './support/rw/busy-far';
 import { keepBusyFailure, watchMessageLines } from './support/rw/busy-evidence';
+import { BusyDisplay, front } from './support/rw/busy-display';
 import { moving } from './support/rw/busy-copy';
 import { writer } from './support/rw/busy-peer';
 import { copyEnv, localExchange } from './support/rw/cuts-copy';
@@ -26,7 +27,8 @@ import { TwoMachines, type Session } from './support/rw/two-machines';
 
 type Carrier = 'direct' | 'relay';
 const within = { timeout: 45_000, intervals: [10, 20, 40] };
-const mark = (name: string, at: number) => console.log('RW_BUSY', name, Math.ceil(performance.now() - at), 'ms');
+let display: BusyDisplay;
+const mark = (name: string, at: number) => console.log('RW_BUSY', name, Math.ceil(performance.now() - at), 'ms', JSON.stringify(display.snapshot()));
 const line = (page: Page) => main(page).locator('[data-intent]:visible');
 
 async function up(stage: TwoMachines, carrier: Carrier) {
@@ -169,7 +171,7 @@ async function open(stage: TwoMachines, s: Session, page = stage.page) {
 async function answer(stage: TwoMachines, asks: Session, c: Page, who: 'A' | 'C') {
   const { page } = stage;
   const device = who === 'A' ? page : c;
-  await device.bringToFront();
+  await front(page);
   console.log('RW_BUSY responder', who);
   const wait = (p: Page) => waitingRow(p, asks.address, 'Needs approval');
   const raised = performance.now();
@@ -177,6 +179,7 @@ async function answer(stage: TwoMachines, asks: Session, c: Page, who: 'A' | 'C'
   await painted(wait(page));
   mark('unopened request → attention on A', raised);
   await painted(wait(c));
+  if (who === 'C') await front(c);
   await wait(device).hover();
   const allow = device.getByRole('dialog').getByRole('button', { name: 'Allow once', exact: true });
   await painted(allow);
@@ -202,6 +205,7 @@ async function answer(stage: TwoMachines, asks: Session, c: Page, who: 'A' | 'C'
   await stage.rest(device);
   await expect.poll(() => stage.waits(asks), within).toBe(0);
   mark('Allow → settled on B', press);
+  if (who === 'C') await front(page);
   await expect(wait(page)).toHaveCount(0, within);
   await expect(wait(c)).toHaveCount(0, within);
   mark('Allow → gone on A and C', press);
@@ -258,6 +262,10 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   stream: Session, asks: Session, app: Session, agent: Awaited<ReturnType<typeof writer>>) {
   const { page, b, route } = stage;
   const c = await stage.second();
+  await display.watch(c.page, 'C');
+  console.log('RW_BUSY C opened', JSON.stringify(display.snapshot()));
+  await front(page, 'A');
+  await front(c.page, 'C');
   await watchMessageLines(c.page);
   const checkC = await coverage(c.page, stage.silentName);
   await stage.tidy(c.page);
@@ -265,11 +273,15 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   const secondRoute = stage.setting.busy!.second;
   const cRTT = await calibrate(secondRoute, c.app, b.ref, 'busy:' + secondRoute.path + '#0');
   console.log('RW_BUSY C RTT ms', cRTT().rtt);
-  await page.bringToFront();
+  await front(page);
   const calibration = await calibrate(route, stage.a.app, b.ref, 'busy:' + route.path + '#0');
   console.log('RW_BUSY RTT ms', calibration().rtt);
   const tty = await echoProbe(stage.a, b, stage.producer.cwd, stream.id);
-  const keys = async (where: string) => console.log('RW_BUSY key → echo draw ms', where, (await tty.keys(3)).map(Math.ceil));
+  const keys = async (where: string) => {
+    await front(page);
+    console.log('RW_BUSY before keys', where, JSON.stringify(display.snapshot()));
+    console.log('RW_BUSY key → echo draw ms', where, (await tty.keys(3)).map(Math.ceil), JSON.stringify(display.snapshot()));
+  };
   // The transcript virtualizes even within a streaming answer. Join the
   // overlapping rendered windows, never filling a gap from the engine.
   const replay = await page.evaluateHandle(() => {
@@ -299,6 +311,7 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
     };
   });
   const fresh = async (where: string, from = performance.now()) => {
+    await front(page);
     const prior = stage.trace(stream).findLast(e => e.kind === 'line')?.index ?? -40;
 
     const drawn = await newLine(page, prior).catch(async error => {
@@ -366,7 +379,6 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   const another = await stage.terminal(9);
   await answer(stage, another, c.page, 'C');
   answered.push(another);
-  await page.bringToFront();
   await fresh('after second responder');
   await change(other, route);
   await up(stage, carrier);
@@ -386,7 +398,7 @@ async function type(stage: TwoMachines, page: Page, s: Session, text: string) {
 }
 
 async function second(stage: TwoMachines, page: Page, s: Session) {
-  await page.bringToFront();
+  await front(page);
   await open(stage, s, page);
   const secondRoute = stage.setting.busy!.second;
   const before = stage.history(s);
@@ -422,7 +434,7 @@ async function second(stage: TwoMachines, page: Page, s: Session) {
 }
 
 async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awaited<ReturnType<typeof coverage>>) {
-  await stage.page.bringToFront();
+  await front(stage.page);
   await open(stage, s);
   const { route, page } = stage;
   const text = 'Make a single copy.';
@@ -446,6 +458,8 @@ async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awa
   stage.setting.busy!.other.cut();
   const restart = performance.now();
   await stage.launch('first', false);
+  await display.watch(stage.page, 'A');
+  await front(stage.page, 'A');
   const again = await coverage(stage.page, stage.silentName);
   await stage.a.app.evaluate(observeResolution, op);
   route.restore();
@@ -533,6 +547,7 @@ async function compete(stage: TwoMachines, ground: Ground, check: (stop?: boolea
   const a = await folder(stage, ground, page);
   await a.edit('pending on A');
   const c = await stage.second();
+  await front(c.page);
   const other = await folder(stage, ground, c.page);
   await other.edit('saved on C');
   const from = performance.now();
@@ -540,7 +555,7 @@ async function compete(stage: TwoMachines, ground: Ground, check: (stop?: boolea
   await expect(other.viewer).toHaveAttribute('data-dirty', 'false', within);
   const written = 'saved on C\nfirst edit\noriginal\n';
   expect(ground.read(a.file)).toBe(written);
-  await page.bringToFront();
+  await front(page);
   await expect(a.viewer.locator('[data-theirs-notice]')).toHaveText('Changed on disk', within);
   await a.save();
   await expect(a.viewer).toHaveAttribute('data-theirs', 'merge', within);
@@ -578,9 +593,12 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       releaseCli: join(process.env.RW_SMINOS_ROOT!, 'sminos/bin/sminos'), busy: { other, second: new NativeRoute(`macos/${carrier}/impaired`), far },
     }, far ? { ...input, attach: far.attach } : input);
     add(() => stage.stop());
+    display = new BusyDisplay();
+    add(async () => display.stop());
     try {
       const start = performance.now();
       await stage.launch();
+      await display.watch(stage.page, 'A');
       await up(stage, carrier);
       const first = await coverage(stage.page, stage.silentName);
       await first(true);
@@ -589,6 +607,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       const restart = performance.now();
       await stage.launch();
       const { page } = stage;
+      await display.watch(page, 'A');
       await watchMessageLines(page);
       const check = await coverage(page, stage.silentName);
       await up(stage, carrier);
@@ -607,6 +626,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       await second(stage, c.page, terminal);
       await second(stage, c.page, app);
       await checkC();
+      await front(page);
       await up(stage, carrier);
       const recovered = await lost(stage, await stage.appSession(4), carrier, check);
       await stillAnswered(stage, c.page, answered);
@@ -626,7 +646,8 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       recovered.audit();
       await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
     } catch (error) {
-      await keepBusyFailure(stage, ground).catch(error => console.warn('RW_BUSY evidence', String(error)));
+      console.warn('RW_BUSY stopped', JSON.stringify(display.snapshot()));
+      await keepBusyFailure(stage, ground, display.history).catch(error => console.warn('RW_BUSY evidence', String(error)));
       if (stage.a && !stage.page.isClosed()) {
         await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit')).catch(() => {});
         console.log('RW_BUSY stopped with A traffic', stage.route.traffic, 'other', other.traffic);
