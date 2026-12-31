@@ -46,14 +46,27 @@ export function sendsFiles(machine: MachineCopy): boolean {
 const FAILED = { ok: false, why: 'failed' } as const;
 
 export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFiles {
+  /** The presses made here that nobody waits for any more, and those asked back already. */
+  const over = new Set<string>();
   const takingBack = new Set<string>();
+  /** The press's fate once it was asked back; null where that did not arrive: it is asked again as the copy next shows it waiting. */
+  async function takeBack(ref: string, key: string) {
+    over.add(key);
+    takingBack.add(key);
+    try {
+      return await acts.cancelPress(ref, key);
+    } catch {
+      takingBack.delete(key);
+      return null;
+    }
+  }
   copy.subscribe(() => {
-    if (!copy.live()) return takingBack.clear();
+    if (!copy.live()) return void [over, takingBack].forEach((keys) => keys.clear());
     for (const { ref } of copy.machines()) {
       for (const { key, recorded, lines, standing } of copy.presses(ref, INBOX_KIND)) {
-        if (standing.state !== 'waiting' || lines?.[0]?.act !== FILE_ACT || recorded === null || Date.now() - Date.parse(recorded) <= FILE_PRESS_MS || takingBack.has(key)) continue;
-        takingBack.add(key);
-        acts.cancelPress(ref, key).catch(() => takingBack.delete(key)); // tried again as the copy next moves
+        if (standing.state !== 'waiting' || lines?.[0]?.act !== FILE_ACT || recorded === null || takingBack.has(key)) continue;
+        // another tab may wait for one that is not of here, for as long as its Mac would take it
+        if (over.has(key) || Date.now() - Date.parse(recorded) > FILE_PRESS_MS) void takeBack(ref, key);
       }
     }
   });
@@ -64,17 +77,17 @@ export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFile
       const done = (value: T | null) => {
         clearTimeout(timer);
         stop();
-        signal.removeEventListener('abort', over);
+        signal.removeEventListener('abort', none);
         resolve(value);
       };
-      const over = () => done(null);
+      const none = () => done(null);
       const look = () => {
         const value = signal.aborted || !copy.live() ? null : read();
         if (value !== null || signal.aborted || !copy.live()) done(value);
       };
-      const timer = setTimeout(over, ms);
+      const timer = setTimeout(none, ms);
       const stop = copy.subscribe(look);
-      signal.addEventListener('abort', over);
+      signal.addEventListener('abort', none);
       look();
     });
   }
@@ -103,10 +116,9 @@ export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFile
       const pressed = await acts.press({ machine: ref, ...filePress(message, path), until: signal });
       if (pressed.sent === 'no') return FAILED;
       const key = pressed.press;
-      const takeBack = () => acts.cancelPress(ref, key).catch(() => null);
       const past = (...states: string[]) => () => ((fate) => (fate === null || states.includes(fate.state) ? null : fate))(copy.fate(ref, key));
       if (pressed.sent === 'unknown' || (await when(past('waiting'), AWAY_MS, signal)) === null) {
-        const fate = await takeBack();
+        const fate = await takeBack(ref, key);
         if (signal.aborted || pressed.sent === 'unknown') return FAILED;
         if (fate === null || 'end' in fate) return away;
       }

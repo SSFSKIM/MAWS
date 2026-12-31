@@ -60,6 +60,20 @@ it('asks a Mac last heard from an hour ago, as an idle one is, and takes a press
   expect(closed.listeners.size).toBe(1); // the copy's life alone
 });
 
+it('asks again for a press it gave up on, where taking it back did not reach the hub', async () => {
+  const presses: CopiedPress[] = [];
+  const { open, asking, cancelPress, move } = page({ presses });
+  cancelPress.mockRejectedValueOnce(new Error('the site did not answer'));
+  const left = open();
+  await vi.advanceTimersByTimeAsync(1_000);
+  asking.abort();
+  await left;
+  presses.push({ key: KEY, record: null, recorded: new Date(NOW).toISOString(), lines: filePress(MAC.message, '/work/notes.md').lines, standing: { state: 'waiting' } });
+  move({ key: KEY, state: 'waiting' });
+  move({ key: KEY, state: 'waiting' });
+  expect(cancelPress.mock.calls).toEqual([[MAC.ref, KEY], [MAC.ref, KEY]]);
+});
+
 it('waits on for a Mac that has taken the press, and says what it answers', async () => {
   const { open, move, cancelPress } = page();
   const answer = open();

@@ -112,10 +112,11 @@ export class MessageFiles {
     };
   }
 
-  /** The copies went with the enrollment they were made under; one like it later begins with none. */
+  /** The enrollment is another, or its key is: what is held is what is there now, nothing where the copies were destroyed. */
   enrollmentChanged(): void {
     this.#bound = null;
     this.#forget();
+    this.#place();
   }
 
   /** The `file` press's door. */
@@ -140,8 +141,7 @@ export class MessageFiles {
       let read: Awaited<ReturnType<typeof copied>> = null;
       for (let tries = 0; tries < COPIES && read === null; tries += 1) {
         read = await copied(found.file, part);
-        if (found.file.bytes <= ATTACHED_PAGE_BYTES) break; // had in one read
-        // written meanwhile, its pages are of two versions
+        // written since it was found, what was read is of two versions
         const after = await look();
         if (after === null) return over();
         if (!after.ok || after.file.bytes > STORE_FILE_MAX_BYTES) return receipt({ why: after.ok ? 'large' : after.why });

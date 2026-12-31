@@ -101,18 +101,20 @@ it('lets a file go an hour after it was sent, or with its message, with no link 
   expect(readdirSync(dir)).toEqual([]);
 });
 
-it('never sends a file whose pages are of two versions, and sends one that is still again', async () => {
-  const [old, rewritten] = [Buffer.alloc(3 * 1024 * 1024, 'a'), Buffer.alloc(3 * 1024 * 1024, 'b')];
+it.each([['of many pages', 3 * 1024 * 1024], ['of one read', 1_000]])('never sends a file %s that is of two versions, and sends one that is still again', async (_, size) => {
+  const [old, rewritten] = [Buffer.alloc(size, 'a'), Buffer.alloc(size, 'b')];
   let writes = 1;
   let changed = 0;
   const source = async (): Promise<MessageLinkedFound> => ({
     ok: true, lapses: NOW + 86_400_000,
     file: { name: 'report.txt', bytes: old.length, changedAt: new Date(NOW + changed).toISOString(), read: async (offset, length) => {
-      if (offset > 0 && writes > 0) {
+      const page = Buffer.from((changed === 0 ? old : rewritten).subarray(offset, offset + length));
+      if (offset + length >= size && writes > 0) { // written under the read of its end
         writes -= 1;
         changed += 1;
+        page.fill('b', page.length / 2);
       }
-      return (changed === 0 ? old : rewritten).subarray(offset, offset + length);
+      return page;
     } },
   });
   const run = async () => {
@@ -126,6 +128,16 @@ it('never sends a file whose pages are of two versions, and sends one that is st
   expect(await run()).toEqual(['failed', []]);
   [writes, changed] = [1, 0];
   expect(await run()).toEqual([undefined, [sha(rewritten)]]);
+});
+
+it('keeps what was sent, and lets it go in time, where the key of the same enrollment is another', async () => {
+  const { files, read } = daemon({ bytes: Buffer.from('x') });
+  await files.run(...press());
+  files.enrollmentChanged();
+  expect(await read()).toHaveLength(1);
+  files.enrollmentChanged();
+  await vi.advanceTimersByTimeAsync(FILE_KEPT_MS);
+  expect(readdirSync(dir)).toEqual(['files.json']);
 });
 
 it('begins with none under an enrollment like the one before, whose copies were destroyed', async () => {

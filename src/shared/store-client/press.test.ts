@@ -239,6 +239,25 @@ describe('a press and the session’s copy', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(road.sent).toHaveLength(1);
   });
+
+  it('nobody waits for any more is not sent, and one that was is told as unknown at once, to be cancelled, and not sent again', async () => {
+    const [closed, asking] = [new AbortController(), new AbortController()];
+    closed.abort();
+    const idle = scripted(() => null, () => down());
+    expect(await pressing({ client: idle.client, session: await session() }).press({ ...act, until: closed.signal })).toMatchObject({ sent: 'no' });
+    expect(idle.sent).toEqual([]);
+
+    const road = scripted(() => down(), () => down());
+    let resend = () => {};
+    const wait = () => new Promise<void>((resolve) => (resend = resolve));
+    const pressed = pressing({ client: road.client, session: await session(), now: road.now, wait }).press({ ...act, until: asking.signal });
+    await until(() => road.sent.length === 1);
+    asking.abort();
+    expect(await pressed).toMatchObject({ sent: 'unknown', press: (JSON.parse(road.sent[0]!) as { press: { key: string } }).press.key });
+    resend();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(road.sent).toHaveLength(1);
+  });
 });
 
 async function until(ready: () => boolean): Promise<void> {
