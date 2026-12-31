@@ -32,7 +32,7 @@ export interface Setting {
   independentSecond?: boolean;
   signedIn?: boolean;
   // A second shaped way to B and a production org session that can sign out after moving between them.
-  busy?: { other: NativeRoute; far?: { ground: Ground; elsewhere: Elsewhere; env: Record<string, string>; appHost: Native['appHost'] } };
+  busy?: { other: NativeRoute; second: NativeRoute; far?: { ground: Ground; elsewhere: Elsewhere; env: Record<string, string>; appHost: Native['appHost'] } };
   hostArgs?: string[];
   releaseCli?: string;
   oldClient?: boolean;
@@ -48,6 +48,7 @@ export class TwoMachines {
   route!: NativeRoute;
   a!: MawsLaunch;
   #second: MawsLaunch | null = null;
+  #secondPipe?: { close(): Promise<void> };
   readonly #ended: MawsLaunch[] = [];
   readonly #hogs: ChildProcess[] = [];
   readonly #clientHome: string;
@@ -119,11 +120,26 @@ export class TwoMachines {
 
   async launch(which: 'first' | 'second' = 'first', hostReady = true): Promise<MawsLaunch> {
     const second = which === 'second';
+    const devOrg = this.scene.devOrgDir(this.route.direct, which);
+    if (second && this.setting.busy) {
+      // Don't let C bypass either shaper through its independent hub, or
+      // switch along with A when we cut A's own direct path.
+      const route = this.setting.busy.second;
+      route.bindTarget(this.b.ref);
+      const path = join(devOrg, 'session.json');
+      const file = JSON.parse(readFileSync(path, 'utf8'));
+      const pipe = await route.pipe(route.direct ? 'direct' : 'relay',
+        route.direct ? 'http://127.0.0.1:' + this.b.directPort : this.scene.org.url);
+      this.#secondPipe = pipe;
+      if (route.direct) file.directMap[Object.keys(file.directMap)[0]!] = pipe.url.replace(/^http:/, 'ws:');
+      else file.hub.url = pipe.url;
+      writeFileSync(path, JSON.stringify(file));
+    }
     const launch = await launchMaws({
       root: this.setting.oldClient ? this.input.oldRoot! : this.input.buildRoot, userData: join(this.scratch, second ? 'second' : 'p'), keepConfigHome: true, privateEvidence: true, hostReady,
       requireFirst: join(__dirname, '../../../test/support/rw', this.setting.busy ? 'busy-wire.cjs' : this.setting.signedIn ? 'local-wire.cjs' : 'watch-main.cjs'),
       env: {
-        ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: this.scene.devOrgDir(this.route.direct, which),
+        ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: devOrg,
         ...(process.platform === 'linux' && { MAWS_E2E_FOREGROUND: '1' }),
         ...(second && this.setting.independentSecond && { MAWS_E2E_STEP_UP: 'accept' }),
         ...(this.setting.signedIn && !second && { MAWS_DEV_ORG: '', MAWS_E2E_REMOTE_CARRIER: 'relay', MAWS_DEV_STANDIN_USER: this.scene.org.admin.email }),
@@ -370,8 +386,8 @@ export class TwoMachines {
   async rest(page = this.page): Promise<void> { await page.mouse.move(700, 20); }
   /** Whether A's window ever put this session on screen: its layout keeps the last 64 shown. A reader opened without that is
    * not seen here. */
-  async openInA(s: Session): Promise<boolean> {
-    const known = await this.page.evaluate(async () => {
+  async openInA(s: Session, page = this.page): Promise<boolean> {
+    const known = await page.evaluate(async () => {
       const spaces = await window.maws.invoke('layout.get', { key: 'spaces' });
       if (!spaces.ok || spaces.value.value === null) throw new Error('A does not say which sessions it has shown');
       return JSON.stringify(spaces.value.value);
@@ -384,6 +400,7 @@ export class TwoMachines {
     const steps: (() => Promise<unknown> | void)[] = [
       () => { for (const hog of this.#hogs) hog.kill('SIGKILL'); },
       ...this.#ended.reverse().map((launch) => () => launch.cleanup()),
+      () => this.#secondPipe?.close(),
       () => this.scene?.stop(),
       () => rmSync(this.#clientHome, { recursive: true, force: true }),
     ];

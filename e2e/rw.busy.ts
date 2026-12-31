@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { resumedLaunch } from '../test/support/rw/app';
+import { observeResolution, resumedLaunch } from '../test/support/rw/app';
 import { withCleanup } from '../test/support/rw/paired';
 import { NativeRoute } from '../test/support/rw/route';
 import { applicationOf } from './support/launch';
@@ -162,6 +162,50 @@ async function open(stage: TwoMachines, s: Session, page = stage.page) {
   await stage.tidy(page);
 }
 
+async function answer(stage: TwoMachines, asks: Session, c: Page, who: 'A' | 'C') {
+  const { page } = stage;
+  const device = who === 'A' ? page : c;
+  await device.bringToFront();
+  console.log('RW_BUSY responder', who);
+  const wait = (p: Page) => waitingRow(p, asks.address, 'Needs approval');
+  const raised = performance.now();
+  await stage.ask(asks);
+  await painted(wait(page));
+  mark('unopened request → attention on A', raised);
+  await painted(wait(c));
+  await wait(device).hover();
+  const allow = device.getByRole('dialog').getByRole('button', { name: 'Allow once', exact: true });
+  await painted(allow);
+  mark('request → actionable hover card on ' + who, raised);
+  const answers = await stage.observeAction(asks, 'answer');
+  const feedback = await allow.evaluateHandle(button => {
+    let ms: number | null = null;
+    button.addEventListener('click', () => {
+      const start = performance.now();
+      const shown = () => {
+        if (!button.isConnected || !button.getClientRects().length || button.matches(':disabled,[aria-disabled=true]')) ms = performance.now() - start;
+        else requestAnimationFrame(shown);
+      };
+      requestAnimationFrame(shown);
+    }, { capture: true, once: true });
+    return () => ms;
+  });
+  const press = performance.now();
+  await allow.click();
+  await expect.poll(() => feedback.evaluate(ms => ms()), within).not.toBeNull();
+  console.log('RW_BUSY Allow click → feedback', await feedback.evaluate(ms => Math.ceil(ms()!)), 'ms');
+  await expect(allow).toHaveCount(0, within);
+  await stage.rest(device);
+  await expect.poll(() => stage.waits(asks), within).toBe(0);
+  mark('Allow → settled on B', press);
+  await expect(wait(page)).toHaveCount(0, within);
+  await expect(wait(c)).toHaveCount(0, within);
+  mark('Allow → gone on A and C', press);
+  expect(await stage.openInA(asks)).toBe(false);
+  expect(await stage.openInA(asks, c)).toBe(false);
+  expect(await answers()).toBe(1);
+}
+
 async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, other: NativeRoute,
   stream: Session, asks: Session, app: Session, agent: Awaited<ReturnType<typeof writer>>) {
   const { page, b, route } = stage;
@@ -169,6 +213,9 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   const checkC = await coverage(c.page, stage.silentName);
   await stage.tidy(c.page);
   await checkC();
+  const secondRoute = stage.setting.busy!.second;
+  const cRTT = await calibrate(secondRoute, c.app, b.ref, 'busy:' + secondRoute.path + '#0');
+  console.log('RW_BUSY C RTT ms', cRTT().rtt);
   await page.bringToFront();
   const calibration = await calibrate(route, stage.a.app, b.ref, 'busy:' + route.path + '#0');
   console.log('RW_BUSY RTT ms', calibration().rtt);
@@ -191,42 +238,7 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   const copy = await moving(stage, ground, app);
   await copy.advanced(0);
   const concurrent = agent(mark).catch((error: unknown) => error);
-  const wait = (p: Page) => waitingRow(p, asks.address, 'Needs approval');
-  const raised = performance.now();
-  await stage.ask(asks);
-  await painted(wait(page));
-  mark('unopened request → attention on A', raised);
-  await painted(wait(c.page));
-  await wait(page).hover();
-  const allow = page.getByRole('dialog').getByRole('button', { name: 'Allow once', exact: true });
-  await painted(allow);
-  mark('request → actionable hover card on A', raised);
-  const answers = await stage.observeAction(asks, 'answer');
-  const feedback = await allow.evaluateHandle(button => {
-    let ms: number | null = null;
-    button.addEventListener('click', () => {
-      const start = performance.now();
-      const shown = () => {
-        if (!button.isConnected || !button.getClientRects().length || button.matches(':disabled,[aria-disabled=true]')) ms = performance.now() - start;
-        else requestAnimationFrame(shown);
-      };
-      requestAnimationFrame(shown);
-    }, { capture: true, once: true });
-    return () => ms;
-  });
-  const press = performance.now();
-  await allow.click();
-  await expect.poll(() => feedback.evaluate(ms => ms()), within).not.toBeNull();
-  console.log('RW_BUSY Allow click → feedback', await feedback.evaluate(ms => Math.ceil(ms()!)), 'ms');
-  await expect(allow).toHaveCount(0, within);
-  await stage.rest();
-  await expect.poll(() => stage.waits(asks), within).toBe(0);
-  mark('Allow → settled on B', press);
-  await expect(wait(page)).toHaveCount(0, within);
-  await expect(wait(c.page)).toHaveCount(0, within);
-  mark('Allow → gone on A and C', press);
-  expect(await stage.openInA(asks)).toBe(false);
-  expect(await answers()).toBe(1);
+  await answer(stage, asks, c.page, 'A');
   await fresh('after answer');
   await keys('during upload');
   const job = await concurrent;
@@ -259,6 +271,9 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
     await checkC();
   };
   await change(route, other);
+  await answer(stage, await stage.terminal(9), c.page, 'C');
+  await page.bringToFront();
+  await fresh('after second responder');
   await change(other, route);
   await up(stage, carrier);
   await tty.close();
@@ -277,7 +292,10 @@ async function type(stage: TwoMachines, page: Page, s: Session, text: string) {
 async function second(stage: TwoMachines, page: Page, s: Session) {
   await page.bringToFront();
   await open(stage, s, page);
+  const secondRoute = stage.setting.busy!.second;
   const before = stage.history(s);
+  const traffic = secondRoute.traffic;
+  expect((await machineOf(page, stage.b.ref))?.carrier).toBe(secondRoute.direct ? 'direct' : 'relay');
   const text = stage.words(s, 'What is new today?');
   await type(stage, page, s, text);
   const witness = s.lane === 'terminal'
@@ -297,6 +315,8 @@ async function second(stage: TwoMachines, page: Page, s: Session) {
   expect(stage.history(s).slice(0, before.length)).toEqual(before);
   expect(additions()).toEqual([text]);
   expect(stage.claims(s)).toHaveLength(1);
+  expect(secondRoute.traffic.up).toBeGreaterThan(traffic.up);
+  expect(secondRoute.traffic.down).toBeGreaterThan(traffic.down);
   if (witness) {
     const delivery = await witness.finish();
     expect(delivery.final).toMatchObject({ entered: 1, fault: null });
@@ -327,10 +347,13 @@ async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awa
   await check(true);
   await stage.endApp('kill');
   route.cut();
-  route.restore();
+  stage.setting.busy!.other.cut();
   const restart = performance.now();
-  await stage.launch();
+  await stage.launch('first', false);
   const again = await coverage(stage.page, stage.silentName);
+  await stage.a.app.evaluate(observeResolution, op);
+  route.restore();
+  if (carrier === 'direct') stage.setting.busy!.other.restore();
   await up(stage, carrier);
   await stage.select(s);
   await stage.tidy();
@@ -338,7 +361,9 @@ async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awa
   await expect(message(stage.page)).toHaveText('', within);
   await current(stage, s);
   await painted(main(stage.page).locator('[data-kind="user"]:visible').filter({ hasText: text }).last());
-  mark('restart → same Send shown, no outstanding press', restart);
+  expect(await stage.a.app.evaluate(() => (globalThis as unknown as { __rwResolution(): boolean }).__rwResolution()),
+    'the new process received B’s successful query result for the original op').toBe(true);
+  mark('restart → resolved by original ID, same Send shown, no outstanding press', restart);
   await again();
   return { again, audit() {
     expect(stage.claims(s)).toEqual([op]);
@@ -434,7 +459,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
     const other = new NativeRoute(carrier === 'relay' ? 'macos/direct/impaired' : 'macos/relay/impaired');
     const stage = await TwoMachines.start(scratch, {
       name: carrier, path: `macos/${carrier}/impaired`, independentSecond: true, clientEnv: copyEnv(scratch),
-      releaseCli: join(process.env.RW_SMINOS_ROOT!, 'sminos/bin/sminos'), busy: { other, far },
+      releaseCli: join(process.env.RW_SMINOS_ROOT!, 'sminos/bin/sminos'), busy: { other, second: new NativeRoute(`macos/${carrier}/impaired`), far },
     }, far ? { ...input, attach: far.attach } : input);
     add(() => stage.stop());
     try {
