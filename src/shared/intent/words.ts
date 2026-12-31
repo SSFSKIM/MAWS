@@ -2,6 +2,7 @@
 // line elsewhere say the same. `machine` is another machine's name, null for a session of this Mac's.
 import { formatClock, formatDayTime } from '../app/date-format';
 import type { Intent } from '../ipc/schema/intent';
+import { FAILS_AGAIN } from '../sessions/fate';
 
 /** How long a message may wait for its machine, from the press (acts.ts's FOLLOW_MS is the same 5 s, for a copy that was lost). */
 export const GRACE_MS = 5_000;
@@ -82,7 +83,7 @@ export function lineButtons(intent: Pick<Intent, 'stands' | 'text' | 'waitable'>
     case 'taken':
       return ['dismiss'];
     case 'not-sent':
-      return intent.text === null ? ['dismiss'] : intent.waitable && mayWait ? ['wait', 'edit'] : [needsResume(intent.code) ? 'resume' : 'again', 'edit'];
+      return intent.text === null ? ['dismiss'] : intent.waitable && mayWait ? ['wait', 'edit'] : needsResume(intent.code) ? ['resume', 'edit'] : FAILS_AGAIN.has(intent.code) ? ['edit'] : ['again', 'edit'];
     case 'unknown':
       return intent.text === null ? ['dismiss'] : ['again', 'dismiss'];
     case 'waits':

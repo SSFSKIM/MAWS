@@ -20,6 +20,15 @@ export const FATE_WHYS = [
 ] as const;
 export type FateWhy = (typeof FATE_WHYS)[number];
 
+/**
+ * Of a Send that did nothing: what has to be put right on the session's machine, or in this app, before another can end
+ * differently. The rest pass by themselves, or the next press is on what the session shows by then.
+ */
+export const FAILS_AGAIN: ReadonlySet<unknown> = new Set([
+  ...(['read-only', 'config', 'transcript', 'cwd', 'protected', 'mode', 'archived', 'trust', 'older', 'no-wake'] satisfies FateWhy[]),
+  'unsupported', 'not-offered', 'grade', 'class', 'owners-only', 'ceiling', // the machine's refusals of any act: an update there, or a right this person hasn't got
+]);
+
 /** One recipient's. `id`: made by whoever recorded the message, before anything had an effect; `to` names the recipient. */
 export interface Fate {
   id: string;

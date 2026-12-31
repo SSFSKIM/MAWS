@@ -8,11 +8,12 @@ import { PlaceSchema } from '@shared/graph/history-place';
 import { setName } from '../../panel/host';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
+import { useSessions } from '../../stores/sessions';
 import { ArchiveIcon } from '../../ui/icons';
 import { FarView } from '../lazy';
 import { FAR, noPlaceWords } from './copy';
 import { PlaceBar } from './FarLayer';
-import { nameOfMachine, readPlace, stopGoing } from './go';
+import { listedTitleOf, nameOfMachine, readPlace, sessionReading, stopGoing } from './go';
 import { openPlace, READ_TOOL, type ToRead } from './open';
 import { endFar, NO_FAR, useFar } from './store';
 import type { FarWindow } from './window';
@@ -34,8 +35,10 @@ const kept = ({ machine, place: { conversation, message, block } }: ToRead): ToR
 /** The title is the tab's only while what was read under it is there. */
 function nameTab({ id, at }: ReadTab): void {
   if (at === null) return;
-  const read = useFar.getState().tabs[id]?.open?.window.state.getState();
-  const title = read?.session.is === 'ended' && read.lost !== 'unavailable' ? read.session.title : null;
+  const window = useFar.getState().tabs[id]?.open?.window;
+  const read = window?.state.getState();
+  const session = window === undefined ? null : sessionReading(window);
+  const title = read === undefined || read.lost === 'unavailable' ? null : session !== null ? listedTitleOf(session) : read.session.is === 'ended' ? read.session.title : null;
   setName(id, { title: FAR.headingEnded(title), by: `${FAR.tab} ${FAR.on(nameOfMachine(at.machine))}` });
 }
 
@@ -98,13 +101,24 @@ export const readTool: PanelTool<ReadTab, ToRead | undefined> = {
   createState({ instanceId, params }) {
     const state: ReadTab = { id: instanceId, at: toReadOf(params), off: () => {} };
     // its name follows what is read in it, drawn or not: the reading goes with the right to it (../../lane-b/access-forget.ts)
-    state.off = useFar.subscribe(({ tabs }, before) => {
+    const offFar = useFar.subscribe(({ tabs }, before) => {
       const [now, was] = [tabs[instanceId], before.tabs[instanceId]];
       if (now === was) return;
       if (state.at !== null && (now === undefined || now.open !== null)) state.at = kept(state.at); // the words were for that once
       if (now?.open === was?.open) return;
       nameTab(state);
     });
+    // and what the session in it is called, which goes with that one's listing
+    let called: string | null = null;
+    const offSessions = useSessions.subscribe(() => {
+      const window = useFar.getState().tabs[instanceId]?.open?.window;
+      const session = window === undefined ? null : sessionReading(window);
+      const now = session === null ? null : listedTitleOf(session);
+      if (now === called) return;
+      called = now;
+      nameTab(state);
+    });
+    state.off = () => (offFar(), offSessions());
     nameTab(state);
     keep(state);
     return state;

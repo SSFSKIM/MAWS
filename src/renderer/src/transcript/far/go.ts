@@ -9,6 +9,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { isRemoteLaneA } from '../../lane-a/remote-session';
 import { conversationOf } from '../../sessions/runs-where';
+import { displayTitle, listedTitle } from '../../sessions/title';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
@@ -68,6 +69,16 @@ export function listedIn(conversation: SessionId): { session: AppSessionId; mach
   const { records, listed } = useSessions.getState();
   const sessions = [...[...records.values()].filter((record) => record.engineSessionId === conversation).map((record) => record.appId), ...[...listed.keys()].filter((address) => (bareOf(address) as string) === conversation)];
   return sessions.map((session) => ({ session, machine: isAddress(session) ? machineOf(session) : ipc.localMachine }));
+}
+/** The session the lists show in what a window reads, the one on the window's own machine before another's; what it is called. */
+export function sessionReading({ machine, held: { conversation } }: Pick<FarWindow, 'machine' | 'held'>): AppSessionId | null {
+  const listed = listedIn(conversation);
+  return (listed.find((each) => each.machine === machine) ?? listed[0])?.session ?? null;
+}
+export function listedTitleOf(session: AppSessionId): string | null {
+  const { records, listed } = useSessions.getState();
+  const [record, row] = [records.get(session), listed.get(session)];
+  return record !== undefined ? displayTitle(record) : row !== undefined ? listedTitle(row) : null;
 }
 /** Whether the machine can read a conversation none of its listed sessions is in: false where its MAWS is too old to. */
 const readsEnded = (conversation: SessionId | null, machine: string): boolean => conversation === null || historyHost().servesEnded(machine) !== false || listedIn(conversation).some((each) => each.machine === machine);

@@ -78,6 +78,32 @@ describe('a conversation no session is in', () => {
     expect(useSessions.getState().records.has(C as never)).toBe(false);
   });
 
+  it('says how it can go on, on its machine, and nothing of that while the machine doesn’t answer', async () => {
+    read('m3-u0', C, OTHER_MACHINE);
+    body();
+    await waitFor(() => expect(document.querySelector('[data-far-note]')?.textContent).toMatch(/^It can go on in a terminal on .+, in its folder$/));
+    expect(within(drawn()).queryByRole('button', { name: 'Open the session' })).toBeNull();
+  });
+
+  it.each([['on its own machine', OTHER_MACHINE], ['on another', TEST_MACHINE]])('leads to the session that is in it again, %s, under that one’s title, and calls it ended no more', async (_, machine) => {
+    read('m3-u0', C, OTHER_MACHINE);
+    body();
+    await waitFor(() => expect(document.querySelector('[data-far="ended"]')).not.toBeNull());
+    const other = [...useSessions.getState().records.values()].find((record) => record.appId !== A)!;
+    const session = machine === TEST_MACHINE ? other.appId : addressOf(machine, 'again' as AppSessionId);
+    act(() => useSessions.setState((state) => ({ records: new Map(state.records).set(session, { ...other, appId: session, engineSessionId: C, title: { ...other.title, text: 'Taken up again' } }) })));
+    const far = document.querySelector<HTMLElement>('.far')!;
+    expect(within(far).getByRole('heading').textContent).toBe('Taken up again');
+    expect(far.querySelector('.far-heading')!.textContent).not.toMatch(/Ended|can go on/);
+    await waitFor(() => expect(title()).toBe('Taken up again'));
+    fireEvent.click(within(far).getByRole('button', { name: 'Open the session' }));
+    expect(layout().shown).toBe(session);
+    act(() => layout().goToChat(A));
+    cleanup(); // another tab in front
+    act(() => useSessions.setState((state) => ({ records: new Map([...state.records].filter(([id]) => id !== session)) })));
+    expect(title(), 'the title went with the listing').toBe('Old work');
+  });
+
   it('is one tab, taken to another place in it, and another for another conversation', async () => {
     read();
     body();

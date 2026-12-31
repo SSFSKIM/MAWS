@@ -28,6 +28,14 @@ describe('what a person can do', () => {
     expect(offers('unknown', { waitable: true }), 'it may have arrived').toEqual(['again', 'dismiss']);
   });
 
+  // The defect: “would stop to ask for approval as soon as it starts” with Send again beside it, which could only say so again
+  it('is no Send again where the reason has to be put right first, and is where it passes by itself', () => {
+    const same = (code: string) => offers('not-sent', { code });
+    for (const code of ['read-only', 'mode', 'config', 'transcript', 'protected', 'cwd', 'archived', 'trust', 'older', 'no-wake', 'unsupported', 'not-offered', 'grade', 'ceiling']) expect(same(code), code).toEqual(['edit']);
+    for (const code of ['busy', 'relay', 'start-failed', 'elsewhere', 'moved']) expect(same(code), code).toEqual(['again', 'edit']);
+    expect(offers('not-sent', { code: 'mode', text: null })).toEqual(['dismiss']);
+  });
+
   // RW10 G2. The defect: a press that is refused for want of a choice offers only the same press again
   it('is Resume & send where a person had stopped the session there, whether it waited or was just pressed', () => {
     expect(offers('not-sent', { code: STOPPED_THERE })).toEqual(['resume', 'edit']);
