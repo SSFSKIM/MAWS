@@ -362,7 +362,14 @@ test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, 
   const { page, scene, claude } = s;
   const mine = join(s.a.userData, 'claude-config');
   const home = dirname(claude);
-  const keeps = () => { const folder = join(home, '.local/share/maws/replaced'); return existsSync(folder) ? readdirSync(folder).flatMap((day) => readdirSync(join(folder, day)).map((name) => [name, join(folder, day, name)] as const)) : []; };
+  // a Mac keeps it in its Trash, a Linux machine in a folder of MAWS's
+  const mac = process.platform === 'darwin';
+  const keeps = () => {
+    const folder = join(home, mac ? '.Trash' : '.local/share/maws/replaced');
+    if (!existsSync(folder)) return [];
+    if (mac) return readdirSync(folder).map((name) => [name, join(folder, name)] as const);
+    return readdirSync(folder).flatMap((day) => readdirSync(join(folder, day)).map((name) => [name, join(folder, day, name)] as const));
+  };
   const says = (path: string) => readFileSync(join(claude, path), 'utf8');
   const sheet = (name: string) => page.getByRole('dialog', { name });
   const row = (kind: string, name: string) => part(page, kind).getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).first();
@@ -419,7 +426,7 @@ test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, 
       await expect(part(page, 'undone')).toContainText(`Somebody changed it on ${NAME} meanwhile, so it was left`);
       await expect(part(page, 'undone')).toContainText('It changed on this Mac since you looked it over, so it wasn’t sent');
       await expect(part(page, 'yours')).toContainText('went without its .env');
-      await expect(part(page, 'done')).toContainText(`What was replaced is in ~/.local/share/maws/replaced on ${NAME} for 30 days`);
+      await expect(part(page, 'done')).toContainText(`What was replaced is in ${mac ? `the Trash on ${NAME}` : `~/.local/share/maws/replaced on ${NAME} for 30 days`}`);
       await picture(page, 'files-came-of-it');
       expect(readdirSync(join(claude, 'skills/label-placement')).sort()).toEqual(['SKILL.md', 'place.py']);
       expect(statSync(join(claude, 'skills/label-placement/place.py')).mode & 0o777).toBe(0o755);
@@ -482,7 +489,7 @@ test(`a skill and an instruction are put on ${NAME} whole, what it had is kept, 
       await own.hover();
       await own.getByRole('button', { name: 'More for label-placement' }).click();
       await page.getByRole('menuitem', { name: 'Remove…' }).click();
-      await expect(sheet(`Remove label-placement from ${NAME}`)).toContainText('It is kept in ~/.local/share/maws/replaced there for 30 days', { timeout: 60_000 });
+      await expect(sheet(`Remove label-placement from ${NAME}`)).toContainText(mac ? 'It goes to the Trash there' : 'It is kept in ~/.local/share/maws/replaced there for 30 days', { timeout: 60_000 });
       await picture(page, 'files-remove');
       await sheet(`Remove label-placement from ${NAME}`).getByRole('button', { name: `Remove from ${NAME}` }).click();
       await expect(setup(page)).toContainText('label-placement was removed at', { timeout: 60_000 });
