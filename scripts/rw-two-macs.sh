@@ -18,7 +18,7 @@ here=$(cd "$(dirname "$0")/.." && pwd -P)
 home=$HOME/.local/share/rw-two-macs
 mini=${RW_MINI:-mini}
 hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
-direct_port=47960 # on the MacBook's tailnet address, while a direct attempt runs
+direct_port=47960 # the MacBook's tailnet address during direct and route-change exercises
 limit=175         # worst-case occupied minutes, including setup and teardown
 release=191b1ff1c941dda6f6af10fd6c36cf6fb54a9795
 need_gb=12
@@ -61,7 +61,7 @@ want() { # want <what> <command...>: one line, and a problem when the command fa
 }
 at_least() { [[ ${1:-0} -ge $2 ]]; }
 is_free() { [[ -z $(listening "$1") ]]; }
-is_clean() { [[ -z $(git -C "$here" status --porcelain) ]]; }
+is_clean() { [[ -z $(git --no-optional-locks -C "$here" status --porcelain) ]]; }
 # What the install's own scripts bring, which an install without them leaves out unsaid
 has_programs() { [[ -f $1/node_modules/electron/path.txt && -x $1/node_modules/electron/dist/$(<"$1/node_modules/electron/path.txt") && -x $1/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ]]; }
 is_release() {
@@ -113,7 +113,7 @@ Full night   About 2½ hours plus queue and copy. Five RW8 journeys × two produ
              warm switch and older page; route changes, a three-minute process freeze and mixed work on each route.
              No real sleep. Only test processes pause. A temporary idle-sleep assertion here, no settings changed.
 Network      127.0.0.1:$hub_port on this Mac leads through SSH to the hub on the mini's 127.0.0.1.
-             $direct_port on this Mac's tailnet address is open only while a direct attempt runs.
+             $direct_port on this Mac's tailnet address is open only for direct and route-change exercises.
 Files        ~/.local/share/rw-two-macs/<id> on both Macs, and /tmp directories whose names are written down there.
 
 This Mac
@@ -354,10 +354,11 @@ run() {
   head=$(git -C "$here" rev-parse HEAD)
   address=$(tailnet_address)
   collection=$(openssl rand -hex 16)
+  digest=$(awk '{print $2}' "$here/node_modules/.rw-staging-build")
   mkdir "$root/far"
   for it in "$root/run.json $root" "$root/far/run.json $far_root"; do # each Mac's own path to the socket
-    printf '{"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
-      "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${only:+,\"only\":\"$only\"}${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
+    printf '{"build":{"release":"%s","output":"%s","instruments":"%s","producer":"%s"},"collection":"%s","hubPort":%d,"address":"%s","port":%d,"socket":"%s"%s}\n' \
+      "$release" "$digest" "$head" "$sminos_pin" "$collection" "$hub_port" "$address" "$direct_port" "${it#* }/host.sock" "${only:+,\"only\":\"$only\"}${RW_REHEARSAL:+,\"rehearsal\":\"${RW_REHEARSAL_CELLS:-.}\"}" >"${it%% *}"
   done
 
   say "the terminal producer and a one-commit copy of the checkout"

@@ -258,7 +258,8 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
         now.turn?.id === running.turn?.id && resumed.turn?.id === running.turn?.id;
       row.draftKept = await editor.textContent() === draft && await kept(n, s, draft);
       const queue = await n.host.request<CommandOutput<'session.queue.list'>>('session.queue.list', { appSessionId: s.id });
-      row.queued = queue.entries.length;
+      // The launch's seed is retained as a released entry; only unreleased entries can send themselves later.
+      row.queued = queue.entries.filter(e => e.state !== 'released').length;
       verify(row.sameTurn && row.draftKept && !row.queued);
       stage = 'stopping the recovered turn once';
       await editor.click();

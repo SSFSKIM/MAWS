@@ -10,6 +10,11 @@ import { roster, smallRoster, smallSchedule, type Cell } from './scenarios.ts';
 /** What the two halves and the script agree on, written once by the script. */
 export const runFile = z.strictObject({
   collection: z.string().regex(/^[a-f0-9]{32}$/),
+  build: z.strictObject({
+    release: z.literal('191b1ff1c941dda6f6af10fd6c36cf6fb54a9795'),
+    output: z.string().regex(/^[0-9a-f]{64}$/), instruments: z.string().regex(/^[0-9a-f]{40}$/),
+    producer: z.string().regex(/^[0-9a-f]{40}$/),
+  }).optional(),
   hubPort: z.int().min(1024).max(65534), // the hub takes the next one too
   address: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/), // the host Mac's own tailnet address
   port: z.int().min(1024).max(65535),

@@ -21,6 +21,8 @@ export async function keys(n: Native, rehearsal: boolean) {
   const meter = () => ({ ...route.traffic, revision: route.revision });
   let stage = 'preparing the checkout';
   try {
+    // B's producer lives outside B's synthetic home. A trust record alone does not register a folder.
+    await n.host.request('session.projects.add', { directory: cwd });
     if (await n.host.request('night.keys.prepare') !== true) throw new Error();
     const { initial, bytes } = keyFixture;
     const hashes = [digest(initial), digest('a'.repeat(bytes)), digest('b'.repeat(bytes))];

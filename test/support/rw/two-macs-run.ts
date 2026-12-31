@@ -100,7 +100,7 @@ async function main() {
   if (command !== 'report') throw new Error('two-macs-run.ts run|report|clear PATH');
   const out = join(path, 'evidence');
   const attempts = readAttempts(out);
-  const { rehearsal, only } = runFile.parse(JSON.parse(readFileSync(join(path, 'run.json'), 'utf8')));
+  const { rehearsal, only, build } = runFile.parse(JSON.parse(readFileSync(join(path, 'run.json'), 'utf8')));
   const pattern = rehearsal ?? only;
   const night = readNight(out, pattern);
   const simulated = values.simulated ? simulatedReport.parse(JSON.parse(readFileSync(values.simulated, 'utf8'))) : undefined;
@@ -110,9 +110,10 @@ async function main() {
   const complete = !missing.length && (night.length > 0 || result.cells.length > 0) && (rehearsal ?
     !bad.length && result.cells.every(c => c.made === 1) : !result.unread);
   const recovery = night.some(n => n.key.startsWith('night/recovery:')) ? changesByDirection(night) : [];
-  writeFileSync(join(path, 'report.json'), JSON.stringify({ ...result, recovery, complete, rehearsal: !!rehearsal, night }, null, 2), { mode: 0o600 });
+  writeFileSync(join(path, 'report.json'), JSON.stringify({ ...result, build, recovery, complete, rehearsal: !!rehearsal, night }, null, 2), { mode: 0o600 });
   console.log([
     '# RW12 · Staging 22 (191b1ff1c9) · ' + (rehearsal ? 'rehearsal only — not two-Mac timings' : 'mini to MacBook'),
+    ...(build ? [`Product ${build.release} · instruments ${build.instruments} · producer ${build.producer} · output SHA-256 ${build.output}`] : []),
     complete ? 'All selected exercises recorded.' : 'INCOMPLETE — see missing, failed or interrupted exercises below.',
     'Private test hub, scripted engine. A is a terminal session, B an app session. Load-invalid timings are observations only.',
     ...(result.cells.length ? ['## RW8 comparison', 'Same five journeys. Small samples, no p95. Marks in attempt order; no pooling.',
