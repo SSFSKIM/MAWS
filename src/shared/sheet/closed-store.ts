@@ -27,6 +27,7 @@ export const ClosedBodySchema = z.object({
   formerKeepers: z.array(z.string().min(1)),
   line: SheetClosedLineSchema,
   closed: SheetClosedQuestionSchema,
+  cut: z.literal(true).optional(), // `closed` is a start because the whole was too large for the hub: it is on its Mac
   // the answer's own pictures the Mac still had, by the name the answer has them under
   pictures: z.array(z.object({ path: z.string().min(1), sha256: z.string().regex(/^[0-9a-f]{64}$/), type: SheetImageTypeSchema })),
 });
@@ -49,22 +50,20 @@ export interface HeldClosing {
   pictures: ClosedBody['pictures'];
 }
 
-const cut = (closed: SheetClosedQuestion): SheetClosedQuestion => (closed.kept === 'start' ? { ...closed, cut: true } : closed);
-
 /** A closing as it is sent. One too large for a record goes as its start and the whole answer, else as the short form has it. */
 export function closedRecord(sheet: { session: string; keeper: string; keeperGen: number; formerKeepers: string[] }, held: HeldClosing, whose: StoreWhose): StoreRecord {
   const { line, closed, short, pictures } = held;
-  const of = (as: SheetClosedQuestion, files: StoreBytes[]): StoreRecord => ({
+  const of = (as: SheetClosedQuestion, files: StoreBytes[], cut = false): StoreRecord => ({
     envelope: { v: 1, kind: CLOSED_KIND, id: closedId(sheet.session, line.id), whose, lapses: new Date(Date.parse(line.at) + CLOSED_KEPT_MS).toISOString(), bytes: files.slice(0, STORE_RECORD_MAX_FILES) },
-    body: { v: 1, ...sheet, line, closed: as, pictures: files.length === 0 ? [] : pictures } satisfies ClosedBody,
+    body: { v: 1, ...sheet, line, closed: as, ...(cut && { cut: true as const }), pictures: files.length === 0 ? [] : pictures } satisfies ClosedBody,
   });
   const whole = of(closed, held.files);
   if (recordFits(whole)) return whole;
   if (closed.kept === 'whole' && short.kept === 'start' && closed.answer !== undefined) {
-    const answered = of(cut({ ...short, answer: { picks: closed.answer.picks, text: closed.answer.text } }), []);
+    const answered = of({ ...short, answer: { picks: closed.answer.picks, text: closed.answer.text } }, [], true);
     if (recordFits(answered)) return answered;
   }
-  return of(cut(short), []);
+  return of(short, [], true);
 }
 
 const read = new WeakMap<StoreRead, ClosedBody | null>();

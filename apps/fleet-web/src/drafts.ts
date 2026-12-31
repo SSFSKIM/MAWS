@@ -12,7 +12,7 @@ export type DraftSort = 'answer' | 'comment' | 'reply';
 /** One identity's drafts, as the places keep them. */
 export interface DraftStore {
   /** Those kept of a sort, by what each is a draft for; `read` answers null for one this build cannot take. */
-  kept<T>(sort: DraftSort, read: (value: unknown) => T | null): Map<string, T>;
+  kept<T extends object>(sort: DraftSort, read: (value: unknown) => T | null): Map<string, T>;
   /** Keeps a draft, or lets it go: null. */
   keep(sort: DraftSort, id: string, value: object | null): void;
 }
@@ -45,9 +45,9 @@ export function browserDrafts(storage: () => Storage = () => localStorage, now: 
   const keys = (store: Storage): string[] => Array.from({ length: store.length }, (_, i) => store.key(i) ?? '').filter((key) => key.startsWith(PREFIX));
   return {
     of: (owner) => ({
-      kept(sort, read) {
+      kept<T extends object>(sort: DraftSort, read: (value: unknown) => T | null) {
         return attempt((store) => {
-          const found = new Map<string, NonNullable<ReturnType<typeof read>>>();
+          const found = new Map<string, T>();
           for (const key of keys(store)) {
             const at = readKey(key);
             if (at !== null && (at.owner !== owner || at.sort !== sort)) continue;
@@ -57,7 +57,7 @@ export function browserDrafts(storage: () => Storage = () => localStorage, now: 
             else found.set(at!.id, value);
           }
           return found;
-        }, new Map());
+        }, new Map<string, T>());
       },
       keep: (sort, id, value) =>
         attempt((store) => (value === null ? store.removeItem(keyOf(owner, sort, id)) : store.setItem(keyOf(owner, sort, id), JSON.stringify({ at: now(), value }))), undefined),

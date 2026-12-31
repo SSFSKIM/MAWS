@@ -58,10 +58,13 @@ export interface SheetHost {
   history?: SheetHistory;
 }
 
+/** A closed question as a surface has it. `cut`: its start alone, the whole being too large for where this surface reads, and on its machine (`SheetHistory.mac`). */
+export type KeptClosed = SheetClosedQuestion & { cut?: true };
+
 /** C11 (the composite's §8, "Previous questions"): a record's closed questions, each read when it is asked for. */
 export interface SheetHistory {
   list(session: string): Promise<SheetClosedLine[] | null>; // the one closed last first; null: not read now
-  question(session: string, id: string): Promise<SheetClosedQuestion | null>; // as it stood when it closed; null: not read now
+  question(session: string, id: string): Promise<KeptClosed | null>; // as it stood when it closed; null: not read now
   body(session: string, id: string, ref: string): Promise<RemoteSheetBody>; // a text or an image that question captured, by its hash
   mac?: string; // the machine that has the whole of a question the hub had no room for
   // the same picture as `SheetHost.file` answers one, where the surface reads files; a recording is never asked for

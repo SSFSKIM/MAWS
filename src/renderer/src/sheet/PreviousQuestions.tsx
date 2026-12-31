@@ -9,12 +9,12 @@
 // has a card of its own above is left out.
 import { useEffect, useState, type ReactNode } from 'react';
 import { formatClock, formatShortDate } from '@shared/app/date-format';
-import { drawnStart, type SheetClosedLine, type SheetClosedQuestion } from '@shared/sheet/closed';
+import { drawnStart, type SheetClosedLine } from '@shared/sheet/closed';
 import type { SheetModel } from '@shared/sheet/model';
 import { questionSentence } from '@shared/sheet/words';
 import { ClosedCard, type ClosedCardHost } from './ClosedCard';
 import { SHEET_WORDS } from './copy';
-import type { SheetHistory } from './host';
+import type { KeptClosed, SheetHistory } from './host';
 import { Chevron } from './icons';
 import { useMinute } from './minute';
 import { movedAway } from './OutcomeCard';
@@ -118,12 +118,12 @@ function PreviousLine({ line, now, ...surface }: Surface & { line: SheetClosedLi
 // The question behind an opened line, read once it is open
 function Opened({ id, model, host, history, inView }: Surface & { id: string }) {
   const { session } = model;
-  const [closed, setClosed] = useState<SheetClosedQuestion | null>(null);
+  const [closed, setClosed] = useState<KeptClosed | null>(null);
   const [unread, setUnread] = useState(false);
   const [asked, setAsked] = useState(0);
   useEffect(() => {
     let live = true;
-    const land = (read: SheetClosedQuestion | null) => {
+    const land = (read: KeptClosed | null) => {
       if (!live) return;
       setUnread(read === null);
       if (read !== null) setClosed(read);

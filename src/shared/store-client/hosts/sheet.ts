@@ -141,7 +141,8 @@ export function closedHistory(deps: HistoryDeps): SheetHistory & { upload(sessio
     async question(session, id) {
       await have([closedId(session, id)]);
       const record = heldAs(closedId(session, id));
-      return record === undefined ? null : (closedOf(record)?.closed ?? null);
+      const body = record === undefined ? null : closedOf(record);
+      return body === null ? null : { ...body.closed, ...(body.cut && { cut: true as const }) };
     },
     async body(session, id, ref) {
       const record = heldAs(closedId(session, id));

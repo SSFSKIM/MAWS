@@ -11,18 +11,18 @@ import { formatDateTime } from '@shared/app/date-format';
 import { drawnStart, type SheetClosedQuestion } from '@shared/sheet/closed';
 import { CARD, CardHead, CardTitle, OptionPreviews, OptionText, QueuedAnswer, ROW, ROW_PRESS, useCardSource, useUpload, type OptionHover } from './card-parts';
 import { SHEET_WORDS } from './copy';
-import type { SheetHistory, SheetHost } from './host';
+import type { KeptClosed, SheetHistory, SheetHost } from './host';
 
 const W = SHEET_WORDS.previous;
 type Whole = Extract<SheetClosedQuestion, { kept: 'whole' }>;
-type Start = Extract<SheetClosedQuestion, { kept: 'start' }>;
+type Start = Extract<KeptClosed, { kept: 'start' }>;
 
 /** What the card asks of a surface; its files are the closed question's, read through `history`. */
 export type ClosedCardHost = Pick<SheetHost, 'body' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame'>;
 
 export interface ClosedCardProps {
   session: string;
-  closed: SheetClosedQuestion;
+  closed: KeptClosed;
   host: ClosedCardHost;
   history: SheetHistory;
   model: unknown; // the sheet's, new at each reading of the record: a picture whose read failed is tried again then

@@ -110,6 +110,6 @@ describe('a question that closed', () => {
     fs.writeFileSync(path, JSON.stringify(state));
     closeWhole(m.home, S, 'q1', ago(HOUR), { text: 'Yes. '.repeat(1_000) });
     await m.start();
-    expect(closedOf(m.held('q1')!.record as unknown as StoreRead)!.closed).toMatchObject({ kept: 'start', cut: true, answer: { text: 'Yes. '.repeat(1_000) } });
+    expect(closedOf(m.held('q1')!.record as unknown as StoreRead)!).toMatchObject({ cut: true, closed: { kept: 'start', answer: { text: 'Yes. '.repeat(1_000) } } });
   });
 });

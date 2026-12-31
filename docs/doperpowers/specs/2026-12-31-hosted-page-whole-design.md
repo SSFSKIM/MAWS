@@ -38,7 +38,7 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 - A closed question raises no notice, enters no count and never makes a sheet look as if it waits. A sheet with only closed questions opens at its address, and is listed below the open ones, folded. A picture that cannot be had leaves its question readable, without it. The known exception of a notice that pairs a waiting question with a newer closed one (hosted store design, about line 301) stands as it is.
 - **Videos** of an open question play there in the same tile and player (MAWS #1143), read in ranges, for as long as the question is open, at the store's 64 MiB a file. One the hub does not hold says to watch it on ‹Mac›. A closed question's video is nowhere: sminos lets its bytes go when its question closes, so the site says what the local page says, that a recording is kept only while its question is open.
 - **Sheets of ended sessions stay on their Mac.** Once the endpoint holds no record of a session, nothing says for certain who may read its sheet, and a missing record is no authority to widen that. The site says so where such a sheet's address is opened. Nobody is left to read an answer there.
-- **The rest of the sheet:** the session's title in the bar, whether it runs, the outline of a sheet's open questions on a wide window, a pasted picture scaled down before it is sent.
+- **The rest of the sheet:** the session's title in the bar, whether it runs, the outline of a sheet's open questions on a wide window, a pasted picture scaled down before it is sent. Whether a session runs is said only where its Mac syncs the `session` kind (Fleet View's), which is off by default (`FLEET_STORE_DEFAULT_ON`): the site says nothing of it elsewhere, and this design does not switch that kind on.
 - **Drafts** of an answer, a reply and a comment survive a reload, kept by the browser for this site and identity, and are dropped at sign-out or when the identity changes. The copy of what the Macs sent stays in memory only.
 - **The tab's title** counts what waits, as the local page's does.
 
@@ -57,7 +57,7 @@ A message links files anywhere on its Mac, code and private notes among them, so
 ## 5. Phases
 
 1. Sections 1 and 2.
-2. Section 3. The closed questions' kind comes first: the `question` record does not change, so an older page and a newer Mac, and the reverse, read each other as before.
+2. Section 3. The closed questions' kind comes first: the `question` record's body does not change, so an older page and a newer Mac, and the reverse, read each other as before.
 3. Section 4, after phases 1 and 2.
 
 A build of the site from master waits for a hub deploy that goes first (the RW10 and RW11 work); another session holds that deploy. Landing does not wait for it.

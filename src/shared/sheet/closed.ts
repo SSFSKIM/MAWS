@@ -27,7 +27,7 @@ export type SheetClosedLine = z.infer<typeof SheetClosedLineSchema>;
  */
 export const SheetClosedQuestionSchema = z.discriminatedUnion('kept', [
   z.object({ ...how, kept: z.literal('whole'), question: SheetQuestionSchema, answer: z.object({ picks: z.array(z.string()), text: z.string(), images: Images, at: Time }).optional() }),
-  z.object({ ...how, kept: z.literal('start'), asker: SheetAskerSchema, header: z.string().optional(), question: z.string(), answer: z.object({ picks: z.array(z.string()), text: z.string() }).optional(), cut: z.literal(true).optional() /* the whole was too large for the hub, and is on its Mac */ }),
+  z.object({ ...how, kept: z.literal('start'), asker: SheetAskerSchema, header: z.string().optional(), question: z.string(), answer: z.object({ picks: z.array(z.string()), text: z.string() }).optional() }),
 ]);
 export type SheetClosedQuestion = z.infer<typeof SheetClosedQuestionSchema>;
 
