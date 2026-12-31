@@ -53,7 +53,7 @@ export async function writer(stage: TwoMachines, ground: Ground, add: Add, sourc
     // X2's peer() would put a second, independently living bridge on the
     // job. Here its real holder and inbox must go away together at Stop.
     cli('record', JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', session_id: session, transcript_path: transcript, cwd }));
-    const hold = q(join(jobs, 'process-gate'));
+    const hold = q(join(jobs, 'barrier'));
     ground.sh('touch ' + hold);
     let done = false;
     const waiting = () => at('launches')?.trim() === '2' && !done;

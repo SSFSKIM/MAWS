@@ -179,7 +179,7 @@ export async function localExchange(stage: TwoMachines) {
   mkdirSync(cwd);
   const config = join(stage.a.userData, 'claude-config');
   writeFileSync(join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [cwd]: { hasTrustDialogAccepted: true } } }));
-  const near = { ...stage.native, scratch: join(scratch, 'local'), scene: null, cwd,
+  const near = { ...stage.native, appHost: undefined, scratch: join(scratch, 'local'), scene: null, cwd,
     host: { claudeConfigDir: config, request: <T>(name: string, args?: unknown) => invoke<T>(page, name, args) } };
   const mine = await create(near, 32, 7);
   await openWarm(near, mine, 'B');
