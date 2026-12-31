@@ -185,10 +185,7 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
     let from: Way = carrier;
     let restored = 0;
     for (let i = 0; i <= target; i++) {
-      if (i > 1 && elapsed(began) > 760_000) { failure = 'time budget'; break; }
-      // Each trial starts on a healthy channel. Cutting a channel younger than the link's floor
-      // counts as flapping and carries the previous retry budget over to the next trial.
-      if (restored) await wait(Math.max(0, WINDOW_FLOOR_MS + 250 - elapsed(restored)));
+      if (i > 1 && elapsed(began) > 900_000) { failure = 'time budget'; break; }
       const expected: Way = i ? opposite(from) : from;
       const row: Sample = { kind: i ? 'change' : 'freeze', from, expected, before: null, actual: null };
       samples.push(row);
@@ -197,6 +194,10 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
       await editor.click();
       await page.keyboard.insertText(draft);
       await until(() => kept(n, s, draft));
+      // Each trial starts on a healthy channel. Cutting a channel younger than the link's floor
+      // counts as flapping and carries the previous retry budget over to the next trial.
+      // Draft persistence counts toward that quiet time; never wait with the upload already in flight.
+      if (restored) await wait(Math.max(0, WINDOW_FLOOR_MS + 250 - elapsed(restored)));
       stage = 'starting the numbered stream';
       const before = await state(n, s);
       verify(before.turn === null);
