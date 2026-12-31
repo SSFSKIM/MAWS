@@ -7,7 +7,7 @@
 #   scripts/rw-two-macs.sh run --approved-by-owner [--only <cells>] [--simulated <small-report.json>] [--wait-hours <n>]
 #   scripts/rw-two-macs.sh undo [<id>]                    ends and removes a run from its own records, on both Macs
 #
-# --only makes a short run of the cells a pattern names, four attempts each ('A/cold-long', a terminal session's opening).
+# --only selects RW8 cells (four attempts each, e.g. 'A/cold-long') and night exercises (once each, e.g. 'night/history').
 # A run always undoes itself, also when it fails or is interrupted. Its result stays in ~/.local/share/rw-two-macs/results;
 # the mini's part of it is removed there only once it is here whole.
 # `undo` exits 1, and says what it is, when something is left. RW_MINI names the mini's SSH alias (default: mini).
@@ -18,7 +18,7 @@ here=$(cd "$(dirname "$0")/.." && pwd -P)
 home=$HOME/.local/share/rw-two-macs
 mini=${RW_MINI:-mini}
 hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
-direct_port=47960 # the MacBook's tailnet address during direct and route-change exercises
+direct_port=47960 # the MacBook's tailnet address during direct exercises and throughout both recovery exercises
 limit=175         # worst-case occupied minutes, including setup and teardown
 release=191b1ff1c941dda6f6af10fd6c36cf6fb54a9795
 need_gb=12
@@ -113,7 +113,7 @@ Full night   About 2½ hours plus queue and copy. Five RW8 journeys × two produ
              warm switch and older page; route changes, a three-minute process freeze and mixed work on each route.
              No real sleep. Only test processes pause. A temporary idle-sleep assertion here, no settings changed.
 Network      127.0.0.1:$hub_port on this Mac leads through SSH to the hub on the mini's 127.0.0.1.
-             $direct_port on this Mac's tailnet address is open only for direct and route-change exercises.
+             $direct_port on this Mac's tailnet address is open for direct exercises and throughout both recovery exercises.
 Files        ~/.local/share/rw-two-macs/<id> on both Macs, and /tmp directories whose names are written down there.
 
 This Mac
@@ -233,9 +233,17 @@ fetch() {
   theirs=$(on_mini "$far_root" <<<"set -o pipefail; cd \"\$1\" 2>/dev/null || exit 0; [ ! -e evidence ] || $files") || return 1
   [[ -n $theirs ]] || return 0
   mkdir -p "$root/result" || return 1
+  # Standalone undo may be the first fetch. Without this run's selection the report can't read its evidence.
+  cp "$root/run.json" "$root/result/" || return 1
   scp -q -r "${ssh_opts[@]}" "$mini:$far_root/evidence" "$mini:$far_root/job.log" "$root/result/" || return 1
   ours=$(cd "$root/result" && eval "$files") || return 1
   [[ $ours == "$theirs" ]]
+}
+
+write_report() {
+  # Parsing damaged evidence can echo its contents. Only the report itself belongs in the log.
+  (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
+    test/support/rw/two-macs-run.ts report "$root/result" "$@") 2>/dev/null
 }
 
 undo() {
@@ -281,6 +289,12 @@ undo() {
     return 1
   fi
   if [[ -d $root/result ]]; then
+    if [[ -d $root/result/evidence && ! -s $root/result/report.md ]]; then
+      # An incomplete report exits 1, as expected after an interruption. Keep the evidence even if unreadable.
+      local status=0
+      write_report >"$root/result/report.md" || status=$?
+      if ((status > 1)); then say "could not make the report; keeping the recovered evidence"; fi
+    fi
     if ! mkdir -p "$home/results" || [[ -e $home/results/$1 ]] || ! mv "$root/result" "$home/results/$1"; then
       say "the result could not be moved to $home/results/$1: it stays in $root/result"
       return 1
@@ -311,6 +325,19 @@ finish() {
   exit "$status"
 }
 
+selected_limit() {
+  # Reserve every diagnostic's whole slot, plus five minutes to start, three to clear and one for rounding.
+  # RW8 keeps its 25-minute allowance for a pair of cells; allow two minutes per attempt beyond that.
+  (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --input-type=module -e '
+    import { nightSlots, pairCells, MOST } from "./test/support/rw/two-macs.ts";
+    const pattern = process.argv[1], cells = pairCells(pattern).length, slots = nightSlots(pattern);
+    const minutes = (cells ? 25 + Math.max(0, cells - 2) * MOST * 2 : 9) + slots.reduce((n, s) => n + s.minutes, 0);
+    if (!cells && !slots.length) { console.error("--only matched no cells or exercises"); process.exit(2); }
+    if (minutes > Number(process.argv[2])) { console.error("--only exceeds the overnight limit; select fewer exercises"); process.exit(2); }
+    console.log(minutes);
+  ' -- "$1" "$limit")
+}
+
 run() {
   local approved='' simulated='' hours=4 only=''
   while (($#)); do
@@ -327,7 +354,7 @@ run() {
   [[ -z $simulated || -f $simulated ]] || { echo "no report at $simulated" >&2; exit 2; }
   [[ $hours =~ ^[0-9]+$ ]] || { echo "--wait-hours takes a number" >&2; exit 2; }
   [[ $only =~ ^[a-zA-Z/:|.-]*$ ]] || { echo "--only takes a plain pattern" >&2; exit 2; }
-  [[ -z $only || -n ${RW_REHEARSAL:-} ]] || limit=25 # two cells four times each are about 10 minutes, and none starts with less than 8 left
+  if [[ -n $only && -z ${RW_REHEARSAL:-} ]]; then limit=$(selected_limit "$only") || exit 2; fi
   in_window() {
     [[ -z ${RW_REHEARSAL:-} ]] || return 0
     local now
@@ -464,15 +491,18 @@ REMOTE
   say "the mini says: $state"
 
   mkdir -p "$root/result"
-  cp "$root/host.log" "$root/run.json" "$root/result/"
+  cp "$root/host.log" "$root/result/"
+  [[ $state == done* ]] || exit 1 # undo stops it before fetching and reporting on the final evidence
   if ! fetch; then
-    say "the mini's evidence was not copied whole. The undo tries again; the report is then two-macs-run.ts report <the result>"
+    say "the mini's evidence was not copied whole. The undo tries again and reports what it recovers."
     exit 1
   fi
-  [[ $state != done* ]] || record results=copied # else its job may still be writing
+  record results=copied
   [[ -d $root/result/evidence ]] || { say "the mini made no attempt"; on_mini "$far_root" <<<"tail -5 \"\$1/job.log\"" || true; exit 1; }
-  (cd "$here" && "$node" --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \
-    test/support/rw/two-macs-run.ts report "$root/result" ${simulated:+--simulated "$simulated"}) | tee "$root/result/report.md"
+  local report_status=0
+  write_report ${simulated:+--simulated "$simulated"} | tee "$root/result/report.md" || report_status=$?
+  if ((report_status > 1)); then say "could not make the requested report; check the evidence and any simulated input"; fi
+  ((report_status == 0)) || exit "$report_status"
   [[ $state == 'done 0' ]] || exit 1
 }
 

@@ -126,12 +126,20 @@ for _ in $(seq 120); do
   sleep 5
 done
 expect "an attempt was running" test -n "$(sed -n '/^\/tmp\/rw2-/p' "$home"/rw[0-9a-f]*/running 2>/dev/null)"
+killed=$(basename "$home"/rw[0-9a-f]*)
 kill -KILL "$run"
 sleep 2
 leftovers | sed 's/^/  there before the undo: /'
 status=0
 scripts/rw-two-macs.sh undo 2>&1 | tee "$out/undo.log" || status=$?
 expect "undo ended well" test "$status" = 0
+expect "the interrupted attempt has a readable, incomplete report" node -e '
+  try {
+    const dir = process.argv[1], report = require(dir + "/report.json");
+    if (!require(dir + "/run.json").rehearsal || !report.rehearsal || report.complete !== false ||
+        !(report.attempts || report.night.some(n => n.fault !== "not run"))) process.exit(1);
+  } catch { process.exit(1); }
+' "$home/results/$killed"
 expect "nothing is left of it" nothing_left
 
 fi
