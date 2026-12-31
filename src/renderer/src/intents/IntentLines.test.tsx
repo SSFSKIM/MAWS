@@ -168,6 +168,17 @@ describe('a line', () => {
   });
 
   // RW10 G2
+  it('away from the conversation goes as soon as the session has the message, though nobody follows it there', async () => {
+    await load({ id: ID, stands: 'out' });
+    conversation([OTHER], 'hydrating');
+    render(<div data-testid="away"><IntentLines away appSessionId={S} client={fake.client} /></div>);
+    const away = () => screen.getByTestId('away').querySelector(`[data-intent="${ID}"]`);
+    expect(away()).not.toBeNull();
+    set({ stands: 'landed', messageUuid: UUID });
+    await act(() => vi.advanceTimersByTimeAsync(NO_ROW_MS * 2));
+    expect(away()).toBeNull();
+    expect(line(), 'above its composer it stands until its row is drawn').not.toBeNull();
+  });
   it('of a session a person stopped offers Resume & send, and sends it so', async () => {
     useSessions.setState({ records: new Map([[S, record(S)]]) });
     fake = fakeClient({ 'session.drafts.get': null, 'session.drafts.set': undefined });

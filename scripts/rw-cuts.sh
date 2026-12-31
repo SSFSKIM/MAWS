@@ -9,13 +9,14 @@
 # waits: four invalidations of a queued send. drafts: two-device recoveries.
 # copies: redaction, old backups, sign-out, signed-out local work and machine removal.
 # checks: G2's intentional stop, re-enrollment, and the key/diff functional check.
+# again, between: RW10's recomposition (e2e/rw.recomposed.ts), each over both routes; pictures in test-results/pictures.
 # The engine provider and terminal mod are scripted. No native Mac or speed verdict.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 part=${1:-all}
 case $part in
-  all|build|acts|before|after|controls|wake|waits|drafts|copies|checks) ;;
-  *) echo 'pnpm e2e:rw-cuts [all|build|acts|before|after|controls|wake|waits|drafts|copies|checks]' >&2; exit 2 ;;
+  all|build|acts|before|after|controls|wake|waits|drafts|copies|checks|again|between) ;;
+  *) echo 'pnpm e2e:rw-cuts [all|build|acts|before|after|controls|wake|waits|drafts|copies|checks|again|between]' >&2; exit 2 ;;
 esac
 pin=2d32ec152b2eea36e81b40f2292e075630b7f800
 scratch=$(mktemp -d)
@@ -29,8 +30,9 @@ if [[ -z ${DEVCLOUD_CORES:-} ]]; then
   if [[ $(uname) == Darwin ]]; then taropts=(--no-mac-metadata --no-xattrs); fi
   COPYFILE_DISABLE=1 tar "${taropts[@]}" -C "$scratch/fixture" -cf "$archive" objects shallow
   options=()
+  if [[ $part == again || $part == between ]]; then options=(--out test-results/pictures); fi
   if [[ $part == build ]]; then options=(--out out)
-  elif [[ -n ${RW_CUTS_BUILD:-} ]]; then options=(--after "$RW_CUTS_BUILD:out" --env RW_CUTS_BUILT=1); fi
+  elif [[ -n ${RW_CUTS_BUILD:-} ]]; then options+=(--after "$RW_CUTS_BUILD:out" --env RW_CUTS_BUILT=1); fi
   job=$(devcloud run --detach --os linux --cores 3 --gb 9 --limit 30m --name maws-rw-cuts "${options[@]}" \
     --env "RW_CUTS_INPUT=${archive##*/}" -- "pnpm e2e:rw-cuts $part")
   rm -f "$archive"
@@ -82,17 +84,21 @@ play() {
   local label=$1
   shift
   local report="$scratch/$label.json" expected=1
-  if [[ $label == checks ]]; then expected=3; fi
+  if [[ $label == checks ]]; then expected=3; elif [[ $label == again || $label == between ]]; then expected=2; fi
   PLAYWRIGHT_JSON_OUTPUT_NAME="$report" node_modules/.bin/playwright test --retries=0 --workers=1 --reporter=list,json --output="test-results/cuts-$label" "$@" || failed=1
   node -e 'const s = require(process.argv[1]).stats; if (s.expected !== Number(process.argv[2]) || s.skipped || s.unexpected || s.flaky) { console.error(s); process.exit(1); }' "$report" "$expected" || failed=1
 }
-for selected in before after controls wake waits drafts copies checks; do
+for selected in before after controls wake waits drafts copies checks again between; do
   [[ $part == all || $part == "$selected" || ( $part == acts && $selected =~ ^(before|after|controls|wake)$ ) ]] || continue
   case $selected in
     after) RW_PROOF_SETTING=relay RW_PROOF_ONLY='^open it for the first time$|^Stop, and the link|^answer a request, and the link|^the app is killed' play after -c e2e/rw.config.ts e2e/rw.proof.ts ;;
     checks)
       play checks e2e/remote.spec.ts -g 'RW10 G2, over the relay route|B dropped from the org'
       MAWS_REMOTE_LATENCY_CHECK=1 play echo e2e/remote-latency.spec.ts -g 'RW9 F5' ;;
+    again|between)
+      export RW_PICTURES="$PWD/test-results/pictures"
+      mkdir -p "$RW_PICTURES"
+      play "$selected" -c e2e/rw.config.ts e2e/rw.recomposed.ts -g "RW10 $selected" ;;
     *) play "$selected" -c e2e/rw.config.ts e2e/rw.cuts.ts -g "RW12: $selected" ;;
   esac
 done

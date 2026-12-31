@@ -11,6 +11,7 @@ runs in a gate but its own unit tests. What it measured is in the design's ledge
 | [One journey between two machines](#rw8s-journey), with faults | `pnpm e2e:rw-proof` |
 | [Peers](#functional-checks-no-timing-verdict): local delivery, loopback spawn and replicated membership | `playwright test -c e2e/rw.config.ts -g 'X2:'` |
 | [A peer’s lifecycle](../../../e2e/rw.life.ts): stop, wake and retire beside a held launch, recover lost answers | `scripts/rw-life.sh` |
+| [Two paths across RW10's parts](../../../e2e/rw.recomposed.ts): last week's conversation taken up again (`again`); an agent, a person and an update on one session (`between`). Both routes, pictures in `test-results/pictures` | `scripts/rw-cuts.sh again`, `scripts/rw-cuts.sh between`; `build` first, its job number in `RW_CUTS_BUILD` for what comes after |
 | What became of a message between two machines (RW10 G7): each step, cut links, killed daemons, an older sminos at either end | `pnpm e2e:rw-fate`, its account in `test-results/rw-fate/account.md` |
 | [Two real Macs](#between-two-macs), only with the owner's yes | `scripts/rw-two-macs.sh` |
 

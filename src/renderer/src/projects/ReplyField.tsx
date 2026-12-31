@@ -8,21 +8,22 @@ import { NamedGlyph } from '../ui/glyph';
 import { STATUS } from './copy';
 import { SendIcon } from './icons';
 import { useFollowWhileTyping, useHeldToReply, useOpenToReply } from './reply-follow';
-import { putBackReply, sendReply, useReply, writeReply } from './reply';
+import { putBackReply, sendReply, useReply, useReplyTold, writeReply } from './reply';
 
 const LOOK = { said: 'text-fg-muted', failed: 'text-danger' } as const;
 
 export function ReplyField(props: { id: AppSessionId; title: string; waits: boolean }) {
   return (
     <div className="flex flex-col gap-2">
-      <Field {...props} />
-      <IntentLines appSessionId={props.id} give={(text) => putBackReply(props.id, text)} />
+      <Field key={props.id} {...props} />
+      <IntentLines away appSessionId={props.id} give={(text) => putBackReply(props.id, text)} />
     </div>
   );
 }
 
 function Field({ id, title, waits }: { id: AppSessionId; title: string; waits: boolean }) {
-  const { value, sending, told } = useReply(id);
+  const { value, sending } = useReply(id);
+  const told = useReplyTold(id);
   const controls = useSessionControls(id);
   const send = controls?.capability('send') ?? null;
   const open = useOpenToReply(id); // another machine's session: it is followed once the field has the keyboard (./reply-follow.ts)
