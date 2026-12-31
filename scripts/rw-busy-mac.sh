@@ -27,11 +27,12 @@ vm() { ssh -F "$cfg" lima-busy "$@"; }
 vm 'set -e; sudo apt-get update -q >/dev/null
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends build-essential git curl python3 libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libatk-bridge2.0-0t64 libcups2t64 zsh unzip >/dev/null'
 git archive HEAD | vm 'mkdir ~/maws && tar x -C ~/maws'
+# shellcheck disable=SC2016 # Resolve node on the guest, inside pool-run.
 vm 'cd ~/maws && devenv/pool-run bash -ec "pnpm install --frozen-lockfile --prefer-offline; sudo ln -s \$(command -v node) /usr/local/bin/node"' | tail -4
 # Build once on the app machine; the VM uses these identical JS bytes with
 # its own Electron, node-pty and Linux dependencies.
 export DOPERPOWERS_ROOT=https://github.com/SSFSKIM/doperpowers.git
-guest=$(vm 'echo "$HOME"')
+guest=$(vm 'printenv HOME')
 export MAWS_FAR="{\"ssh\":[\"-F\",\"$cfg\",\"lima-busy\"],\"tree\":\"$guest/maws\",\"source\":\"$guest/fixture\"}"
 export RW_LIFE_PYTHON
 RW_LIFE_PYTHON=$(command -v python3)

@@ -14,14 +14,14 @@ if [[ -z ${DEVCLOUD_CORES:-} && -z ${MAWS_FAR:-} ]]; then
   trap 'rm -rf "$scratch"; rm -f "$archive"' EXIT
   git init -q --bare "$scratch/fixture"
   git -C "$scratch/fixture" fetch -q --depth=1 --no-tags "${DOPERPOWERS_ROOT:-$sibling}" "$pin"
-  opts=()
-  if [[ $(uname) == Darwin ]]; then opts=(--no-mac-metadata --no-xattrs); fi
-  COPYFILE_DISABLE=1 tar "${opts[@]}" -C "$scratch/fixture" -cf "$archive" objects shallow
-  options=()
-  if [[ $part == build ]]; then options=(--out out)
-  elif [[ -n ${RW_BUSY_BUILD:-} ]]; then options=(--after "$RW_BUSY_BUILD:out" --env RW_BUSY_BUILT=1); fi
+  opts=(-C "$scratch/fixture")
+  if [[ $(uname) == Darwin ]]; then opts=(--no-mac-metadata --no-xattrs "${opts[@]}"); fi
+  COPYFILE_DISABLE=1 tar "${opts[@]}" -cf "$archive" objects shallow
+  options=(--env "RW_BUSY_INPUT=${archive##*/}")
+  if [[ $part == build ]]; then options+=(--out out)
+  elif [[ -n ${RW_BUSY_BUILD:-} ]]; then options+=(--after "$RW_BUSY_BUILD:out" --env RW_BUSY_BUILT=1); fi
   job=$(devcloud run --detach --os linux --cores 4 --gb 9 --limit 25m --name maws-rw-busy "${options[@]}" \
-    --env "RW_BUSY_INPUT=${archive##*/}" -- "pnpm e2e:rw-busy $part")
+    -- "pnpm e2e:rw-busy $part")
   rm -f "$archive"
   echo "RW12 busy: pool job $job"
   devcloud logs -f "$job"
@@ -56,12 +56,12 @@ else
   echo "$RW_MAWS_PIN" > out/rw-busy-build
 fi
 if [[ $part == build ]]; then exit 0; fi
-args=()
-if [[ $part != both ]]; then args=(-g "$part"); fi
-cmd=(node_modules/.bin/playwright test --reporter=list -c e2e/rw.config.ts e2e/rw.busy.ts "${args[@]}")
+cmd=(node_modules/.bin/playwright test --reporter=list -c e2e/rw.config.ts e2e/rw.busy.ts)
+if [[ $part != both ]]; then cmd+=(-g "$part"); fi
 if [[ $(uname) == Linux ]]; then
   export CHROME_DEVEL_SANDBOX="$scratch/chrome-sandbox"
   sudo install -o root -g root -m 4755 node_modules/electron/dist/chrome-sandbox "$CHROME_DEVEL_SANDBOX"
+  # shellcheck disable=SC2016 # The nested shell owns this window manager and its argv.
   xvfb-run -a -s '-screen 0 1920x1080x24' bash -ec 'openbox >/dev/null 2>&1 & wm=$!; trap "kill $wm 2>/dev/null || :" EXIT; "$@"' - "${cmd[@]}"
 else
   [[ -n ${MAWS_FAR:?run only on the hosted Mac with a scratch Linux VM} ]]
