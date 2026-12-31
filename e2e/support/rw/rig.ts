@@ -6,7 +6,7 @@ import { own } from '../../../test/support/rw/leftovers';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
 import { endpointEnv, routeFailure, downOnly } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
-import { launchMaws, type MawsLaunch } from '../launch';
+import { launchMaws, quitForRestart, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
 import { daemonPaths } from '../../../src/shared/daemon/files';
 import { reachMachine } from '../../../src/mawsd/machine-client';
@@ -170,7 +170,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
         },
         async restart(beforeLaunch){
           if (!scene || offline) previous += await clientBytes();
-          await app.app.close();
+          await quitForRestart(app.app);
           closed = true;
           await beforeLaunch?.();
           app = await open(false,cut || !!restored);
