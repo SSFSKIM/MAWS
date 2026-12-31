@@ -123,5 +123,5 @@ it('leaves a question readable whose picture cannot be had', async () => {
 it('says a sheet the site has nothing of is on its Mac', async () => {
   const at = stand([closedQuestion(1, 'Pier 1')]);
   at.draw({ at: 'sheet', machine: M, id: '5eed0000-0000-4000-8000-000000000009', question: null });
-  expect((await screen.findByTestId('no-sheet')).textContent).toContain('only on studio');
+  expect((await screen.findByTestId('no-sheet')).textContent).toContain('on studio alone');
 });
