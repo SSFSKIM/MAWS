@@ -4,11 +4,8 @@ import { GRACE_MS } from '@shared/intent/words';
 import { MoreSchema, REMOTE_UPLOAD_PART_BYTES, type SavePart } from '@shared/ipc/schema/files';
 import type { ActHandle, ActOutcome, RemoteLink } from './link';
 
-export async function sendParts(link: RemoteLink, capability: string, body: Buffer, now: () => number, make: (part: SavePart, last: boolean) => ActHandle, mode: 'effect' | 'stage' = 'effect'): Promise<ActOutcome & { interrupted?: true }> {
-  const bytes = body.length;
-  const id = randomUUID();
-  const sha256 = createHash('sha256').update(body).digest('hex');
-  const interrupted = { state: 'refused', reason: 'interrupted' } as const;
+/** Time moving bytes is unbounded. A single absence longer than the grace ends the whole transfer. */
+export function transferGrace(link: RemoteLink, now: () => number) {
   let end!: (result: null) => void;
   const cut = new Promise<null>((resolve) => { end = resolve; });
   let lost: number | null = null;
@@ -20,7 +17,7 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
     end(null);
     resume?.();
   };
-  const off = link.onChannel((event) => {
+  const changed = (event: 'lost' | 'current') => {
     if (event === 'lost' && lost === null) {
       lost = now();
       timer = setTimeout(expire, GRACE_MS + 1);
@@ -30,12 +27,28 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
       lost = null;
       resume?.();
     }
-  });
+  };
+  const off = link.onChannel(changed);
+  return {
+    cut,
+    get expired() { return expired || (lost !== null && now() - lost > GRACE_MS); },
+    get away() { return lost !== null; },
+    wait: () => new Promise<void>(resolve => { resume = resolve; }),
+    close() { off(); clearTimeout(timer); },
+  };
+}
+
+export async function sendParts(link: RemoteLink, capability: string, body: Buffer, now: () => number, make: (part: SavePart, last: boolean) => ActHandle, mode: 'effect' | 'stage' = 'effect'): Promise<ActOutcome & { interrupted?: true }> {
+  const bytes = body.length;
+  const id = randomUUID();
+  const sha256 = createHash('sha256').update(body).digest('hex');
+  const interrupted = { state: 'refused', reason: 'interrupted' } as const;
+  const grace = transferGrace(link, now);
   try {
     for (let offset = 0; offset < bytes; ) {
       // The channel can close after settling the prefix but before this continuation runs.
-      while (lost !== null && !expired) await new Promise<void>(resolve => { resume = resolve; });
-      if (expired) return interrupted;
+      while (grace.away && !grace.expired) await grace.wait();
+      if (grace.expired) return interrupted;
       const peers = link.peerCapabilities();
       if (!peers?.includes(capability) || !peers.includes('rl2.paced')) return { state: 'refused', reason: 'not-offered' };
       const next = Math.min(bytes, offset + REMOTE_UPLOAD_PART_BYTES);
@@ -44,12 +57,12 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
       if (next === bytes) {
         // The commit still needs an answer, but a long interruption cancels any following act (a caption).
         // A content-addressed staging is not the Send. Release its draft on a long cut even while the query continues.
-        const answer = await (mode === 'stage' ? Promise.race([handle.outcome, cut]) : handle.outcome);
+        const answer = await (mode === 'stage' ? Promise.race([handle.outcome, grace.cut]) : handle.outcome);
         if (answer === null) return interrupted;
-        return expired || (lost !== null && now() - lost > GRACE_MS) ? { ...answer, interrupted: true } : answer;
+        return grace.expired ? { ...answer, interrupted: true } : answer;
       }
-      const answer = await Promise.race([handle.outcome, cut]);
-      if (answer === null || expired || answer.state === 'unknown') return interrupted;
+      const answer = await Promise.race([handle.outcome, grace.cut]);
+      if (answer === null || grace.expired || answer.state === 'unknown') return interrupted;
       if (answer.state !== 'done') return answer;
       const more = MoreSchema.safeParse(answer.result);
       if (!more.success || more.data.offset !== next) {
@@ -61,7 +74,6 @@ export async function sendParts(link: RemoteLink, capability: string, body: Buff
     }
     return interrupted;
   } finally {
-    off();
-    clearTimeout(timer);
+    grace.close();
   }
 }

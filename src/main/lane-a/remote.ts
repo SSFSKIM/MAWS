@@ -978,7 +978,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
       const hooks = last ? attempt?.hooks('laneA.media') : undefined;
       const handle = link.act({
         action: last ? 'sminos.mediaCommit' : 'endpoint.mediaPart', session: id, context: { lane: 'A', session: id, launch },
-        args: { session: id, files, part }, requires: TERMINAL_MEDIA_CAPABILITY, atOnce: true, sendBy: now() + GRACE_MS,
+        args: { session: id, files, part }, requires: TERMINAL_MEDIA_CAPABILITY, atOnce: true,
         ...hooks,
         open: () => {
           const current = liveFor(s, 'media');

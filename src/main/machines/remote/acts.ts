@@ -17,7 +17,8 @@
 //   `not-received` tombstones the op, and from the ledger noted it settles `not-sent`; from another, or one unnamed where
 //   one was noted (or the other way round), it settles `unknown other-ledger`, since the ledger that would know is gone.
 //   A machine that names none is taken at its word, as before.
-// - RW6: with that proof, and within FOLLOW_MS of its press, an act goes once more by itself, as a new operation (a new
+// - RW6: with that proof, within FOLLOW_MS of its press (a transfer part already on its way: of the loss of its
+//   channel, not time moving bytes), an act goes once more by itself, as a new operation (a new
 //   opId, so `ActHandle.opId` changes) under the same handle: a short drop that lost the copy loses nothing. Never a
 //   signed act (its signature covers the opId), one bound to a channel, or a Stop or an answer (NEVER_FOLLOWS), which
 //   the person makes again themselves.
@@ -178,8 +179,9 @@ type Entry = {
   written: { opId: string; ledger: string | null } | null;
   /** When its send window began: its creation, or its signature. */
   windowFrom: number;
-  /** RW6: the person's press (`ActRequest.pressedAt`), which FOLLOW_MS runs from. */
-  pressedAt: number;
+  /** The grace for a new operation, separate from a caller's hard deadline. */
+  followBy: number;
+  following: boolean;
   /** The caller's end of the window (`ActRequest.sendBy`), if any. */
   sendBy: number | null;
   /** A copy went out with no definitive answer since: it may run. */
@@ -229,6 +231,11 @@ const mayHaveRun = (error: unknown, named: boolean): boolean => {
   const code = isObject(error) ? error.code : undefined;
   return code === 'unconfirmed' || code === 'interrupted' || ((code === 'failed' || code === 'refused-delivery') && !named);
 };
+/** File bytes, including a final part that commits them. Not history (also bulk), nor a message after the files. */
+const TRANSFER_PARTS: ReadonlySet<string> = new Set([
+  'sheet.uploadPart', 'endpoint.mediaPart', 'machine.customizePart', 'sminos.mediaCommit',
+  'files.upload', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart',
+]);
 /** RW7: how often an act that waits its turn on the channel is looked at. */
 const WAITS_POLL_MS = 500;
 /**
@@ -239,7 +246,7 @@ const WAITS_POLL_MS = 500;
 const sendAs = ({ action, opId }: Entry): SendAs => {
   // A short prompt must not pass a large paste, nor make a live send wait behind it.
   if (action?.action === 'session.history.append') return { flow: `history:${action.args.conversation as string}`, as: 'bulk' };
-  if (action === null || action.action === 'sheet.uploadPart' || action.action === 'endpoint.mediaPart' || action.action === 'machine.customizePart' || action.action === 'sminos.mediaCommit' || action.action === 'files.upload' || action.action === 'files.writePart' || action.action === 'files.writeOutsidePart' || action.action === 'folder.writePart') return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
+  if (action === null || TRANSFER_PARTS.has(action.action)) return { flow: `act:${opId}`, as: 'bulk' }; // null: asked about, never sent from here
   return { flow: `act:${action.session ?? ''}`, as: 'live' };
 };
 
@@ -410,7 +417,8 @@ export class ActTable {
       writing: false,
       written: null,
       windowFrom: createdAt,
-      pressedAt: request.pressedAt ?? createdAt,
+      followBy: (request.pressedAt ?? createdAt) + this.#deps.timing.FOLLOW_MS,
+      following: false,
       sendBy: request.sendBy ?? null,
       outstanding: false,
       ambiguous: false,
@@ -487,7 +495,8 @@ export class ActTable {
       writing: false,
       written: null,
       windowFrom: this.#deps.now(),
-      pressedAt: 0,
+      followBy: 0,
+      following: false,
       sendBy: null,
       outstanding: true,
       ambiguous: true,
@@ -572,6 +581,12 @@ export class ActTable {
     for (const entry of this.#entries.values()) {
       if (entry.settled) continue;
       entry.querying = false;
+      // A fresh operation is possible only for a part that actually went. Losing
+      // a query or an unsent copy cannot extend the grace.
+      if (entry.here && TRANSFER_PARTS.has(entry.action.action)) {
+        entry.windowFrom = this.#deps.now();
+        entry.followBy = entry.windowFrom + this.#deps.timing.FOLLOW_MS;
+      }
       entry.here = false;
       this.#clearTimers(entry);
       if (entry.oneChannel || entry.atOnce) entry.strayed = true;
@@ -696,10 +711,10 @@ export class ActTable {
   /** RW6: whether an act its named ledger never got goes once more by itself (the module's header). */
   #follows(entry: Entry): boolean {
     if (entry.action?.action === 'artifacts.update' && 'spaceId' in entry.action.args) return false;
-    return entry.ledger !== null && !entry.signed && !entry.oneChannel && !NEVER_FOLLOWS.has(entry.action.action) && this.#inWindow(entry) && this.#deps.now() < entry.pressedAt + this.#deps.timing.FOLLOW_MS && this.#takes(entry, 'copy');
+    return entry.ledger !== null && !entry.signed && !entry.oneChannel && !NEVER_FOLLOWS.has(entry.action.action) && this.#inWindow(entry) && this.#deps.now() < entry.followBy && this.#takes(entry, 'copy');
   }
 
-  /** The same act as a new operation, its window still the first one's and no longer than FOLLOW_MS. */
+  /** The new copy must leave within the grace, including any time recording it. */
   #again(entry: Entry): void {
     const opCreated = new Date(this.#deps.now()).toISOString();
     const before = entry.opId;
@@ -709,7 +724,9 @@ export class ActTable {
     entry.action = { ...entry.action, opId: entry.opId, opCreated, nonce: random(NONCE_BYTES) };
     entry.outstanding = entry.ambiguous = entry.acked = false;
     entry.queryAttempt = 0;
-    entry.sendBy = Math.min(entry.sendBy ?? Infinity, entry.pressedAt + this.#deps.timing.FOLLOW_MS);
+    entry.following = true;
+    // atOnce still guards an unsent part, including this new one on this channel.
+    if (TRANSFER_PARTS.has(entry.action.action)) entry.strayed = false;
     this.#entries.set(entry.opId, entry);
     if (entry.horizon !== null) clearTimeout(entry.horizon);
     this.#armHorizon(entry);
@@ -810,7 +827,7 @@ export class ActTable {
   }
 
   #windowEnd(entry: Entry): number {
-    return Math.min(entry.windowFrom + this.#deps.timing.ACT_FRESH_MS, entry.sendBy ?? Infinity);
+    return Math.min(entry.windowFrom + this.#deps.timing.ACT_FRESH_MS, entry.sendBy ?? Infinity, entry.following ? entry.followBy : Infinity);
   }
 
   /** Whether the current channel's peer reads `entry`'s executor and lists what a copy of it, or a query of it, needs. */

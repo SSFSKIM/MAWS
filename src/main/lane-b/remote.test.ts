@@ -1084,6 +1084,27 @@ describe('the checkout and the spawn (M4)', () => {
     expect(l.of('remote.upload')).toEqual([0, 1, 2, 3].map((sent) => ({ appSessionId: APP, file: 0, name: 'spec.pdf', sent, parts: 3 })));
   });
 
+  it('a part still moving at the pending bound finishes the upload, but five seconds away cancels even a queued file', async () => {
+    const l = lab({ timing: { sendPendingMs: 1000 } });
+    const file = (name: string) => ({ appSessionId: APP, files: [{ name, bytes: 'YQ==' }] });
+    const slow = l.cmd('files.upload', file('slow.txt'));
+    await vi.advanceTimersByTimeAsync(6000);
+    l.link.acts[0].settle({ state: 'done', result: { status: 'ok', paths: ['slow.txt'] } });
+    expect(await slow).toMatchObject({ ok: true, value: { paths: ['slow.txt'] } });
+
+    const lost = l.cmd('files.upload', file('lost.txt'));
+    const queued = l.cmd('files.upload', file('queued.txt'));
+    await vi.advanceTimersByTimeAsync(0);
+    l.link.lose();
+    await vi.advanceTimersByTimeAsync(5001);
+    l.link.relink();
+    l.link.acts[1].settle({ state: 'done', result: { status: 'ok', paths: ['lost.txt'] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts).toHaveLength(2);
+    expect(await lost).toMatchObject({ ok: false });
+    expect(await queued).toMatchObject({ ok: false });
+  });
+
   it('ends an upload at a part the machine refused, sending no part after it, and runs one upload at a time per session', async () => {
     const l = lab();
     const held: FakeAct[] = [];
