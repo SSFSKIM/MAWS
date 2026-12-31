@@ -35,13 +35,14 @@ async function up(stage: TwoMachines, carrier: Carrier) {
 
 async function coverage(page: Page, name: string) {
   const guard = await page.evaluateHandle((name) => {
-    const seen = { frames: 0, named: 0, clear: 0, stopped: false };
+    const seen = { frames: 0, named: 0, clear: 0, missing: 0, stopped: false };
     const inspect = () => {
       const panel = document.querySelector<HTMLElement>('[data-region="sidebar"]');
       if (panel?.offsetHeight) {
         seen.frames++;
         if (panel.innerText.includes('Nothing needs you right now.')) seen.clear++;
         if (panel.querySelector<HTMLElement>('[data-unreported]')?.innerText.includes(name)) seen.named++;
+        else if (seen.named && panel.querySelector('[data-list="attention"]')) seen.missing++;
       }
       if (!seen.stopped) requestAnimationFrame(inspect);
     };
@@ -203,6 +204,16 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   const job = await concurrent;
   if (job !== undefined) throw job;
   await copy.advanced(1);
+  // Leave the streaming space and switch back to it without reopening a
+  // reader by hand. Its next presented line, not an editable cached pane,
+  // proves currency. The same live shell must still accept the next key.
+  await open(stage, app);
+  const row = await stage.row(stream);
+  const back = performance.now();
+  await row.click();
+  await stage.rest();
+  await fresh('switch back during upload', back);
+  await stage.tidy();
   const change = async (old: NativeRoute, next: NativeRoute) => {
     const step = await copy.busy(old);
     const from = performance.now();
@@ -410,6 +421,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       const asks = await stage.terminal(1);
       const terminal = await stage.terminal(2);
       const app = await stage.appSession(3);
+      await open(stage, app);
       await open(stage, stream);
       await check();
       const { c, checkC } = await together(stage, ground, carrier, other, stream, asks, app, agent);
@@ -433,7 +445,10 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       recovered.audit();
       await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
     } catch (error) {
-      if (stage.a && !stage.page.isClosed()) console.log('RW_BUSY last view:', (await stage.page.locator('body').innerText()).slice(-1200));
+      if (stage.a && !stage.page.isClosed()) {
+        await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit')).catch(() => {});
+        console.log('RW_BUSY last view:', (await stage.page.locator('body').innerText()).slice(-1200));
+      }
       throw error;
     }
   }));
