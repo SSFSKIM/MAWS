@@ -52,7 +52,7 @@ export class TwoMachines {
   readonly #ended: MawsLaunch[] = [];
   readonly #hogs: ChildProcess[] = [];
   readonly #clientHome: string;
-  readonly #apps: string[] = [];
+  readonly #apps: Session[] = [];
   readonly silentName = silentName;
 
   private constructor(readonly scratch: string, readonly setting: Setting, private readonly input: ReturnType<typeof sources>) {
@@ -107,6 +107,8 @@ export class TwoMachines {
   }
 
   get b() { return this.scene.b; }
+  get appSessions(): readonly Session[] { return this.#apps; }
+  get secondPage() { return this.#second?.page; }
   get page(): Page { return this.a.page; }
 
   /** What the older helpers of this directory take for a scene. */
@@ -181,7 +183,7 @@ export class TwoMachines {
     const made = await create(this.native, 32, ordinal);
     const s: Session = { lane: 'app', id: made.id, engine: made.engine, address: made.address, ordinal, size: 32 * times };
     for (let i = 1; i < times; i += 1) await this.onB(s, `rw seed ${ordinal} 32 ${i * 32}`);
-    this.#apps.push(s.id);
+    this.#apps.push(s);
     return s;
   }
   /** A terminal session of B's, listed. Its stand-in takes one text, `words(session)`. */
@@ -212,7 +214,7 @@ export class TwoMachines {
   }
   /** After a step that broke: no turn of B's app sessions left running or asking, which every later step would meet. */
   async clear(): Promise<void> {
-    for (const id of this.#apps) {
+    for (const { id } of this.#apps) {
       if ((await state(this.native, { id })).turn !== null) await this.b.request('session.interrupt', { appSessionId: id, cancelEngineQueued: true });
     }
   }

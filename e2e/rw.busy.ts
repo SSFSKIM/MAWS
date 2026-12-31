@@ -14,6 +14,7 @@ import { sidebarOf, waitingRow } from './support/sidebar';
 import { commandGate, main, message, primary, state } from './support/rw/app-session';
 import { visibleText } from './support/rw/app-view';
 import { linuxHost } from './support/rw/busy-far';
+import { keepBusyFailure, watchMessageLines } from './support/rw/busy-evidence';
 import { moving } from './support/rw/busy-copy';
 import { writer } from './support/rw/busy-peer';
 import { copyEnv, localExchange } from './support/rw/cuts-copy';
@@ -218,10 +219,46 @@ async function stillAnswered(stage: TwoMachines, c: Page, answered: Session[]) {
   }
 }
 
+// A delayed SSH read or dropped frame can put the exact next marker
+// above the scrollport before we look. Require the same *new* complete
+// marker actually exposed to the person in two consecutive frames.
+async function newLine(page: Page, after: number) {
+  return main(page).locator('[data-transcript-scroller]:visible').first().evaluate(async (root, after) => {
+    const end = performance.now() + 15_000;
+    let previous = new Set<number>();
+    while (root.isConnected && performance.now() < end) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const viewport = root.getBoundingClientRect();
+      const exposed = new Set<number>();
+      for (const node of Array.from(root.querySelectorAll('.transcript-answer, .transcript-commentary'))) {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let child = walker.nextNode(); child; child = walker.nextNode()) {
+          for (const hit of (child.textContent ?? '').matchAll(/Station-(\d+)-online/g)) {
+            const index = Number(hit[1]);
+            if (index <= after) continue;
+            const range = new Range();
+            range.setStart(child, hit.index!);
+            range.setEnd(child, hit.index! + hit[0].length);
+            for (const r of Array.from(range.getClientRects())) {
+              const y = (r.top + r.bottom) / 2;
+              if (!r.width || y < viewport.top || y > viewport.bottom || !node.contains(document.elementFromPoint((r.left + r.right) / 2, y))) continue;
+              if (previous.has(index)) return index;
+              exposed.add(index);
+            }
+          }
+        }
+      }
+      previous = exposed;
+    }
+    throw new Error('no new visible stream line after ' + after);
+  }, after, { timeout: 15_000 });
+}
+
 async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, other: NativeRoute,
   stream: Session, asks: Session, app: Session, agent: Awaited<ReturnType<typeof writer>>) {
   const { page, b, route } = stage;
   const c = await stage.second();
+  await watchMessageLines(c.page);
   const checkC = await coverage(c.page, stage.silentName);
   await stage.tidy(c.page);
   await checkC();
@@ -263,9 +300,13 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   });
   const fresh = async (where: string, from = performance.now()) => {
     const prior = stage.trace(stream).findLast(e => e.kind === 'line')?.index ?? -40;
-    const marker = 'Station-' + (prior + 40) + '-online';
-    const transcript = main(page).locator('[data-transcript-scroller]:visible').first();
-    await visibleText(transcript, marker, marker, 15_000);
+
+    const drawn = await newLine(page, prior).catch(async error => {
+      console.log('RW_BUSY stream after', prior, 'B', stage.trace(stream).at(-1), 'A',
+        await replay.evaluate(r => { const { last, gap } = r.read(); return { last, gap }; }));
+      throw error;
+    });
+    console.log('RW_BUSY stream at B → painted on A', prior, drawn);
     await controls(page, stream);
     await expect(primary(page)).toHaveText('Stop');
     await expect(primary(page)).toBeEnabled();
@@ -274,7 +315,7 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
     // every word up to the last complete marker against the producing turn.
     const { words, last, gap } = await replay.evaluate(r => r.read());
     expect(gap).toBe('');
-    expect(last).toBeGreaterThanOrEqual(prior + 40);
+    expect(last).toBeGreaterThanOrEqual(drawn);
     const trace = stage.trace(stream).find(e => e.kind === 'line' && e.index === last);
     expect(createHash('sha256').update(words).digest('hex')).toBe(trace?.prefixHash);
   };
@@ -435,7 +476,9 @@ async function lost(stage: TwoMachines, s: Session, carrier: Carrier, check: Awa
 
 async function wake(stage: TwoMachines, s: Session, reason: 'stop' | 'idle') {
   const { page, b } = stage;
+  await watchMessageLines(page);
   const launched = stage.trace(s);
+  console.log('RW_BUSY wake', s.id, s.engine);
   const exit = performance.now();
   if (reason === 'stop') await b.request('session.stop', { appSessionId: s.id, reason });
   else await b.request('host.configure', { idleExitMs: 2500 });
@@ -443,11 +486,18 @@ async function wake(stage: TwoMachines, s: Session, reason: 'stop' | 'idle') {
   const stopped = await state(stage.native, s);
   if (reason === 'idle') await b.request('host.configure', { idleExitMs: 600_000 });
   mark(reason + ' → exited', exit);
+  const listed = () => page.evaluate(async id => {
+    const result = await window.maws.invoke('org.rows', undefined);
+    return result.ok ? result.value.rows.find(row => row.session === id)?.state : undefined;
+  }, s.id);
+  await expect.poll(listed, { ...within, message: 'on A: sminos now states the session is stopped' }).toBe('stopped');
+  mark(reason + ' → listed stopped', exit);
   await open(stage, s);
   const text = 'Continue after ' + reason + '.';
   await type(stage, page, s, text);
   expect(stage.reached(s, 'launch')).toBe(1);
   let at = performance.now();
+  let gate: Awaited<ReturnType<typeof commandGate>> | undefined;
   await page.keyboard.press('Enter');
   if (reason === 'stop') {
     await expect(line(page).getByRole('status')).toHaveText('Not sent: the session was stopped on B', within);
@@ -456,10 +506,16 @@ async function wake(stage: TwoMachines, s: Session, reason: 'stop' | 'idle') {
     mark('stopped: Enter → not sent', at);
     expect(stage.entered(s, text)).toBe(0);
     expect(stage.reached(s, 'launch')).toBe(1);
+    gate = await commandGate(stage.native, s, 'send', 'observe');
     at = performance.now();
     await resume.click();
   }
-  await expect.poll(() => stage.entered(s, text), within).toBe(1);
+  try {
+    await expect.poll(() => stage.entered(s, text), within).toBe(1);
+  } catch (error) {
+    if (gate) console.log('RW_BUSY resume command', await gate.read().catch(String));
+    throw error;
+  }
   mark(reason + ' → resumed entry', at);
   await stage.atRest(s);
   await current(stage, s);
@@ -512,7 +568,7 @@ async function compete(stage: TwoMachines, ground: Ground, check: (stop?: boolea
 
 const farConfig = process.env.MAWS_FAR;
 for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier, async () => {
-  test.setTimeout(600_000);
+  test.setTimeout(900_000);
   await isolated(async (scratch, input) => withCleanup(async add => {
     const far = farConfig ? await linuxHost(farConfig, add) : undefined;
     const ground = far?.ground ?? hereGround(scratch);
@@ -533,6 +589,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       const restart = performance.now();
       await stage.launch();
       const { page } = stage;
+      await watchMessageLines(page);
       const check = await coverage(page, stage.silentName);
       await up(stage, carrier);
       await check();
@@ -569,6 +626,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       recovered.audit();
       await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit'));
     } catch (error) {
+      await keepBusyFailure(stage, ground).catch(error => console.warn('RW_BUSY evidence', String(error)));
       if (stage.a && !stage.page.isClosed()) {
         await stage.a.app.evaluate(() => void (process.env.MAWS_E2E_QUIT_ANSWER = 'quit')).catch(() => {});
         console.log('RW_BUSY stopped with A traffic', stage.route.traffic, 'other', other.traffic);

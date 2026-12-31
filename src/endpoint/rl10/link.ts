@@ -289,6 +289,10 @@ export class Rl10 {
       return ctx.identity()?.org ?? (state?.enrolled ? (state.enrollment?.org ?? null) : (state?.provisioning?.redeemed.org ?? null));
     });
     this.members = new Members({
+      appDir: () => {
+        const state = ctx.state();
+        return state?.refusing === null ? state.dir : null;
+      },
       dispatch: ctx.dispatch,
       ...(ctx.hold === undefined ? {} : { hold: ctx.hold }),
       listings: ctx.listings,

@@ -35,8 +35,8 @@ export const REPLY_PATTERNS = {
   proof: /^[A-Za-z0-9+/=_.-]+$/,
 } as const;
 
-/** Why a stopped session's reply is held (`hold`): MAWS stopped it, or a reason a stopped thread is not woken. */
-export const WORDS_HOLDS = ['config', 'transcript', 'cwd', 'protected', 'mode', 'failed', 'lane'] as const;
+/** Set 2 adds app sessions waiting for a reopen. Only `lane` is a memory release that mail itself reverses. */
+export const WORDS_HOLDS = ['config', 'transcript', 'cwd', 'protected', 'mode', 'failed', 'lane', 'app-stop', 'app-fault', 'app'] as const;
 
 /** One verdict the door prints for a line, in one of the set's shapes (its `--set` line is none). */
 export type WordsVerdict =

@@ -128,7 +128,7 @@ export class InboxKind {
       may: () => true,
       async settle(verdict) {
         if (verdict.verdict === 'applied') {
-          const held = verdict.delivery === 'held' && verdict.hold !== 'lane'; // MAWS starts again a session it stopped itself
+          const held = verdict.delivery === 'held' && verdict.hold !== 'lane'; // only a memory release restarts on mail
           const kept = await source.replied({ key: line.key, message, session: line.session, text: line.text, state: held ? 'held' : 'sent', why: held ? verdict.words : null });
           if (!kept) return { is: 'wait', why: 'not-kept' };
         }

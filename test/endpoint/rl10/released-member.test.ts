@@ -5,7 +5,10 @@
 // a member held early at `restated` (the engine host not answering at start) has its listing judged once it is processed,
 // not withdrawn while it is held; and a member placed by the kept join leaves the spawners' bridges open while the spine
 // is not loaded.
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionReport } from '../../../src/endpoint/listings';
 import { DEFERRED_RETRY_MS, EARLY_HOLD_MS, Members } from '../../../src/endpoint/rl10/members';
 
@@ -23,13 +26,15 @@ const memberFrame = (session: string, fields: Record<string, unknown> = {}): Rec
  * `away`, it does not answer; `withdrawing`, what every withdrawal waits for), the listings at the hub (`listed`), and the joins kept on disk (`joins`, shared across
  * starts as the state directory is).
  */
-function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; withdrawing?: Promise<void>; forget?: () => void; inTurn?: (take: () => Promise<void>) => Promise<void>; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: 'internal'; message: string } }> } = {}) {
+function start(disk: { appDir?: string; joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { delay?: () => Promise<void>; live?: Record<string, string>; away?: boolean; withdrawing?: Promise<void>; forget?: () => void; inTurn?: (take: () => Promise<void>) => Promise<void>; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: 'internal'; message: string } }> } = {}) {
   const asked: string[] = [];
   const withdrawn: string[] = [];
   const members = new Members({
+    appDir: () => disk.appDir ?? null,
     dispatch: async (owner, name) => {
       asked.push(`${owner} ${name}`);
       if (owner === 'engine-host' && machine.away === true) throw new Error('the engine host is away');
+      if (name === 'engine.sessions') await machine.delay?.();
       if (name === 'engine.sessions') return { t: 'res', id: '0', ok: true, value: Object.entries(machine.live ?? {}).map(([engineSessionId, appSessionId]) => ({ engineSessionId, appSessionId })) };
       if (name === 'session.get' && machine.get !== undefined) return machine.get(); // the record's read, which a test may hold open
       return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
@@ -56,6 +61,80 @@ function start(disk: { joins: Record<string, string> | null; listed: Map<string,
 }
 
 const freshDisk = () => ({ joins: {} as Record<string, string> | null, listed: new Map<string, SessionReport>() });
+
+describe('the app sessions the machine still holds for sminos', () => {
+  let dir: string;
+  const stage = () => ({ ...freshDisk(), appDir: dir = mkdtempSync(join(tmpdir(), 'app-rows-')) });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const file = () => join(dir, 'app-sessions.json');
+  const rows = () => JSON.parse(readFileSync(file(), 'utf8')).sessions;
+
+  it.each([['stop', 'stop'], ['crash', 'fault'], ['quit', 'ended'], ['unknown', 'ended']])('carries a %s across restart without a policy snapshot', async (reason, word) => {
+    const disk = stage();
+    const { members } = start(disk, { live: { [ENG]: APP } });
+    await members.member(memberFrame(ENG, { state: 'idle', access: 'private' }));
+    await members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false });
+    expect(rows()).toEqual({ [ENG]: { app: APP, project: P, reason: 'ended' } }); // even a power cut with no exit
+    expect(statSync(file()).mode & 0o777).toBe(0o600);
+    members.engineStatus({ appSessionId: APP, engineSessionId: ENG, process: 'exited', exit: { reason } });
+    const after = start(disk);
+    await after.members.member(memberFrame(ENG));
+    expect(rows()).toEqual({ [ENG]: { app: APP, project: P, reason: word } });
+    expect(disk.listed.get(APP)?.state).toBe('stopped');
+    await after.members.recordChanged({ appId: APP, engineSessionId: ENG, archived: true });
+    expect(rows()).toEqual({});
+    expect(disk.listed.has(APP)).toBe(false);
+  });
+
+  it('remembers Stop before the index and the first lane B frame agree', async () => {
+    const disk = stage();
+    const { members } = start(disk, { live: { [ENG]: APP } });
+    members.engineStatus({ appSessionId: APP, engineSessionId: ENG, process: 'exited', exit: { reason: 'stop' } });
+    await members.member(memberFrame(ENG));
+    await members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false });
+    expect(rows()[ENG].reason).toBe('stop');
+  });
+
+  it('a late engine answer cannot rejoin a deleted app', async () => {
+    const disk = stage();
+    const machine: { live: Record<string, string>; delay?: () => Promise<void> } = { live: {} };
+    const { members } = start(disk, machine);
+    await members.member(memberFrame(ENG));
+    machine.live[ENG] = APP;
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { machine.delay = () => new Promise(done => { finish = done; resolve(); }); });
+    const pending = members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false });
+    await waiting;
+    await members.recordRemoved(APP);
+    finish();
+    await pending;
+    expect(members.appSessionId(ENG)).toBeNull();
+    expect(disk.listed.has(APP)).toBe(false);
+    expect(disk.joins).toEqual({});
+  });
+
+  it('withdraws an old pairing on clear, handover to a terminal, or removal while sminos is away', async () => {
+    const disk = stage();
+    const live: Record<string, string> = { [ENG]: APP };
+    const { members } = start(disk, { live });
+    await members.member(memberFrame(ENG));
+    await members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false });
+    expect(rows()[ENG]).toBeTruthy();
+    delete live[ENG];
+    live[OTHER] = APP;
+    await members.recordChanged({ appId: APP, engineSessionId: OTHER, archived: false });
+    expect(rows()).toEqual({});
+    await members.member(memberFrame(OTHER));
+    expect(Object.keys(rows())).toEqual([OTHER]);
+    await members.member(memberFrame(OTHER, { lane: 'A' }));
+    expect(rows()).toEqual({});
+    await members.member(memberFrame(OTHER));
+    await members.recordChanged({ appId: APP, engineSessionId: OTHER, archived: false });
+    expect(Object.keys(rows())).toEqual([OTHER]);
+    await start(disk).members.recordRemoved(APP);
+    expect(rows()).toEqual({});
+  });
+});
 
 describe('a released member across a restart (MAWS #974)', () => {
   it('stays joined and listed after an engine-host restart, by the join kept from before it', async () => {
