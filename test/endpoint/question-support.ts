@@ -10,7 +10,8 @@
 import { chmodSync, copyFileSync, existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SeenWhat } from '../../src/endpoint/rl10/members';
-import { refIn, sheetStamps } from '../../src/mawsd/question-seam';
+import { refIn } from '../../src/mawsd/question-seam';
+import { sheetStamps } from '../../src/mawsd/sheet-root';
 import { createSheetPresses, storedKeys, type SheetPresses } from '../../src/services/sheet/press';
 import { readRecord, sheetRoot } from '../../src/services/sheet/reader';
 import type { StoredRead } from '../../src/services/sheet/service';

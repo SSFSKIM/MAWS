@@ -3,16 +3,19 @@
 // found only as a regular file under no link; and the read, which reads each record listed by its storage session
 // exactly, through the real service where two records share an address, and lists the root itself rather than the
 // service's inventory.
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { STORE_FILE_MAX_BYTES } from 'org-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
+import { questionBytes } from '@shared/sheet/store';
 import { fixtureSession, readerModel, rewriteState, seedRecord, asked, type StoredState } from '../../test/support/sheet-records';
 import { createSheetService, type SheetService, type SheetStoreCalls, type StoredRead } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
-import { listSheets, questionExtras, questionSource, readSheets, refIn, sheetStamps, type SheetIndex, type SheetReads } from './question-seam';
+import { questionExtras, questionSource, readSheets, refIn, type SheetIndex, type SheetReads } from './question-seam';
+import { listSheets, sheetStamps } from './sheet-root';
 import { knownShell } from '../../test/support/known-shell';
 
 const dirs: string[] = [];
@@ -214,6 +217,25 @@ describe('readSheets (QS9)', () => {
 });
 
 // H8 (Q1): the word the link's summary joins by: the keeper's session in the index, else the storage session's
+it('names an open question’s video where the record holds it, and leaves one that is gone to its name, so the question still shows', async () => {
+  const home = scratchHome();
+  const V = fixtureSession('mixed-video');
+  seedRecord(home, 'mixed-video');
+  const videos = join(home, 'sheet', V, 'videos');
+  fs.mkdirSync(videos, { recursive: true });
+  const bytes = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom a recording')]);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  rewriteState(home, V, (state) => ({ ...state, questions: state.questions.map((q) => (q.videos === undefined ? q : { ...q, videos: (q.videos as object[]).map((video) => ({ ...video, sha256, bytes: bytes.length, size: bytes.length })) })) }));
+  const named = async () => {
+    const [sheet] = (await readSheets(home, realService(home)))!;
+    return sheet?.is === 'model' ? questionBytes(sheet.model, sheet.videos).filter(({ type }) => type.startsWith('video/')) : null;
+  };
+  expect(await named()).toEqual([]);
+  fs.writeFileSync(join(videos, sha256), bytes);
+  expect(await named()).toEqual([{ sha256, size: bytes.length, type: 'video/mp4' }]);
+  expect(await refIn(home, sha256)).toBe(join(videos, sha256));
+});
+
 describe('readSheets, what the index holds of a sheet’s session', () => {
   it('answers the keeper’s session before the storage session’s, neither, and null where the index cannot be read', async () => {
     const home = scratchHome();

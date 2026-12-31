@@ -38,7 +38,7 @@
 //
 // Nothing here logs content: a storage session, a count, a kind's name.
 import { createHash } from 'node:crypto';
-import { isStoreId, isStoreName, STORE_OWNERS_MAX, type DeviceClass, type StoreRecord } from 'org-protocol';
+import { isStoreId, isStoreName, STORE_OWNERS_MAX, type DeviceClass, type StoreRecord, type StoreWhose } from 'org-protocol';
 import { questionDigest } from '@shared/sheet/bind';
 import { waitingIds } from '@shared/sheet/cards';
 import { keeperOf } from '@shared/sheet/model';
@@ -226,22 +226,17 @@ export class QuestionKind {
     for (const sheet of sheets) {
       const keeper = sheet.is === 'model' ? keeperOf(sheet.model) : sheet.keeper;
       if (keeper === null) continue; // an unreadable record that names no keeper: nothing of it is handed to any remote caller
-      const record = held.recordOf(keeper);
-      if (record === null) continue; // nothing says whose it is, so no owners can be written on its envelope
-      const owners = resolveOwners(record.owners, machine);
-      if (owners.length < 1 || owners.length > STORE_OWNERS_MAX) continue;
-      if (!isStoreId(sheet.storage) || !isStoreName(keeper, 128)) continue;
-      const project = held.get(keeper)?.project;
-      const whose = { of: 'session' as const, session: keeper, project: isStoreName(project, 64) ? project : null, owners };
+      const whose = whoseOf(held, keeper, machine);
+      if (whose === null || !isStoreId(sheet.storage)) continue;
       if (sheet.is === 'unreadable') {
         const body: QuestionBody = { v: 1, session: sheet.storage, keeper, keeperGen: sheet.keeperGen, unreadable: true };
         sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: [] }, body });
         continue;
       }
-      waiting.push({ owners, count: waitingIds(sheet.model).length });
+      waiting.push({ owners: whose.owners, count: waitingIds(sheet.model).length });
       const notice = questionNotice(sheet.model);
       const body = questionBody(sheet.model, keeper, digests.get(sheet.storage) ?? {}, { mark: sheet.mark, appSessionId: held.appSessionId(keeper), archived: archived.has(sheet.storage) });
-      sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: questionBytes(sheet.model), ...(notice === undefined ? {} : { notice }) }, body: body as Record<string, unknown> });
+      sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: questionBytes(sheet.model, sheet.videos), ...(notice === undefined ? {} : { notice }) }, body: body as Record<string, unknown> });
     }
     // M3: the sheets whose notice exists first, then the rest, each by storage session
     const ordered = sent.sort((a, b) => Number(b.envelope.notice !== undefined) - Number(a.envelope.notice !== undefined) || (a.envelope.id < b.envelope.id ? -1 : a.envelope.id > b.envelope.id ? 1 : 0));
@@ -258,17 +253,31 @@ export class QuestionKind {
 
   /** QS9's membership part: every session held, its lane, resolved owners, project and (H8) MAWS session, with the machine's owners. */
   #membership(owners: readonly string[]): string {
-    const machine = [...owners].sort();
-    const { records } = this.#deps;
-    const sessions = records
-      .sessions()
-      .sort()
-      .map((session) => {
-        const record = records.recordOf(session);
-        return record === null ? [session, null] : [session, record.lane, resolveOwners(record.owners, machine), records.get(session)?.project ?? null, records.appSessionId(session)];
-      });
-    return digest([sessions, machine]);
+    return membershipOf(this.#deps.records, owners);
   }
+}
+
+/** The membership part of a stamp, the closed questions' kind's too: whose a sheet is can move with nothing on disk. */
+export function membershipOf(records: Pick<QuestionRecords, 'sessions' | 'get' | 'recordOf' | 'appSessionId'>, owners: readonly string[]): string {
+  const machine = [...owners].sort();
+  const sessions = records
+    .sessions()
+    .sort()
+    .map((session) => {
+      const record = records.recordOf(session);
+      return record === null ? [session, null] : [session, record.lane, resolveOwners(record.owners, machine), records.get(session)?.project ?? null, records.appSessionId(session)];
+    });
+  return digest([sessions, machine]);
+}
+
+/** Whose the sheet `keeper` keeps is, its owners as the endpoint holds them; null where nothing here says, and the sheet is not sent. */
+export function whoseOf(records: Pick<QuestionRecords, 'get' | 'recordOf'>, keeper: string, machine: readonly string[]): (StoreWhose & { of: 'session' }) | null {
+  const record = records.recordOf(keeper);
+  if (record === null || !isStoreName(keeper, 128)) return null;
+  const owners = resolveOwners(record.owners, machine);
+  if (owners.length < 1 || owners.length > STORE_OWNERS_MAX) return null;
+  const project = records.get(keeper)?.project;
+  return { of: 'session', session: keeper, project: isStoreName(project, 64) ? project : null, owners };
 }
 
 /** M3's stub: the notice's line, else the first open question's line, else `Question sheet`; `open` where a question is open. */

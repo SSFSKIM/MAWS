@@ -18,11 +18,12 @@ export const sheetCalm = (model: SheetModel): boolean => viewItems(model).length
 export type QuestionIndexed = { session: string | null; archived: boolean };
 /**
  * One record of a read: its model as a verified read gave it with that read's `mark` (null: the record has no nonce) and
- * (H8) what the index holds of its session (null: the index could not be read), or a record this build cannot read, with
+ * (H8) what the index holds of its session (null: the index could not be read), with the hashes of its open questions'
+ * videos the record holds now, or a record this build cannot read, with
  * the keeper its state names (null: none).
  */
 export type QuestionSheetRead =
-  | { storage: string; is: 'model'; model: SheetModel; mark: SheetMark | null; indexed: QuestionIndexed | null }
+  | { storage: string; is: 'model'; model: SheetModel; mark: SheetMark | null; indexed: QuestionIndexed | null; videos?: readonly string[] }
   | { storage: string; is: 'unreadable'; keeper: string | null; keeperGen: number };
 
 /** QS12: what `sminos sheet version` said, kept for an installed sminos by its `token`; `set` is 4 or more. */
@@ -52,7 +53,7 @@ export interface QuestionSource {
   stamps(): Promise<ReadonlyArray<readonly [storage: string, stamp: string]> | null>;
   /** Outside the spine: follows the sheet's root under the sheet's own prune; returns its stop. */
   watch(changed: () => void): () => void;
-  /** Outside the spine: the path of `refs/<sha256>` in a record that holds it as a regular file, never through a link; null: none. */
+  /** Outside the spine: the path of `refs/<sha256>` or `videos/<sha256>` in a record that holds it as a regular file, never through a link; null: none. */
   ref(sha256: string): Promise<string | null>;
   /**
    * Loads the spine as an event. Lists the sheet's root and answers for every record listed that is not calm (QS4), each
