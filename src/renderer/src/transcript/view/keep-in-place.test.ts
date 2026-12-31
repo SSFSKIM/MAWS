@@ -68,6 +68,23 @@ describe('keepInPlace', () => {
     expect(s.scrolls).toEqual([931]);
   });
 
+  it('checks the carried position against the new row height as a line over the list comes and goes', () => {
+    const s = scene();
+    Object.defineProperty(s.scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    Object.defineProperty(s.scroller, 'clientHeight', { configurable: true, value: 200 });
+    Object.defineProperty(s.row, 'offsetHeight', { configurable: true, value: 120 });
+    let above = 31;
+    keepInPlace(s.scroller, 500, { element: () => s.row, place: -130, carried: true, above: () => above, frame: s.frame, scrollTo: s.scrollTo });
+    s.frames.shift()!();
+    expect(s.row.getBoundingClientRect().top).toBe(0);
+    above = 0;
+    s.frames.shift()!();
+    expect(s.row.getBoundingClientRect().top).toBe(-99); // without the line, the old position fits
+    above = 31;
+    s.frames.shift()!();
+    expect(s.row.getBoundingClientRect().top).toBe(0);
+  });
+
   it('a frame that runs past its time reads and writes nothing (a frame delayed in a hidden window never snaps back)', () => {
     const s = scene();
     let now = 1000;

@@ -572,12 +572,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     };
   }, [virtualizer]);
   /** Keeps the row at `gap` under the top while the rows around it settle, whichever index it has by then. */
-  const holdRow = (id: RowId, gap: number, ms = JUMP_HOLD_MS) => {
+  const holdRow = (id: RowId, gap: number, kind: 'jump' | 'return' = 'jump') => {
     const element = scrollRef.current;
     if (element === null || scrollbarPointer.current !== null) return;
     dropHold();
-    const stop = keepInPlace(element, ms, {
+    const stop = keepInPlace(element, kind === 'return' ? RETURN_MS : JUMP_HOLD_MS, {
       place: topInset.current + gap,
+      carried: kind === 'return',
       above: () => above.current,
       element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
       start: () => {
@@ -727,7 +728,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       startGap.current = visibleGap(-to!.at.within, virtualizer.measurementsCache[index]?.size ?? 0);
       padStart();
       virtualizer.scrollToIndex(index, { align: 'start', behavior: 'instant' });
-      holdRow(rows[index]!.id, -to!.at.within, RETURN_MS);
+      holdRow(rows[index]!.id, -to!.at.within, 'return');
     } else {
       readScroll(virtualizer.getTotalSize());
       if (followingRef.current) pinEnd();
