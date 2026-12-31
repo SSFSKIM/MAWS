@@ -1249,6 +1249,41 @@ describe('a file outside the folders on another machine (U6f)', () => {
     await waitFor(() => expect(shown(path)).toMatchObject({ status: 'ready', editable: true }));
     await waitFor(() => expect(view().state.facet(EditorView.editable)).toBe(true));
   };
+  it('retries a cut Load more from the beginning so it cannot append to an old head', async () => {
+    const path = '/r/big.log';
+    const main = disk({ [path]: 'one\n' });
+    const part = (content: string, offset: number) => ok({ encoding: 'utf8', mime: 'text/plain', bytes: CODE_CAP + 1, offset, length: content.length, content, truncated: true, hash: null, utf8: null });
+    main.answers.by = (name) => name === 'files.read' ? part('one\n', 0) : null;
+    show(path);
+    await waitFor(() => expect(codeText()).toBe('one'));
+    const gate = main.hold('files.read');
+    main.answers.by = (name) => name === 'files.read' ? fail('studio is not reachable', 'host_unavailable') : null;
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(reads(main)).toHaveLength(2));
+    act(() => rosterSays(T, { state: 'down' }));
+    await act(async () => gate.release());
+    expect(codeText()).toBe('one');
+    main.answers.by = (name, input) => name !== 'files.read' ? null : input.offset === 0 ? part('new\n', 0) : part(input.offset === 4 ? 'two\n' : '', Number(input.offset));
+    act(() => rosterSays(T, { state: 'up', generation: 2 }));
+    act(() => main.emit('files.changed', { appSessionId: THERE as AppSessionId, path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    await waitFor(() => expect(codeText()).toBe('newtwo'));
+  });
+
+  it('retries a named file even when the link comes back inside the grace and the roster stays up', async () => {
+    const main = disk({ [OUT]: 'first\n' }, { names: [OUT] });
+    show();
+    await editable();
+    const gate = main.hold('files.read');
+    main.answers.by = (name) => name === 'files.read' ? fail('studio is not reachable', 'host_unavailable') : null;
+    act(() => useViewer.getState().revisit(tab(OUT).id));
+    await waitFor(() => expect(reads(main)).toHaveLength(2));
+    await act(async () => gate.release());
+    expect(codeText()).toBe('first');
+    main.answers.by = () => null;
+    main.files[OUT] = 'new\n';
+    await waitFor(() => expect(codeText()).toBe('new'), { timeout: 5000 });
+  });
+
   it('keeps a PDF and its token across a cut during the new preview, and replaces it on return', async () => {
     const path = '/r/ledger.pdf';
     const main = disk({ [path]: '%PDF-1.4 first\n' });

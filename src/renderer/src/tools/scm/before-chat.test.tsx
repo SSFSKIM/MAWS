@@ -237,7 +237,7 @@ describe('Source control of a folder before its chat', () => {
 
 it.each([SCM_TOOL_ID, 'review'])('keeps the last diff in %s when its refresh loses the link', async (tool) => {
   open(tool);
-  const row = () => document.querySelector(tool === SCM_TOOL_ID ? '[data-scm-uncommitted]' : '[data-review-file="app/a.txt"]');
+  const row = () => document.querySelector(tool === SCM_TOOL_ID ? '[data-scm-uncommitted]' : '[data-review-file="app/a.txt"] [data-review-file-header]');
   await waitFor(() => expect(row()?.textContent).toContain(tool === SCM_TOOL_ID ? '+1' : 'a.txt'));
   const shown = row()!.textContent;
   const next = deferred<ReturnType<typeof fail>>();

@@ -65,8 +65,29 @@ export const isListed = ({ local, carrier }: MachineState): boolean => !local &&
 // is an answer, never a reason to keep showing bytes the machine no longer gives us.
 export function readLostLink(machine: MachineRef, error: IpcError): boolean {
   const remote = useMachines.getState().machines.get(machine);
-  if (!remote || remote.local || error.issues != null) return false;
+  if (!remote || !isListed(remote) || remote.refusal === 'removed' || error.issues != null) return false;
   return error.code === 'host_unavailable' || (error.code === 'timeout' && remote.state !== 'up');
+}
+
+// A reader with no live watch gets no feed invalidation. Retry when the machine comes back. If the roster
+// still says up, the channel can be in main's two-second grace (no generation change), or already back
+// before the lost answer got here. Give the grace time to pass, then check the roster again.
+export function whenLinkReturns(machine: MachineRef, retry: () => void): () => void {
+  const first = useMachines.getState().machines.get(machine);
+  const timer = first?.state === 'up' ? setTimeout(() => check(), 2500) : undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    off();
+  };
+  const check = (previous?: MachineState) => {
+    const now = useMachines.getState().machines.get(machine);
+    if (!now || now.refusal === 'removed') return stop();
+    if (now.state !== 'up' || (previous?.state === 'up' && previous.generation === now.generation)) return;
+    stop();
+    retry();
+  };
+  const off = useMachines.subscribe((_, before) => check(before.machines.get(machine)));
+  return stop;
 }
 
 // Offline: a machine the roster lists whose link is not up. A machine the roster does not name is not said to be.

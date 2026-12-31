@@ -35,7 +35,10 @@ const isIpcCode = (code: string): code is IpcErrorCode => (IPC_ERROR_CODES as re
 /** A refusal of `name` by machine `machine` as the router's IPC error (§F). */
 export function refusalError(name: string, machine: string, error: { code: string; message?: string }): CommandResult<CommandName> {
   const { code } = error;
-  if (code === 'offline' || code === 'unavailable') return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${machine} is ${code === 'offline' ? 'not reachable' : 'unavailable'}`) };
+  if (code === 'offline') return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${machine} is not reachable`) };
+  // The endpoint did answer (e.g. a service timed out). A reader mustn't mistake this for a dropped
+  // channel and wait for a reconnect that will never come.
+  if (code === 'unavailable') return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${machine} is unavailable`, { answered: true }) };
   if (code === 'timeout') return { ok: false, error: ipcError('timeout', error.message ?? `${name}: machine ${machine} did not answer in time`) };
   if (isIpcCode(code)) return { ok: false, error: ipcError(code, error.message ?? `${name}: ${code} on machine ${machine}`) };
   return { ok: false, error: ipcError('internal', `${name}: refused ${code} by machine ${machine}`, { refusal: code }) };

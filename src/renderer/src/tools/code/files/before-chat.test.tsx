@@ -283,12 +283,39 @@ describe('a read across a cut link', () => {
     await waitFor(() => expect(items()).toEqual(['r', 'there.txt']));
   });
 
+  it('still shows a service failure reported by a reachable machine', async () => {
+    there.delay.set('folder.list', Promise.resolve(fail('studio is unavailable', 'host_unavailable', { answered: true })));
+    changed();
+    await waitFor(() => expect(useFiles.getState().listing(A, '/r')).toMatchObject({ status: 'error', message: 'studio is unavailable' }));
+  });
+
   it('does not hide a refusal that arrives after the link goes down', async () => {
     act(() => void openFile(A, '/r/there.txt', null));
     const entry = () => useViewer.getState().entries.get(fileKey(OTHER_MACHINE, '/r/there.txt'));
     await waitFor(() => expect(entry()?.status).toBe('ready'));
     await acrossCut('folder.read', fail('file too large', 'internal', { refusal: 'too-large' }));
     expect(entry()).toMatchObject({ status: 'error', error: 'file too large', text: '' });
+  });
+
+  it('does not depend on a watch the machine was away for', async () => {
+    // The feed reopens, then the channel drops during the watch install. The independent reads succeed.
+    act(() => void openFile(A, '/r/there.txt', null));
+    const entry = () => useViewer.getState().entries.get(fileKey(OTHER_MACHINE, '/r/there.txt'));
+    await waitFor(() => expect(entry()?.text).toBe('studio\n'));
+    const next = deferred<ReturnType<typeof fail>>();
+    there.delay.set('folder.watch', next.promise);
+    const watches = main.callsOf('folder.watch').length;
+    act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    await waitFor(() => expect(main.callsOf('folder.watch').length).toBeGreaterThan(watches));
+    roster('down');
+    await act(async () => next.resolve(fail('studio is not reachable', 'host_unavailable')));
+    there.delay.clear();
+    await waitFor(() => expect(useFiles.getState().listing(A, '/r')?.status).toBe('ok'));
+    there.names = ['new.txt', 'there.txt'];
+    there.content = 'changed on studio\n';
+    roster('up', 2); // no invalidation: main has no watch
+    await waitFor(() => expect(entry()?.text).toBe(there.content));
+    expect(useFiles.getState().listing(A, '/r')).toMatchObject({ status: 'ok', value: { entries: [{ name: 'new.txt' }, { name: 'there.txt' }] } });
   });
 
   it('keeps the rows beside the last-read notice and lists again when the link returns', async () => {

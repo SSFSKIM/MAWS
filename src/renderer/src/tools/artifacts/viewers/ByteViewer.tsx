@@ -45,6 +45,7 @@ import { artifactUrl, artifactUrlOn } from '@shared/artifacts/scheme';
 import type { ArtifactVersion } from '@shared/artifacts/version';
 import type { AppSessionId } from '@shared/graph/ids';
 import { opensExternally } from '@shared/ipc/schema/files';
+import type { IpcError } from '@shared/ipc/schema';
 import type { LibraryContent, LibraryRow } from '@shared/ipc/schema/library';
 import { artifactHost } from '../../../artifacts';
 import { artifactKey } from '../../../artifacts/machines';
@@ -66,7 +67,7 @@ import { focusEditorHostAction, useEditorHost, type EditorHostAction, type Edito
 import { sendToSubject, useSendToAction } from '../../../delivery/header'; // P4-B5
 import { CommentCardHost, type CardFrame } from '../../../side/card/CardHost';
 import type { OpenCard } from '../../../side/card/store';
-import { useMachines } from '../../../stores/machines';
+import { readLostLink, useMachines, whenLinkReturns } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
 import { useHeldRecord } from '../../../lane-a/terminal-records';
 import { openCommentComposer } from '../../code/anchor/anchor';
@@ -118,23 +119,32 @@ type Read<T> = { status: 'reading' } | { status: 'ready'; value: T } | { status:
 // One read per key (none while the key is null); an answer for a key no longer asked is dropped. A change of `again`
 // reads the same key afresh while its last answer stands (review scalpel-1#1: a re-read moves nothing on screen until
 // its own answer lands).
-function useRead<T>(key: string | null, read: () => Promise<{ ok: true; value: T } | { ok: false; error: { message: string } }>, again?: unknown): Read<T> {
-  const [answer, setAnswer] = useState<{ key: string; read: Read<T> } | null>(null);
-  const latest = useRef(read);
+function useRead<T>(machine: MachineRef, key: string | null, read: () => Promise<{ ok: true; value: T } | { ok: false; error: IpcError }>, again?: unknown): Read<T> {
+  const [answer, setAnswer] = useState<{ machine: MachineRef; key: string; read: Read<T> } | null>(null);
+  const shown = answer?.machine === machine && answer.key === key ? answer.read : null;
+  const latest = useRef({ read, shown });
   useEffect(() => {
-    latest.current = read;
+    latest.current = { read, shown };
   });
   useEffect(() => {
     if (key === null) return;
     let live = true;
-    void latest.current().then((result) => {
-      if (live) setAnswer({ key, read: result.ok ? { status: 'ready', value: result.value } : { status: 'error', error: result.error.message } });
+    let stop: (() => void) | undefined;
+    const ask = () => void latest.current.read().then((result) => {
+      if (!live) return;
+      if (!result.ok && latest.current.shown?.status === 'ready' && readLostLink(machine, result.error)) {
+        stop = whenLinkReturns(machine, ask);
+        return;
+      }
+      setAnswer({ machine, key, read: result.ok ? { status: 'ready', value: result.value } : { status: 'error', error: result.error.message } });
     });
+    ask();
     return () => {
       live = false;
+      stop?.();
     };
-  }, [key, again]);
-  return answer?.key === key ? answer.read : { status: 'reading' };
+  }, [machine, key, again]);
+  return shown ?? { status: 'reading' };
 }
 
 // The session a page or a file belongs to: the one that made it, else the latest to touch it.
@@ -156,14 +166,22 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   const title = row?.title ?? VIEWERS_COPY.fallbackTitle;
   // read again as the row moves on (a publish), the versions read before standing meanwhile, so the version shown keeps
   // its frame and an Open asked meanwhile is placed; a Reload reads from nothing
-  const versionsRead = useRead(`${artifactId}#${reloads}`, () => ipc.invoke('artifacts.versions', { artifactId }, { machine }), row?.revision);
-  const ordered = useMemo(() => (versionsRead.status === 'ready' ? versionsInOrder(versionsRead.value.versions) : null), [versionsRead]);
-  const shown = ordered ? shownVersion(ordered, placeOfOpenAt(ordered, selected)) : null;
-  const revision = shown?.version.seq;
-  const contentRead = useRead<LibraryContent>(ordered === null ? null : `${artifactId}@${revision ?? 'latest'}#${reloads}`, () =>
-    ipc.invoke('library.content', { artifactId, ...(revision !== undefined && { revision }) }, { machine }),
-  );
-  const content = contentRead.status === 'ready' ? contentRead.value : null;
+  const versionsRead = useRead(machine, `${artifactId}#${reloads}`, () => ipc.invoke('artifacts.versions', { artifactId }, { machine }), row?.revision);
+  const versions = useMemo(() => (versionsRead.status === 'ready' ? versionsInOrder(versionsRead.value.versions) : null), [versionsRead]);
+  const target = versions ? shownVersion(versions, placeOfOpenAt(versions, selected)) : null;
+  const revision = target?.version.seq;
+  // Following a publish is a refresh, not a switch by the person. Keep the previous frame and its own
+  // version together (including for Export) until the new version's content has arrived.
+  const choice = selected === 'latest' && machine !== ipc.localMachine ? 'latest' : revision;
+  const contentRead = useRead(machine, versions === null ? null : `${artifactId}@${choice}#${reloads}`, async () => {
+    const result = await ipc.invoke('library.content', { artifactId, ...(revision !== undefined && { revision }) }, { machine });
+    return result.ok ? { ok: true, value: { content: result.value, versions, target } } : result;
+  }, revision);
+  const loaded = contentRead.status === 'ready' ? contentRead.value : null;
+  const content = loaded?.content ?? null;
+  const previous = loaded && loaded.target?.version.seq !== revision ? loaded : null;
+  const ordered = previous ? previous.versions : versions;
+  const shown = previous ? previous.target : target;
   const body: BodyKind | null = content === null ? null : kind === 'html' ? 'html' : bodyOf(content.name);
   const session = homeSession(row);
   const reader = useReaderSession(session);

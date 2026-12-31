@@ -100,7 +100,7 @@ import { NEW_CHAT } from '../../../sessions/title';
 import { BEFORE_CHAT, folderNotice } from '../../../sessions/folder-words';
 import { remoteStandingOf } from '../../../lane-b/remote-standing';
 import { useLayout } from '../../../stores/layout';
-import { readLostLink, useMachines, type MachinesStore } from '../../../stores/machines';
+import { readLostLink, useMachines, whenLinkReturns } from '../../../stores/machines';
 import { machineName } from '../../../stores/org-projects';
 import { toast } from '../../../stores/notices';
 import type { MachineRef } from '@shared/machine/ref';
@@ -155,6 +155,7 @@ export interface ViewerEntry {
   line: number | null; // the tab's line as last seen
   pendingJump: number | null; // a line the code view has yet to land on
   loadingMore: boolean;
+  moreOwed?: boolean; // Load more lost the link: the next whole read also covers the requested chunk
   // E5 start: the editing fields
   hash: string | null; // the baseline's hash: the last hashed read's, or the last save's; null until one answers
   editable: boolean; // derived at each load: a complete, losslessly decoded utf8 code (or markdown) text with a hash
@@ -600,7 +601,11 @@ export function createViewerStore(client: MawsBridge) {
   const loading = new Map<string, number>();
   // A Library file without a session, or a named file outside its session's folders, has no watch to
   // invalidate when its machine comes back. Only an interrupted read of one needs the roster's help.
-  const waitingForLink = new Map<string, MachineRef>();
+  const waitingForLink = new Map<string, () => void>();
+  const stopWaiting = (tabId: string) => {
+    waitingForLink.get(tabId)?.();
+    waitingForLink.delete(tabId);
+  };
   // RW9 F3: by document, a save whose end nobody could tell, until a read says whether its text is on the disk, or the
   // next save's answer does. `words`: what the bar says meanwhile
   type Unsure = { text: string; checkout: string | null; words: string };
@@ -618,7 +623,7 @@ export function createViewerStore(client: MawsBridge) {
 
     // A newer generation: every read in flight for the tab lands nowhere.
     const supersede = (tabId: string) => {
-      waitingForLink.delete(tabId);
+      stopWaiting(tabId);
       generations.set(tabId, ++lastGeneration);
       return lastGeneration;
     };
@@ -680,7 +685,7 @@ export function createViewerStore(client: MawsBridge) {
       givenBack.delete(tabId);
       rewatched.delete(tabId);
       generations.delete(tabId);
-      waitingForLink.delete(tabId);
+      stopWaiting(tabId);
       incarnations.delete(tabId);
       stale.delete(tabId);
       used.delete(tabId);
@@ -797,14 +802,7 @@ export function createViewerStore(client: MawsBridge) {
 
     // UX wave U6f (W1, R9): the standing of a machine moved; an outside file of a session there is editable again, or no
     // longer, as its save is offered there (`admits`), its document standing.
-    const followStanding = (now: MachinesStore, before: MachinesStore) => {
-      for (const [tabId, machine] of waitingForLink) {
-        const next = now.machines.get(machine);
-        const last = before.machines.get(machine);
-        if (next?.state !== 'up' || (last?.state === 'up' && last.generation === next.generation)) continue;
-        waitingForLink.delete(tabId);
-        refresh(tabId);
-      }
+    const followStanding = () => {
       for (const entry of get().entries.values()) {
         if (entry.appSessionId === null) continue;
         if (placeOf(entry.appSessionId).at === 'session' && (entry.pin === null || !takesRemoteRoute(entry.appSessionId))) continue; // RW9 F3: a folder's machine too
@@ -844,7 +842,10 @@ export function createViewerStore(client: MawsBridge) {
     const lostRead = (entry: ViewerEntry, error: Failure) => {
       const machine = entry.artifact?.machine ?? placeOf(entry.appSessionId).machine;
       if (!readLostLink(machine, error)) return false;
-      if (entry.artifact || entry.named) waitingForLink.set(entry.tabId, machine);
+      if (entry.artifact || entry.named) {
+        stopWaiting(entry.tabId);
+        waitingForLink.set(entry.tabId, whenLinkReturns(machine, () => refresh(entry.tabId)));
+      }
       return true;
     };
 
@@ -853,7 +854,7 @@ export function createViewerStore(client: MawsBridge) {
       // The machine's standing already says why the view isn't current. Keep the editor, including its baseline,
       // exactly as for a cut between reads. A frame isn't drawn until main has supplied its token.
       if (entry?.status === 'ready' && (entry.kind !== 'frame' || heldToken(entry.frame) !== null) && lostRead(entry, error)) {
-        if (entry.loadingMore) patch(tabId, { loadingMore: false });
+        if (entry.loadingMore) patch(tabId, { loadingMore: false, moreOwed: true });
         return;
       }
       const { message } = error;
@@ -902,9 +903,9 @@ export function createViewerStore(client: MawsBridge) {
       if (!entry) return false;
       const another = elsewhereThan(entry.checkout, read.checkout); // RW9 F3: the same bytes in another folder are another file's
       const pin = pinAfter(entry, read.real);
-      const ready = { status: 'ready' as const, error: null, failure: null, said: false, needsOpen: false, offersOpenFile: false, removed: false, loadingMore: false, diskUnusable: null, pin, editable: editableWith(entry, pin) };
+      const ready = { status: 'ready' as const, error: null, failure: null, said: false, needsOpen: false, offersOpenFile: false, removed: false, loadingMore: false, moreOwed: false, diskUnusable: null, pin, editable: editableWith(entry, pin) };
       const admissionMoved = pin !== entry.pin || ready.editable !== entry.editable;
-      const settledAlready = entry.status === 'ready' && !entry.removed && !entry.loadingMore && entry.diskUnusable === null && !admissionMoved;
+      const settledAlready = entry.status === 'ready' && !entry.removed && !entry.loadingMore && !entry.moreOwed && entry.diskUnusable === null && !admissionMoved;
       if (unsaved(entry)) {
         // E11 W-D: a disk version the editor cannot take is not offered, and the bar says why; a theirs shown earlier is
         // withdrawn, the disk no longer holding it (W-D review I1)
@@ -1029,7 +1030,7 @@ export function createViewerStore(client: MawsBridge) {
       const generation = supersede(tabId);
       const live = () => generations.get(tabId) === generation;
       // A re-read of a head covers what Load more had reached, not only the first chunk.
-      const extent = reason === 'change' && entry.kind === 'head' ? Math.min(CODE_CAP, entry.loaded) : 0;
+      const extent = reason === 'change' && entry.kind === 'head' ? Math.min(CODE_CAP, entry.loaded + (entry.moreOwed ? FILES_READ_DEFAULT_LENGTH : 0)) : 0;
       const { path } = entry;
       const pressed = pressedOpen.delete(tabId); // U6f (W3): the load an Open it press asked for
       // The reads are sent one after another, each awaited: `asked` is the number of the one last sent (U6e: `admit`), drawn
@@ -1080,7 +1081,7 @@ export function createViewerStore(client: MawsBridge) {
         if (reason === 'change') landedContent = commitChange(tabId, { ...loaded, utf8, real }, cause) || cause !== 'event';
         else {
           const textEditable = isEditable({ ...loaded, utf8 });
-          patch(tabId, { ...opened, ...loaded, pin: real, textEditable, editable: editableWith(get().entries.get(tabId) ?? entry, real, textEditable) });
+          patch(tabId, { ...opened, ...loaded, moreOwed: false, pin: real, textEditable, editable: editableWith(get().entries.get(tabId) ?? entry, real, textEditable) });
         }
         settleFrame(tabId, landedContent); // UX wave U6b-2
         join(tabId); // RW9 F3
@@ -1556,7 +1557,7 @@ export function createViewerStore(client: MawsBridge) {
           admit(tabId, asked, next.value);
           const current = get().entries.get(tabId)!;
           const pin = pinAfter(current, admissionOf(next.value).real);
-          patch(tabId, { text: current.text + next.value.content, loaded: next.value.offset + next.value.length, loadingMore: false, pin, editable: editableWith(current, pin) });
+          patch(tabId, { text: current.text + next.value.content, loaded: next.value.offset + next.value.length, loadingMore: false, moreOwed: false, pin, editable: editableWith(current, pin) });
           // U6b-4c (W1 g): landed from a file that may not be saved; a read again covers what Load more reached (a head's extent)
           if (next.value.outside?.writable === false && generation !== undefined) void readAfterFollows(tabId, { appSessionId: entry.appSessionId, path: entry.path, generation, noted });
         });
@@ -1927,6 +1928,7 @@ export function createViewerStore(client: MawsBridge) {
         mounted.clear();
         stale.clear();
         loading.clear(); // UX wave U6b-4c
+        for (const stop of waitingForLink.values()) stop();
         waitingForLink.clear();
         used.clear();
         views.clear();
