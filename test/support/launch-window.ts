@@ -293,8 +293,10 @@ export async function playLaunch(seed: number, host: LaunchHost, window: LaunchW
     const first = launches.findIndex(({ launchId }) => launchId === liveEventIdOf(window.told[0]?.id ?? ('' as EventId))?.launchId);
     return drawn(applyEvents(createState(null, null), launches.slice(Math.max(first, 0)).flatMap(({ rows }) => rows.flat())));
   };
-  for (const until = Date.now() + 8000; ; ) {
+  // a long launch takes a hundred reads, twenty seconds of a busy runner: what fails is eight seconds that bring nothing
+  for (let until = Date.now() + 8000, last = window.state; ; ) {
     await window.readAll();
+    if (window.state !== last) [until, last] = [Date.now() + 8000, window.state];
     const isWhole = window.state.cut === null || (window.state.cut.unread.size === 0 && window.state.cut.heads.size === 0);
     if (isWhole && isDeepStrictEqual(drawn(window.state), whole())) break;
     if (Date.now() > until) {

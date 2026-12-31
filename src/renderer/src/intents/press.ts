@@ -83,7 +83,7 @@ function takeTurn(to: AppSessionId): { before: Promise<void>; over(): void } {
 
 interface Way { take(): void; taken(): boolean; answer(result: HumanPromptResult, error?: unknown): void }
 
-async function run(client: MawsBridge, one: { id: string; press: number }, input: Pick<PressInput, 'to' | 'conversation' | 'box'> & { less?: boolean; resume?: true | undefined }, go: Go, way: Way): Promise<void> {
+async function run(client: MawsBridge, one: { id: string; press: number }, input: Pick<PressInput, 'to' | 'conversation' | 'box'> & { less?: boolean; resume?: true | undefined }, go: Go, way: Way, refusedAtBegin?: string): Promise<void> {
   const { id } = one;
   const turn = takeTurn(input.to);
   let handed = false;
@@ -96,6 +96,8 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
     conversation: input.conversation,
     less: input.less ?? false,
     gone: () => {
+      // Main can end an offline press before its answer. Its change event may still be on the way.
+      if (refusedAtBegin !== undefined) return true;
       const held = intentOf(id);
       // one that may have arrived before is not dropped when it is taken back: it says so again
       return held === undefined || held.press !== one.press || (!handed && held.stands !== 'ready' && held.stands !== 'out');
@@ -161,7 +163,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
     // main ended it before anything was handed over: the machine doesn't answer
     if (input.box !== undefined || way.taken()) return way.take();
     void client.invoke('intent.close', { ...one, as: 'edit' });
-    return way.answer(refused(held.why ?? undefined));
+    return way.answer(refused(held.why ?? refusedAtBegin));
   }
   const why = failed ? wordsOf(error) : result.reason;
   if (!handed) {
@@ -226,7 +228,7 @@ export function press(client: MawsBridge, input: PressInput, go: Go): Promise<Pr
         },
         taken: () => taken || due,
         answer: (result, error) => settle({ line: null, result, ...(error !== undefined && { error }) }),
-      });
+      }, began.value.refused);
     })().finally(input.finished);
   });
 }

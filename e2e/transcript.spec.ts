@@ -729,7 +729,7 @@ test('a place far back in a conversation opens over the present, says what it is
   await scroller.hover();
   await expect.poll(async () => (await page.mouse.wheel(0, -500), await heightOf()), { message: 'what came before is read in' }).toBeGreaterThan(height);
   await places({ up: false });
-  await expect.poll(async () => (await page.mouse.wheel(0, -30_000), await far.locator('[data-far-note]').textContent()), { message: 'the window says it waits' }).toContain('isn\u2019t answering');
+  await expect.poll(async () => (await page.mouse.wheel(0, -30_000), await far.locator('[data-far-note]').textContent()), { message: 'the window says it waits' }).toBe('This Mac doesn’t answer. This goes on once it answers.');
   await picture('paused');
   await places({ up: true });
   await expect(far.locator('[data-far-note]')).toHaveText('', { timeout: 15_000 });

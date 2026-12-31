@@ -283,7 +283,10 @@ test('a machine with an older MAWS says so, and what works there is not known', 
     await row(s.page).click();
     await expect(head(s.page)).toHaveText(`${NAME} answers`);
     await expect(shown(s.page).locator('[data-machine-said]')).toContainText('too old to say');
-    await expect(row(s.page)).toHaveText(NAME);
+    // A peer predating machine statements may also lack folders or pages. Only missing work gets a sidebar warning.
+    const capabilities = (await entry(s.page, s.scene))!.capabilities!;
+    const offersAll = ['rl2.executor.pty-host', 'rl2.streams', 'rl2.folders', 'rl2.read-open'].every((name) => capabilities.includes(name));
+    await expect(row(s.page)).toHaveText(offersAll ? NAME : `${NAME}older MAWS`);
     await expect(part(s.page, 'versions')).toContainText('The rest needs a newer MAWS there');
     await expect(part(s.page, 'folders')).toContainText('atlas');
     await picture(s.page, 'older');

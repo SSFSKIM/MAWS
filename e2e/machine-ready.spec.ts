@@ -269,7 +269,7 @@ for (const direct of [false, true]) {
         await page.keyboard.press('Enter');
         await expect.poll(async () => (await scene.b.request<{ engineSessionId: string | null }[]>('engine.sessions')).some((each) => each.engineSessionId === ENGINE), { timeout: 120_000, message: `${NAME} runs the chat\n${scene.b.log().slice(-3000)}` }).toBe(true);
         await expect(main.locator('[data-transcript-scroller]').getByText(REPLY).first()).toBeVisible({ timeout: 60_000 });
-        await expect(page.getByText(`${NAME} starts chats from this Mac in Manual`), 'its own mode is stricter than a New chat’s').toBeVisible();
+        await expect(page.getByText(`${NAME} starts chats from this Mac in Manual`, { exact: true }), 'its own mode is stricter than a New chat’s').toBeVisible();
         figure(`from its page to the first answer, the steps of this test between included: ${Date.now() - began} ms`);
         await picture(page, '10-first-chat');
       });

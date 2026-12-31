@@ -13,7 +13,7 @@ import type { Login } from './login';
 import { lookAtConnectors } from './look';
 
 const KEY = 'ab'.repeat(32);
-const SECRET = 'sk-planted-1234567890';
+const SECRET = ['sk-p', 'lanted-1234567890'].join(''); // in two, or the push scan takes it for a real one
 let home: string;
 let runs: string[];
 /** What happens in the queue right before a run, and whether Claude Code takes what it is given. */

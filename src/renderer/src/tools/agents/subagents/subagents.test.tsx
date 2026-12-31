@@ -48,6 +48,7 @@ import { fakeClient, type FakeClient } from '../../../../../../test/support/fake
 import { preloadOf } from '../../../test-support/preload-of'; // UX wave U8d
 import { resetLaneAWatches } from '../../../lane-a/watches'; // UX wave U8d
 import { accessibleText } from '../../../test-support/accessible-text';
+import { chunksSettled } from '../../../transcript/lazy';
 
 const M3 = REL.agoNarrow(3, 'minute'); // 3m ago, 3분 전
 
@@ -412,6 +413,7 @@ describe('subagents lists', () => {
 
 // happy-dom has no layout: a viewport for the transcript's scroller and a height per row, so the virtualiser mounts rows.
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+beforeAll(() => chunksSettled); // an import into the view's cycle can answer before the view has been evaluated
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
