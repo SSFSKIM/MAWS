@@ -43,7 +43,7 @@ describe('what a machine says of its setup', () => {
     } });
     await file('.claude/settings.json', {
       model: 'opus', env: { SOME_TOKEN: 'PLANTED-env' }, somethingNew: { deep: 'PLANTED-unknown' }, enabledPlugins: { 'a@b': true },
-      permissions: { defaultMode: 'plan', allow: ['Bash(git push *)', 'Bash(notify --key PLANTED-rule)'] },
+      permissions: { defaultMode: 'plan', allow: ['Bash(git push *)', 'Bash(curl --key PLANTED-rule)'] },
       hooks: { Stop: [{ matcher: '', hooks: [{ type: 'command', command: 'bash ~/.claude/hooks/notify.sh --secret PLANTED-hook' }] }] },
       pluginConfigs: { 'map-review@cartographers': { options: { region: 'PLANTED-option' } } },
     });
