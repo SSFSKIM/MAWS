@@ -26,6 +26,7 @@ class Mod(Terminal):
 
 class Job(wake_engine.Helper):
     mod = None
+    Mod = Mod
 
     def turns(self):
         hook = {"hook_event_name": "SessionStart", "session_id": self.sid,
@@ -33,7 +34,7 @@ class Job(wake_engine.Helper):
                 "transcript_path": self.spec["transcript"], "cwd": self.spec["cwd"]}
         subprocess.run([sys.executable, "-IB", str(CLI), "record"], input=json.dumps(hook),
                        text=True, check=True, timeout=15)
-        mod = Mod(os.environ, os.getcwd(), self.sid, 0, "small", lambda *_: None)
+        mod = self.Mod(os.environ, os.getcwd(), self.sid, 0, "small", lambda *_: None)
         # Do not call Terminal.start: that would seed unrelated transcript rows.
         mod.proc = subprocess.Popen([sys.executable, "-IB", str(CLI), "bridge",
                                      "--session", self.sid, "--launch=" + mod.launch],
@@ -43,9 +44,13 @@ class Job(wake_engine.Helper):
         mod.nonce = hello["nonce"]
         mod.last = hello["seed"].get("main")
         mod.delivered = hello["kept"]["delivered"]
+        mod.job = self
         mod._spawn(mod._commands)
         mod._resync()
         self.mod = mod
+        self.serve_turns()
+
+    def serve_turns(self):
         super().turns()
 
     def write(self, row):
@@ -60,9 +65,9 @@ class Job(wake_engine.Helper):
         super().cleanup()
 
 
-if __name__ == "__main__":
-    wake_engine.HERE = str(Path(__file__).resolve())
-    wake_engine.Helper = Job
+def main(job, here):
+    wake_engine.HERE = str(Path(here).resolve())
+    wake_engine.Helper = job
     settings = wake_engine.value(sys.argv, "--settings")
     if settings and "--bg" in sys.argv:
         os.environ["SMINOS_LAUNCH"] = json.loads(Path(settings).read_text())["env"]["SMINOS_LAUNCH"]
@@ -80,4 +85,8 @@ if __name__ == "__main__":
         path = wake_engine.row_path(sys.argv[2])
         row = wake_engine.read_json(path)
         wake_engine.write_json(path, dict(row, state="stopped", detail="stopped"))
-    sys.exit(status)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(Job, __file__))

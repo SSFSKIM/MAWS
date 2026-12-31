@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { chmod, cp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
@@ -103,6 +103,37 @@ describe('holders come from live sessions/<pid>.json records', () => {
     await holders.refresh();
     expect(holders.holderOf(S1)).toEqual({ kind: 'none' });
     expect(emitted.map((e) => e.holder)).toEqual([{ kind: 'terminal', pid: process.pid }, { kind: 'none' }]);
+  });
+
+  it('compares a procStart of digits, as the engine writes it on Linux, with the start ticks in /proc', async () => {
+    const proc = join(fixture.configHome, 'proc');
+    await mkdir(join(proc, String(process.pid)), { recursive: true });
+    // the fields after the name, which may hold spaces and parentheses: the state is the third, the start the 22nd
+    const stat = (start: string) => writeFile(join(proc, String(process.pid), 'stat'), `${process.pid} (a (b) c) S ${Array.from({ length: 18 }, (_, i) => i).join(' ')} ${start} 99 100\n`);
+    await stat('1446146');
+    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', procStart: '1446146' });
+    const holders = create({ proc });
+    await holders.start();
+    expect(holders.holderOf(S1)).toEqual({ kind: 'terminal', pid: process.pid });
+
+    await stat('1446147'); // another process under the same pid
+    await holders.refresh();
+    expect(holders.holderOf(S1)).toEqual({ kind: 'none' });
+
+    await rm(proc, { recursive: true }); // nothing to compare with: liveness alone decides
+    await holders.refresh();
+    expect(holders.holderOf(S1)).toEqual({ kind: 'terminal', pid: process.pid });
+  });
+
+  it.runIf(process.platform === 'linux')('reads a live process’s ticks from the machine’s own /proc', async () => {
+    const own = (await readFile('/proc/self/stat', 'utf8')).split(') ').at(-1)!.split(' ')[19]!;
+    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', procStart: own });
+    const holders = create();
+    await holders.start();
+    expect(holders.holderOf(S1)).toEqual({ kind: 'terminal', pid: process.pid });
+    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', procStart: String(Number(own) - 1) });
+    await holders.refresh();
+    expect(holders.holderOf(S1)).toEqual({ kind: 'none' });
   });
 
   it('degrades to liveness alone when ps cannot be spawned', async () => {

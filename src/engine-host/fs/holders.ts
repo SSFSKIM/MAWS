@@ -3,7 +3,7 @@
 // `sessions/<pid>.json` at startup and unlink it at exit (W7 probe, pass3/w7-collision: MAWS's reads `kind:
 // 'interactive'`, `entrypoint: 'sdk-ts'`). A record is live when it names a session, its pid is alive, and its
 // `procStart`, when present, equals `ps -o lstart=` rendered exactly as the engine renders it (`LC_ALL=C TZ=UTC`, never
-// the host's zone). A live record is MAWS's own when its entrypoint is `sdk-ts` and its pid is one of the process
+// the host's zone), or on Linux, where the engine writes digits (seen on 2.1.358), the start ticks in `/proc/<pid>/stat`. A live record is MAWS's own when its entrypoint is `sdk-ts` and its pid is one of the process
 // table's (charter §4.3 as amended 2026-10-01); every other live record is a foreign holder. Own records are never
 // holders, but they count as live processes (`liveCount`) and they make a foreign holder of the same session a
 // contest. `jobs/<short>/state.json` adds the job's facts, never liveness.
@@ -20,7 +20,7 @@
 // `continued-in` row and the job's state names the successor.
 // Read-only: registry and job files are read, never written or removed.
 import { execFile } from 'node:child_process';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // what X6 launches with; the transcript's records carry it too
 import type { SessionId } from '@shared/graph/ids';
@@ -40,6 +40,7 @@ export type ContestSink = (sessionId: SessionId, by: ForeignHolder | null, start
 
 export interface HolderDeps {
   ps?: string; // the ps binary; tests point it somewhere that cannot spawn
+  proc?: string; // Linux's process table (/proc); tests point it at one of their own
   pollMs?: number; // the poll's period (POLL_MS)
   // W7: the pids of MAWS's own live engine processes (the engine host's process table); absent, none
   ownPids?: () => ReadonlySet<number>;
@@ -112,6 +113,7 @@ interface Departing {
 }
 export class HolderRegistry {
   private readonly ps: string;
+  private readonly proc: string;
   private readonly pollMs: number;
   private readonly ownPids: () => ReadonlySet<number>;
   private readonly contestSink: ContestSink;
@@ -142,6 +144,7 @@ export class HolderRegistry {
     deps: HolderDeps = {},
   ) {
     this.ps = deps.ps ?? '/bin/ps';
+    this.proc = deps.proc ?? '/proc';
     this.pollMs = deps.pollMs ?? POLL_MS;
     this.ownPids = deps.ownPids ?? (() => new Set());
     this.contestSink = deps.contests ?? (() => {});
@@ -398,12 +401,16 @@ export class HolderRegistry {
   private async recompute(): Promise<void> {
     // Parked records are read for liveness too (board 940): a parked terminal's process gives custody while it lives.
     const alive = [...this.records.values()].filter((record) => record.sessionId !== undefined && record.spare !== true && isAlive(record.pid));
-    const checked = alive.filter((record) => record.procStart !== undefined);
+    const ticks = new Map<number, boolean>(); // whether the process is the one whose ticks the record names
+    await Promise.all(alive.map(async ({ pid, procStart }) => {
+      if (procStart !== undefined && TICKS.test(procStart)) ticks.set(pid, await startedAtTicks(this.proc, pid, procStart));
+    }));
+    const checked = alive.filter((record) => record.procStart !== undefined && !ticks.has(record.pid));
     const tokens = checked.length > 0 ? await startTokens(this.ps, checked.map((record) => record.pid)) : new Map<number, string>();
     if (this.stopped) return;
     // A token that differs is a reused pid. When ps cannot run at all, liveness alone decides, as for a record that
     // carries no token (the engine's own probe treats a missing expected token the same way).
-    const verified = alive.filter((record) => record.procStart === undefined || tokens === null || tokens.get(record.pid) === record.procStart);
+    const verified = alive.filter((record) => record.procStart === undefined || (ticks.get(record.pid) ?? (tokens === null || tokens.get(record.pid) === record.procStart)));
     const live = verified.filter((record) => record.parkedJobId === undefined);
     const own = this.ownPids();
     const isOwn = (record: LiveSessionRecord) => isOwnWriter(record, own);
@@ -620,6 +627,18 @@ function isAlive(pid: number): boolean {
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+const TICKS = /^\d+$/;
+// The 22nd field of `<proc>/<pid>/stat`, counted after the name, which may hold spaces and parentheses. One that cannot be
+// read leaves it to liveness, asked again since the process may have ended meanwhile.
+async function startedAtTicks(proc: string, pid: number, ticks: string): Promise<boolean> {
+  try {
+    const fields = await readFile(join(proc, String(pid), 'stat'), 'utf8');
+    return fields.slice(fields.lastIndexOf(')') + 2).split(' ')[19] === ticks;
+  } catch {
+    return isAlive(pid);
   }
 }
 
