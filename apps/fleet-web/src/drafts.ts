@@ -2,7 +2,7 @@
 // hosted-page-whole-design.md, section 3): an answer's draft, a comment's, a reply's. Nothing else of what the page shows
 // is kept: the copy of what the Macs sent stays in memory. Each draft is an entry of its own under who wrote it, so two
 // tabs lose nothing of each other's, and another identity never reads one: a sign-out drops them all, and a start or a
-// loss that finds another identity drops every one that is not theirs (fleet.ts). A session that merely ended keeps them,
+// loss that finds another identity drops every one that is not theirs, as a sign-in refused to a removed browser does (fleet.ts). A session that merely ended keeps them,
 // for the owner who signs in again. One untouched for thirty days goes. A browser that keeps nothing loses them at a reload.
 const PREFIX = 'fleet.draft:';
 const KEPT_MS = 30 * 86_400_000;

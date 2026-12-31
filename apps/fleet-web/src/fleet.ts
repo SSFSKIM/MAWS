@@ -14,7 +14,8 @@
 // with it, and the new start reads where the browser stands again; only a `LeaveNote`'s flags cross, nothing of the store.
 //
 // The owner's unsent drafts, which the browser keeps (./drafts.ts), are dropped where this one signs out and where Access
-// names another account than theirs or one the org does not hold; a session that ended keeps them for the next sign-in.
+// names another account than theirs or one the org does not hold, or the hub refuses this browser as removed; a session
+// that ended keeps them for the next sign-in.
 import type { CertifiedKey, Passkey, PressCertificate } from 'org-protocol';
 import { INBOX_KIND, inboxSort } from '@shared/inbox-store/records';
 import { CLOSED_KIND } from '@shared/sheet/closed-store';
@@ -200,6 +201,7 @@ export class FleetController {
     try {
       await this.#enter(await signIn({ ...ready.session, certify: this.deps.certifyWith(this.deps.rpId, paired) }));
     } catch (error) {
+      if (error instanceof SignInError && error.reason === 'not-listed') this.deps.drafts?.drop();
       if (this.#view.at !== 'gate') return;
       (this.deps.log ?? defaultLog)('signing in', error);
       this.#set({ ...this.#view, signingIn: false, refusal: error instanceof SignInError ? error : new SignInError('refused', messageOf(error)) });
