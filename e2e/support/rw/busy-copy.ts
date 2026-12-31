@@ -47,12 +47,22 @@ export async function moving(stage: TwoMachines, ground: Ground, destination: Se
     return now;
   };
   const busy = async (route: NativeRoute) => {
-    const part = await advanced(await progress());
-    const before = route.traffic.up;
-    await expect.poll(() => route.traffic.up - before, { intervals: [10, 25], timeout: 10_000 }).toBeGreaterThan(384 * 1024);
-    expect(await progress()).toBe(part);
-    console.log('RW_BUSY cut during part', part + 1, 'of', parts, route.traffic);
-    return part;
+    // On the pool reproduce a part already older than the reconnect grace
+    // when cut. The hosted Mac already has a second, real network hop.
+    const slow = !stage.setting.busy!.far;
+    if (slow) route.limitUpload(240);
+    try {
+      const part = await advanced(await progress());
+      const start = performance.now();
+      const before = route.traffic.up;
+      await expect.poll(() => performance.now() - start >= (slow ? 5500 : 0) && route.traffic.up - before > 384 * 1024,
+        { intervals: [10, 25], timeout: 10_000 }).toBe(true);
+      expect(await progress()).toBe(part);
+      console.log('RW_BUSY cut during part', part + 1, 'of', parts, Math.floor(performance.now() - start), 'ms in', route.traffic);
+      return part;
+    } finally {
+      route.limitUpload();
+    }
   };
   const complete = async () => {
     const { result, hash } = await sample.evaluate(async s => ({ result: await s.result, hash: s.hash }));
