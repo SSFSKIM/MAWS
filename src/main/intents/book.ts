@@ -1090,7 +1090,14 @@ export class IntentBook {
       if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return; // a copy is out: asked about, and it may yet be proved never to have come
       this.#never(rec, noAnswerWords(machine), 'offline');
     };
-    const timer = setTimeout(look, Math.max(0, Math.min(firstBy, until) - this.deps.now()));
+    // The timer can wake just before the wall-clock deadline. A silent link may give us no other change to check.
+    const deadline = Math.min(firstBy, until);
+    const wake = () => {
+      const left = deadline - this.deps.now();
+      if (left > 0) timer = setTimeout(wake, left);
+      else look();
+    };
+    let timer = setTimeout(wake, Math.max(0, deadline - this.deps.now()));
     const changed = reach.onChange(look, lost);
     const off = () => {
       delete rec.backBy;
