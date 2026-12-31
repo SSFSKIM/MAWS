@@ -143,6 +143,17 @@ function world({ answer: first = async () => YES }: { answer?: (machine: Machine
   return Object.assign(world, { store, navigator, setMachine, forwarded, storages, refusals, send, live, asked, released, lost, open, entry, page, ask, commit, show, settle, machines, why, userData, pass: (ms: number) => void (clock += ms), used: (tabId: string) => entry(tabId).input.emit({ kind: 'key', source: 'human', at: clock, activation: true } as never) });
 }
 
+it('leaves an internal Options page to the extension rules at both request stages', async () => {
+  const w = world();
+  const extensionId = 'nenbjdahllkkbfanbpfmmdacjencdfpg';
+  const url = `chrome-extension://${extensionId}/options.html`;
+  const { tab } = w.store.open({ appSessionId: S, url, select: true, internal: { kind: 'extension', extensionId, title: 'Options' } });
+  expect(await w.ask(tab.tabId, url, { id: 41 })).toBeUndefined();
+  const details = { id: 41, url, method: 'GET', requestHeaders: {}, webContents: w.page(tab.tabId) as unknown as WebContents };
+  expect(await w.forwarded.sent(details, { get: async () => [] })).toBeUndefined();
+  expect(w.asked).toEqual([]);
+});
+
 describe('a page of a tab of another machine is that machine’s or is not shown', () => {
   it.each([['localhost', PAGE], ['127.0.0.1', 'http://127.0.0.1:5173/a?q=1'], ['IPv6', 'http://[::1]:5173/'], ['https', 'https://localhost:5173/']])('opens the port and loads %s at its own address, in the machine’s storage', async (_what, url) => {
     const w = world();
