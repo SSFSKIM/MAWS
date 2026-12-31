@@ -108,7 +108,10 @@ it('never sends a file whose pages are of two versions, and sends one that is st
   const source = async (): Promise<MessageLinkedFound> => ({
     ok: true, lapses: NOW + 86_400_000,
     file: { name: 'report.txt', bytes: old.length, changedAt: new Date(NOW + changed).toISOString(), read: async (offset, length) => {
-      if (offset > 0 && writes > 0) (writes -= 1), (changed += 1);
+      if (offset > 0 && writes > 0) {
+        writes -= 1;
+        changed += 1;
+      }
       return (changed === 0 ? old : rewritten).subarray(offset, offset + length);
     } },
   });
