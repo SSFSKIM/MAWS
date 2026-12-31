@@ -60,9 +60,9 @@ export interface Expected {
   stream: string | null;
 }
 
-/** The two live panes each hold a session stream and checkout feed. This build also follows question sheets alongside attention and artifacts. */
+/** Each live pane holds a session stream and checkout feed. The link also carries the machine-wide feeds. */
 export function wakeSubscriptions(apps: readonly string[]): Expected[] {
-  return [...apps.flatMap((app) => [{ what: `session B:${app}`, stream: app }, { what: `feed checkout B:${app}`, stream: null }]), { what: 'feed attention', stream: null }, { what: 'feed artifacts', stream: null }, { what: 'feed sheet', stream: null }];
+  return [...apps.flatMap((app) => [{ what: `session B:${app}`, stream: app }, { what: `feed checkout B:${app}`, stream: null }]), { what: 'feed attention', stream: null }, { what: 'feed artifacts', stream: null }, { what: 'feed sheet', stream: null }, { what: 'feed machine', stream: null }, { what: 'feed summaries', stream: null }];
 }
 
 type Read = { at: number; text: string; line: CaseLine };

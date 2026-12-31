@@ -189,7 +189,7 @@ const FRESH = { back: false, point: null, wait: null, whose: null, goes: null, w
 
 /** What became of a person's word about a message: `unsaved`, it couldn't be written down, and all is as it was. */
 export type Won = boolean | 'unsaved';
-export type Begun = { id: string; joined: boolean; press: number };
+export type Begun = { id: string; joined: boolean; press: number; refused?: string };
 export type BeginInput = Pick<Rec, 'id' | 'to' | 'pressedAt' | 'conversation' | 'draft' | 'stored' | 'after' | 'files' | 'text' | 'doc'> & { rows?: readonly string[] | null };
 /** What a quit would lose: how many messages, and for how many sessions a window holds words kept nowhere else. */
 export type Unkept = { messages: number; drafts: number };
@@ -312,7 +312,7 @@ export class IntentBook {
     this.#held(rec, client);
     this.#say(rec);
     this.#grace(rec, firstBy);
-    return { id: rec.id, joined: false, press: rec.press };
+    return { id: rec.id, joined: false, press: rec.press, ...(rec.stands === 'not-sent' && rec.why !== null && { refused: rec.why }) };
   }
 
   /** `Send again`, in `conversation`: a new press of the record, this window's to send. `press` is the one its line shows: another window's may have come since. The same press again (a lost answer's) is told so. */
@@ -1090,7 +1090,14 @@ export class IntentBook {
       if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return; // a copy is out: asked about, and it may yet be proved never to have come
       this.#never(rec, noAnswerWords(machine), 'offline');
     };
-    const timer = setTimeout(look, Math.max(0, Math.min(firstBy, until) - this.deps.now()));
+    // The timer can wake just before the wall-clock deadline. A silent link may give us no other change to check.
+    const deadline = Math.min(firstBy, until);
+    const wake = () => {
+      const left = deadline - this.deps.now();
+      if (left > 0) timer = setTimeout(wake, left);
+      else look();
+    };
+    let timer = setTimeout(wake, Math.max(0, deadline - this.deps.now()));
     const changed = reach.onChange(look, lost);
     const off = () => {
       delete rec.backBy;

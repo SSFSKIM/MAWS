@@ -182,7 +182,8 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     const picker = await open();
     expect(rows(picker)[1]).toBe(`gpu-1${ADD.enrolledAs('gpu-1')}${UPDATE}`);
     act(() => useUpkeep.setState({ offers: [{ machine: GPU, update: { from: OLD, to: NEW, way: { by: 'there' } }, look: null }] }));
-    expect(within(picker).queryByRole('option', { name: UPDATE })).toBeNull();
+    // waited for: the row may have been drawn an instant before it follows the store
+    await waitFor(() => expect(within(picker).queryByRole('option', { name: UPDATE })).toBeNull());
     // the machine disconnects: main offers none, as the roster says it is down
     act(() => {
       useMachines.getState().applyRoster([{ ...gpuUp, state: 'down' }]);

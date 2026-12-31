@@ -348,9 +348,9 @@ test('granted live dataset: the owner’s grant, Start and controls, the agent�
       });
 
       await test.step('8b. the panel showing the dashboard beside its session: hidden, no call; shown, one catch-up', async () => {
-        // session tabs (2026-12-22): the dashboard's tab is the home space's, no session shown, and the right sidebar is
-        // the shown space's, so the started session is opened here as a tab beside it (⌘-click, Binding 5)
-        await (await sidebarRow(page, { appSessionId: engine.appSessionId })).click({ modifiers: ['Meta'] });
+        // The Artifacts tool belongs to the shown space. Visit the session's own space: a guest in the home
+        // space brings its conversation but not its tools (session tabs, bindings 4–6).
+        await (await sidebarRow(page, { appSessionId: engine.appSessionId })).click();
         await expect(tab.locator('.ds-doc').first()).toBeHidden();
         const shownAt = Date.now();
         const record = await openInPanel(page, id, true);

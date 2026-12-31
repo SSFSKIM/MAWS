@@ -183,6 +183,14 @@ for (const carrier of ['direct', 'relay'] as const) test('RW10 G12: a day, ' + c
         await expect(needs).toHaveAccessibleName('Needs attention, 0', budget);
         await shoot('03-answered-elsewhere');
 
+        // Answering on C left its window in front. Playwright can click A in the background, but its native
+        // Find menu acts only on a focused window (main/menu.ts).
+        await stage.a.app.evaluate(({ app, BrowserWindow }) => {
+          app.focus({ steal: true });
+          BrowserWindow.getAllWindows().find(win => !win.isDestroyed())?.focus();
+        });
+        await expect.poll(() => stage.a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() !== null)).toBe(true);
+
         // Follow two much older conversations while the rest remain as they were. The real bridge
         // and engine store each have 32,768 rows; the search word is in the eighth and nowhere else.
         for (const lane of ['app', 'terminal'] as const) {

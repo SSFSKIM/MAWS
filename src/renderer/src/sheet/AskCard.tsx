@@ -117,7 +117,7 @@ function AskQuestion({ ask, at, part, answer, ended, dismissed, busy, host, head
     ) : (
       <RadioGroup.Root aria-label={question.question} value={picks[0] ?? ''} disabled={busy} onValueChange={(label) => onPart({ picks: [label], text })} className="flex min-w-0 flex-col gap-1">
         {question.options.map((option, i) => (
-          <RadioGroup.Item key={option.label} value={option.label} aria-label={option.label} className={`${ROW} ${ROW_PRESS}`} {...hover(option.label)}>
+          <RadioGroup.Item key={option.label} value={option.label} aria-label={option.label} onClick={() => picks.includes(option.label) && onPart({ picks: [], text })} className={`${ROW} ${ROW_PRESS}`} {...hover(option.label)}>
             <OptionText n={i + 1} option={option} />
           </RadioGroup.Item>
         ))}
