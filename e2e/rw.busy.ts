@@ -11,6 +11,7 @@ import { openSurface, surface } from './support/shell';
 import { sidebarOf, waitingRow } from './support/sidebar';
 import { commandGate, main, message, primary, state } from './support/rw/app-session';
 import { visibleText } from './support/rw/app-view';
+import { linuxHost } from './support/rw/busy-far';
 import { moving } from './support/rw/busy-copy';
 import { writer } from './support/rw/busy-peer';
 import { copyEnv, localExchange } from './support/rw/cuts-copy';
@@ -376,17 +377,17 @@ async function compete(stage: TwoMachines, ground: Ground, check: (stop?: boolea
   return () => expect(ground.read(a.file)).toBe(written);
 }
 
+const farConfig = process.env.MAWS_FAR;
 for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier, async () => {
   test.setTimeout(600_000);
   await isolated(async (scratch, input) => withCleanup(async add => {
-    const ground = hereGround(scratch);
+    const far = farConfig ? await linuxHost(farConfig, add) : undefined;
+    const ground = far?.ground ?? hereGround(scratch);
     const other = new NativeRoute(carrier === 'relay' ? 'macos/direct/impaired' : 'macos/relay/impaired');
-    let spawned = '';
-    const attach: typeof input.attach = binding => input.attach(binding, async () => ({ engine: spawned, alias: 'reader' }));
     const stage = await TwoMachines.start(scratch, {
       name: carrier, path: `macos/${carrier}/impaired`, independentSecond: true, clientEnv: copyEnv(scratch),
-      releaseCli: join(process.env.RW_SMINOS_ROOT!, 'sminos/bin/sminos'), busy: { other },
-    }, { ...input, attach });
+      releaseCli: join(process.env.RW_SMINOS_ROOT!, 'sminos/bin/sminos'), busy: { other, far },
+    }, far ? { ...input, attach: far.attach } : input);
     add(() => stage.stop());
     try {
       const start = performance.now();
@@ -404,10 +405,7 @@ for (const carrier of ['direct', 'relay'] as const) test('RW12 busy: ' + carrier
       await check();
       mark(carrier + ' relaunch → up, silence named', restart);
       await beforeChat(stage, ground);
-      const agent = await writer(stage, ground, add, process.env.RW_SMINOS_ROOT!, async session => {
-        spawned = session;
-        expect((await stage.producer.peer(8, 'open')).engine).toBe(session);
-      });
+      const agent = await writer(stage, ground, add, far?.source ?? process.env.RW_SMINOS_ROOT!);
       const stream = await stage.appSession(0);
       const asks = await stage.terminal(1);
       const terminal = await stage.terminal(2);

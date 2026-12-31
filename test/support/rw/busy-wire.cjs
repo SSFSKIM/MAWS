@@ -2,6 +2,7 @@
 // development session's directMap. Apply that same map below the dials. Other
 // test endpoints on the fake interface, like the agent's, are relay-only.
 /* global module */
+const { URL } = module.require('node:url');
 const { Socket } = module.require('node:net');
 const { directMap } = module.require(module.require('node:process').env.RW_BUSY_MAP + '/session.json');
 const connect = Socket.prototype.connect;

@@ -8,16 +8,18 @@ import { q, type Ground } from '../remote-folder';
 import { Machine, until, type Add } from './life-machine';
 import type { TwoMachines } from './two-machines';
 
-export async function writer(stage: TwoMachines, ground: Ground, add: Add, source: string, attach: (session: string) => Promise<void>) {
+export async function writer(stage: TwoMachines, ground: Ground, add: Add, source: string) {
   const { b, producer: { cwd, project } } = stage;
   const jobs = join(dirname(cwd), 'jobs');
   const at = (name: string) => ground.read(join(jobs, name));
   const here = await Machine.enroll(stage.scratch, stage.scene.org, 'writer', process.env.RW_PRODUCT_ROOT ?? REPO_ROOT, add);
   const policy = ['daemon', 'policy', '--ceiling', 'auto', '--peer-rpc', 'on'];
   await here.ask(policy);
-  ground.sh(`cd ${q(cwd)}
-    HOME=${q(dirname(cwd))} SMINOS_HOME=${q(b.sminosHome)} CLAUDE_CONFIG_DIR=${q(b.claudeConfigDir)} MAWS_USER_DATA=${q(b.userData)} DAEMON_HOST=B \
-      python3 -B ${q(join(source, 'sminos/skills/sminos/scripts/sminos.py'))} ${policy.join(' ')}`);
+  const cli = (args: string, input = '') => ground.sh(`cd ${q(cwd)}
+    printf %s ${q(input)} | env -i PATH=/usr/bin:/bin HOME=${q(dirname(cwd))} SMINOS_HOME=${q(b.sminosHome)} \
+      CLAUDE_CONFIG_DIR=${q(b.claudeConfigDir)} MAWS_USER_DATA=${q(b.userData)} DAEMON_HOST=B \
+      python3 -B ${q(join(source, 'sminos/skills/sminos/scripts/sminos.py'))} ${args}`);
+  cli(policy.join(' '));
   writeFileSync(join(here.cwd, '.smns'), ground.read(join(cwd, '.smns'))!);
   await here.up(process.env.RW_SMINOS_ROOT!);
   const caller = await here.writer(add);
@@ -48,7 +50,9 @@ export async function writer(stage: TwoMachines, ground: Ground, add: Add, sourc
     const count = (message: string) => (ground.read(transcript) ?? '').split('\n').filter(line => line.includes(message) && JSON.parse(line).type === 'user').length;
     await until('the spawn reached the requested process', () => count('Check the new report.') === 1);
     mark('peer spawn → inbox and entry', from);
-    await attach(session);
+    // X2's peer() would put a second, independently living bridge on the
+    // job. Here its real holder and inbox must go away together at Stop.
+    cli('record', JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', session_id: session, transcript_path: transcript, cwd }));
     const hold = q(join(jobs, 'process-gate'));
     ground.sh('touch ' + hold);
     let done = false;
@@ -73,10 +77,11 @@ export async function writer(stage: TwoMachines, ground: Ground, add: Add, sourc
       expect(count(text)).toBe(1);
     } finally {
       ground.sh('rm -f ' + hold);
-      const other = await beside;
-      if (other instanceof Error) throw other;
-      expect(other).toMatchObject({ session: expect.not.stringMatching(new RegExp(session)) });
+      await beside;
     }
+    const other = await beside;
+    if (other instanceof Error) throw other;
+    expect(other).toMatchObject({ session: expect.not.stringMatching(new RegExp(session)) });
     const ledger = JSON.parse(ground.read(join(b.sminosHome, 'daemon/rpcs.json'))!);
     const calls = Object.values<{ peer: string; rpc: string; outcome: { state: string } }>(ledger)
       .filter(entry => entry.peer === here.ref).map(entry => [entry.rpc, entry.outcome?.state]).sort();

@@ -165,8 +165,8 @@ export type Endpoint = {pid:number; build:string; descriptor?:string};
 
 // The machine socket still identifies the daemon by its file digest. RL10 used to repeat that digest;
 // now its descriptor and welcome name the version+commit of the same process, read independently on machine.sock.
-export async function rl10Pin(endpoint: Endpoint, path: string, request: (name: string) => Promise<unknown>): Promise<Endpoint> {
-  const info = JSON.parse(readFileSync(path, 'utf8'));
+export async function rl10Pin(endpoint: Endpoint, path: string, request: (name: string) => Promise<unknown>, read = (file: string) => readFileSync(file, 'utf8')): Promise<Endpoint> {
+  const info = JSON.parse(read(path));
   requireEvidence(info.pid === endpoint.pid, 'wrong RL10 process');
   if (info.build === endpoint.build) return endpoint;
   const { pid, build } = z.object({ pid: z.number(), build: z.object({
