@@ -579,6 +579,12 @@ test('RW8: the journey', async () => {
       for (const one of both) {
         await step('after B’s restart, send', one.lane, async (s) => {
           await open(one);
+          // A was killed in the app lane just below. Its terminal copy can restore the earlier reading position
+          // from the transfer, so return to the tail before checking the newest row by id.
+          if (one.lane === 'terminal') {
+            await controls(one);
+            await toEnd();
+          }
           await current(one);
           await stage.tidy();
           const text = 'Still there?';
