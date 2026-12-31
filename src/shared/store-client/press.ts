@@ -244,7 +244,7 @@ export function pressing(deps: PressDeps): Pressing {
         pressed = await acts.pressAct(act);
       } catch (error) {
         if (!(error instanceof PressUnknown)) return { sent: 'no', message: refusalWords(error) };
-        if (live()) unknown.set(error.key, error.retry);
+        if (live() && act.until?.aborted !== true) unknown.set(error.key, error.retry);
         sent(error.key, 'unknown');
         return { sent: 'unknown', press: error.key };
       }

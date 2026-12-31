@@ -23,6 +23,8 @@ import { HOSTED as W } from './words';
 
 /** How long a press waits for its Mac to take it. One that is linked to the hub takes it at once. */
 export const AWAY_MS = 15_000;
+/** How long after taking a press back failed it is asked for again. */
+const AGAIN_MS = 5_000;
 /** How long a Mac that took a press may take to answer: past this it refuses it. */
 const ANSWER_MS = FILE_PRESS_MS + 15_000;
 /** How long the largest file may take to come up once the Mac said that it sends it. */
@@ -46,21 +48,21 @@ export function sendsFiles(machine: MachineCopy): boolean {
 const FAILED = { ok: false, why: 'failed' } as const;
 
 export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFiles {
-  /** The presses made here that nobody waits for any more, and those asked back already. */
+  /** The presses made here that nobody waits for any more, and those asked back already, or too shortly ago to ask again. */
   const over = new Set<string>();
   const takingBack = new Set<string>();
-  /** The press's fate once it was asked back; null where that did not arrive: it is asked again as the copy next shows it waiting. */
+  /** The press's fate once it was asked back; null where that did not arrive, or arrived before the press did: it is asked again for as long as the copy shows it waiting. */
   async function takeBack(ref: string, key: string) {
     over.add(key);
     takingBack.add(key);
     try {
       return await acts.cancelPress(ref, key);
     } catch {
-      takingBack.delete(key);
+      setTimeout(() => (takingBack.delete(key), sweep()), AGAIN_MS);
       return null;
     }
   }
-  copy.subscribe(() => {
+  function sweep(): void {
     if (!copy.live()) return void [over, takingBack].forEach((keys) => keys.clear());
     for (const { ref } of copy.machines()) {
       for (const { key, recorded, lines, standing } of copy.presses(ref, INBOX_KIND)) {
@@ -69,7 +71,8 @@ export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFile
         if (over.has(key) || Date.now() - Date.parse(recorded) > FILE_PRESS_MS) void takeBack(ref, key);
       }
     }
-  });
+  }
+  copy.subscribe(sweep);
 
   /** What `read` first answers as the copy moves; null once `ms` passed, nobody waits or the copy stopped. */
   function when<T>(read: () => T | null, ms: number, signal: AbortSignal): Promise<T | null> {

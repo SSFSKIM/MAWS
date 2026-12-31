@@ -67,9 +67,11 @@ it('asks again for a press it gave up on, where taking it back did not reach the
   const left = open();
   await vi.advanceTimersByTimeAsync(1_000);
   asking.abort();
-  await left;
+  // the copy shows the press while the hub’s answer to taking it back, which came there first, is on its way; and then nothing moves
   presses.push({ key: KEY, record: null, recorded: new Date(NOW).toISOString(), lines: filePress(MAC.message, '/work/notes.md').lines, standing: { state: 'waiting' } });
   move({ key: KEY, state: 'waiting' });
+  await left;
+  await vi.advanceTimersByTimeAsync(5_000);
   move({ key: KEY, state: 'waiting' });
   expect(cancelPress.mock.calls).toEqual([[MAC.ref, KEY], [MAC.ref, KEY]]);
 });
