@@ -154,7 +154,7 @@ function upload(n: Native, s: Subject, index: number, previous: Set<string>) {
   };
 }
 
-export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: number) => Promise<void>) {
+export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: number) => Promise<{start: number; traffic: { up: number; down: number }}>) {
   const { scene, route, app, cell } = n;
   if (!scene || !route?.switchable || !n.appHost || cell.scene.id !== 'B/send' || !/^macos\/(direct|relay)\/quick$/.test(cell.path))
     throw new Error('recovery requires a switchable paired Mac session');
@@ -216,6 +216,7 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
       }
 
       const away = performance.now();
+      let thaw: Awaited<ReturnType<typeof freeze>> | undefined;
       if (i) {
         stage = 'cutting both paths';
         lastCut = away;
@@ -223,12 +224,12 @@ export async function recovery(n: Native, rehearsal: boolean, freeze: (ms: numbe
         await wait(2000);
       } else {
         stage = 'freezing and resuming both ends';
-        await freeze(freezeMs);
+        thaw = await freeze(freezeMs);
       }
-      const start = performance.now();
+      const start = thaw?.start ?? performance.now();
       row.awayMs = Math.ceil(start - away);
       if (!i) verify(row.awayMs >= freezeMs);
-      const traffic = route.traffic;
+      const traffic = thaw?.traffic ?? route.traffic;
       if (i) route.restoreOn(expected);
       stage = 'observing the restored carrier';
       await until(async () => {
@@ -295,7 +296,7 @@ export function recoveryReport(data: Awaited<ReturnType<typeof recovery>>): stri
   const valid = changes.filter(s => !s.failedAt);
   const lines = [
     `**Starting on ${carrier}: ${rehearsal ? 'rehearsal, ' : ''}${data.pass ? 'complete' : 'incomplete'}** — ${valid.length}/${target} route changes verified.`,
-    'Milliseconds from restoring the path or returning from the two-process-tree freeze. Current includes new, consecutive numbered text in view across two frames, an enabled composer and a host check for freshness. These are upper bounds.',
+    'Milliseconds from restoring the path or beginning to resume the first process tree. Current includes new, consecutive numbered text in view across two frames, an enabled composer and a host check for freshness. These are upper bounds.',
     '',
     '| Observed | Verified / attempted | Away | Link | Current | Upload complete |',
     '|---|---:|---:|---:|---:|---:|',

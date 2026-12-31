@@ -7,7 +7,7 @@ import { shortRehearsal, faultAt, nightFile, type NightEvidence, type NightSlot,
 import { B_NAME } from '../remote-scene';
 import { journeys } from './journeys';
 import { runNative } from './rig';
-import { beginLoad, link } from './route';
+import { NotQuiet, beginLoad, link } from './route';
 import { otherMac } from './two-macs';
 
 export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
@@ -19,6 +19,7 @@ export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
   if (existsSync(file)) throw new Error('already attempted');
   const evidence: NightEvidence = { key, started: false, complete: false };
   const start = performance.now();
+  let typing: ((valid: boolean) => string) | undefined;
   const write = () => {
     evidence.seconds = Math.round((performance.now() - start) / 1000);
     writeFileSync(file + '.new', JSON.stringify(evidence), { mode: 0o600 });
@@ -42,7 +43,7 @@ export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
             const { keys, keysReport } = await import('./night-keys');
             const data = await keys(n, rehearsal);
             evidence.result = data;
-            evidence.summary = keysReport(data);
+            typing = valid => keysReport(data, valid);
             break;
           }
           case 'history-A': case 'history-B': {
@@ -59,7 +60,11 @@ export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
               await other.freeze();
               try {
                 const resume = await freezeTree(n.app.app.process());
-                try { await wait(ms); } finally { resume(); }
+                try {
+                  await wait(ms);
+                  // Price the first possible recovery, including the cross-Mac control reply.
+                  return { start: performance.now(), traffic: route.traffic };
+                } finally { resume(); }
               } finally { await other.thaw(); }
             });
             evidence.result = data;
@@ -85,6 +90,9 @@ export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
     });
     evidence.complete = !evidence.fault;
   } catch (error) {
-    evidence.fault = error instanceof Error && /^keys: failed while [a-zA-Z .:()]+$/.test(error.message) ? error.message : faultAt(error);
-  } finally { write(); }
+    evidence.fault = error instanceof NotQuiet ? 'not quiet' : error instanceof Error && /^keys: failed while [a-zA-Z .:()]+$/.test(error.message) ? error.message : faultAt(error);
+  } finally {
+    if (typing) evidence.summary = typing(evidence.complete && evidence.load?.valid === true);
+    write();
+  }
 }

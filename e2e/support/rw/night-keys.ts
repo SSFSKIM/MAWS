@@ -157,7 +157,7 @@ export async function keys(n: Native, rehearsal: boolean) {
       const beside = async (kind: Exclude<Condition, 'idle'>) => {
         const row = await measure(kind);
         const extra = row.p95 - idle.p95;
-        return { ...row, extra, pass: extra <= boundMs };
+        return { ...row, extra };
       };
       const save = await beside('save');
       stage = 'checking the saved file on B';
@@ -165,7 +165,7 @@ export async function keys(n: Native, rehearsal: boolean) {
       const read = await beside('read');
       const diff = await beside('diff');
       stage = 'closing the terminal';
-      return { carrier, rehearsal, bytes, boundMs, idle, save, read, diff, pass: save.pass && read.pass && diff.pass };
+      return { carrier, rehearsal, bytes, boundMs, idle, save, read, diff };
     } finally {
       try { await terminal.evaluate(t => t.close()); } finally { await terminal.dispose(); }
     }
@@ -175,11 +175,11 @@ export async function keys(n: Native, rehearsal: boolean) {
   }
 }
 
-export function keysReport(data: Awaited<ReturnType<typeof keys>>): string {
+export function keysReport(data: Awaited<ReturnType<typeof keys>>, valid: boolean): string {
   const { carrier, rehearsal, boundMs, idle } = data;
-  const verdict = (pass: boolean) => rehearsal ? 'rehearsal' : pass ? 'pass' : 'miss';
+  const verdict = (extra: number) => rehearsal ? 'rehearsal' : !valid ? 'unverified' : extra <= boundMs ? 'pass' : 'miss';
   return [
-    `**${carrier}: ${verdict(data.pass)}.** Write to PTY echo, ms. At most ${boundMs} ms extra at p95. Each transfer is 5 MiB (diff: two 2.5 MiB files).`,
+    `**${carrier}: ${verdict(Math.max(data.save.extra, data.read.extra, data.diff.extra))}.** Write to PTY echo, ms. At most ${boundMs} ms extra at p95. Each transfer is 5 MiB (diff: two 2.5 MiB files).`,
     '',
     '| Beside | Keys | Transfers with keys / total | Echoes before transfer ended | Median | p95 | Extra p95 | Verdict |',
     '|---|---:|---:|---:|---:|---:|---:|---|',
@@ -187,7 +187,7 @@ export function keysReport(data: Awaited<ReturnType<typeof keys>>): string {
     ...(['save', 'read', 'diff'] as const).map(kind => {
       const row = data[kind];
       const heard = row.transfers.reduce((count, t) => count + t.echoes, 0);
-      return `| ${kind} | ${row.ms.length} | ${row.covered} / ${row.transfers.length} | ${heard} | ${row.median.toFixed(1)} | ${row.p95.toFixed(1)} | ${row.extra.toFixed(1)} | ${verdict(row.pass)} |`;
+      return `| ${kind} | ${row.ms.length} | ${row.covered} / ${row.transfers.length} | ${heard} | ${row.median.toFixed(1)} | ${row.p95.toFixed(1)} | ${row.extra.toFixed(1)} | ${verdict(row.extra)} |`;
     }),
   ].join('\n');
 }
