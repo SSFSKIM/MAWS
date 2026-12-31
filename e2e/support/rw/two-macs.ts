@@ -21,6 +21,8 @@ export interface OtherMac {
   depth: NonNullable<Native['depth']>;
   pressure: Pressure;
   load(): Promise<number>;
+  freeze(): Promise<void>;
+  thaw(): Promise<void>;
 }
 
 const booted = z.strictObject({
@@ -70,16 +72,22 @@ export function otherMac(run: RunFile, slot: { key: string; ordinal: number; col
   });
   return {
     appHost, depth, pressure,
+    async freeze() { await ask('freeze'); },
+    async thaw() { await ask('thaw'); },
     async load() { return z.number().parse((await ask('load')).load); },
     attach: (binding) => attachControl({
       ask: (name, params = {}) => name === 'start' ? ask('start', params) : ask('x2', { name, params }),
       close: async () => {}, // the helper ends its producer with the rest, at the daemon's stop
     }, binding),
     elsewhere: {
+      ...(process.platform === 'linux' && run.rehearsal && { dial: 'http://127.0.0.1:' + run.port }),
       hubPort: run.hubPort, address: run.address, port: run.port,
       async start(): Promise<ProfileDaemon> {
         // Its end waits for the daemon, its hosts and the producer there, on a Mac that may be loaded.
-        transport = serialControl(control(spawn('/usr/bin/nc', ['-U', run.socket]), 90_000));
+        const client = process.platform === 'linux'
+          ? spawn(process.execPath, ['-e', "const s=require('node:net').connect(process.argv[1]);process.stdin.pipe(s).pipe(process.stdout);s.on('close',()=>process.exit())", run.socket])
+          : spawn('/usr/bin/nc', ['-U', run.socket]);
+        transport = serialControl(control(client, 90_000));
         const close = transport.close;
         try {
           const { value } = await ask('boot', slot);

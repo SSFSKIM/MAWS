@@ -5,19 +5,80 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Attempt } from './evidence.ts';
-import { smallRoster, smallSchedule, type Cell } from './scenarios.ts';
+import { roster, smallRoster, smallSchedule, type Cell } from './scenarios.ts';
 
 /** What the two halves and the script agree on, written once by the script. */
 export const runFile = z.strictObject({
   collection: z.string().regex(/^[a-f0-9]{32}$/),
+  build: z.strictObject({
+    release: z.literal('191b1ff1c941dda6f6af10fd6c36cf6fb54a9795'),
+    output: z.string().regex(/^[0-9a-f]{64}$/), instruments: z.string().regex(/^[0-9a-f]{40}$/),
+    producer: z.string().regex(/^[0-9a-f]{40}$/),
+  }).optional(),
   hubPort: z.int().min(1024).max(65534), // the hub takes the next one too
   address: z.string().regex(/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/), // the host Mac's own tailnet address
   port: z.int().min(1024).max(65535),
   socket: z.string().startsWith('/').max(100), // macOS holds a Unix socket's path to 103 bytes
   only: z.string().min(1).optional(), // a short run: MOST attempts of each cell this names
-  rehearsal: z.string().optional(), // both halves on one hosted Mac, for the harness alone: no load rule, one round of every cell ('.') or MOST of the cells this names
+  rehearsal: z.string().optional(), // hosted or Linux rehearsal: one attempt of each selected cell; no load verdict
 });
 export type RunFile = z.infer<typeof runFile>;
+
+// Pool only: exercise the overnight counts and pacing without ever taking a load or issuing a time verdict.
+export const shortRehearsal = (rehearsal?: string) => !!rehearsal &&
+  !(process.platform === 'linux' && process.env.RW_REHEARSAL_FULL === '1');
+
+// The extension runs on its own slots of the existing two-Mac rig. Their diagnostic keys are
+// distinct from the cells that provide their fixtures: no diagnostic enters the old comparison.
+export const nightSlots = (only = '.') => (['keys', 'history-A', 'history-B', 'recovery', 'mixed'] as const).flatMap(part =>
+  (['direct', 'relay'] as const).map(carrier => {
+    const path = 'macos/' + carrier + '/quick';
+    const scene = part === 'history-A' ? 'A/older' : part === 'history-B' ? 'B/older' : 'B/send';
+    const cell = roster.find(c => c.path === path && c.scene.id === scene)!;
+    return { key: 'night/' + part + ':' + path, part, carrier, cell, ordinal: 0,
+      minutes: part === 'keys' ? 8 : part === 'mixed' ? 13 : part === 'recovery' ? 21 : 18 };
+  })).filter(slot => new RegExp(only).test(slot.key));
+export type NightSlot = ReturnType<typeof nightSlots>[number];
+export type NightEvidence = {
+  key: string; started: boolean; complete: boolean; seconds?: number;
+  load?: { valid: boolean }; hostLoad?: number; result?: unknown; summary?: string; fault?: string;
+};
+export const nightFile = (dir: string, key: string) => attemptFile(dir, key, 0);
+export function readNight(dir: string, only?: string) {
+  return nightSlots(only).map(({ key }) => {
+    const file = nightFile(dir, key);
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as NightEvidence :
+      { key, started: false, complete: false, fault: 'not run' } as NightEvidence;
+  });
+}
+
+// The two starts each change route forty times. Group by the direction of the actual change,
+// never by the initial path of a long exercise. A missing or failed trial rules out a verdict.
+export function changesByDirection(night: NightEvidence[]) {
+  const changes = night.filter(row => row.key.startsWith('night/recovery:'));
+  const shape = z.object({ samples: z.array(z.object({
+    kind: z.string(), from: z.string(), actual: z.string().nullable(), currentMs: z.number().nonnegative().optional(),
+    failedAt: z.string().optional(), upload: z.object({ finishedMs: z.number().nonnegative().optional() }).optional(),
+  })) });
+  const rows = changes.flatMap(item => shape.safeParse(item.result).data?.samples ?? []).filter(s => s.kind === 'change');
+  return ['direct', 'relay'].map(from => {
+    const to = from === 'direct' ? 'relay' : 'direct';
+    const made = rows.filter(s => s.from === from);
+    const ok = made.filter(s => !s.failedAt && s.actual === to && s.currentMs !== undefined && s.upload?.finishedMs !== undefined);
+    const enough = changes.every(item => item.complete && item.load?.valid) && ok.length === made.length && ok.length >= 40;
+    const p95 = (values: number[]) => enough ? values.sort((a, b) => a - b)[Math.ceil(.95 * values.length) - 1] : null;
+    return { from, to, made: made.length, verified: ok.length, currentP95: p95(ok.map(s => s.currentMs!)),
+      uploadP95: p95(ok.map(s => s.upload!.finishedMs!)), withinSecond: ok.filter(s => s.currentMs! <= 1000).length };
+  });
+}
+
+// Raw exceptions and screenshots can carry member data. Keep source coordinates only.
+export function faultAt(error: unknown): string {
+  const stack = error instanceof Error ? error.stack ?? '' : '';
+  const locations = stack.match(/(?:[\w.-]+\.(?:ts|cjs|js)):\d+:\d+/g);
+  return (error instanceof AggregateError ? 'cleanup failed: ' : 'fault: ') +
+    (locations?.slice(0, 6).join(' ← ') ?? 'no source coordinates');
+}
 
 export const ROUNDS = 2;
 export const MOST = 4; // attempts of one cell, void ones included

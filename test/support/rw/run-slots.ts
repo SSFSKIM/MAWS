@@ -9,14 +9,14 @@ type End={line:string;fault:boolean;refused:boolean;load:boolean;cleanup:boolean
 /**
  * Runs the slots there is time for. Exit 0 when they are done or the time is up, 1 for the harness, 3 for the Mac's load.
  * `stop` says why it ended before the last of them, or right after it for a reason that bars whatever would come next.
+ * Calls in the same run share `streak`: a new time budget is not a result between two lost slots.
  */
-export async function runSlots(work:Work[],{minutes,slot,run,clear,say,now,sleep,load}:{
+export async function runSlots(work:Work[],{minutes,slot,run,clear,say,now,sleep,load,streak={fault:0,load:0}}:{
   minutes:number;slot:number;run:(item:Work)=>Promise<End>;clear:()=>Promise<{ended:string[];left:string[]}>;say:(line:string)=>void;
-  now:()=>number;sleep:(ms:number)=>Promise<void>;load:()=>number;
+  now:()=>number;sleep:(ms:number)=>Promise<void>;load:()=>number;streak?:{fault:number;load:number};
 }):Promise<{faults:number;exit:number;stop?:string}> {
   const last=now()+(minutes-slot)*60_000; // the last moment a slot may start
   let faults=0;
-  const row={fault:0,load:0}; // with no result between them
   const stopped=(exit:number,why:string,rest:number)=>{
     say('stopped: '+why+'; '+rest+' '+(rest===1 ? 'slot' : 'slots')+' of this call not started');
     return {faults,exit,stop:why};
@@ -44,15 +44,15 @@ export async function runSlots(work:Work[],{minutes,slot,run,clear,say,now,sleep
     }
     const end=await run(item);
     say(end.line);
-    if (end.fault) { faults++; row.fault++; }
-    else if (end.load) row.load++;
-    else row.fault=row.load=0;
+    if (end.fault) { faults++; streak.fault++; }
+    else if (end.load) streak.load++;
+    else streak.fault=streak.load=0;
     left=await leftover();
     if (left) return stopped(1,'still running from the last slot: '+left,rest-1);
     if (end.cleanup) return stopped(1,'that slot\'s cleanup failed',rest-1);
     if (end.refused) { stop='refused'; break; } // so would every later one be, and none has been used up
-    if (row.fault===2) return stopped(1,'two harness faults in a row',rest-1);
-    if (row.load===2) return stopped(3,'the Mac was too loaded for two slots in a row',rest-1);
+    if (streak.fault===2) return stopped(1,'two harness faults in a row',rest-1);
+    if (streak.load===2) return stopped(3,'the Mac was too loaded for two slots in a row',rest-1);
   }
   return {faults,exit:faults ? 1 : 0,...(stop && {stop})};
 }

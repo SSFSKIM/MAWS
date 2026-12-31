@@ -4,7 +4,8 @@ import { test } from '@playwright/test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { phases } from '../test/support/rw/collection';
 import { readAttempt } from '../test/support/rw/evidence';
-import { ATTEMPT_MINUTES, attemptFile, pairCells, runFile, type PairAttempt } from '../test/support/rw/two-macs';
+import { exercise } from './support/rw/night';
+import { shortRehearsal, faultAt, nightSlots, ATTEMPT_MINUTES, attemptFile, pairCells, runFile, type PairAttempt } from '../test/support/rw/two-macs';
 import { journeys } from './support/rw/journeys';
 import { runNative } from './support/rw/rig';
 import { beginLoad, NotQuiet } from './support/rw/route';
@@ -15,6 +16,11 @@ test('two-Mac attempt', async () => {
   const { RW_PAIR, RW_OUTPUT, RW_KEY, RW_ORDINAL } = process.env;
   const run = runFile.parse(JSON.parse(readFileSync(RW_PAIR!, 'utf8')));
   const ordinal = Number(RW_ORDINAL);
+  const slotNight = nightSlots().find(s => s.key === RW_KEY);
+  if (slotNight) {
+    test.setTimeout(((shortRehearsal(run.rehearsal) ? ATTEMPT_MINUTES : slotNight.minutes) - 2) * 60_000);
+    return exercise(slotNight, run, RW_OUTPUT!);
+  }
   const found = pairCells().find((c) => c.key === RW_KEY);
   if (!found || !Number.isInteger(ordinal) || ordinal < 0 || ordinal >= found.count) throw new Error('not an attempt of this check');
   const cell = { ...found, unshaped: true as const };
@@ -34,7 +40,7 @@ test('two-Mac attempt', async () => {
       cell, ordinal, collection: run.collection, other, timing,
       diagnostics(fact) {
         if (fact.reader) record.reader = fact.reader;
-        if (fact.refused) record.refused = fact.refused.slice(0, 300);
+        if (fact.refused) record.refused = 'command refused';
       },
       async admit() {
         // This Mac has to be quiet, as in the simulated runs. The other one's load is what it is there, and written down.
@@ -54,13 +60,12 @@ test('two-Mac attempt', async () => {
     }, { ...journeys, async run(n) {
       try { return await journeys.run(n); } catch (error) {
         // A route that failed too becomes the attempt's outcome, and the driver's own words would be lost with it.
-        record.error = error instanceof Error ? error.message.slice(0, 600) : 'unknown';
-        await n.app.page.screenshot({ path: file.replace(/json$/, 'png') }).catch(() => undefined); // synthetic text alone
+        record.error = faultAt(error);
         throw error;
       }
     } });
   } catch (error) {
-    record.error = error instanceof Error ? error.message.split('\n')[0]!.slice(0, 300) : 'unknown';
+    record.error = faultAt(error);
     if (!(error instanceof NotQuiet) && !record.attempt) throw error; // the runner reads a fault from it
   } finally {
     ended();

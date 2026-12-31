@@ -6,7 +6,7 @@ import { own } from '../../../test/support/rw/leftovers';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
 import { endpointEnv, routeFailure, downOnly } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
-import { launchMaws, type MawsLaunch } from '../launch';
+import { launchMaws, quitForRestart, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
 import { daemonPaths } from '../../../src/shared/daemon/files';
 import { reachMachine } from '../../../src/mawsd/machine-client';
@@ -28,6 +28,7 @@ export type Driver = {
 };
 export type Slot = {
   cell: Cell; ordinal:number; collection:string;
+  night?: { switchable: boolean };
   other?:OtherMac; // B on another Mac, over the real network (two-macs.ts); this Mac keeps the app and the hub
   diagnostics?:Native['diagnostics'];
   timing?:ReturnType<typeof import('../../../test/support/rw/collection').phases>;
@@ -66,7 +67,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
     const [initialRoot,targetRoot] = transitionRoots(cell.scene.id,input.buildRoot,input.oldRoot);
     if (!remote && cell.scene.id === 'B/old-peer' && !targetRoot) throw new Error('local old peer requires a prior build');
     const offline = !remote && cell.scene.id.endsWith('/revoked');
-    const route = remote ? new NativeRoute(cell.path,undefined,!!mac) : offline ? new NativeRoute('macos/relay/quick') : null;
+    const route = remote ? new NativeRoute(cell.path,undefined,!!mac,slot.night?.switchable) : offline ? new NativeRoute('macos/relay/quick') : null;
     const a = join(scratch,'p');
     const other = join(scratch,'second');
     mkdirSync(a);
@@ -124,6 +125,8 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
             ...(scene && route ? {...scratchHome(scratch,second ? 'responder' : 'client'),
               MAWS_DEV_ORG:second ? scene.devOrgDir(route.direct,'second') : devOrg!} : env),
             MAWS_MACHINE_NAME:second ? 'C' : 'A',
+            ...(slot.night && {MAWS_E2E_STEP_UP:'accept'}),
+            ...(process.platform === 'linux' && mac && {MAWS_E2E_FOREGROUND:'1'}),
             ...(watched && {RW_WATCH_LINKS:'1'}), // the restore is judged by the channels it takes from its start
             ...(!second && {SMINOS_HOME:clientHome}),
           },
@@ -167,7 +170,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
         },
         async restart(beforeLaunch){
           if (!scene || offline) previous += await clientBytes();
-          await app.app.close();
+          await quitForRestart(app.app);
           closed = true;
           await beforeLaunch?.();
           app = await open(false,cut || !!restored);
