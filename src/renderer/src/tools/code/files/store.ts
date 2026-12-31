@@ -19,6 +19,7 @@ import { WATCH_GRACE_MS } from '@shared/files/timing';
 import type { MachineRef } from '@shared/machine/ref';
 import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
+import { readLostLink, whenLinkReturns } from '../../../stores/machines';
 import { filesAt, placeOf, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
 import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
@@ -44,6 +45,7 @@ export interface FilesStore {
   list(appSessionId: AppSessionId, path: string | null): void; // (re-)lists; a listing already held stays shown until the answer
   watch(appSessionId: AppSessionId, path: string, owner?: string): WatchHold;
   holders(appSessionId: AppSessionId, path: string): number; // the holds on a directory now (diagnostics and tests)
+  onRewatch(listener: (event: FilesChanged) => void): () => void;
   holds(): Record<string, number>; // the holds by owner now (the load probe's gauges)
   applyChanged(event: FilesChanged): void;
   forget(of: (appSessionId: AppSessionId, machine: MachineRef) => boolean): void; // `machine`: where they were read (RW9 F1). RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
@@ -60,6 +62,7 @@ interface Watched {
   count: number;
   grace: ReturnType<typeof setTimeout> | null;
   state: 'installing' | 'installed' | 'failed';
+  stopWaiting?: () => void; // a watch lost on its way has no hold in main to invalidate on return
   ready: Promise<void>;
   files: PlaceFiles; // RW9 F1: where its watch was asked, and is given back
   listAfter: boolean; // a listing was asked for while installing
@@ -80,6 +83,11 @@ async function settled<N extends CommandName>(call: Promise<CommandResult<N>>): 
 export function createFilesStore(client: MawsBridge, options: { graceMs?: number } = {}) {
   const graceMs = options.graceMs ?? WATCH_GRACE_MS;
   const watched = new Map<string, Watched>();
+  const rewatched = new Set<(event: FilesChanged) => void>();
+  const untrack = (key: string) => {
+    watched.get(key)?.stopWaiting?.();
+    watched.delete(key);
+  };
   const inflight = new Map<string, { again: boolean }>();
   const kept = new Set<string>(); // listings a hidden surface's release kept past their watch, no longer kept current
   // review round 1: by key, the hold handles given back with `keep` and not yet given back plainly. Each hidden surface
@@ -128,17 +136,25 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
       const flight = { again: false };
       inflight.set(key, flight);
       const at = generation;
-      void settled<'files.list'>(filesAt(appSessionId, client).list(path)).then((result) => {
+      const files = filesAt(appSessionId, client);
+      void settled<'files.list'>(files.list(path)).then((result) => {
         // The flight is the key's token: a key dropped meanwhile (its watch released after the grace, or invalidated) no
         // longer holds it, and its late answer is not put back.
         if (at !== generation || inflight.get(key) !== flight) return;
         inflight.delete(key);
-        put(key, result.ok ? { status: 'ok', value: result.value } : { status: 'error', message: result.error.message, failure: failureOf(result.error) });
+        const held = get().listings.get(key);
+        if (result.ok) put(key, { status: 'ok', value: result.value });
+        else if (held?.status === 'ok' && readLostLink(files.place.machine, result.error)) {
+          if (path === null) put(key, { ...held, interrupted: true }); // the roots alone have no watch
+        } else put(key, { status: 'error', message: result.error.message, failure: failureOf(result.error) });
         if (flight.again) list(appSessionId, path);
       });
     };
 
     const install = (key: string, w: Watched) => {
+      const afterLoss = w.stopWaiting !== undefined;
+      w.stopWaiting?.();
+      delete w.stopWaiting;
       w.state = 'installing';
       const at = generation;
       const files = (w.files = filesAt(w.appSessionId, client));
@@ -158,11 +174,20 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         // Set before the identity check: a hold whose grace ran out during the install unwatches once this answers.
         w.state = result.ok ? 'installed' : 'failed';
         if (watched.get(key) !== w) return;
+        if (!result.ok && readLostLink(files.place.machine, result.error)) {
+          w.stopWaiting = whenLinkReturns(files.place.machine, () => {
+            if (w.count === 0) return; // the next holder will install it
+            install(key, w);
+          });
+        }
         if (w.listAfter || get().listings.has(key)) {
           w.listAfter = false;
           list(w.appSessionId, w.path);
         }
       });
+      // Another holder can get here before the scheduled retry. Whoever reinstalls, each viewer
+      // reads after the new watch's ready promise, as for an invalidation from main.
+      if (afterLoss) for (const tell of rewatched) tell({ appSessionId: w.appSessionId, path: w.path, kind: 'invalidated' });
     };
 
     return {
@@ -219,7 +244,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
             held.grace = setTimeout(() => {
               held.grace = null;
               if (held.count > 0 || watched.get(key) !== held) return;
-              watched.delete(key);
+              untrack(key);
               inflight.delete(key);
               // unwatched, so no longer kept current: listed afresh on the next expand; a hidden surface's listing stays
               // as it was drawn until it is watched again (or given back plainly)
@@ -231,6 +256,11 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
             }, graceMs);
           },
         };
+      },
+
+      onRewatch(listener) {
+        rewatched.add(listener);
+        return () => void rewatched.delete(listener);
       },
 
       holders: (appSessionId, path) => watched.get(listingKey(appSessionId, path))?.count ?? 0,
@@ -252,7 +282,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
               else install(key, w);
             } else {
               if (w.grace !== null) clearTimeout(w.grace);
-              watched.delete(key);
+              untrack(key);
               drop(key);
             }
           }
@@ -293,7 +323,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           const { files } = w;
           if (w.count === 0) {
             if (w.grace !== null) clearTimeout(w.grace);
-            watched.delete(key);
+            untrack(key);
             drop(key);
             void w.ready.then(() => { if (w.state === 'installed') void settled(files.unwatch(w.path)); });
           } else if (w.state === 'installing') {
@@ -333,7 +363,10 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
 
       reset() {
         generation += 1;
-        for (const w of watched.values()) if (w.grace !== null) clearTimeout(w.grace);
+        for (const w of watched.values()) {
+          if (w.grace !== null) clearTimeout(w.grace);
+          w.stopWaiting?.();
+        }
         watched.clear();
         inflight.clear();
         kept.clear();

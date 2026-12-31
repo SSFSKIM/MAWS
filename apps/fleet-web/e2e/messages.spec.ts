@@ -233,6 +233,45 @@ test('an agent’s HTML, script link and diagram are drawn as text; a message wh
   await expect(turned).not.toHaveAttribute('data-unread', '', { timeout: 15_000 });
 });
 
+// docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, section 4 (acceptance 7)
+test('a picture and a Markdown file a message links are asked of its Mac as they are opened, and drawn with nothing in them run', async ({ rig }) => {
+  const linked = { id: 'linked', name: 'Linked' };
+  const text = 'See [the plan](/work/plan.md), ![the shot](~/shot.png) and [a part](docs/plan.md).';
+  await atlas.files([]);
+  await atlas.inbox(oldest([...atlases, said('links', 5, { project: linked, text })]));
+  await berg.inbox(oldest([...bergs, said('links from before', 6, { project: linked, text })]));
+  await page.goto(`${SITE}/messages/linked`);
+  const told = message(atlas, 'links');
+  const plan = told.getByRole('button', { name: 'the plan' });
+  await expect(plan).toBeVisible({ timeout: 20_000 });
+  await expect(told.locator('[data-message-file]')).toHaveCount(2); // a path within the session's folder names no place
+  await expect(message(berg, 'links from before')).toContainText('the plan'); // a Mac of an older build: plain names
+  await expect(message(berg, 'links from before').locator('[data-message-file]')).toHaveCount(0);
+
+  const from = rig.requests.length;
+  await plan.click();
+  const reader = page.locator('[data-copy-reader]');
+  await expect(reader).toContainText('Getting it from atlas…');
+  const notes = Buffer.from('# The plan\n\nThe **queue** drains.\n\n<img src="/api/x" onerror="window.ran = true"><script>window.ran = true</script>\n');
+  expect(await atlas.sendFile({ name: 'plan.md', kind: 'text/plain', bytes: notes })).toEqual({ message: scripted.nameOf('links'), path: '/work/plan.md' });
+  await expect(reader.locator('[data-copy-markdown]')).toContainText('The queue drains.', { timeout: 15_000 });
+  await expect(reader.locator('[data-copy-markdown]')).toContainText('<script>window.ran = true</script>');
+  await expect(reader.locator('script, img, iframe')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { ran?: boolean }).ran ?? false)).toBe(false);
+  expect(posted(rig, atlas, 'presses', from).filter((body) => body.includes('"act":"file"'))).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(reader).toHaveCount(0);
+
+  await told.getByRole('button', { name: 'the shot' }).click();
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  expect(await atlas.sendFile({ name: 'shot.png', kind: 'image/png', bytes: picture })).toEqual({ message: scripted.nameOf('links'), path: '~/shot.png' });
+  const drawn = page.locator('[data-attached-full-size] img');
+  await expect(drawn).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => drawn.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-attached-full-size]')).toHaveCount(0);
+});
+
 test('7,000 messages of 9 MB: the list and its counts are drawn with no text record fetched, and a project fetches the words of its page alone', async ({ rig }) => {
   test.setTimeout(120_000);
   const { messages, unread } = scripted.manyMessages(NOW);

@@ -9,7 +9,7 @@ import type { ChangedRow } from './changed';
 
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, M3): a listing that failed keeps the failure
 // whole beside its message, and so does its notice row, so the list says the notice's sentences for a folder.
-export type Listing = { status: 'loading' } | { status: 'ok'; value: FilesListOutput } | { status: 'error'; message: string; failure: FileFailure };
+export type Listing = { status: 'loading' } | { status: 'ok'; value: FilesListOutput; interrupted?: true } | { status: 'error'; message: string; failure: FileFailure };
 export type RootRole = 'directory' | 'additional directory' | 'worktree' | 'working folder';
 export interface RootCandidate {
   path: string;

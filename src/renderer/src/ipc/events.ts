@@ -673,6 +673,7 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
   const failed = (appSessionId: AppSessionId) =>
     [...useFiles.getState().listings].some(([key, { status }]) => status === 'error' && key.startsWith(`${appSessionId}\n`)) || [...useViewer.getState().entries.values()].some((entry) => entry.appSessionId === appSessionId && entry.status === 'error');
   const offChosen = [
+    useFiles.getState().onRewatch((event) => useViewer.getState().applyChanged(event)),
     connectElsewhere(),
     connectChosenFolders(client, {
       returned(appSessionId) {
