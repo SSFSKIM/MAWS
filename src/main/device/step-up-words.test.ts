@@ -33,7 +33,7 @@ describe('the sheet’s message', () => {
     expect(change.text).not.toMatch(/PLANTED|cccc/);
     const connectors = renderAction(action('machine.customize', LOFT, { key: 'c'.repeat(64), folder: '/home/me/.claude', items: [
       { do: 'connector-add', id: 'linear', was: 'absent', entry: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: 'PLANTED-3' }] } },
-      { do: 'connector-put', id: 'db', was: 'w'.repeat(22), home: '/Users/ann', keep: ['PATH'], entry: { type: 'stdio', command: 'npx', args: ['--token', 'sk-PLANTED-1234567890'], env: [{ name: 'K', value: 'PLANTED-4' }] } },
+      { do: 'connector-put', id: 'db', was: 'w'.repeat(22), home: '/Users/ann', keep: ['PATH'], entry: { type: 'stdio', command: 'npx', args: ['--token', 'sk-PLANTED-PLANTED'], env: [{ name: 'K', value: 'PLANTED-4' }] } },
       { do: 'connector-add', id: 'maps', was: 'absent', entry: { type: 'http', url: 'https://maps.example/mcp?key=PLANTED-5', headers: [] } },
       { do: 'connector-set', id: 'other', was: 'w'.repeat(22), values: [{ name: 'X-Key', value: 'PLANTED-6' }] },
       { do: 'connector-add', id: 'tiles', was: 'absent', entry: { type: 'stdio', command: 'tiles', args: ['--url=https://tiles.example/mcp?k=PLANTED-7', '--key', 'PLANTED-8=='], env: [] } },
