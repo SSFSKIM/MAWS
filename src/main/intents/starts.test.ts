@@ -25,17 +25,35 @@ const MESSAGE = '11111111-1111-4111-8111-111111111111';
 const INPUT: ChatStartInput = { tab: 'tab-1', machine: MINI, name: 'mini', message: MESSAGE, pressedAt: 0, spawn: { checkout: '/home/me/secret-folder', permission_mode: 'default', folder: 'w.w', until: 'ready' } };
 
 const apps: App[] = [];
+// Every write of every store made here, `startIntents`' own among them
 const writes = new Set<Promise<void>>();
+vi.mock('./store', async (original) => {
+  const real = await original<typeof import('./store')>();
+  const kept = (writing: Promise<void>) => {
+    writes.add(writing);
+    return writing.finally(() => writes.delete(writing));
+  };
+  return {
+    ...real,
+    intentStore: (...of: Parameters<typeof real.intentStore>) => {
+      const store = real.intentStore(...of);
+      const { save, saveStarts } = store;
+      store.save = (now, sync) => kept(save(now, sync));
+      store.saveStarts = (now) => kept(saveStarts(now));
+      return store;
+    },
+  };
+});
 let dir: string;
 beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'maws-starts-'))));
 afterEach(async () => {
   // A reported outcome and even the rename can precede the last fsync. Stop the producers, then drain
-  // every app's saveStarts before removing the directory (a restart test has two stores).
+  // what they had asked for before removing the directory (a restart test has two stores).
   for (const app of apps.splice(0)) {
     app.starts.stop();
     app.link?.table.close('closed');
   }
-  await Promise.all(writes);
+  while (writes.size > 0) await Promise.allSettled(writes);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -92,12 +110,6 @@ class App {
 
   constructor(readonly machine: Machine, up = true) {
     apps.push(this);
-    const save = this.store.saveStarts;
-    this.store.saveStarts = (now) => {
-      const writing = save(now);
-      writes.add(writing);
-      return writing.finally(() => writes.delete(writing));
-    };
     this.linked(up);
     this.starts = new ChatStarts({
       store: this.store,
