@@ -105,7 +105,7 @@ async function beforeChat(stage: TwoMachines, ground: Ground) {
   await expect.poll(async () => (await terminalRows(page, terminal)).join('').trim(), within).not.toBe('');
   const at = performance.now();
   await typeInTerminal(page, terminal, 'pwd -P | tee chosen.txt');
-  await expect.poll(async () => (await terminalRows(page, terminal)).join(''), within).toContain(cwd);
+  await expect.poll(async () => (await terminalRows(page, terminal)).map(row => row.trim()), within).toContain(cwd);
   expect(ground.read(join(cwd, 'chosen.txt'))).toBe(cwd + '\n');
   expect(await b.request('engine.sessions')).toEqual([]);
   expect((await b.request<{ sessions: unknown[] }>('session.list', {})).sessions).toHaveLength(0);
