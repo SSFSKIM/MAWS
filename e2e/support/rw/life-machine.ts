@@ -33,13 +33,13 @@ export class Machine {
   readonly cwd: string;
   readonly env: Record<string, string>;
   readonly product: string;
-  constructor(readonly machine: string, readonly daemon: ProfileDaemon, readonly ref: string, readonly port: number, home: string) {
+  constructor(readonly machine: string, readonly daemon: ProfileDaemon, readonly ref: string, readonly port: number, home: string, engine = 'life-engine.py') {
     this.product = join(home, 'product');
     this.state = join(home, 'state');
     this.cwd = join(home, 'repos/life');
     const bin = join(this.state, 'bin');
     for (const path of [this.cwd, bin]) mkdirSync(path, { recursive: true, mode: 0o700 });
-    symlinkSync(join(__dirname, 'life-engine.py'), join(bin, 'claude'));
+    symlinkSync(join(__dirname, engine), join(bin, 'claude'));
     // Peer executors prepend the interpreter's own directory to PATH.
     assert(!existsSync(join(dirname(python), 'claude')));
     this.env = {
@@ -53,13 +53,12 @@ export class Machine {
     execFileSync('git', ['init', '-q'], { cwd: this.cwd, env: this.env });
   }
 
-  static async enroll(root: string, hub: LocalOrg, name: string, build: string, add: Add) {
-    const userData = join(root, name);
+  static async enroll(root: string, hub: LocalOrg, name: string, build: string, add: Add, userData = join(root, name)) {
     const home = scratchHome(root, name + '-home');
     const port = await freePort();
     const preload = join(home.HOME, 'listener.cjs');
     writeFileSync(preload, FAKE_TAILNET);
-    mkdirSync(userData);
+    mkdirSync(userData, { recursive: true });
     const buildRoot = join(home.HOME, 'product');
     symlinkSync(build, buildRoot);
     const daemon = await startProfileDaemon({
@@ -72,9 +71,14 @@ export class Machine {
     const enrolled = JSON.parse(ran.stdout);
     assert(enrolled.enrollment === 'org-listed' && enrolled.ref === ref && enrolled.name === name);
     const machine = new Machine(name, daemon, ref, port, home.HOME);
-    add(() => run(python, ['-IB', join(tests, 'rw2/spawn.py'), 'cleanup'], { cwd: machine.cwd, env: machine.env }));
-    add(() => machine.down());
+    add(() => machine.end());
     return machine;
+  }
+
+  async end() {
+    try { await this.down(); } finally {
+      await run(python, ['-IB', join(tests, 'rw2/spawn.py'), 'cleanup'], { cwd: this.cwd, env: this.env });
+    }
   }
 
   private get cli() { return join(this.env.LIFE_ROOT, 'sminos/skills/sminos/scripts/sminos.py'); }
@@ -85,8 +89,14 @@ export class Machine {
     return stdout;
   }
 
+  /** What a person types at a prompt on this machine, for an engine of its own. */
+  async types(args: string[]) {
+    const { stdout } = await run(join(this.state, 'bin/claude'), args, { cwd: this.cwd, env: this.env, timeout: 30_000 });
+    return stdout;
+  }
+
   async personStops(session: string) {
-    await run(join(this.state, 'bin/claude'), ['stop', session.slice(0, 8)], { cwd: this.cwd, env: this.env, timeout: 20_000 });
+    await this.types(['stop', session.slice(0, 8)]);
   }
 
   async up(source: string) {

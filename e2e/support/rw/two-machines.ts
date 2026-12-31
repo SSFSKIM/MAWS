@@ -34,6 +34,7 @@ export interface Setting {
   // A second shaped way to B and a production org session that can sign out after moving between them.
   busy?: { other: NativeRoute; second: NativeRoute; far?: { ground: Ground; elsewhere: Elsewhere; env: Record<string, string>; appHost: Native['appHost'] } };
   hostArgs?: string[];
+  hostEnv?: Record<string, string>;
   releaseCli?: string;
   oldClient?: boolean;
   oldMachine?: boolean; // B runs the build at RW_OLD_ROOT
@@ -86,7 +87,7 @@ export class TwoMachines {
       scratch: join(scratch, 'scene'), aUserData: join(scratch, 'p'), secondUserData: join(scratch, 'second'),
       route, silent: enrollSilent, attach: input.attach, ...(far && { elsewhere: far.elsewhere }),
       ...(setting.independentSecond && { independentSecond: true }), ...(setting.signedIn && { signedIn: true }),
-      b: { root: '/tmp', ...(setting.hostArgs && { nodeArgs: setting.hostArgs }), buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: far?.env ?? { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env, ...(setting.releaseCli && { MAWS_SMINOS_CLI: setting.releaseCli }) } },
+      b: { root: '/tmp', ...(setting.hostArgs && { nodeArgs: setting.hostArgs }), buildRoot: setting.oldMachine ? input.oldRoot! : input.buildRoot, env: far?.env ?? { ...scratchHome(scratch, 'host'), ...prepareApp(scratch).env, ...(setting.releaseCli && { MAWS_SMINOS_CLI: setting.releaseCli }), ...setting.hostEnv } },
     });
     this.route.bindTarget(this.scene.b.ref);
     if (busy) {
