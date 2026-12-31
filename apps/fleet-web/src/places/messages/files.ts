@@ -43,7 +43,7 @@ export function sendsFiles(machine: MachineCopy): boolean {
   return machine.store && on && !readOnly;
 }
 
-const FAILED: OpenedFile = { ok: false, why: 'failed' };
+const FAILED = { ok: false, why: 'failed' } as const;
 
 export function createHostedFiles({ copy, acts, client }: FilesDeps): HostedFiles {
   const takingBack = new Set<string>();

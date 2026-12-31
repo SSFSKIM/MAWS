@@ -167,9 +167,8 @@ export class MessageFiles {
 
   /** Where the copies are, with what is held read from there and nothing lapsed among it; null where there is no place. */
   #place(): { dir: string; of: string } | null {
-    let place: ReturnType<MessageFilesDeps['place']> = null;
     try {
-      place = this.#deps.place();
+      const place = this.#deps.place();
       if (place === null) return this.#forget();
       if (this.#of !== place.of) this.#load(place);
       const now = this.#deps.now();
@@ -212,7 +211,7 @@ export class MessageFiles {
     let bytes = sent.reduce((sum, each) => sum + each.bytes, 0);
     const held = [...sent];
     while (bytes > HELD_MAX || held.length > COUNT_MAX) bytes -= held.shift()!.bytes;
-    atomicWriteFileSync(join(dir, KEPT_FILE), JSON.stringify({ v: 1, of, files: held.map(({ record: _, ...kept }) => kept) } satisfies z.infer<typeof KeptFileSchema>));
+    atomicWriteFileSync(join(dir, KEPT_FILE), JSON.stringify({ v: 1, of, files: held.map(({ record, ...kept }) => (void record, kept)) } satisfies z.infer<typeof KeptFileSchema>));
     for (const { press } of this.#sent) if (!held.some((each) => each.press === press)) rmSync(join(dir, copyName(press)), { force: true });
     this.#sent = held;
     this.#arm();
