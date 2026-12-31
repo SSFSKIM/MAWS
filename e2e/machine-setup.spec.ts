@@ -576,6 +576,9 @@ test(`connectors are added, replaced, signed in to and removed on ${NAME}, each 
       await put.getByRole('button', { name: 'Use this Mac’s' }).click();
       await expect(part(page, 'undone')).toContainText(`Somebody changed it on ${NAME} meanwhile, so it was left`, { timeout: 60_000 });
       expect(config().mcpServers.notes).toEqual({ type: 'http', url: 'https://notes.example/theirs' });
+      // The refusal is shown while the page still offers the previous list. Retry against the new look,
+      // not the same stale address, which the machine must refuse again.
+      await expect(setup(page)).toContainText('Looked just now', { timeout: 60_000 });
       await expect(row('notes').getByRole('button', { name: /Use this Mac/ })).toBeAttached({ timeout: 60_000 });
       await from('notes', 'Use this Mac’s');
       await put.getByRole('checkbox', { name: 'This Mac’s Its address' }).check({ timeout: 60_000 });
