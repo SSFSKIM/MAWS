@@ -71,7 +71,7 @@ export class BusyDisplay {
 // Only the isolated pool display or hosted Mac. CDP's focus emulation alone
 // doesn't make a covered native window visible to the compositor.
 export async function front(page: Page, tile?: Side) {
-  if (process.env.MAWS_E2E_FOREGROUND !== '1' || (process.platform === 'darwin' && !process.env.MAWS_FAR)) throw new Error('RW12 requires an isolated display');
+  if (process.platform !== 'linux' && process.env.RUNNER_ENVIRONMENT !== 'github-hosted') throw new Error('RW12 requires an isolated display');
   const electron = applicationOf(page);
   const win = await electron.browserWindow(page);
   try {
