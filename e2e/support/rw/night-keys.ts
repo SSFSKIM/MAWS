@@ -31,7 +31,7 @@ export async function keys(n: Native, rehearsal: boolean) {
       const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
       async function ask<T>(command: string, input: unknown): Promise<T> {
         const result = await window.maws.invoke(command as never, input as never, machine);
-        if (!result.ok) throw new Error('command refused');
+        if (!result.ok) throw new Error('command refused: ' + command);
         return result.value as T;
       }
       const { binding } = await ask<{binding: string}>('folder.open', { path: cwd });
@@ -39,15 +39,19 @@ export async function keys(n: Native, rehearsal: boolean) {
       const { ptyId } = await ask<{ptyId: string}>('pty.spawnIn', { binding, chat: 'test-chat', label: 'typing', cols: 80, rows: 24 });
       if (!ptyId) throw new Error('terminal not started');
       await ask('pty.attach', { ptyId });
+      let received = 0;
       let echo: ((data: Uint8Array) => void) | undefined;
       const off = window.maws.on('pty.data', (event, from) => {
-        if (from === machine && event.ptyId === ptyId) echo?.(event.data);
+        if (from === machine && event.ptyId === ptyId) {
+          received += event.data.length;
+          echo?.(event.data);
+        }
       });
       type Transfer = { ms: number; keys: number; echoes: number };
       async function write(data: string, byte: number, row?: Transfer) {
         let timer: number | undefined;
         const back = new Promise<number>((resolve, reject) => {
-          timer = window.setTimeout(() => reject(new Error('missing echo')), 15_000);
+          timer = window.setTimeout(() => reject(new Error(received ? 'missing echo' : 'no terminal data')), 15_000);
           echo = chunk => {
             if (!chunk.includes(byte)) return;
             resolve(performance.now());
@@ -67,7 +71,7 @@ export async function keys(n: Native, rehearsal: boolean) {
       // Drain input before the Mac's canonical line buffer fills. Only the running command produces
       // the ready byte; the shell's echo of the command contains its printable octal spelling.
       await wait(3000);
-      await write("stty echo -icanon min 1 time 0 && printf '\\036' && exec cat >/dev/null\n", 30);
+      await write("stty echo -icanon min 1 time 0 && printf '\\176' && exec cat >/dev/null\n", 126);
       const target = { binding, path: cwd + '/' + file };
       const texts = ['', 'a'.repeat(bytes), 'b'.repeat(bytes)];
       const patches = changes.map(({ path, line }) => ({
@@ -163,8 +167,9 @@ export async function keys(n: Native, rehearsal: boolean) {
     } finally {
       try { await terminal.evaluate(t => t.close()); } finally { await terminal.dispose(); }
     }
-  } catch {
-    throw new Error('keys: failed while ' + stage);
+  } catch (error) {
+    const reason = error instanceof Error && error.message.match(/checkout not open|terminal not started|command refused: [a-z.]+|missing echo|no terminal data|bulk failed|save mismatch|read mismatch|diff mismatch/i)?.[0];
+    throw new Error('keys: failed while ' + stage + (reason ? ' (' + reason + ')' : ''));
   }
 }
 

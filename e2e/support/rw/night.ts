@@ -85,6 +85,6 @@ export async function exercise(slot: NightSlot, run: RunFile, dir: string) {
     });
     evidence.complete = !evidence.fault;
   } catch (error) {
-    evidence.fault = error instanceof Error && /^keys: failed while [a-zA-Z ]+$/.test(error.message) ? error.message : faultAt(error);
+    evidence.fault = error instanceof Error && /^keys: failed while [a-zA-Z .:()]+$/.test(error.message) ? error.message : faultAt(error);
   } finally { write(); }
 }

@@ -43,7 +43,9 @@ wm=$!
 node test/support/rw/paired-stage.cjs two-macs-host.ts "$root/host.cjs"
 node - "$root" <<'JS'
 const root=process.argv[2], {RW_MAWS_PIN:pin,RW_SMINOS_PIN:sminosPin,RW_SMINOS_ROOT:sminos}=process.env;
-const run={collection: require('node:crypto').randomBytes(16).toString('hex'), hubPort:47952, address:'100.64.0.9', port:47960,
+// Several rehearsals may share one pool host. Stay off the fixed ports used between the Macs.
+const base=require('node:crypto').randomInt(16000,30000);
+const run={collection: require('node:crypto').randomBytes(16).toString('hex'), hubPort:base, address:'100.64.0.9', port:base+2,
   socket:root+'/host.sock',rehearsal:process.env.RW_REHEARSAL_CELLS||'.'};
 const write=(name,body)=>require('node:fs').writeFileSync(root+'/'+name+'.json',JSON.stringify(body));
 write('run',run);write('host',{run,pin,sminos,sminosPin,tree:process.cwd(),ledger:root+'/hosting',minutes:35});
