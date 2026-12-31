@@ -111,7 +111,7 @@ const keyOf = (silent: readonly Unreported[]) => silent.map(({ ref, name, older,
  * Followed in a render. `listed`: something is listed over the words, which then only add to it. `still`: no line comes or
  * goes, since it would move the rows under a pointer.
  */
-export function useUnreported(listed: boolean, still = false): Coverage {
+export function useUnreported(listed: boolean, still = false, visible = true): Coverage {
   const whole = useMachines((s) => s.whole);
   const machines = useMachines((s) => s.machines);
   const here = useAttention(hereRead);
@@ -126,6 +126,8 @@ export function useUnreported(listed: boolean, still = false): Coverage {
     const timer = setTimeout(() => setNow(Math.max(next, Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);
   }, [next]);
+  // A collapsed list (or another sidebar view) hasn't shown a new name.
+  if (!visible) return { all, silent };
   if (drawn && (keyOf(silent) === keyOf(drawn.silent) || (still && (silent.length === 0) !== (drawn.silent.length === 0)))) return { all, silent: drawn.silent };
   // follow keeps a Silence object only until a report or removal. Another
   // loss, even on the same machine, starts with its own grace.
