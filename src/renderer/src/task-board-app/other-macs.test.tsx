@@ -495,7 +495,7 @@ describe('a refusal is told once (section 4)', () => {
   it('after a restart: says which act of when, and gives the note back though the hub let go of its lines', async () => {
     await opened(both({ presses: [pressAt(STALE, null)] }, { untold: [untoldOf({ at: ago(26 * 60 * MIN) })] }));
     const [text] = toasts();
-    expect(text).toMatch(/^Your Done from (yesterday|\w{3} \d+) was not applied on mini: “Approve version 2\.4” changed before it arrived\.$/);
+    expect(text).toMatch(/^Your Done from (yesterday|\w{3} \d+(?:, \d{4})?) was not applied on mini: “Approve version 2\.4” changed before it arrived\.$/);
     chooseMini();
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
     expect(field().value).toBe('Reads well.');
@@ -559,7 +559,7 @@ describe('a refusal is told once (section 4)', () => {
 
   it('one answered in words not read is told after a reload too: its words, the note back, and still in the counts', async () => {
     await opened(both({ presses: [pressAt(UNREAD)] }, { untold: [untoldOf({ fate: UNREAD, at: ago(26 * 60 * MIN) })] }));
-    expect(toasts()[0]).toMatch(/^mini answered your Done from (yesterday|\w{3} \d+) on “Approve version 2\.4”, and this version cannot read the answer\.$/);
+    expect(toasts()[0]).toMatch(/^mini answered your Done from (yesterday|\w{3} \d+(?:, \d{4})?) on “Approve version 2\.4”, and this version cannot read the answer\.$/);
     expect(told()).toEqual([{ press: PRESS }]);
     chooseMini();
     expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('mini answered, and this version cannot read the answer.');

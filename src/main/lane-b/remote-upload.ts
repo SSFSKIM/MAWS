@@ -11,7 +11,7 @@ import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import { REMOTE_UPLOAD_PART_BYTES, type FilesUploadInput, type FilesUploadOutput } from '@shared/ipc/schema/files';
 
 export interface UploadDeps {
-  /** One part as its own `machine` act, answered at its outcome (or the pending bound, as every act is). */
+  /** One part as its own `machine` act, answered at its outcome or on a long interruption. */
   part(args: FilesUploadInput): Promise<CommandResult<CommandName>>;
   /** After each part landed, and once before the first: `sent` of `parts` of the call's `file`. */
   progress(file: number, name: string, sent: number, parts: number): void;

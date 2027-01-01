@@ -30,7 +30,7 @@ export async function saveAcross(
   const waiting = setTimeout(pending, pendingMs);
   try {
     const outcome = await sendParts(link, SAVE_PARTS_CAPABILITY, Buffer.from(content), now, part =>
-      link.act({ action: `${name}Part`, args: { ...target, part }, requires: SAVE_PARTS_CAPABILITY, executor: 'machine', atOnce: true, sendBy: now() + pendingMs }));
+      link.act({ action: `${name}Part`, args: { ...target, part }, requires: SAVE_PARTS_CAPABILITY, executor: 'machine', atOnce: true }));
     if (outcome.state === 'refused' && outcome.reason === 'interrupted') return { ok: false, error: ipcError('host_unavailable', `Not saved: the connection to ${link.name} was lost. Save again.`) };
     return outcomeAsResult(name, link.name, outcome);
   } finally {

@@ -1,12 +1,13 @@
 // RW9 F5 and RW12 use the same clock and the same proof of echo, under load or not.
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import { frameProof } from '../../../test/support/rw/paint';
 import type { MawsLaunch } from '../launch';
 import { shownTerminal, terminalRows, typeInTerminal } from '../remote-page';
 import type { RemoteScene } from '../remote-scene';
 import { openSurface, surface } from '../shell';
 
-export async function echoProbe(a: MawsLaunch, b: RemoteScene['b'], checkout: string, session: string | null) {
+export async function echoProbe(a: MawsLaunch, b: RemoteScene['b'], checkout: string, session: string | null,
+  capture: (screen: Locator) => Promise<Buffer> = screen => screen.screenshot()) {
   const { page } = a;
   await openSurface(page, 'Terminal');
   const terminal = await shownTerminal(page);
@@ -41,7 +42,7 @@ export async function echoProbe(a: MawsLaunch, b: RemoteScene['b'], checkout: st
   const keys = async (count: number) => {
     const took: number[] = [];
     await screen.locator('textarea').focus();
-    let previous = await screen.screenshot();
+    let previous = await capture(screen);
     for (let i = 0; i < count; i++) {
       const key = String.fromCharCode(97 + (i % 26));
       expected += key;
@@ -110,7 +111,7 @@ export async function echoProbe(a: MawsLaunch, b: RemoteScene['b'], checkout: st
         await echo.dispose();
       }
       // Check the presented pixels off the clock as well, including on xterm's DOM fallback.
-      const drawn = await screen.screenshot();
+      const drawn = await capture(screen);
       expect(drawn.equals(previous), `key ${i + 1} changed the screen`).toBe(false);
       previous = drawn;
       await page.waitForTimeout(20);

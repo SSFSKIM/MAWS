@@ -143,7 +143,9 @@ export class TwoMachines {
       requireFirst: join(__dirname, '../../../test/support/rw', this.setting.busy ? 'busy-wire.cjs' : this.setting.signedIn ? 'local-wire.cjs' : 'watch-main.cjs'),
       env: {
         ...scratchHome(this.scratch, second ? 'responder' : 'client'), MAWS_DEV_ORG: devOrg,
-        ...(process.platform === 'linux' && { MAWS_E2E_FOREGROUND: '1' }),
+        // isolated() scrubs MAWS_* except QUIET. The busy Mac is disposable,
+        // too: a transparent window there need not present frames.
+        ...((process.platform === 'linux' || (this.setting.busy?.far && process.env.RUNNER_ENVIRONMENT === 'github-hosted')) && { MAWS_E2E_FOREGROUND: '1' }),
         ...(second && this.setting.independentSecond && { MAWS_E2E_STEP_UP: 'accept' }),
         ...(this.setting.signedIn && !second && { MAWS_DEV_ORG: '', MAWS_E2E_REMOTE_CARRIER: 'relay', MAWS_DEV_STANDIN_USER: this.scene.org.admin.email }),
         ...(this.setting.busy && { MAWS_E2E_STEP_UP: 'accept', RW_BUSY_MAP: this.scene.devOrgDir(true),

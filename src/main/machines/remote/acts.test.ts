@@ -207,6 +207,44 @@ describe('after a lost channel', () => {
     return { h, handle, first };
   };
 
+  it.each(['files.upload', 'files.writePart', 'files.writeOutsidePart', 'folder.writePart', 'sheet.uploadPart', 'machine.customizePart', 'endpoint.mediaPart', 'sminos.mediaCommit'])(
+    '%s: a slow part survives two short losses of its own, but not a long one', async (action) => {
+      const h = await harness();
+      h.channel.peer.push('rl2.ledger-names');
+      h.answer({ t: 'ledgers', names: { machine: 'L1' } });
+      const handle = h.table.act({ action, args: { part: { index: 2 } }, executor: 'machine', atOnce: true }, null);
+      for (const [i, away] of [1000, 3000, 5001].entries()) {
+        const opId = handle.opId;
+        h.channel.waiting = 'act:' + opId;
+        vi.advanceTimersByTime(61_000); // the line is slow, not lost
+        h.drop();
+        vi.advanceTimersByTime(away);
+        h.reconnect();
+        expect(h.queries().at(-1)).toMatchObject({ opId });
+        expect(h.acts()).toHaveLength(i + 1);
+        h.answer({ t: 'queried', opId, state: 'not-received', ledger: 'L1' });
+        if (away < 5000) {
+          expect(handle.opId).not.toBe(opId);
+          expect(h.acts().at(-1)?.action).toMatchObject({ opId: handle.opId, args: { part: { index: 2 } } });
+        }
+      }
+      expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
+      expect(h.acts()).toHaveLength(3);
+    });
+
+  it('a part cannot outlive an explicit deadline or follow a different ledger; history and messages still age from the press', async () => {
+    const part = { action: 'files.upload', args: { part: { index: 1 } } };
+    for (const request of [{ ...part, sendBy: Date.now() + 500 }, { ...SEND, pressedAt: Date.now() - 6000 },
+      { action: 'session.history.append', args: { conversation: 'c' }, pressedAt: Date.now() - 6000 }]) {
+      const { h, handle } = await lost(request);
+      expect(h.acts()).toHaveLength(1);
+      expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
+    }
+    const { h, handle } = await lost(part, { said: 'L2' });
+    expect(await settled(handle.outcome)).toEqual({ state: 'unknown', reason: 'other-ledger' });
+    expect(h.acts()).toHaveLength(1);
+  });
+
   it('does not send a second shell command or note even if the original never came', async () => {
     for (const action of ['session.bash', 'session.memoryAppend']) {
       const { h, handle } = await lost({ ...SEND, action, atOnce: true });

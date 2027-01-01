@@ -11,6 +11,7 @@ import { REACH_WINDOW_MS, type Reach } from '../../net/reach';
 import type { RelaySocket } from './carriers';
 import type { EndpointRecords } from './endpoint-records';
 import { createRemoteLink, type RemoteLinkDeps } from './link';
+import { transferGrace } from './send-parts';
 import type { SubscriptionSink } from './subs';
 
 // An attempt computes key ids (`trustOf`), which WebCrypto's digest runs on libuv's thread pool. Under a loaded runner
@@ -1185,6 +1186,27 @@ describe('the client port', () => {
 describe('the channel’s own life', () => {
   // the review's minor finding: a channel's end and the next channel are said as they happen, though `onState` holds `up`
   // through the grace
+  it.each([6000, 60_000])('a %i ms sleep ends a transfer even if the channel or a fast replacement answers', async (slept) => {
+    const h = await harness();
+    h.peer.capabilities.push('rl2.ledger-names', 'rl2.executor.machine');
+    await settle();
+    const grace = transferGrace(h.link, Date.now);
+    h.last().deliver({ t: 'ledgers', names: { machine: 'L' } });
+    const part = h.link.act({ action: 'files.writePart', args: { part: {} }, executor: 'machine', atOnce: true });
+    const opId = part.opId;
+    expect(h.last().of('act')).toHaveLength(1);
+    vi.setSystemTime(Date.now() + slept);
+    h.link.wake(slept);
+    if (slept < 10_000) h.last().end('carrier');
+    await settle();
+    expect(h.last().of('query')).toMatchObject([{ opId }]);
+    h.last().deliver({ t: 'queried', opId, state: 'not-received', ledger: 'L' });
+    expect(h.last().of('act')).toHaveLength(0);
+    expect(await part.outcome).toEqual({ state: 'not-sent' });
+    expect(grace.expired).toBe(true);
+    grace.close();
+  });
+
   it('says each channel’s loss and the next channel, through a reconnect within the grace', async () => {
     const h = await harness();
     const heard: string[] = [];

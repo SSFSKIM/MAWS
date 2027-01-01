@@ -50,6 +50,7 @@ export class WireClock {
   private readonly bytesPerMs: number;
   readonly latency: number;
   extra = 0;
+  ceiling = Infinity;
 
   constructor(profile: Profile | 'real') {
     this.bytesPerMs = { quick: 12_500, impaired: 1_250, real: Infinity }[profile];
@@ -57,7 +58,7 @@ export class WireClock {
   }
 
   due(now: number, length: number) {
-    this.free = Math.max(this.free, now) + length / this.bytesPerMs;
+    this.free = Math.max(this.free, now) + length / Math.min(this.bytesPerMs, this.ceiling);
     return this.free + this.latency + this.extra;
   }
 
@@ -165,6 +166,7 @@ export class NativeRoute {
   // The other way to lose a reply, where the action asks something first and that answer must come: replies take
   // `ms` longer, so the far end has done it well before this one hears, and a `cut` then loses the reply on its way.
   slowReplies(ms: number) { this.down.extra = ms; }
+  limitUpload(bytesPerMs = Infinity) { this.up.ceiling = bytesPerMs; }
   cut() {
     for (const pipe of this.pipes) pipe.cut();
     this.down.extra = 0;

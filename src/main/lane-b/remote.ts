@@ -27,7 +27,7 @@
 // - Sends (`session.send`, `session.steer`) go one at a time per session: the next act is made at the one before's
 //   outcome or at the pending bound, at most `sendQueueMax` waiting; an interrupt or an answer never waits behind them.
 // - The pending bound. Every act answers at its outcome (./remote-outcomes.ts), never earlier, or at `sendPendingMs` from
-//   its turn at the latest (an answer alone stays out past it, to its outcome: the window bounds that wait itself, and
+//   its turn at the latest (an upload has its channel-loss grace instead; an answer stays out to its outcome: the window bounds that wait itself, and
 //   settles its card by the late one): an act the channel carried and whose answer was lost is queried by the link up to
 //   RL4's horizon, so the renderer is answered `timeout` with the pending words, the act goes on querying and its late outcome
 //   is logged. RW6: a send's and a Stop's pending answer names the act, and `outcome` gives its end to who asks by that
@@ -178,6 +178,7 @@ import { createRemoteForwards, REMOTE_FORWARDS_TIMING, type RemoteForwards, type
 import { createRemotePty, PTY_NAMES, REMOTE_PTY_TIMING, type RemotePtyTiming } from './remote-pty';
 import { saveAcross } from './remote-save';
 import { previewHere, threadForThere } from './remote-side'; // RW10 G10
+import { transferGrace } from '../machines/remote/send-parts';
 import { uploadInParts } from './remote-upload';
 
 export interface RemoteLaneBTiming extends RemoteSessionTiming, RemoteCheckoutTiming, RemotePtyTiming, RemoteForwardsTiming, Omit<RemotePortTiming, 'consentActMs'> {
@@ -1053,12 +1054,23 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const input = fields as unknown as FilesUploadInput;
     const key = `${link.machine}\n${input.appSessionId}`;
     const before = uploads.get(key) ?? Promise.resolve();
-    const run = before.then(() =>
-      uploadInParts(input, {
-        part: (args) => machineAct(link, 'files.upload', args as unknown as Fields, now() + timing.sendPendingMs),
-        progress: (file, name, sent, parts) => deps.emit(link.machine, 'remote.upload', { appSessionId: input.appSessionId, file, name, sent, parts }),
-      }),
-    );
+    // Watch even while queued. A long break releases the draft, but a slow
+    // part is not a pending message: wait for its ledger, not a wall clock.
+    const interrupted = () => failure('host_unavailable', `The link to ${link.name} dropped. Send again.`);
+    // The displayed “up” lasts only two seconds. During a known loss,
+    // the rest of the five-second transfer grace still belongs to this file.
+    if (link.ended() !== null || (link.state() !== 'up' && link.channelLostAt?.() == null)) return Promise.resolve(interrupted());
+    const grace = transferGrace(link, now);
+    const run = before.then(() => uploadInParts(input, {
+      part: async (args) => {
+        while (grace.away && !grace.expired) await grace.wait();
+        if (grace.expired) return interrupted();
+        const handle = link.act({ action: 'files.upload', args, executor: 'machine', atOnce: true });
+        const answer = await Promise.race([handle.outcome, grace.cut]);
+        return answer === null || grace.expired ? interrupted() : outcomeAsResult('files.upload', link.name, answer);
+      },
+      progress: (file, name, sent, parts) => deps.emit(link.machine, 'remote.upload', { appSessionId: input.appSessionId, file, name, sent, parts }),
+    })).finally(grace.close);
     const settled = run.then(
       () => {},
       () => {},

@@ -1084,6 +1084,62 @@ describe('the checkout and the spawn (M4)', () => {
     expect(l.of('remote.upload')).toEqual([0, 1, 2, 3].map((sent) => ({ appSessionId: APP, file: 0, name: 'spec.pdf', sent, parts: 3 })));
   });
 
+  it.each([[1000, 1100], [3000, 4000], [3000, 6000]])('an upload pressed %i ms into a loss inherits its remaining grace (return at %i ms)', async (press, at) => {
+    const l = lab();
+    l.link.lose();
+    await vi.advanceTimersByTimeAsync(press);
+    if (press > 2000) l.link.set('down');
+    l.link.onAct = act => act.settle({ state: 'done', result: { status: 'ok', paths: ['a.txt'] } });
+    const upload = l.cmd('files.upload', { appSessionId: APP, files: [{ name: 'a.txt', bytes: 'YQ==' }] });
+    const said = vi.fn();
+    void upload.then(said);
+    await vi.advanceTimersByTimeAsync(at - press);
+    expect(l.link.acts).toHaveLength(0);
+    if (at < 5000) expect(said).not.toHaveBeenCalled();
+    else expect(said.mock.calls[0]?.[0]).toMatchObject({ ok: false, error: { message: expect.stringContaining('Send again') } });
+    l.link.set('up');
+    l.link.relink();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await upload).ok).toBe(at < 5000);
+    expect(l.link.acts).toHaveLength(at < 5000 ? 1 : 0);
+  });
+
+  it('refuses immediately if the machine is long gone, has no known loss, or is removed', async () => {
+    for (const reason of ['long', 'unknown', 'removed']) {
+      const l = lab();
+      if (reason !== 'unknown') l.link.lose();
+      if (reason === 'long') await vi.advanceTimersByTimeAsync(60_000);
+      if (reason === 'removed') l.link.end('removed');
+      else l.link.set('down');
+      const said = vi.fn();
+      void l.cmd('files.upload', { appSessionId: APP, files: [{ name: 'a.txt', bytes: 'YQ==' }] }).then(said);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+      expect(l.link.acts).toHaveLength(0);
+    }
+  });
+
+  it('a part still moving at the pending bound finishes the upload, but five seconds away cancels even a queued file', async () => {
+    const l = lab({ timing: { sendPendingMs: 1000 } });
+    const file = (name: string) => ({ appSessionId: APP, files: [{ name, bytes: 'YQ==' }] });
+    const slow = l.cmd('files.upload', file('slow.txt'));
+    await vi.advanceTimersByTimeAsync(6000);
+    l.link.acts[0].settle({ state: 'done', result: { status: 'ok', paths: ['slow.txt'] } });
+    expect(await slow).toMatchObject({ ok: true, value: { paths: ['slow.txt'] } });
+
+    const lost = l.cmd('files.upload', file('lost.txt'));
+    const queued = l.cmd('files.upload', file('queued.txt'));
+    await vi.advanceTimersByTimeAsync(0);
+    l.link.lose();
+    await vi.advanceTimersByTimeAsync(5001);
+    l.link.relink();
+    l.link.acts[1].settle({ state: 'done', result: { status: 'ok', paths: ['lost.txt'] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts).toHaveLength(2);
+    expect(await lost).toMatchObject({ ok: false });
+    expect(await queued).toMatchObject({ ok: false });
+  });
+
   it('ends an upload at a part the machine refused, sending no part after it, and runs one upload at a time per session', async () => {
     const l = lab();
     const held: FakeAct[] = [];

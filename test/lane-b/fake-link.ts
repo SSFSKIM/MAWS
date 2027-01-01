@@ -170,7 +170,10 @@ export class FakeLink implements RemoteLink {
    * P5 O7 M5c: the channel lost within the grace, as the real link has it: still `up`, no channel current (no peers), and
    * nothing said on `onState`; every `oneChannel` call made on it fails `offline` (`relink` brings the next channel).
    */
+  #lostAt: number | null = null;
+  channelLostAt() { return this.#lostAt; }
   lose(): void {
+    this.#lostAt = Date.now();
     this.#channel = false;
     for (const fail of [...this.#oneChannel]) fail();
     this.#oneChannel.clear();
@@ -199,6 +202,7 @@ export class FakeLink implements RemoteLink {
   /** P5 O7 M5c: the next channel: a new peer list (its identity is the channel's, as the real link's is) and its `caps`. */
   relink(peers: string[] = [...this.peers]): void {
     this.peers = peers;
+    this.#lostAt = null;
     this.#channel = true;
     for (const sub of this.subs) if (sub.request.feed === 'sheet') this.#judgeSheet(sub); // sent again, as every kept subscription is
     for (const listener of [...this.#channelListeners]) listener('current');
