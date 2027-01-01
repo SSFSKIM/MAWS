@@ -275,11 +275,13 @@ export class ClientInstance implements Within {
       case 'timer':
         if (this.timers.size >= TIMERS_MAX) return this.over('run', `it keeps more than ${TIMERS_MAX} timers`);
         this.timers.set(message.timer, { ms: Math.min(TICK_MAX_MS, Math.max(TICK_MIN_MS, message.ms)), due: 0, running: undefined, turn: 0 });
+        this.seat?.clock(this.runs);
         this.wind(message.timer, true);
         return;
       case 'untimer':
         clearTimeout(this.timers.get(message.timer)?.running);
         this.timers.delete(message.timer);
+        if (this.timers.size === 0) this.seat?.clock(false);
         return;
       case 'fault':
         return this.over(message.during === 'mount' ? 'load' : message.during === 'render' ? 'render' : 'run', message.message);
@@ -347,6 +349,7 @@ export class ClientInstance implements Within {
     const runs = this.seen.onScreen && !this.seen.resting && !document.hidden;
     if (runs === this.runs) return;
     this.runs = runs;
+    if (this.timers.size > 0) this.seat?.clock(runs);
     if (runs && this.seat !== null) {
       this.happened(true);
       this.ask();

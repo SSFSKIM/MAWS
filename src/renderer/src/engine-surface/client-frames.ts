@@ -18,6 +18,7 @@ export interface Seat {
   ask(): void; // for a turn to draw (`onTurn`)
   drawn(): void; // it is over
   placed(ms: number): void; // what was drawn took this long to put on screen
+  clock(running: boolean): void; // it needs the frame to answer ticks promptly
   send(message: ToInstance): number; // the turn it falls under
   handled(turn: number): boolean;
   settled(turn: number): Promise<void>;
@@ -33,6 +34,7 @@ interface Shared {
   key: string;
   frame: CodeFrame;
   seats: Map<number, SeatHandlers>;
+  clocks: Set<number>; // seats with a running clock
   line: number[]; // who asked to draw, first come first
   drawing: number | null;
   restUntil: number;
@@ -91,7 +93,7 @@ export function takeSeat(client: MawsBridge, appSessionId: AppSessionId, plugin:
         for (const seat of [...seats.values()]) seat.onEnd(end);
       },
     });
-    shared = { key, frame, seats, line: [], drawing: null, restUntil: 0, next: undefined };
+    shared = { key, frame, seats, clocks: new Set(), line: [], drawing: null, restUntil: 0, next: undefined };
     frames.set(key, shared);
   }
   const held = shared;
@@ -103,7 +105,14 @@ export function takeSeat(client: MawsBridge, appSessionId: AppSessionId, plugin:
   };
   const id = (numbers += 1);
   seats.set(id, handlers);
+  const clock = (running: boolean) => {
+    if (held.clocks.has(id) === running) return;
+    if (running) held.clocks.add(id);
+    else held.clocks.delete(id);
+    frame.setForeground(held.clocks.size > 0);
+  };
   return {
+    clock,
     ask: () => {
       if (!held.line.includes(id)) held.line.push(id);
       giveTurn(held);
@@ -115,6 +124,7 @@ export function takeSeat(client: MawsBridge, appSessionId: AppSessionId, plugin:
     settled: (turn) => frame.settled(turn),
     leave: () => {
       if (!seats.delete(id)) return;
+      clock(false);
       held.line = held.line.filter((other) => other !== id);
       if (seats.size > 0) {
         frame.send({ type: 'unmount', id });

@@ -52,6 +52,13 @@ export class CodeFrame {
     return this.state === 'ended';
   }
 
+  // With visibility:hidden Chromium backgrounds this frame's renderer even in a focused window. On macOS a
+  // message can then wait seconds to reach the relay. While needed, give it a place in the viewport, still
+  // transparent and inert. The frame can first be needed once it has loaded and answered.
+  setForeground(on: boolean): void {
+    if (this.element) this.element.style.visibility = on ? 'visible' : 'hidden';
+  }
+
   /** Sends it; answers the turn it falls under (`handled`). */
   send(message: ToFrame): number {
     if (this.state === 'ended') return this.turn;
@@ -101,9 +108,11 @@ export class CodeFrame {
     element.setAttribute('allow', '');
     element.setAttribute('referrerpolicy', 'no-referrer');
     element.setAttribute('aria-hidden', 'true');
+    element.inert = true;
     element.tabIndex = -1;
     element.dataset.codeFrame = '';
-    element.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none';
+    // Two CSS pixels still span a pixel at the window's smallest zoom.
+    element.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;border:0;opacity:0;visibility:hidden;pointer-events:none';
     element.src = answer.value.url;
     element.addEventListener('load', () => {
       if (this.ended) return;
