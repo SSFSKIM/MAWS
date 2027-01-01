@@ -14,7 +14,7 @@ import { evaluate } from './budget';
 import { getUsage, reloadPlugins, REQUEST_TIMEOUT_MS } from './controls';
 import { ProcessTable } from './process-table';
 import { EngineSession, FIRST_OUTPUT_MS, SESSION_START_HOOK_MS, type EngineSessionOptions } from './session';
-import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
+import { MemoryJournal, SCRIPTED_PID, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
 import { replayedSession } from './conformance/session-harness';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'; // P5 O16 M2; RW6
@@ -131,7 +131,7 @@ describe('EngineSession: the handshake, journal-before-normalise and the gateway
     expect(journal.rows[8]!.frame).toEqual({ event: 'status_check', baseUrl: RELAY_URL, autoModeServer: 'enabled', verified: 'routed' });
     const status = EngineSessionStatusSchema.parse(session.status());
     expect(status).toMatchObject({
-      process: 'ready', engineSessionId: '33333333-3333-4333-8333-333333333333', pid: 4242, permissionMode: { requested: 'auto', effective: 'auto', refusal: null },
+      process: 'ready', engineSessionId: '33333333-3333-4333-8333-333333333333', pid: SCRIPTED_PID, permissionMode: { requested: 'auto', effective: 'auto', refusal: null },
       gateway: { mode: 'gateway', baseUrl: RELAY_URL, verified: 'routed', autoModeServer: 'enabled', localLane: null }, modelOverrides: { ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5' },
       fileCheckpointing: true, journalPath: '/memory/journal.jsonl', model: { requested: 'sonnet', resolved: null }, pendingRequests: 0, grants: [],
     });

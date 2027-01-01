@@ -20,6 +20,10 @@ export interface ScriptedTransport extends EngineTransport {
   requestsOf(subtype: string): { request_id: string; request: Record<string, unknown> }[];
 }
 
+// The stand-in's process id, past what either system gives (99999 on macOS, 4194304 on Linux). The archive's veto and the
+// reap read the real process tree under a session's engine, and a real process of this number with a child would hold them.
+export const SCRIPTED_PID = 99_999_999;
+
 // `onWrite` runs after each write is recorded (an auto-responder); `failWrites` rejects every write as a dead pipe,
 // `failWrite` only the frames it names; `holdWrite` returns a promise the write waits on before it resolves.
 export function scriptedTransport(
@@ -31,7 +35,7 @@ export function scriptedTransport(
   let resolveExited!: (v: { code: number | null; signal: NodeJS.Signals | null }) => void;
   const exitedPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => (resolveExited = r));
   const t: ScriptedTransport = {
-    pid: opts.pid ?? 4242,
+    pid: opts.pid ?? SCRIPTED_PID,
     // P5 O16 M2; `detach`, M3a fix wave 1: the stream ends, the process does not
     ...(opts.holder && { holder: opts.holder, journaled: (seq: number) => void t.journaledSeqs.push(seq), detach: (detachOpts?: { ack?: boolean }) => {
       t.calls.push(detachOpts?.ack ? 'detach:ack' : 'detach'); // P5 O16 M3b: the handover's acknowledges first
