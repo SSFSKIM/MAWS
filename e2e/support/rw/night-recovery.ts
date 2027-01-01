@@ -15,7 +15,7 @@ type Way = 'direct' | 'relay';
 const opposite = (way: Way) => way === 'direct' ? 'relay' : 'direct';
 const elapsed = (start: number) => Math.ceil(performance.now() - start);
 const MiB = 1024 ** 2;
-const WINDOW_FLOOR_MS = 10_000; // Staging 22, src/main/net/reach.ts
+const WINDOW_FLOOR_MS = 10_000; // Staging 23, src/main/net/reach.ts
 
 interface Sample {
   kind: 'freeze' | 'change';
