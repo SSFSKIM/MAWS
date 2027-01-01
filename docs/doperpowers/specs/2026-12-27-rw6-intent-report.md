@@ -138,7 +138,7 @@ Driven at the seam where main meets the machine: the book, the adapter and the l
 
 - Send again goes to the session on the machine of the press. After a move to another machine it is refused again, and says so.
 - A line shows once its session is opened. After a quit nothing outside the session says that one of its messages is not known.
-- The wait of 60 s stays for what is not a message: a chip for the model or the mode, an edit of the queue, a file saved.
+- The wait of 60 s stays for what is not a message: a chip for the model or the mode, an edit of the queue, a file saved. (Gone since 1 January 2027: nothing pressed goes by itself after 5 s, [one operation](../../protocol/one-operation.md#time).)
 - A terminal session whose bridge is older than sminos 1.149.0 can keep "The terminal has it" until Dismiss.
 
 ### What the review changed

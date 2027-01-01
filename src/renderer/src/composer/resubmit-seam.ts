@@ -225,7 +225,7 @@ async function submitOnce(client: MawsBridge, appSessionId: AppSessionId, go: ()
 
 // The edited text sent with `session.send` (after the rewind, without one by the human's choice, or a blocked prompt
 // sent anew); a send that fails after the rewind says so and waits for Retry.
-function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boolean> {
+function sendEdited(client: MawsBridge, appSessionId: AppSessionId, pressedAt?: number): Promise<boolean> {
   const edit = editOf(appSessionId);
   if (!edit) return Promise.resolve(false);
   const s = serialized(appSessionId, edit);
@@ -234,7 +234,7 @@ function sendEdited(client: MawsBridge, appSessionId: AppSessionId): Promise<boo
     // RW6: by its press, as every message goes: one still out past 300 ms leaves the edit for its line, which says the rest
     // (`after`: it is sent, never steered into a running turn, from its line again too)
     const words = contentWords(s.content, { origin: 'composer', display: s.display, when: 'after' });
-    const answer = await press(client, { to: appSessionId, words, conversation: conversationOf(appSessionId), draft: null, after: true }, async (message) => {
+    const answer = await press(client, { to: appSessionId, words, conversation: conversationOf(appSessionId), draft: null, after: true, ...(pressedAt !== undefined && { pressedAt }) }, async (message) => {
       const result = await message.send('session.send', { appSessionId, content: s.content });
       // The line can take the edit before the machine answers. Only that answer confirms a remote send.
       if (result.ok && isRemoteLaneB(appSessionId)) appendHistory(client, appSessionId, s, null, message.conversation);
@@ -306,6 +306,7 @@ function whenReady(client: MawsBridge, appSessionId: AppSessionId, flight: Fligh
 export const startingEdit = (appSessionId: AppSessionId): boolean => starting.has(appSessionId);
 
 async function startThenSend(client: MawsBridge, appSessionId: AppSessionId, how: 'send' | 'without_rewinding'): Promise<RewindOutcome | 'sent' | 'stale'> {
+  const pressedAt = Date.now();
   const flight = dispose(appSessionId);
   const generation = flight.generation;
   const current = () => flights.get(appSessionId)?.generation === generation;
@@ -330,25 +331,25 @@ async function startThenSend(client: MawsBridge, appSessionId: AppSessionId, how
     toast({ level: 'warning', text: refusal, actions: [], dismissible: true });
     return 'stale';
   }
-  return sendInlineEdit(client, appSessionId, how);
+  return sendInlineEdit(client, appSessionId, how, pressedAt);
 }
 // P2-A end
 
 // The editor's Send: a blocked prompt goes as a new message; an edit rewinds first (confirming a newer turn), resends
 // once rewound, retries the send after a failed one, and from unresolved sends without rewinding by the human's choice.
-export function sendInlineEdit(client: MawsBridge, appSessionId: AppSessionId, how: 'send' | 'without_rewinding' = 'send'): Promise<RewindOutcome | 'sent' | 'stale'> {
+export function sendInlineEdit(client: MawsBridge, appSessionId: AppSessionId, how: 'send' | 'without_rewinding' = 'send', pressedAt?: number /* of the press this goes on for */): Promise<RewindOutcome | 'sent' | 'stale'> {
   const edit = editOf(appSessionId);
   if (!edit || record(appSessionId).sending) return Promise.resolve('stale');
   if (!ready(appSessionId)) return hasRecord(appSessionId) ? startThenSend(client, appSessionId, how) : Promise.resolve('stale'); // P2-A
   const { state } = record(appSessionId);
   if (edit.kind === 'blocked' || state === 'rewound_awaiting_send' || (state === 'rewind_unresolved' && how === 'without_rewinding'))
-    return sendEdited(client, appSessionId).then((accepted) => (accepted ? 'sent' : 'stale'));
+    return sendEdited(client, appSessionId, pressedAt).then((accepted) => (accepted ? 'sent' : 'stale'));
   if (state !== 'idle') return Promise.resolve('stale');
   if (newerTurnSince(appSessionId) !== null) {
     setResubmit(appSessionId, 'confirming');
     return Promise.resolve('stale');
   }
-  return issueRewind(client, appSessionId);
+  return issueRewind(client, appSessionId, pressedAt);
 }
 
 export function cancelRewind(appSessionId: AppSessionId): void {
@@ -435,7 +436,7 @@ function reconcileRewind(client: MawsBridge, appSessionId: AppSessionId, flight:
   return 'uncertain';
 }
 
-async function issueRewind(client: MawsBridge, appSessionId: AppSessionId): Promise<RewindOutcome> {
+async function issueRewind(client: MawsBridge, appSessionId: AppSessionId, pressedAt = Date.now()): Promise<RewindOutcome> {
   const edit = editOf(appSessionId)!;
   if (!precheck(serialized(appSessionId, edit))) return 'stale';
   const flight = dispose(appSessionId);
@@ -453,11 +454,11 @@ async function issueRewind(client: MawsBridge, appSessionId: AppSessionId): Prom
     targetMessageUuid: edit.messageUuid,
     lastSeenMessageUuid: edit.seenCursor ?? edit.messageUuid, // the target itself when the transcript showed nothing newer
     files: false,
-  });
+  }, { pressedAt });
   if (!current()) return 'stale';
   if (result.ok && result.value.rewound) {
     rewoundTo(appSessionId, true);
-    void sendEdited(client, appSessionId); // rewound by the human's own Send: the text goes as part of it
+    void sendEdited(client, appSessionId, pressedAt); // rewound by the human's own Send: the text goes as part of it
     return 'rewound';
   }
   if (result.ok && result.value.reason === 'target_not_found') {
@@ -472,6 +473,13 @@ async function issueRewind(client: MawsBridge, appSessionId: AppSessionId): Prom
     setResubmit(appSessionId, 'idle');
     const reason = result.value.reason ?? result.value.error ?? 'no reason given';
     toast({ level: 'warning', text: `The rewind was refused · ${reason}`, actions: [], dismissible: true });
+    return 'refused';
+  }
+  // its machine was away, and nothing of it went: the edit stands as it was, to press again
+  if (['offline', 'not-sent'].includes(String((result.error.issues as { refusal?: unknown } | undefined)?.refusal))) {
+    dispose(appSessionId);
+    setResubmit(appSessionId, 'idle');
+    toast({ level: 'warning', text: result.error.message, actions: [], dismissible: true });
     return 'refused';
   }
   // Neither C3's `timeout` nor C1's nor an `internal` failure proves the rewind unapplied: the transcript decides, and

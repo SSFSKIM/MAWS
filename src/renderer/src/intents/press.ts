@@ -56,6 +56,7 @@ export interface PressInput {
   // Its box empties for the line, so what main refuses is the line's at once. Absent: a field that says a refusal itself
   // while it still can.
   box?: PressedBox;
+  pressedAt?: number; // the press it is the last step of (an edit's, after its rewind); else now
 }
 
 const refused = (reason?: string): HumanPromptResult => ({ disposition: 'refused', started: false, ...(reason !== undefined && { reason }) });
@@ -188,7 +189,7 @@ async function run(client: MawsBridge, one: { id: string; press: number }, input
 /** The person sends these words to the session: `go` says how. */
 export function press(client: MawsBridge, input: PressInput, go: Go): Promise<PressAnswer> {
   const id = input.id ?? crypto.randomUUID();
-  const pressedAt = Date.now();
+  const { pressedAt = Date.now() } = input;
   pressHere(id);
   const { to, words, conversation, draft, after = false, files = false } = input;
   const begun = client.invoke('intent.begin', { id, to, pressedAt, conversation, draft: draft?.version ?? null, stored: draft?.stored ?? false, after, files, rows: rowsGiven(to), ...words });

@@ -183,7 +183,7 @@ const PERSON_SENDS: Record<string, Entry> = {
   'src/shared/ipc/schema/side.ts': { kind: 'declaration', verbs: { start: 1 }, what: 'the side commands’ schema' },
   'apps/org-protocol/src/attest.ts': { kind: 'declaration', verbs: { start: 1 }, what: 'the org protocol’s spawn actions' },
   'apps/org-protocol/vectors/scenario-remote.ts': { kind: 'declaration', verbs: { start: 1 }, what: 'a protocol vector’s spawn act' },
-  'src/main/lane-b/remote-outcomes.ts': { kind: 'declaration', verbs: { command: 2 }, what: 'which forwarded commands are messages' },
+  'src/main/lane-b/remote-outcomes.ts': { kind: 'declaration', verbs: { command: 3, start: 1 }, what: 'which forwarded commands are messages, and the words of an act none of which went' },
   'src/renderer/src/sessions/thread-standing.ts': { kind: 'declaration', verbs: { command: 2, start: 2 }, what: 'the tab’s guard: the launches it guards, the sends and steers it hands main a resume rule for, and its ask of peers.standing; nothing is sent from it' },
   'src/renderer/src/app/supervisor-notices.ts': { kind: 'declaration', verbs: { command: 1, start: 2 }, what: 'the launches a notice follows' },
   'src/renderer/src/lane-b/remote-standing.ts': { kind: 'declaration', verbs: { command: 1 }, what: 'a remote session’s disabled words' },

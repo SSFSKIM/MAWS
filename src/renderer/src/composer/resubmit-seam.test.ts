@@ -229,6 +229,24 @@ describe('a bubble edited in place: Send rewinds once and resends', () => {
     expect(rewinds).toHaveLength(2);
   });
 
+  it('a rewind none of which went leaves the edit to press again, and its message is of the press it began with', async () => {
+    editing();
+    let outcome = sendInlineEdit(client, A);
+    rewinds[0]!.answer({ ok: false, error: { code: 'host_unavailable', message: 'Not rewound: mini doesn’t answer', issues: { refusal: 'offline' } } });
+    expect(await outcome).toBe('refused');
+    expect(record().state).toBe('idle');
+    expect(edit()).not.toBeNull();
+    expect(toasts()).toContain('Not rewound: mini doesn’t answer');
+    const pressedAt = Date.now();
+    vi.setSystemTime(pressedAt);
+    outcome = sendInlineEdit(client, A);
+    vi.setSystemTime(pressedAt + 30_000); // the answer came long after
+    rewinds[1]!.answer(rewound());
+    expect(await outcome).toBe('rewound');
+    await settle();
+    expect(fake.invoked('intent.begin').at(-1)).toMatchObject({ pressedAt });
+  });
+
   it('a send that fails after the rewind stays rewound with the failure; Retry sends again and never rewinds', async () => {
     editing();
     sendFails = true;

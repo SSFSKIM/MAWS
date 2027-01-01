@@ -161,7 +161,7 @@ import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckout,
 import { HISTORY_PAGE_BYTES, readEventsInPages } from './remote-history';
 import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
-import { lostOutcome, outcomeAsResult, pendingResult, refusalResult, unconfirmedStop } from './remote-outcomes';
+import { AWAY_MEANWHILE, awayMeanwhile, lostOutcome, outcomeAsResult, pendingResult, refusalResult, unconfirmedStop } from './remote-outcomes';
 import { CONTENT_STEP } from '@shared/graph/light-event'; // RW5
 import { basisOf } from '@shared/graph/opening-basis';
 import { RemoteSession, type KeptApp, type ReadHistory, type RemoteSessionTiming } from './remote-session';
@@ -357,6 +357,11 @@ export interface RemoteLaneB {
 /** A held lane's record, as Peers reads it. */
 export type RemoteLaneBRecord = { machine: MachineRef; appSessionId: string; engineSessionId: string | null; continuedFrom: readonly string[] };
 
+/**
+ * The machine's acts that may go when it was away for long (`ActRequest.late`): a draft is saved as it is typed, by no
+ * press, and names the revision it replaces; a cancel takes back what it names, and nothing else, whenever it comes.
+ */
+const LATE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['session.drafts.set', 'session.terminalDraft.set', 'scm.remote.cancel', 'connectors.signInCancel']);
 /** The engine-host acts §L offers for lane B, each sealed for the session's live launch. */
 export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'session.send', 'session.steer', 'session.interrupt', 'session.answer',
@@ -526,6 +531,8 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
     const stood = machineStandIn?.(machine, name, input); // a harness build's fixture alone (above)
     if (stood !== undefined) return stood;
     const link = laneB.handles(name) ? remote(machine) : null;
+    // a later step of a press (a Send now after its move, an edit's rewind after its start): the machine was away meanwhile
+    if (link !== null && ctx.pressedAt !== undefined && link.stoodSince?.(ctx.pressedAt) === false) return awayMeanwhile(name, link.name);
     if (link !== null) return laneB.dispatch(link, name, input, ctx);
     // RW1's delayed controls: a Stop bound to what its window showed is checked by this adapter alone; a machine reached
     // another way would run it unbound, or refuse the field, so it is not sent. RW6: but for a profile linked by its socket
@@ -1038,6 +1045,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       args: fields,
       executor: 'machine',
       sendBy: options.sendBy ?? deadline,
+      ...(LATE_ACTS.has(name) && { late: true as const }),
       ...(options.oneChannel === true ? { oneChannel: true as const } : {}),
       ...(options.atOnce === true ? { atOnce: true as const } : {}),
       ...(STEPPED_UP.has(name) ? { stepUp: 'required' as const } : {}),
@@ -1228,7 +1236,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   }
 
   /** RW10 G2: a window starts a session there (Load now, a chip, an edit's resend): only on what it was pressed on. */
-  async function acquire(link: RemoteLink, fields: Fields, view: Shown | undefined, deadline: number): Promise<CommandResult<CommandName>> {
+  async function acquire(link: RemoteLink, fields: Fields, view: Shown | undefined, deadline: number, pressedAt = now()): Promise<CommandResult<CommandName>> {
+    const answer = await acquired(link, fields, view, deadline, pressedAt);
+    // what the window does next, a chip's change or an edit's resend, was pressed then too
+    return answer.ok && link.stoodSince?.(pressedAt) === false ? failure('host_unavailable', `${AWAY_MEANWHILE(link.name)}. Try again`, { refusal: 'offline' }) : answer;
+  }
+  async function acquired(link: RemoteLink, fields: Fields, view: Shown | undefined, deadline: number, pressedAt: number): Promise<CommandResult<CommandName>> {
     const name = 'session.acquire' as const;
     if (view === undefined || view.conversation === null) return failure('internal', notPressedWords(name, NOT_OPEN), { refusal: 'not-open' });
     if (view.launch !== null) {
@@ -1244,7 +1257,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // an edit of a message starts it to rewind there
     const point = fields.reason === 'resubmit' ? pointShown(link, String(fields.appSessionId), view) : undefined;
     if (point === null) return failure('internal', notPressedWords(name, WENT_ON(link.name)), { refusal: 'moved' });
-    const answer = await machineAct(link, name, { ...fields, pressed: { conversation: view.conversation, ...(point && { point }) } }, deadline, { sendBy: startsBy(deadline, now()) });
+    const answer = await machineAct(link, name, { ...fields, pressed: { conversation: view.conversation, ...(point && { point }) } }, deadline, { sendBy: startsBy(deadline, pressedAt) });
     return answer.ok ? answer : notStarted(link, name, answer.error);
   }
 
@@ -1261,6 +1274,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   async function engineActOn(link: RemoteLink, lane: Lane | null, name: CommandName, asked: Fields, deadline: number, by: ActedBy, held: (() => boolean) | null): Promise<CommandResult<CommandName>> {
     const app = lane?.session.state.app ?? String(asked.appSessionId);
     const { pending, attempt } = by;
+    const askedAt = now();
     if (!lane && name !== 'session.answer') return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     const pressed = held !== null;
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
@@ -1397,8 +1411,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
       if (held !== null && !held()) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
       const kept = pressed && (answering || name === 'session.interrupt') ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
-      const pressedAt = attempt?.pressedAt ?? by.pressedAt;
-      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: MACHINE_ACTS.has(name) ? 'machine' : 'engine-host', sendBy: pressed && needs !== COMPOSER_ACTS_CAPABILITY ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      const pressedAt = attempt?.pressedAt ?? by.pressedAt ?? (now() > askedAt ? askedAt : undefined); // what it waited for here isn't given back
+      // a message's record holds it to its time itself, and gives its files the time they move (../intents/book.ts)
+      const handle = link.act({ action: name, session: app, ...(attempt !== undefined && { late: true as const }), context: { lane: 'B', ...context }, args, executor: MACHINE_ACTS.has(name) ? 'machine' : 'engine-host', sendBy: pressed && needs !== COMPOSER_ACTS_CAPABILITY ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       attempt?.made(handle);
       if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, link.name));
       const accepted = acceptance(handle);
@@ -1830,7 +1845,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           return held() ? machineAct(link, name, there.input, deadline, { pending, atOnce: true }) : offline();
         }, offline));
     }
-    if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline); // RW10 G2
+    if (name === 'session.acquire') return acquire(link, fields, ctx.shown, deadline, ctx.pressedAt); // RW10 G2
     if (name !== 'session.addDirectory' && name !== 'mods.setSessionOverride' && MACHINE_ACTS.has(name)) return machineAct(link, name, fields, deadline);
     const lane = lanesOf(link).get(String(fields.appSessionId));
     if (name === 'session.answer' && (!lane?.open || !lane.session.state.status)) {
@@ -1838,8 +1853,8 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     }
     if (lane === undefined || !lane.open) return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     if (SENDS.has(name)) return send(link, lane, name, fields, ctx.attempt, ctx.shown);
-    if (name === 'session.interrupt' || name === 'session.tellAgent' || name === 'mods.setSessionOverride' || name === 'session.addDirectory' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown }));
-    return engineAct(link, lane, name, fields, deadline, { client: ctx.client, shown: ctx.shown });
+    if (name === 'session.interrupt' || name === 'session.tellAgent' || name === 'mods.setSessionOverride' || name === 'session.addDirectory' || needs === COMPOSER_ACTS_CAPABILITY) return answered(link, name, (pending) => engineAct(link, lane, name, fields, deadline, { pending, client: ctx.client, shown: ctx.shown, pressedAt: ctx.pressedAt }));
+    return engineAct(link, lane, name, fields, deadline, { client: ctx.client, shown: ctx.shown, pressedAt: ctx.pressedAt });
   }
 
   return {

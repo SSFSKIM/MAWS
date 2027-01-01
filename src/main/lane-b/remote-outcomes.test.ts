@@ -37,11 +37,12 @@ describe('outcomeAsResult', () => {
   it('words A4’s offline, the image bound, not-sent and a lost answer; maps every other refusal by §F', () => {
     // U9 (UC-7.5): the code rides in `issues.refusal`, offline's and not-sent's too
     expect(outcomeAsResult('session.send', 'mini', { state: 'refused', reason: 'offline' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini doesn’t answer', issues: { refusal: 'offline' } } });
-    expect(outcomeAsResult('session.setModel', 'mini', { state: 'refused', reason: 'offline' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini doesn’t answer' } });
+    expect(outcomeAsResult('session.setModel', 'mini', { state: 'refused', reason: 'offline' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not changed: mini doesn’t answer', issues: { refusal: 'offline' } } });
+    expect(outcomeAsResult('session.spawn', 'mini', { state: 'refused', reason: 'offline' })).toMatchObject({ error: { code: 'host_unavailable', message: 'Not started: mini doesn’t answer' } });
     expect(outcomeAsResult('folder.write', 'mini', { state: 'refused', reason: 'too-large' })).toMatchObject({ error: { message: 'it is too large to be saved on mini from here' } }); // RW9 F3
     expect(outcomeAsResult('session.send', 'mini', { state: 'refused', reason: 'too-large' })).toEqual({ ok: false, error: { code: 'invalid_input', message: 'an image larger than 2.5 MiB goes to a session on another machine as a file' } });
     expect(outcomeAsResult('session.send', 'mini', { state: 'not-sent' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never got it', issues: { refusal: 'not-sent' } } });
-    expect(outcomeAsResult('session.setModel', 'mini', { state: 'not-sent' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never received it' } });
+    expect(outcomeAsResult('session.setModel', 'mini', { state: 'not-sent' })).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not changed: mini never received it', issues: { refusal: 'not-sent' } } });
     expect(outcomeAsResult('session.send', 'mini', { state: 'unknown', reason: 'expired' })).toEqual({ ok: false, error: { code: 'timeout', message: 'mini can’t say whether this arrived. Check the conversation before sending it again.', issues: { unknown: 'expired' } } });
     expect(outcomeAsResult('session.interrupt', 'mini', { state: 'unknown', reason: 'expired' })).toMatchObject({ ok: false, error: { message: 'mini can’t say whether your Stop arrived', issues: { unknown: 'expired' } } });
     expect(outcomeAsResult('session.setModel', 'mini', { state: 'unknown', reason: 'closed' })).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini can’t say whether this was done' } });

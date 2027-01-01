@@ -167,6 +167,28 @@ describe('Esc on a first next-step row of a session on another machine', () => {
     expect(stackNotice()).toBeNull();
   });
 
+  it('a row for after the turn is moved, then sent by the time of the press that moved it', async () => {
+    const pressed: unknown[] = [];
+    const invoke = remote.client.invoke as (n: string, i: unknown, o?: unknown) => Promise<unknown>;
+    (remote.client as { invoke: unknown }).invoke = (n: string, i: unknown, o?: unknown) => {
+      if (n === 'session.steer.sendNow') pressed.push((o as { pressedAt?: number } | undefined)?.pressedAt);
+      return invoke(n, i, o);
+    };
+    await ready(THIS_BUILD);
+    const row = { queueId: 'q-1', appSessionId: R_ID, content: 'later', createdAt: '2026-11-15T09:59:00.000Z', state: 'queued' as const, messageUuid: null, submittedAt: null, uncertain: false, steer: false };
+    act(() => remote.event('session.queue', { appSessionId: R_ID, entries: [row], paused: false, pauseReason: null, steers: [] }, OTHER_MACHINE));
+    act(() => editorOf().focus());
+    const before = Date.now();
+    await key(editorOf(), { key: 'Escape' });
+    await waitFor(() => expect(remote.pending('session.queue.promote')).toBe(1));
+    const after = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the answer takes its time
+    await remote.reply('session.queue.promote', { messageUuid: S });
+    await waitFor(() => expect(pressed).toHaveLength(1));
+    expect(pressed[0]).toBeGreaterThanOrEqual(before);
+    expect(pressed[0]).toBeLessThanOrEqual(after);
+  });
+
   it('on a machine that does not list `rl2.send-now` says Send now’s sentence in the stack and sends nothing; the square still stops', async () => {
     await ready(BUILD_G);
     waiting({ steers: [STEER] });

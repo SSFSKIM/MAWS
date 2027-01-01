@@ -17,10 +17,16 @@ import { isWindowActive, onWindowActivity } from '../../app/window-active'; // t
 import { ipc } from '../../ipc/client';
 import { useRemoteUnavailable } from '../../lane-b/remote-unavailable'; // P5 O7 M8
 import { itemAge } from '../../sidebar/derive';
+import { toast } from '../../stores/notices';
 import { CardButton, Muted } from '../controls';
 
 const acknowledge = ({ appSessionId, id }: Pick<AttentionItem, 'appSessionId' | 'id'>, how: 'seen' | 'dismissed') =>
   void ipc.invoke('attention.acknowledge', { appSessionId, attentionId: id, how });
+
+const toManual = (appSessionId: AttentionItem['appSessionId']) =>
+  void ipc.invoke('session.setPermissionMode', { appSessionId, mode: 'default' }).then((result) => {
+    if (!result.ok) toast({ level: 'danger', text: result.error.message, actions: [], dismissible: true });
+  });
 
 // L102's dwell (the owner's ruling at P2-F's sitting, "2초 확인 후 해제"): seen after this long shown continuously in
 // front; a glance that turns away keeps the card in Needs you.
@@ -66,7 +72,7 @@ export function NoticeBody({ item, seenHere = false }: { item: AttentionItem; se
       <p className="m-0 text-fg">{item.summary}</p>
       <Muted>{itemAge(item, now)}</Muted>
       {item.kind === 'auto_mode_unavailable' && (
-        <CardButton className="self-start" onClick={() => void ipc.invoke('session.setPermissionMode', { appSessionId: item.appSessionId, mode: 'default' })}>
+        <CardButton className="self-start" onClick={() => toManual(item.appSessionId)}>
           Switch to {PERMISSION_MODE_LABELS.default} mode
         </CardButton>
       )}

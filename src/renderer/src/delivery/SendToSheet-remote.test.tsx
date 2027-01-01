@@ -91,6 +91,17 @@ describe('Send to for another machine’s artifact', () => {
     await waitFor(() => expect(fake.machines('delivery.cancel')).toEqual([OTHER_MACHINE]));
   });
 
+  it('says that nothing was sent where the machine was away, keeps the sheet and takes another press', async () => {
+    install({ 'delivery.status': NOTION_READY });
+    await openSheet();
+    fireEvent.click(screen.getByRole('button', { name: /^Send/ }));
+    await act(() => fake.fail('delivery.send', 'Not sent: mini doesn’t answer', 'host_unavailable', { refusal: 'offline' }));
+    expect(status()).toContain('Not sent: mini doesn’t answer');
+    expect(disabled('Send')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(fake.invoked('delivery.send')).toHaveLength(2);
+  });
+
   it.each(['notion', 'drive'] as const)('connects %s in this browser for mini, reads again, then waits for a Send press', async (target) => {
     offersConnect();
     let ready = false;

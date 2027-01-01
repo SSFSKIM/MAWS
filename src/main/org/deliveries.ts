@@ -236,7 +236,7 @@ export function createHeadPush(deps: HeadPushDeps): HeadPush {
       }
       if (run.length === 0) return no(`version ${from} alone is over ${timing.DELIVERY_MAX_BYTES} bytes`);
       const last = run[run.length - 1].state.version;
-      const answer = answerOf(await link.act({ action: 'endpoint.state', args: { states: run, transitions }, stepUp: 'never' }).outcome);
+      const answer = answerOf(await link.act({ action: 'endpoint.state', args: { states: run, transitions }, stepUp: 'never', late: true /* the org's signed state, brought by no press */ }).outcome);
       if (answer.kind === 'none') return no(`no answer that judges the run (${answer.why})`);
       if (answer.kind === 'done') {
         if (kind === 'forward' && answer.version <= (cursor as number)) return no(`a run from ${from} answered done at ${answer.version}, not past ${cursor}`);
@@ -421,7 +421,7 @@ export function createDeliveries(deps: DeliveriesDeps): Deliveries {
       // Synchronously from here to the act: the held line the run was planned on must still be the held line. A sibling
       // adopted while the exposure was written makes the pending state a fork; a recovery moves the held chain. Plan again.
       if (deps.view() !== view || view.head() !== head) continue;
-      const answer = answerOf(await link.act({ action: 'endpoint.state', args: { states, transitions }, stepUp: 'never' }).outcome);
+      const answer = answerOf(await link.act({ action: 'endpoint.state', args: { states, transitions }, stepUp: 'never', late: true /* the org's signed state, brought by no press */ }).outcome);
       if (answer.kind === 'none') {
         log(`version ${target} to ${ref}: no answer that judges the run (${answer.why}); sent again later`);
         return;

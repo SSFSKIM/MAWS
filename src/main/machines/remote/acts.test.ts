@@ -26,7 +26,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
     (async (request) => {
       const at = new Date().toISOString();
       const action = { v: 1, org: 'org-1', device: 'd1', nonce: 'A'.repeat(22), created: at, opId: request.opId!, opCreated: request.opCreated!, ...request, stepUp: 'B'.repeat(86) } as Action;
-      return { ok: true, action };
+      return { ok: true, action, confirmedAt: Date.now() };
     });
   // M6b: several acts signed at once, each as the one-act fake signs it
   const batches: unknown[][] = [];
@@ -39,7 +39,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
         if (!one.ok) return one;
         actions.push(one.action);
       }
-      return { ok: true, actions };
+      return { ok: true, actions, confirmedAt: Date.now() };
     });
   const signedIn = {
     identity: { org: 'org-1', member: 'm1', device: 'd1', clientClass: 'native-mac', channelKey: key, build: 't', capabilities: [] },
@@ -416,21 +416,94 @@ describe('after a lost channel', () => {
     expect(await settled(handle.outcome)).toEqual({ state: 'unknown', reason: 'expired' });
   });
 
-  it('refuses `offline`, never sent, an act held past 60 s', async () => {
+  it('refuses `offline`, never sent, an act whose machine isn’t back 5 s after the press', async () => {
     const h = await harness();
     h.drop();
     const handle = h.table.act(SEND, null);
     expect(handle.progress()).toBe('waiting');
-    vi.advanceTimersByTime(59_000);
+    vi.advanceTimersByTime(4999);
     h.reconnect();
     h.drop();
-    // it went on the channel at 59 s, so it was sent; a fresh one held the whole window is not
+    // it went on the channel at 4.9 s, so it was sent; a fresh one held the whole window is not
     const held = h.table.act(SEND, null);
-    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(4999);
+    expect(await settled(held.outcome)).toBeNull();
+    vi.advanceTimersByTime(1);
     expect(await settled(held.outcome)).toEqual({ state: 'refused', reason: 'offline' });
     h.reconnect();
-    expect(h.acts().filter((m) => m.action.opId === held.opId)).toEqual([]);
+    expect(h.acts().map((m) => m.action.opId)).toEqual([handle.opId]);
     expect(handle.progress()).not.toBe('waiting');
+  });
+
+  it('judges the 5 s by the clock: a channel that comes before a timer that slept sends nothing', async () => {
+    const h = await harness();
+    h.drop();
+    const handle = h.table.act(SEND, null);
+    vi.setSystemTime(Date.now() + 10 * 60_000); // the Mac slept: no timer ran
+    h.reconnect();
+    expect(h.acts()).toEqual([]);
+    expect(await settled(handle.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+  });
+
+  it('sends an act made long after its press only where its machine wasn’t away past those 5 s', async () => {
+    const h = await harness();
+    const pressedAt = Date.now();
+    vi.advanceTimersByTime(20_000); // what it waited for came over a channel that stood
+    h.table.act({ ...SEND, pressedAt }, null);
+    expect(h.acts()).toHaveLength(1);
+    h.drop();
+    vi.advanceTimersByTime(10_000);
+    h.reconnect();
+    const late = h.table.act({ ...SEND, pressedAt }, null);
+    expect(await settled(late.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    h.table.act(SEND, null); // pressed since
+    expect(h.acts()).toHaveLength(2);
+  });
+
+  it('is not refused for the 5 s where the machine came back in time and the act is still being written down', async () => {
+    const h = await harness();
+    h.drop();
+    let written!: () => void;
+    const handle = h.table.act({ ...SEND, leaving: () => new Promise<void>((resolve) => (written = resolve)) }, null);
+    vi.advanceTimersByTime(4990);
+    h.reconnect();
+    vi.advanceTimersByTime(100);
+    written();
+    expect(await settled(handle.outcome)).toBeNull();
+    expect(h.acts()).toHaveLength(1);
+  });
+
+  it('doesn’t take a change of route for an absence', async () => {
+    const h = await harness();
+    const pressedAt = Date.now();
+    vi.advanceTimersByTime(20_000);
+    h.drop();
+    h.reconnect();
+    h.table.act({ ...SEND, pressedAt }, null);
+    expect(h.acts()).toHaveLength(1);
+  });
+
+  it('takes a sleep on a channel that lives on for an absence', async () => {
+    const h = await harness();
+    const pressedAt = Date.now();
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    h.table.slept();
+    const late = h.table.act({ ...SEND, pressedAt }, null);
+    expect(await settled(late.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    expect(h.acts()).toEqual([]);
+  });
+
+  it('holds one that may go late for the 60 s its machine would take it in, and no longer', async () => {
+    const h = await harness();
+    h.drop();
+    const first = h.table.act({ ...SEND, late: true }, null);
+    vi.advanceTimersByTime(59_999);
+    h.reconnect();
+    expect(h.acts().map((m) => m.action.opId)).toEqual([first.opId]);
+    h.drop();
+    const second = h.table.act({ ...SEND, late: true }, null);
+    vi.advanceTimersByTime(60_000);
+    expect(await settled(second.outcome)).toEqual({ state: 'refused', reason: 'offline' });
   });
 
   it('ends the held window at the caller’s `sendBy` (P5 O7 M2: a send’s pending budget): refused `offline` then, never sent after', async () => {
@@ -452,6 +525,32 @@ describe('after a lost channel', () => {
 });
 
 describe('step-up', () => {
+  it('takes a signature nobody was asked for as no press', async () => {
+    let sign!: () => void;
+    const h = await harness({
+      sign: (request) => new Promise((resolve) => (sign = () => resolve({ ok: true, action: { v: 1, org: 'org-1', device: 'd1', nonce: 'A'.repeat(22), created: new Date().toISOString(), ...request, stepUp: 'B'.repeat(86) } as unknown as Action }))),
+    });
+    const handle = h.table.act({ ...SEND, stepUp: 'required' }, null);
+    vi.setSystemTime(Date.now() + 60_000); // asleep as it was signed, on a channel that lived on
+    h.table.slept();
+    sign();
+    expect(await settled(handle.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    expect(h.acts()).toEqual([]);
+  });
+
+  it('counts the 5 s from the confirmation, which is the press', async () => {
+    const h = await harness();
+    const handle = h.table.act({ ...SEND, stepUp: 'required', pressedAt: Date.now() - 30_000 }, null);
+    h.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(await settled(handle.outcome)).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled(handle.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    h.reconnect();
+    expect(h.acts()).toEqual([]);
+  });
+
   it('signs a `required` act before its first send, and queries it after a drop: never resealed', async () => {
     const h = await harness();
     const handle = h.table.act({ ...SEND, stepUp: 'required' }, null);

@@ -259,10 +259,10 @@ export function laneBControls(record: SessionRecord | null, { appSessionId, clie
       edit: (args) => client.invoke('session.queue.edit', { appSessionId, ...args }),
       setPaused: (args) => client.invoke('session.queue.setPaused', { appSessionId, ...args }),
       cancelSteer: (args) => client.invoke('session.steer.cancel', { appSessionId, ...args }),
-      sendNow: (args) =>
+      sendNow: (args, pressedAt) =>
         !remote && !hostHasThisWire(useHosts.getState().supervisor)
           ? Promise.resolve({ ok: false as const, error: ipcError('invalid_input', HOST_UPDATING) })
-          : client.invoke('session.steer.sendNow', { appSessionId, ...args }),
+          : client.invoke('session.steer.sendNow', { appSessionId, ...args }, ...(pressedAt === undefined ? [] : [{ pressedAt }])),
     }),
     btw: (question, options) => client.invoke('session.sideQuestion', { appSessionId, question, ...(options?.retryOf !== undefined && { retryOf: options.retryOf }) }),
     command: () => refusedHere('command'),

@@ -86,6 +86,7 @@ import { dispatchOverLink } from './dispatch';
 import type { EndpointRecords } from './endpoint-records';
 import { StreamTable, type RemoteStream, type StreamRequest, type StreamSink } from './streams';
 import { SubTable, type SubscribeOptions, type Subscription, type SubscribeRequest, type SubscriptionSink } from './subs';
+import { GRACE_MS } from '@shared/intent/words';
 import { timingOf, TokenBucket, type RemoteTiming } from './timing';
 import { NO_REACH, WINDOW_FLOOR_MS, type Reach, type WindowReason } from '../../net/reach';
 import { WAKE_DROP_MS } from '../../net/wake';
@@ -128,6 +129,8 @@ export interface RemoteLink extends MachineLink {
   onChannel(listener: (event: 'current' | 'lost') => void): () => void;
   /** A transfer joining a reconnect inherits the time already away. */
   channelLostAt?(): number | null;
+  /** Whether what a person pressed then may still go on by itself: the machine was never away past GRACE_MS of it (acts.ts). */
+  stoodSince?(pressedAt: number): boolean;
   /** Sleep can outlast the transfer grace even without losing a channel. */
   onTransferBreak?(listener: () => void): () => void;
   /**
@@ -1280,7 +1283,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     if (state === 'closed' || state === 'refused') return void log(`probe ${reason}: ${state}`);
     if (held) return void log(`probe ${reason}: held`); // the bench's hold: passed over (P5 O15 M2b Decision Log 20)
     if (sleptMs !== null && sleptMs > timing.FOLLOW_MS) {
-      acts.interruptTransfers();
+      acts.slept();
       for (const interrupt of [...transferBreaks]) interrupt();
     }
     const drop = sleptMs !== null && sleptMs >= WAKE_DROP_MS;
@@ -1973,6 +1976,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       return () => void clientListeners.delete(listener);
     },
     channelLostAt: () => channelLostAt,
+    stoodSince: (pressedAt) => acts.stood(pressedAt + GRACE_MS),
     onTransferBreak(listener) {
       transferBreaks.add(listener);
       return () => void transferBreaks.delete(listener);

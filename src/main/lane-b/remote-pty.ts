@@ -454,7 +454,7 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   async function renew(pty: Pty): Promise<void> {
     log(pty, 'its act is no longer known to the machine: attaching again');
     const deadline = deps.now() + deps.pendingMs;
-    const handle = pty.link.act({ action: 'pty.attach', args: { ptyId: pty.ptyId }, executor: 'pty-host', sendBy: deadline });
+    const handle = pty.link.act({ action: 'pty.attach', args: { ptyId: pty.ptyId }, executor: 'pty-host', sendBy: deadline, late: true }); // shows a shell that runs; no press
     const outcome = await deps.bounded(handle, deadline);
     if (pty.phase === 'ended' || pty.stream !== null) return;
     if (outcome === 'pending' || outcome.state !== 'done') return end(pty, 'unknown');
@@ -495,7 +495,10 @@ export function createRemotePty(deps: RemotePtyDeps): RemotePty {
   /** An act of the pty host's ledger, to its outcome or the pending bound. */
   async function act(link: RemoteLink, name: CommandName, args: Record<string, unknown>): Promise<{ handle: ActHandle; outcome: ActOutcome } | CommandResult<CommandName>> {
     const deadline = deps.now() + deps.pendingMs;
-    const handle = link.act({ action: name, args, executor: 'pty-host', sendBy: deadline });
+    // Late is as good as now for all but a start: a list and an attach only show what runs, a hand-over follows its chat's
+    // start, and an end is of the shells it names, which would else run on.
+    const starts = name === 'pty.spawn' || name === 'pty.spawnIn';
+    const handle = link.act({ action: name, args, executor: 'pty-host', sendBy: deadline, ...(!starts && { late: true as const }) });
     const outcome = await deps.bounded(handle, deadline);
     if (outcome === 'pending') return pendingResult(name, link.name);
     return { handle, outcome };

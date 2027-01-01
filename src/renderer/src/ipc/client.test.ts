@@ -124,6 +124,16 @@ describe('renderer ipc client', () => {
       expect(logged).toHaveBeenCalledTimes(2);
     });
 
+    it('sends when the person pressed with a later step of that press, to another machine only', async () => {
+      const { bridge } = fakeBridge({ ok: true, value: { outcome: 'delivering' } });
+      const client = createClient(() => bridge);
+      const messageUuid = '55555555-5555-4555-8555-555555555555';
+      await client.invoke('session.steer.sendNow', { appSessionId: B, messageUuid }, { pressedAt: 1000 });
+      expect(bridge.invoke).toHaveBeenLastCalledWith('session.steer.sendNow', { appSessionId: 'app-2', messageUuid }, { machine: OTHER, pressedAt: 1000 });
+      await client.invoke('session.steer.sendNow', { appSessionId: A, messageUuid }, { pressedAt: 1000 });
+      expect(bridge.invoke).toHaveBeenLastCalledWith('session.steer.sendNow', { appSessionId: bareOf(A), messageUuid }, LOCAL);
+    });
+
     // M4c fix wave 2: a spawn names the New chat tab it is made from (one of this Mac's), bare, as main keeps its attempt
     it('sends the tab of this Mac a machine-wide act is made from, bare, and refuses another machine’s', async () => {
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {});

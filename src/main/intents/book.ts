@@ -19,10 +19,11 @@ import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { Intent, IntentSend, IntentStands, Remaining } from '@shared/ipc/schema/intent';
-import { BACK_WORDS, CLEARED_WORDS, GRACE_MS, LATE_WORDS, MOVED_WORDS, NO_LONGER_WORDS, noAnswerWords, NOT_STARTED_WORDS, notSentWords, QUIT_WORDS, STANDING_WORDS, STOPPED_WORDS, UNKEPT_WORDS, unknownWords, UNREADABLE_WORDS, UNRECORDED_WORDS, WINDOW_GONE_WORDS, wordsAfterFiles } from '@shared/intent/words';
+import { awayWords, BACK_WORDS, CLEARED_WORDS, GRACE_MS, LATE_WORDS, MOVED_WORDS, NO_LONGER_WORDS, noAnswerWords, NOT_STARTED_WORDS, notSentWords, QUIT_WORDS, STANDING_WORDS, STOPPED_WORDS, UNKEPT_WORDS, unknownWords, UNREADABLE_WORDS, UNRECORDED_WORDS, WINDOW_GONE_WORDS, wordsAfterFiles } from '@shared/intent/words';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { plainWaitedText, WAITS_MS, type Waited } from '@shared/sessions/waited';
 import type { ActHandle, ActProgress, ActRequest } from '../machines/remote/acts';
+import { SWAP_MS } from '../machines/remote/timing';
 import type { Departures, Mark } from '../machines/departures';
 import type { Fate } from './fates';
 import { isPlain, type IntentStore, type KeptAttempt, type KeptIntent, type KeptOp, type KeptWait } from './store';
@@ -48,17 +49,16 @@ export interface Attempt {
   out(attempt: KeptAttempt): Promise<boolean>;
 }
 
-/** A channel that ends for a better one is followed by it at once: not a loss. */
-export const SWAP_MS = 100;
-
 /** Whether the machine can be reached now, and each change of that. */
 export interface Reach {
   /** A channel is there. */
   channel(): boolean;
   /** The link reads up, as it does for 2 s after a loss: a view is shown as current, and files go on over the next channel. */
   up(): boolean;
-  /** `lost` hears the end at once, before the wait to tell a swap from a loss. */
-  onChange(listener: () => void, lost?: () => void): () => void;
+  /** `lost` hears the end at once, before the wait to tell a swap from a loss; `slept`, a long sleep, which a channel can outlive. */
+  onChange(listener: () => void, lost?: () => void, slept?: () => void): () => void;
+  /** Whether the machine was never away for too long since then (RemoteLink.stoodSince). */
+  stood?(pressedAt: number): boolean;
 }
 
 /** How messages reach one session, and how it is asked about them. */
@@ -1067,6 +1067,7 @@ export class IntentBook {
     const { reach, machine } = way;
     if (reach === null || machine === null) return;
     if (!reach.up() || this.deps.now() >= firstBy) return this.#never(rec, noAnswerWords(machine), 'offline');
+    if (reach.stood?.(rec.pressedAt) === false) return this.#never(rec, awayWords(machine), 'offline'); // the last step of an older press: an edit's, after its rewind
     const until = rec.pressedAt + GRACE_MS;
     const lost = () => {
       const now = this.deps.now();
@@ -1081,14 +1082,18 @@ export class IntentBook {
       const late = this.#late(rec, way);
       if (reach.channel()) delete rec.backBy;
       else lost();
-      if (!late) return;
+      if (late) expire(noAnswerWords(machine));
+    };
+    // files on their way break off themselves (../machines/remote/send-parts.ts), and their message with them
+    const slept = () => void (rec.off === off && !(rec.run?.uploading && rec.run.handle === null) && expire(awayWords(machine)));
+    const expire = (why: string) => {
       if (rec.stands !== 'ready' && rec.stands !== 'out') return this.#unwatch(rec);
       // Confirmed files are already in the terminal, but their words have not left the window.
       if (rec.stands === 'out' && rec.less && rec.run === null && rec.attempt === null) {
         return this.#end(rec, 'not-sent', notSentWords(wordsAfterFiles('the connection was interrupted')), 'offline');
       }
       if (rec.run === null ? rec.stands !== 'ready' : !rec.run.take()) return; // a copy is out: asked about, and it may yet be proved never to have come
-      this.#never(rec, noAnswerWords(machine), 'offline');
+      this.#never(rec, why, 'offline');
     };
     // The timer can wake just before the wall-clock deadline. A silent link may give us no other change to check.
     const deadline = Math.min(firstBy, until);
@@ -1098,7 +1103,7 @@ export class IntentBook {
       else look();
     };
     let timer = setTimeout(wake, Math.max(0, deadline - this.deps.now()));
-    const changed = reach.onChange(look, lost);
+    const changed = reach.onChange(look, lost, slept);
     const off = () => {
       delete rec.backBy;
       clearTimeout(timer);

@@ -119,7 +119,7 @@ export function createRemoteForwards(deps: RemoteForwardsDeps): RemoteForwards {
     if (fwd.grant !== null && fwd.grant !== after) return Promise.resolve(fwd.grant);
     fwd.granting ??= (async () => {
       const deadline = deps.now() + deps.pendingMs;
-      const handle = fwd.link.act({ action: 'forward.open', args: { port: fwd.port }, executor: 'endpoint', sendBy: deadline });
+      const handle = fwd.link.act({ action: 'forward.open', args: { port: fwd.port }, executor: 'endpoint', sendBy: deadline, late: true }); // a page's own connections ask for it, not a press; it lets them in and does nothing else
       const outcome = await deps.bounded(handle, deadline);
       if (outcome === 'pending') return pendingResult(NAME, fwd.link.name);
       if (outcome.state !== 'done') return outcomeAsResult(NAME, fwd.link.name, outcome);

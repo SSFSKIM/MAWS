@@ -222,6 +222,26 @@ describe('a chat’s start on another machine', () => {
     expect(app.machine.chats).toBe(1);
   });
 
+  it('starts nothing once its machine was away for 5 s, and can be pressed again', async () => {
+    const app = new App(new Machine());
+    app.cut();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      app.starts.begin(INPUT, app.page);
+      await until(() => app.now?.stands, 'going');
+      await new Promise((resolve) => setTimeout(resolve, 20)); // confirmed, and waiting for a channel
+      vi.setSystemTime(Date.now() + 5_001);
+      app.back();
+      await until(() => app.now?.stands, 'not-started');
+      expect(app.now?.why).toEqual({ from: 'link', reason: 'offline', words: 'Not started: mini doesn’t answer' });
+      expect(app.machine.chats).toBe(0);
+      expect(app.starts.begin(INPUT, app.page)).toEqual({ joined: false });
+      await until(() => app.machine.chats, 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('that never came is known not to have been', async () => {
     const app = new App(new Machine());
     app.loses = 'going';

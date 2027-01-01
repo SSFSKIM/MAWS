@@ -4041,7 +4041,7 @@ for (const carrier of ['relay', 'direct'] as const) {
         expect(await times(text)).toBe(1);
       });
 
-      await test.step('what was pressed on a launch that ended on the way reaches no later one', async () => {
+      await test.step('what was pressed with the link down is refused within 5 s, and reaches no later launch', async () => {
         const before = (await status())!;
         const shown = { launch: before.launchId, conversation: before.engineSessionId };
         for (const way of ways) way.cut();
@@ -4050,10 +4050,10 @@ for (const carrier of ['relay', 'direct'] as const) {
         const answer = await page.evaluate(({ appSessionId, machine, shown }) => window.maws.invoke('maws.ask.answer',
           { appSessionId, askId: 'toolu_of_before', answers: [] } as never, { machine, shown } as never), { appSessionId: app, machine: b.ref, shown });
         expect(answer).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: `Not sent: ${B_NAME} doesn’t answer` } });
-        const acts: Array<[string, Record<string, unknown>]> = [
-          ['session.stopTask', { taskId: 'task-of-before' }],
-          ['session.setModel', { model: 'haiku' }],
-          ['session.queue.setPaused', { paused: true }],
+        const acts: Array<[string, Record<string, unknown>, string]> = [
+          ['session.stopTask', { taskId: 'task-of-before' }, 'stopped'],
+          ['session.setModel', { model: 'haiku' }, 'changed'],
+          ['session.queue.setPaused', { paused: true }, 'changed'],
         ];
         const pressed = page.evaluate(
           ([all, target]) => Promise.all(all.map(async ([name, input]) => [name, await window.maws.invoke(name as never, input as never, target as never)] as const)),
@@ -4064,8 +4064,10 @@ for (const carrier of ['relay', 'direct'] as const) {
         await expect.poll(runs, { timeout: 60_000 }).toBe(true);
         const after = (await status())!;
         expect(after.launchId).not.toBe(before.launchId);
+        // nothing waits for the way back: each has said so before there is one
+        const answers = await pressed;
+        for (const [n, [name, , done]] of acts.entries()) expect(answers[n]![1], `${name}\n${said()}`).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: `Not ${done}: ${B_NAME} doesn’t answer`, issues: { refusal: 'offline' } } });
         for (const way of ways) way.restore();
-        for (const [name, answer] of await pressed) expect(answer, `${name}\n${said()}`).toMatchObject({ ok: false, error: { message: expect.stringMatching(new RegExp(`: the session on ${B_NAME} has (started again since|ended since, or started again)$`)), issues: { refusal: 'context' } } });
         await isUp();
         expect(await status(), 'and nothing of the later launch moved').toMatchObject({ launchId: after.launchId, model: after.model, queue: { length: 0, paused: false } } as Record<string, unknown>);
         await sendOnB('And I go on here.');
