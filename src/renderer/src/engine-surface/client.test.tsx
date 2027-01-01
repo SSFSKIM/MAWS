@@ -27,6 +27,7 @@ interface FakeFrame {
   modules: FrameModules;
   sent: ToFrame[];
   handlers: FrameHandlers;
+  foreground: boolean;
   gone: boolean;
   turn: number;
   heard: number;
@@ -35,8 +36,11 @@ vi.mock('../client-frame/host', () => ({
   CodeFrame: class {
     frame: FakeFrame;
     constructor(_client: unknown, modules: FrameModules, handlers: FrameHandlers) {
-      this.frame = { modules, handlers, sent: [], gone: false, turn: 0, heard: 0 };
+      this.frame = { modules, handlers, sent: [], foreground: false, gone: false, turn: 0, heard: 0 };
       page.frames.push(this.frame);
+    }
+    setForeground(on: boolean) {
+      this.frame.foreground = on;
     }
     send(message: ToFrame) {
       this.frame.sent.push(message);
@@ -330,6 +334,25 @@ describe('telling its mod', () => {
 
 describe('its clock', () => {
   const ticks = () => sent('tick').length;
+  it('keeps a shared frame in the foreground only while at least one drawing’s clock runs', async () => {
+    await shows(live('left'), live('right'));
+    expect(frame().foreground).toBe(false);
+    await says({ type: 'timer', timer: 1, ms: 100 }, 0);
+    expect(frame().foreground).toBe(true);
+    await says({ type: 'timer', timer: 2, ms: 100 }, 1);
+    await says({ type: 'untimer', timer: 1 }, 0);
+    expect(frame().foreground).toBe(true);
+    attach(false);
+    await later();
+    expect(frame().foreground).toBe(false);
+    attach(true);
+    await later();
+    expect(frame().foreground).toBe(true);
+    await redraws(live('left'));
+    expect(frame().gone).toBe(false);
+    expect(frame().foreground).toBe(false);
+  });
+
   it('ticks in a session that runs, one tick at a time', async () => {
     await shows(live());
     await draws(text('0'));

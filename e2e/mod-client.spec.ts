@@ -204,4 +204,14 @@ test('one that throws and one that floods are ended the same way, each alone', a
   await expect(live(page, 'flooder').getByRole('note')).toHaveText('flooder’s live drawing stopped: it sent more than MAWS reads');
   const before = await beats(page);
   await expect.poll(() => beats(page)).toBeGreaterThan(before + 5);
+  // Only the counter has a clock. Even when both documents report visible, Chromium can background a
+  // CSS-hidden frame. Its relay needs a place in the viewport without painting a pixel or taking input.
+  const relays = await page.locator('iframe[data-code-frame]').evaluateAll((frames) => frames
+    .filter((frame) => frame.checkVisibility({ visibilityProperty: true }))
+    .map((frame) => {
+      const box = frame.getBoundingClientRect();
+      const inView = Math.min(box.right, innerWidth) > Math.max(box.left, 0) && Math.min(box.bottom, innerHeight) > Math.max(box.top, 0);
+      return { inView, transparent: !frame.checkVisibility({ opacityProperty: true }), inert: frame.hasAttribute('inert') };
+    }));
+  expect(relays).toEqual([{ inView: true, transparent: true, inert: true }]);
 });
