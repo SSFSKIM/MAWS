@@ -15,6 +15,7 @@ The hosted site (Fleet Web) becomes the one page the owner opens for questions, 
 - [x] (2026-12-31) Phase 2: questions whole. The closed questions' kind on the Mac, and on the site previous questions, recordings, the outline, the session's name, scaled pictures, drafts over a reload and the tab's count.
 - [x] (2026-12-31) The architectural review and the owner's two answers folded in: closed questions are a kind of their own, kept 14 days; a message's file goes when it is opened.
 - [x] (2026-12-31) Phase 3: a message's files. The records are a kind of their own, `message-file` (`src/shared/inbox-store/file.ts`), which a Mac that knows the act lists and an older one does not; the press stays `inbox`'s. The pull request holds its checks; a real Mac against a deployed site waits for the deploy section 5 names.
+- [x] (2027-01-01) Tried on the live site with a real Mac, both at `191b1ff1c9`. Seen to work: the board's line in a terminal on each Mac and a sheet's line on one, naming the site; a picture on a comment and a video on a Done, both delivered; a task's linked Markdown file; Dismiss of a task and of a question; a choice taken back; a draft over a reload; an answer delivered, then shown among the previous questions with its picture and text; an open question's video, played and sought; a message's Markdown file and picture, about four seconds each. Not tried there, and resting on the tests: the ten minutes after a lost link, the 14 days, a draft gone at a sign-out, a Mac that is away, and the refusals of acceptance 7.
 
 ## 1. The links [binding]
 
@@ -82,3 +83,8 @@ A build of the site from master waits for a hub deploy that goes first (the RW10
 - *What says older questions are on the Mac* is the numbers themselves: sminos skips none, so one missing below the newest is one the hub no longer keeps. The wire says nothing of it, and a Mac of an earlier build, which sends no closed questions, reads the same way.
 
 A page older than this phase reads every closed question at its start, since it knows no kind to read later. It draws none of them, and the site and the Macs move on their own times, so this lasts until the site is deployed.
+
+**On the live site** (2027-01-01). Two things outside this document stood in the way of its purpose.
+
+- *A browser the links open in must be signed in to the site.* The owner's phone was; the Mac's default browser was not, so a terminal's link opened the pairing screen there until the owner signed it in with a passkey.
+- *A question's video depends on the engine's build.* sminos takes one only on a build its probe was run on, and the engine had moved on to one it was not, so no session could ask with a video until sminos 1.166.11.
