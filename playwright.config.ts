@@ -7,6 +7,9 @@ import { finalBundleOption } from './e2e/support/final-bundle-reporter';
 // §3.6: on the Mac mini the runner has no LANG, so the test process wrote English while the app wrote the machine's
 // Korean; on a Korean MacBook both wrote Korean).
 process.env.LC_ALL = 'en_US.UTF-8';
+// The remote scenes read places, times and rows by the frame. On Linux a quiet window (src/main/window-show.ts) draws about
+// one frame a second, with or without a window manager, so there they run in front; on a Mac they stay quiet.
+if (process.platform === 'linux' && process.env.MAWS_REMOTE_E2E === '1') process.env.MAWS_E2E_FOREGROUND ??= '1';
 
 const FINAL_REPORTER = finalBundleReporter();
 
