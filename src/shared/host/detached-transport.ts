@@ -311,9 +311,12 @@ interface Served {
   replaced: boolean;
   recycled: (() => void) | null; // P5 O2 M3: a recycle's draining close, and what runs at its end
   // P5 O16 panel fix (scalpel-3#1): closed because the welcomed host never answered its status within the start budget;
-  // its close reports `held_lock` (`report`), or nothing for an adoption, which reports nothing
-  silent: { report: boolean; why: string } | null;
-  empty: { adoption: boolean } | null; // RW11 H5: found to hold nothing before it was reported, and asked to exit
+  // its close reports `held_lock` with this line, or nothing for an adoption nobody asked about (`unasked`)
+  silent: string | null;
+  empty: boolean; // RW11 H5: found to hold nothing before it was reported, and asked to exit
+  // an adoption's link, not reported yet, which nobody has asked for: where it comes to nothing, nothing is started or
+  // told. Once a launch joins it, its end is that launch's: a host that serves, or why there is none
+  unasked: boolean;
 }
 
 // P5 O1 M6: the hello main sends, protocol 3 (the wire's major) or protocol 2 (the window's form)
@@ -396,10 +399,15 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
   // RW11 H5: a process, that one alone.
   // P5 O2 M3: `adopt`: one connect to a live lock holder's socket, nothing started; answered once at the attempt's end.
   // Fix wave 3c: while a welcomed link is still admitted (`admitting`), a launch or an adoption joins that connect, never
-  // opening a second connection, which the host would read as another client replacing this one.
+  // opening a second connection, which the host would read as another client replacing this one. A launch that joins an
+  // adoption makes its end a launch's (`unasked`): it is never dropped with an adoption that came to nothing.
   function launch(replaceRefused: boolean | Proc = false, adopt: ((served: boolean) => void) | null = null): void {
     if (stopped || quitting) return adopt?.(false);
-    if (admitting) return void (adopt && admitting.push(adopt));
+    if (admitting) {
+      if (adopt) admitting.push(adopt);
+      else if (served) served.unasked = false;
+      return;
+    }
     cancelAttempt();
     adopting = adopt;
     const gen = generation;
@@ -797,13 +805,14 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
   // Fix wave 3c: until then the connect is not over: a launch or an adoption meanwhile joins it (`admitting`).
   // The panel fix (scalpel-3#1): only an answer admits the link. A probe that gets none within helloTimeoutMs, or an error,
   // is asked again every pidPollMs within the start budget; past it the host is unresponsive, as one that never answers a
-  // hello is: the link is closed and the host reported `held_lock` (an `adoption` reports nothing), never served ready.
+  // hello is: the link is closed and the host reported `held_lock` (an `adoption` nobody asked about reports nothing), never
+  // served ready.
   // RW11 H5: a `doubted` host is asked in the same place what lives in it, so nothing can start there between its answer
   // and its exit; without an answer it is served.
   function serve(socket: Socket, leftover: Buffer, proc: Proc, welcome: Welcomed, otherBuild: boolean, updatePending: boolean, adoption: boolean, doubted: boolean, then: (servedIt: boolean) => void): void {
     const port = new SocketPort(socket, leftover, { log: (line) => log(`socket: ${line}`), ptyFrames: welcome.peer.capabilities.includes(PTY_FRAMES_CAPABILITY) }); // P5 O2 M4: the welcome's capability gate, as the server's
     if (idleArmed && !(idleArmed.pid === proc.pid && idleArmed.procStart === proc.procStart)) idleArmed = null;
-    const connection: Served = { port, proc, exitAsked: idleArmed ? 'idle' : null, handovers: new Map(), replaced: false, recycled: null, silent: null, empty: null };
+    const connection: Served = { port, proc, exitAsked: idleArmed ? 'idle' : null, handovers: new Map(), replaced: false, recycled: null, silent: null, empty: false, unasked: adoption };
     served = connection;
     unserved = null;
     failures = 0;
@@ -842,6 +851,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
     const report = (draining?: ServedFacts['draining']) => {
       if (reported || served !== connection || stopped) return;
       reported = true;
+      connection.unasked = false;
       const held = early ?? [];
       early = null;
       events.connected(
@@ -869,7 +879,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
         if (served !== connection || stopped) return;
         if (live !== 0) return report();
         log(`supervisor pid ${proc.pid} runs build ${peer.build} with nothing live, asked itself; replacing it`);
-        connection.empty = { adoption };
+        connection.empty = true;
         askExit(connection, 'now');
         port.close({ drain: true });
       });
@@ -888,7 +898,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       if (!live()) return;
       const why = `supervisor pid ${proc.pid} welcomed this app but did not answer its status within ${timing.startTimeoutMs / 1000} s (${probe.failed}); not serving it`;
       log(why);
-      connection.silent = { report: !adoption, why };
+      connection.silent = why;
       port.close();
     });
   }
@@ -967,9 +977,9 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
     // P5 O16 panel fix (scalpel-3#1): never reported, so nothing is disconnected; unresponsive, as a silent lock holder is
     if (connection.empty) {
       awaitDeath = connection.proc;
-      return connection.empty.adoption ? undefined : launch(); // an adoption starts nothing
+      return connection.unasked ? undefined : launch(); // an adoption starts nothing
     }
-    if (connection.silent) return connection.silent.report ? failed('held_lock', connection.silent.why) : undefined;
+    if (connection.silent !== null) return connection.unasked ? undefined : failed('held_lock', connection.silent);
     // P5 O2 M3: a recycle's drain has ended: a fresh attempt at once, with nothing reported. P5 O2 M5: unless the host
     // was asked to exit now (a stop-all, `exit now`): its close stays deliberate, so an on-demand host parks
     if (connection.recycled) {
@@ -988,6 +998,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       log(`another client replaced this app at supervisor pid ${connection.proc.pid}`);
       return events.lost('replaced');
     }
+    if (connection.unasked) return; // it died, or its link did, while it was asked: nobody waits for it, so nothing is started
     if (connection.exitAsked === 'now') {
       awaitDeath = connection.proc;
       return events.lost('deliberate');
@@ -1149,7 +1160,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       after(timing.startTimeoutMs, () => {
         if (served !== connection) return;
         log(`supervisor pid ${connection.proc.pid} was asked to exit and is still there; closing its connection`);
-        connection.silent = { report: true, why: `the supervisor (pid ${connection.proc.pid}) was asked to exit and is still running` };
+        connection.silent = `the supervisor (pid ${connection.proc.pid}) was asked to exit and is still running`;
         connection.port.close({ drain: true });
       });
       return true;

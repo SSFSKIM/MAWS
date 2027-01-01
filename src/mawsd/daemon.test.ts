@@ -493,6 +493,22 @@ describe('the interceptions', () => {
     await until(() => engine.named('host.exitWhenIdle').some((input) => JSON.stringify(input) === JSON.stringify({ armed: false })), 3_000, 'the disarm');
   });
 
+  it('the engine host that comes up for an app’s hello is not asked to exit for the idle time before it', async () => {
+    const leaves = (self: FakeSupervisor) => void self.die();
+    scene.engineSpawn = { onExitIdle: leaves };
+    const daemon = await scene.start({ kind: 'unit' }); // a private one leaves with its last client
+    const app = await scene.app();
+    await app.request('host.configure', { idleExitMs: 400 });
+    app.leave();
+    await until(() => daemon.hosts.parked('engine-host'), 3_000, 'the park');
+    await sleep(500); // past the idle time again
+    const back = await scene.app();
+    expect(back.welcomed()).toBe(true);
+    await back.request('engine.ping');
+    expect(scene.engines.map(({ supervisor }) => supervisor.exits)).toEqual([['idle'], []]); // and no third one
+    expect(back.closed).toBe(false);
+  });
+
   it('a refuse replaced from the upstream (an embedded app took the engine host) ends mawsd with exit 0', async () => {
     await scene.start();
     const app = await scene.app();

@@ -208,7 +208,7 @@ export interface HostSupervisor {
   // Resolves once the fresh connection is welcomed (or the host crashed, or the supervisor stopped); `drained` runs when
   // the old connection's draining close has ended (or the socket port's grace ran out), before the reconnect.
   recycle(owner: HostOwner, events?: { drained?(): void }): Promise<void>;
-  wake(owner: HostOwner): void; // a parked host launches
+  wake(owner: HostOwner): void; // a parked host launches; one whose exit is still looked at starts again after it
   adopt(owner: HostOwner): Promise<boolean>; // a parked host: one connect, no spawn; false leaves it parked
   parked(owner: HostOwner): boolean;
   refusal(owner: HostOwner): ServerRefuse | null; // while `incompatible`: the refusal's whole line, for a relay to reflect
@@ -361,6 +361,7 @@ interface Host {
   link: HostLink | null; // P5 O5 M5: the served detached link, until it detaches
   // P5 O2 M3 start
   parked: boolean; // an on-demand host with no launch under way
+  wanted: boolean; // woken while it was neither parked nor served (an app's hello waits on it): its next exit doesn't rest it
   readyAsked: boolean; // an external host's sayReady with no connection to say it on yet
   raw: Set<(message: { name: string; payload: unknown }) => void>;
   settled: Set<() => void>; // recycles waiting for the host's next ready or crashed
@@ -448,6 +449,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
       welcome: null, // P5 O2 M5
       link: null, // P5 O5 M5
       parked: false, // P5 O2 M3
+      wanted: false,
       readyAsked: false,
       raw: new Set(),
       settled: new Set(),
@@ -503,6 +505,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     host.state = { ...next, revision: host.state.revision + 1 };
     if (next.state === 'crashed') failHeld(host, 'is crashed'); // E10: a held request fails only on crashed or stop()
     if (next.state === 'crashed') renewed(host); // RW11 H5
+    if (next.state === 'crashed') host.wanted = false; // told so, as a held request is
     for (const listener of host.listeners) listener(host.state);
     if (next.state === 'ready' || next.state === 'crashed') settle(host); // P5 O2 M3: a recycle's end
   }
@@ -511,6 +514,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
   function park(host: Host, parked: boolean): void {
     if (host.parked === parked) return;
     host.parked = parked;
+    if (parked) host.wanted = false;
     if (parked) renewed(host); // RW11 H5
     options.onParked?.(host.owner, parked);
   }
@@ -803,7 +807,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     // P5 O2 M3: a deliberate exit parks an on-demand host, unless a request is already held for it
     const deliberate = () => {
       ptysGone(host); // RW11 H5: a pty host asked to exit with shells in it (`renew`) tells each one's end before it goes; one it didn't get to is told here
-      if (host.spec.onDemand && !holdsAny(host)) {
+      if (host.spec.onDemand && !holdsAny(host) && !host.wanted) {
         park(host, true);
         settle(host); // P5 O2 M5: a recycle of a host asked to exit ends here
         return;
@@ -814,6 +818,7 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
       connected(link: HostLink, welcome, facts) {
         if (stopped) return link.close();
         park(host, false); // P5 O2 M3: an adoption, or a launch, reached it
+        host.wanted = false;
         const of = startedAtKey(welcome.pid, welcome.startedAt);
         if (host.ptysOf !== of) ptysGone(host); // RW11 H5: those of one that was let go of, whose end nobody saw
         host.ptysOf = of;
@@ -1543,7 +1548,9 @@ export function createHostSupervisor(options: HostSupervisorOptions): HostSuperv
     },
     wake(owner) {
       const host = hostOf(owner);
-      if (host.parked && !stopped && !host.quitting) launch(host);
+      if (stopped || host.quitting) return;
+      if (host.parked) launch(host);
+      else if (!host.port && host.state.state !== 'crashed') host.wanted = true;
     },
     async adopt(owner) {
       const host = hostOf(owner);

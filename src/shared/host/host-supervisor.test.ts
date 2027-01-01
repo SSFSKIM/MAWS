@@ -302,6 +302,156 @@ describe('an on-demand host', () => {
     expect(supervisor.snapshot('engine-host')).toMatchObject({ state: 'ready', pid: fake.pid });
     expect(spawn).not.toHaveBeenCalled();
   });
+
+  // RW11 H5: an adoption starts nothing by itself. What is asked while its host is still being asked about (an app's hello,
+  // a request) wants a host all the same: it ends at one that works, or is told why there is none, whatever the adoption
+  // comes to.
+  describe('wanted while its adoption is still asking', () => {
+    const COUNTS = 'test.countsAll';
+    const adopting = async (fake: Partial<FakeSupervisorOptions> = {}, more: Partial<DetachedTransportOptions> = {}) => {
+      const asked: ((live: number | null) => void)[] = [];
+      const counted = { capability: COUNTS, live: () => new Promise<number | null>((resolve) => void asked.push(resolve)) };
+      const old = await startFake({ buildId: 'older-build', capabilities: [], ...fake });
+      const supervisor = makeSupervisor({ 'engine-host': { onDemand: true, detached: detachedOptions({ counted, ...more }) } });
+      await supervisor.start();
+      const adopted = supervisor.adopt('engine-host');
+      return { old, supervisor, adopted, asked };
+    };
+
+    it.each([
+      ['a hello, then two requests', true],
+      ['two requests', false],
+    ])('an older one found empty is replaced by one successor, which serves %s', async (_, hello) => {
+      const { old, supervisor, asked } = await adopting();
+      await until(() => asked.length === 1);
+      if (hello) supervisor.wake('engine-host');
+      const both = [ping(supervisor), ping(supervisor)];
+      await sleep(30);
+      asked[0]!(0);
+      for (const answer of await Promise.all(both)) expect(answer).toMatchObject({ ok: true, value: { pid: candidates[0]?.pid } });
+      expect(old.exits).toEqual(['now']);
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(supervisor.snapshot('engine-host')).toMatchObject({ state: 'ready', restarts: 0 });
+    });
+
+    it('a hello that comes while the empty one is already on its way out gets the successor too', async () => {
+      const { old, supervisor, asked } = await adopting({ onExitNow: () => {} }); // told to exit; its end comes later
+      await until(() => asked.length === 1);
+      asked[0]!(0);
+      await until(() => old.exits.length === 1);
+      supervisor.wake('engine-host');
+      await sleep(60);
+      expect(spawn).not.toHaveBeenCalled(); // never two at once
+      await old.die();
+      await until(() => supervisor.snapshot('engine-host').state === 'ready');
+      expect(supervisor.snapshot('engine-host').pid).toBe(candidates[0]!.pid);
+    });
+
+    it('an older one found empty with nothing wanted starts no successor', async () => {
+      const { old, supervisor, adopted, asked } = await adopting();
+      await until(() => asked.length === 1);
+      asked[0]!(0);
+      await expect(adopted).resolves.toBe(false);
+      await sleep(100);
+      expect(old.exits).toEqual(['now']);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(supervisor.parked('engine-host')).toBe(true);
+      expect(await ping(supervisor)).toMatchObject({ ok: true, value: { pid: candidates[0]?.pid } });
+    });
+
+    it.each([
+      ['in which a terminal lives', 1],
+      ['which doesn’t say', null],
+    ])('an older one %s serves it, and is never asked to exit', async (_, live) => {
+      const { old, supervisor, asked } = await adopting();
+      await until(() => asked.length === 1);
+      supervisor.wake('engine-host');
+      const pinged = ping(supervisor);
+      asked[0]!(live);
+      await expect(pinged).resolves.toMatchObject({ ok: true, value: { pid: old.pid } });
+      await sleep(50);
+      expect(old.exits).not.toContain('now');
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it('one that dies meanwhile is followed by a successor', async () => {
+      const { old, supervisor, asked } = await adopting();
+      await until(() => asked.length === 1);
+      const pinged = ping(supervisor);
+      await old.die({ keepLock: true });
+      expect(await pinged).toMatchObject({ ok: true, value: { pid: candidates[0]?.pid } });
+      expect(spawn).toHaveBeenCalledOnce();
+    });
+
+    it('one that dies meanwhile with nothing wanted is followed by none, until something is', async () => {
+      const { old, supervisor, adopted, asked } = await adopting();
+      await until(() => asked.length === 1);
+      await old.die({ keepLock: true });
+      await expect(adopted).resolves.toBe(false);
+      await sleep(100);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(supervisor.parked('engine-host')).toBe(true);
+      expect(await ping(supervisor)).toMatchObject({ ok: true, value: { pid: candidates[0]?.pid } });
+    });
+
+    it('one that never says how it stands is told as unreachable, and asked again', async () => {
+      let answers = false;
+      const old: FakeSupervisor = await startFake({ register: (on) => on('host.supervisorStatus', () => (answers ? Promise.resolve(old.status() as never) : new Promise(() => {}))) });
+      const supervisor = makeSupervisor({ 'engine-host': { onDemand: true, detached: detachedOptions({ timing: { ...TIMING, startTimeoutMs: 400 } }) } });
+      await supervisor.start();
+      const adopted = supervisor.adopt('engine-host');
+      await until(() => old.connections.length === 1);
+      await sleep(30);
+      await expect(ping(supervisor)).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
+      await expect(adopted).resolves.toBe(false);
+      expect(supervisor.facts('engine-host').reason).toBe('held_lock');
+      answers = true;
+      await until(() => supervisor.snapshot('engine-host').state === 'ready');
+      expect(supervisor.snapshot('engine-host').pid).toBe(old.pid);
+      expect(old.exits).toEqual([]);
+    });
+
+    it.each([0, 1])('a service that ends while it asks leaves the host be; the next one settles it (%i live)', async (live) => {
+      const first = await adopting();
+      await until(() => first.asked.length === 1);
+      first.supervisor.wake('engine-host');
+      first.supervisor.stop();
+      first.asked[0]!(0);
+      await sleep(50);
+      expect(first.old.exits).toEqual([]);
+      const counted = { capability: COUNTS, live: async () => live };
+      const next = makeSupervisor({ 'engine-host': { onDemand: true, detached: detachedOptions({ counted }) } });
+      await next.start();
+      void next.adopt('engine-host');
+      const answer = await ping(next);
+      expect(answer).toMatchObject({ ok: true, value: { pid: live ? first.old.pid : candidates[0]!.pid } });
+      expect(first.old.exits.includes('now')).toBe(live === 0);
+    });
+  });
+
+  // the host is not parked yet, its exit still looked at: the wake was nobody's to hear
+  it('wanted while the exit it was asked for is still looked at starts again, and doesn’t rest', async () => {
+    const fake = await startFake({
+      onExitIdle: (self) => {
+        for (const socket of self.connections) socket.destroy();
+        setTimeout(() => void self.die(), 5 * TIMING.pidPollMs);
+      },
+    });
+    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } });
+    await supervisor.start();
+    await expect(supervisor.adopt('engine-host')).resolves.toBe(true);
+    supervisor.exitSupervisor('idle', 'engine-host');
+    await until(() => supervisor.snapshot('engine-host').state === 'restarting');
+    expect(supervisor.parked('engine-host')).toBe(false);
+    supervisor.wake('engine-host');
+    await until(() => supervisor.snapshot('engine-host').state === 'ready');
+    expect(supervisor.snapshot('engine-host').pid).not.toBe(fake.pid);
+    // heard once: the next exit rests
+    supervisor.exitSupervisor('now', 'engine-host');
+    await until(() => supervisor.parked('engine-host'));
+    await sleep(60);
+    expect(spawn).toHaveBeenCalledOnce();
+  });
 });
 
 // The panel's sweep#3: a command the daemon runs for main keeps its own completion budget across the host binding.
