@@ -20,7 +20,7 @@ mini=${RW_MINI:-mini}
 hub_port=47952    # on both Macs' 127.0.0.1; on the mini the next one too
 direct_port=47960 # the MacBook's tailnet address during direct exercises and throughout both recovery exercises
 limit=175         # worst-case occupied minutes, including setup and teardown
-release=191b1ff1c941dda6f6af10fd6c36cf6fb54a9795
+release=58c22de870089966840d58b0cf8cfd27e3575bac
 need_gb=12
 sminos_pin=90410d2b7083d90aedfec1728ff3a14707cf1320 # doperpowers, whose test producer runs the terminal sessions
 # One the firewall already lets in, so that no question and no new firewall entry comes of it
@@ -105,7 +105,7 @@ plan() {
   cat <<TEXT
 RW12, one overnight check between two Macs. Nothing is started, changed or opened by this plan.
 
-Build        Staging 22 (${release:0:10}), instruments $head. Built once, copied to the mini, compared by digest.
+Build        Staging 23 (${release:0:10}), instruments $head. Built once, copied to the mini, compared by digest.
 On the mini  the app, its window and a test hub, as a job of the mini's queue, alone on the machine for at most $limit min.
 On this Mac  the sessions' host: a private daemon with replayed sessions. No window, no model, no real session.
 Full night   About 2½ hours plus queue and copy. Five RW8 journeys × two producers × two routes, twice each;
@@ -119,7 +119,7 @@ Files        ~/.local/share/rw-two-macs/<id> on both Macs, and /tmp directories 
 This Mac
 TEXT
   want "a clean checkout" is_clean
-  want "Staging 22 build and digest (nice -n 15 scripts/rw-two-macs-build.sh)" is_release
+  want "Staging 23 build and digest (nice -n 15 scripts/rw-two-macs-build.sh)" is_release
   want "its packages (pnpm install --frozen-lockfile)" test -x "$here/node_modules/.bin/playwright"
   want "their Electron and terminal helper (pnpm run postinstall)" has_programs "$here"
   want "Python 3.12" /Library/Frameworks/Python.framework/Versions/3.12/bin/python3 -I -S -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'

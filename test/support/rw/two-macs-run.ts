@@ -128,7 +128,7 @@ async function main() {
   const recovery = night.some(n => n.key.startsWith('night/recovery:')) ? changesByDirection(night) : [];
   writeFileSync(join(path, 'report.json'), JSON.stringify({ ...result, build, recovery, complete, rehearsal: !!rehearsal, night }, null, 2), { mode: 0o600 });
   console.log([
-    '# RW12 · Staging 22 (191b1ff1c9) · ' + (rehearsal ? 'rehearsal only — not two-Mac timings' : 'mini to MacBook'),
+    '# RW12 · Staging 23 (58c22de870) · ' + (rehearsal ? 'rehearsal only — not two-Mac timings' : 'mini to MacBook'),
     ...(build ? [`Product ${build.release} · instruments ${build.instruments} · producer ${build.producer} · output SHA-256 ${build.output}`] : []),
     complete ? 'All selected exercises recorded.' : 'INCOMPLETE — see missing, failed or interrupted exercises below.',
     'Private test hub, scripted engine. A is a terminal session, B an app session. Load-invalid timings are observations only.',

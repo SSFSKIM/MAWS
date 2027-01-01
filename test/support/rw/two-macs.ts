@@ -11,7 +11,7 @@ import { roster, smallRoster, smallSchedule, type Cell } from './scenarios.ts';
 export const runFile = z.strictObject({
   collection: z.string().regex(/^[a-f0-9]{32}$/),
   build: z.strictObject({
-    release: z.literal('191b1ff1c941dda6f6af10fd6c36cf6fb54a9795'),
+    release: z.literal('58c22de870089966840d58b0cf8cfd27e3575bac'),
     output: z.string().regex(/^[0-9a-f]{64}$/), instruments: z.string().regex(/^[0-9a-f]{40}$/),
     producer: z.string().regex(/^[0-9a-f]{40}$/),
   }).optional(),

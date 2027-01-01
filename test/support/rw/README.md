@@ -95,7 +95,7 @@ hold and the frames don't: the window draws about once a second there.
 
 **The owner starts the night, once, on the MacBook.** From a clean instrument checkout, prepare with
 `pnpm install --frozen-lockfile` and `nice -n 15 scripts/rw-two-macs-build.sh`. The latter uses a short-lived
-worktree for Staging 22 (`191b1ff1c941dda6f6af10fd6c36cf6fb54a9795`); the instruments may be newer.
+worktree for Staging 23 (`58c22de870089966840d58b0cf8cfd27e3575bac`); the instruments may be newer.
 `scripts/rw-two-macs.sh plan` is read-only. It checks that the plain output still has the digest that build wrote.
 
 At midnight KST, with both machines on:
