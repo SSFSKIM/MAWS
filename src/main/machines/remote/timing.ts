@@ -68,6 +68,8 @@ export interface RemoteTiming {
 
 /** How many subscriptions the endpoint allows one channel (its `MAX_SUBS`); one more is `ended('busy')` without a round trip. */
 export const MAX_SUBS = 64;
+/** A channel that ends for a better one is followed by it at once: not a loss. */
+export const SWAP_MS = 100;
 
 export const REMOTE_TIMING: RemoteTiming = {
   DIRECT_DIAL_MS: 1000,

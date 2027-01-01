@@ -140,7 +140,9 @@ export function createSendToRun(deps: SendToRunDeps): SendToRun {
     }
     const failure = answer?.ok && !answer.value.ok && answer.value.why ? { why: answer.value.why, maybeSent: answer.value.maybeSent, message: answer.value.message } : null;
     const base = sendFailure(failure?.why ?? 'failed', target);
-    const refusal = answer && !answer.ok && elsewhere !== null ? remoteRefusalWords(answer.error, elsewhere, deps.machine) : null; // P5 O7 M5c
+    // nothing of it went: main says so, and why
+    const unsent = answer && !answer.ok && ['offline', 'not-sent'].includes(String((answer.error.issues as { refusal?: unknown } | undefined)?.refusal));
+    const refusal = answer && !answer.ok && elsewhere !== null ? (unsent ? answer.error.message : remoteRefusalWords(answer.error, elsewhere, deps.machine)) : null; // P5 O7 M5c
     const words = refusal ?? `${base}${failure?.message ? `: ${failure.message}` : base.endsWith('.') ? '' : '.'}${failure?.maybeSent ? ` ${MAYBE_SENT(target)}` : ''}`;
     // P4-B5 review: the sheet closed while main would not call the send back: what became of it is said, not dropped
     if (closed) {

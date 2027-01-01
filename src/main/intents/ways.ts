@@ -22,7 +22,8 @@ import { isUndelivered, TERMINAL_WAKING_SEND, WAKING_SEND, wakingWords } from '@
 import type { MainContext } from '../ipc/router';
 import type { ActHandle } from '../machines/remote/acts';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
-import { SWAP_MS, type ActRecord, type Attempt, type IntentBook, type Reach, type Way } from './book';
+import type { ActRecord, Attempt, IntentBook, Reach, Way } from './book';
+import { SWAP_MS } from '../machines/remote/timing';
 import { fateOf, fateOfDelivery, fateOfError, mayHaveRunHere, type Fate } from './fates';
 import { isPlain, type KeptOp } from './store';
 import { fateOfWaited, WAITED_SEND } from './waits';

@@ -357,6 +357,12 @@ export interface RemoteLaneB {
 /** A held lane's record, as Peers reads it. */
 export type RemoteLaneBRecord = { machine: MachineRef; appSessionId: string; engineSessionId: string | null; continuedFrom: readonly string[] };
 
+/**
+ * The machine's acts that may go when it was away for long (`ActRequest.late`): a draft is saved as it is typed, by no
+ * press, and names the revision it replaces; a cancel takes back what it names, and nothing else, whenever it comes.
+ */
+const LATE_ACTS: ReadonlySet<CommandName> = new Set<CommandName>(['session.drafts.set', 'session.terminalDraft.set', 'scm.remote.cancel', 'connectors.signInCancel']);
+const AWAY_MEANWHILE = (machine: string) => `${machine} was away meanwhile. Try again`;
 /** The engine-host acts §L offers for lane B, each sealed for the session's live launch. */
 export const ENGINE_HOST_ACTS: ReadonlySet<CommandName> = new Set<CommandName>([
   'session.send', 'session.steer', 'session.interrupt', 'session.answer',
@@ -1038,6 +1044,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       args: fields,
       executor: 'machine',
       sendBy: options.sendBy ?? deadline,
+      ...(LATE_ACTS.has(name) && { late: true as const }),
       ...(options.oneChannel === true ? { oneChannel: true as const } : {}),
       ...(options.atOnce === true ? { atOnce: true as const } : {}),
       ...(STEPPED_UP.has(name) ? { stepUp: 'required' as const } : {}),
@@ -1229,6 +1236,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
 
   /** RW10 G2: a window starts a session there (Load now, a chip, an edit's resend): only on what it was pressed on. */
   async function acquire(link: RemoteLink, fields: Fields, view: Shown | undefined, deadline: number): Promise<CommandResult<CommandName>> {
+    const pressedAt = now();
+    const answer = await acquired(link, fields, view, deadline);
+    // what the window does next, a chip's change or an edit's resend, was pressed then too
+    return answer.ok && link.stoodSince?.(pressedAt) === false ? failure('host_unavailable', AWAY_MEANWHILE(link.name), { refusal: 'offline' }) : answer;
+  }
+  async function acquired(link: RemoteLink, fields: Fields, view: Shown | undefined, deadline: number): Promise<CommandResult<CommandName>> {
     const name = 'session.acquire' as const;
     if (view === undefined || view.conversation === null) return failure('internal', notPressedWords(name, NOT_OPEN), { refusal: 'not-open' });
     if (view.launch !== null) {
@@ -1261,6 +1274,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   async function engineActOn(link: RemoteLink, lane: Lane | null, name: CommandName, asked: Fields, deadline: number, by: ActedBy, held: (() => boolean) | null): Promise<CommandResult<CommandName>> {
     const app = lane?.session.state.app ?? String(asked.appSessionId);
     const { pending, attempt } = by;
+    const askedAt = now();
     if (!lane && name !== 'session.answer') return failure('internal', `${name}: ${NOT_OPEN}`, { refusal: 'not-open' });
     const pressed = held !== null;
     // the Peers rule is judged here alone and never crosses to the machine; a Stop's binding (RW1) is judged
@@ -1397,8 +1411,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       if (attempt !== undefined && !attempt.open()) return takenBack(name, link.name); // Cancel, or its time ran out while it waited
       if (held !== null && !held()) return outcomeAsResult(name, link.name, { state: 'refused', reason: 'offline' });
       const kept = pressed && (answering || name === 'session.interrupt') ? deps.record?.(name, link.machine, app, answering ? { request: String(fields.requestId), appearance: String(fields.presentedEventId) } : null, by.client ?? null) : undefined;
-      const pressedAt = attempt?.pressedAt ?? by.pressedAt;
-      const handle = link.act({ action: name, session: app, context: { lane: 'B', ...context }, args, executor: MACHINE_ACTS.has(name) ? 'machine' : 'engine-host', sendBy: pressed && needs !== COMPOSER_ACTS_CAPABILITY ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
+      const pressedAt = attempt?.pressedAt ?? by.pressedAt ?? (now() > askedAt ? askedAt : undefined); // what it waited for here isn't given back
+      // a message's record holds it to its time itself, and gives its files the time they move (../intents/book.ts)
+      const handle = link.act({ action: name, session: app, ...(attempt !== undefined && { late: true as const }), context: { lane: 'B', ...context }, args, executor: MACHINE_ACTS.has(name) ? 'machine' : 'engine-host', sendBy: pressed && needs !== COMPOSER_ACTS_CAPABILITY ? Math.min(deadline, now() + PRESSED_WAITS_MS) : deadline, ...(pressed && { atOnce: true as const }), ...(pressedAt !== undefined && { pressedAt }), ...(attempt?.hooks(name) ?? kept?.hooks), ...(requestDigest !== undefined && { requestDigest }), ...(requires ? { requires: 'rl2.upload-blocks' } : needs !== undefined ? { requires: needs } : {}) });
       attempt?.made(handle);
       if (kept !== undefined) void handle.outcome.then((outcome) => kept.ended(outcome, link.name));
       const accepted = acceptance(handle);

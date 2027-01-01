@@ -160,6 +160,46 @@ describe('acts', () => {
     expect(l.link.acts).toHaveLength(1);
   });
 
+  // The owner's rule: nothing pressed goes by itself once its machine was away for 5 s. The link's table keeps it for every
+  // act that isn't said to be `late`, so what a person presses never says it
+  it('says of a draft and a cancel alone that they may go late, and of what it waited for, when that was pressed', async () => {
+    const l = lab();
+    await live(l);
+    l.link.peers.push('rl2.project-acts', 'rl2.session-acts');
+    l.link.onAct = (act) => act.settle({ state: 'refused', reason: 'offline' });
+    const late = async (name: string, input: unknown) => [name, (await l.cmd(name, input), l.link.acts.at(-1)!.request.action), l.link.acts.at(-1)!.request.late ?? false];
+    for (const [name, input, is] of [
+      ['session.setModel', { appSessionId: APP, model: 'opus' }, false],
+      ['session.queue.edit', { appSessionId: APP, queueId: 'q1', content: 'go' }, false],
+      ['session.queue.setPaused', { appSessionId: APP, paused: false }, false],
+      ['scm.commit', { appSessionId: APP, message: 'm', noVerify: false }, false],
+      ['scm.push', { appSessionId: APP, token: '11111111-1111-4111-8111-111111111111' }, false],
+      ['scm.remote.cancel', { appSessionId: APP, token: '11111111-1111-4111-8111-111111111111' }, true],
+      ['session.drafts.set', { appSessionId: APP, draft: null, replaces: null }, true],
+    ] as const) expect(await late(name, input)).toEqual([name, name, is]);
+    expect(await l.cmd('session.setModel', { appSessionId: APP, model: 'opus' })).toMatchObject({ ok: false, error: { message: 'Not changed: mini doesn’t answer' } });
+  });
+
+  it('goes on with nothing after a start whose machine was away for too long meanwhile, and counts a change from its press', async () => {
+    const l = lab();
+    const sub = await live(l);
+    sub.sink.ended('unavailable');
+    l.link.peers.push(WAKES);
+    const start = l.cmd('session.acquire', { appSessionId: APP, reason: 'chip' }, MINI, { launch: null, conversation: `eng-${APP}` });
+    await vi.advanceTimersByTimeAsync(20_000);
+    (l.link as { stoodSince?: unknown }).stoodSince = () => false;
+    l.link.acts.at(-1)!.settle({ state: 'done', result: { status: 'ready', appSessionId: APP, launched: true, joined: false } });
+    expect(await start).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'mini was away meanwhile. Try again', issues: { refusal: 'offline' } } });
+
+    const pressedAt = Date.now();
+    l.link.onAct = (act) => void (act.request.action === 'session.acquire' ? setTimeout(() => act.settle({ state: 'done', result: { status: 'ready', appSessionId: APP, launched: true, joined: false } }), 20_000) : act.settle({ state: 'refused', reason: 'offline' }));
+    const changing = l.cmd('session.setModel', { appSessionId: APP, model: 'opus' }, MINI, { launch: null, conversation: `eng-${APP}` });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await live(l, APP, 'L2');
+    expect(await changing).toMatchObject({ ok: false });
+    expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'session.setModel', pressedAt });
+  });
+
   // board 951 (perf-under-load M14's confirming review): the keystroke's speculative acquisition goes only to a machine
   // whose handshake lists `rl2.speculative-acquire`; an older endpoint would refuse the field as malformed, so it is
   // refused here, unsent, and Send's own acquisition goes as before

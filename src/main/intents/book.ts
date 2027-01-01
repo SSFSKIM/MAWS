@@ -23,6 +23,7 @@ import { BACK_WORDS, CLEARED_WORDS, GRACE_MS, LATE_WORDS, MOVED_WORDS, NO_LONGER
 import { isAddress, machineOf } from '@shared/machine/address';
 import { plainWaitedText, WAITS_MS, type Waited } from '@shared/sessions/waited';
 import type { ActHandle, ActProgress, ActRequest } from '../machines/remote/acts';
+import { SWAP_MS } from '../machines/remote/timing';
 import type { Departures, Mark } from '../machines/departures';
 import type { Fate } from './fates';
 import { isPlain, type IntentStore, type KeptAttempt, type KeptIntent, type KeptOp, type KeptWait } from './store';
@@ -47,9 +48,6 @@ export interface Attempt {
   /** On this Mac: writes the attempt down; false if the message was taken back meanwhile, else it goes in this very step. */
   out(attempt: KeptAttempt): Promise<boolean>;
 }
-
-/** A channel that ends for a better one is followed by it at once: not a loss. */
-export const SWAP_MS = 100;
 
 /** Whether the machine can be reached now, and each change of that. */
 export interface Reach {

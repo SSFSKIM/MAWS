@@ -54,13 +54,24 @@ export const REMOTE_GAPS: Readonly<Partial<Record<ControlKey, string>>> = {
   reopen: 'not offered for a session on another machine',
 };
 
+/** What didn't happen where nothing of an act went, of those that have no words of their own (ACT_WORDS). */
+const DONE: Readonly<Partial<Record<CommandName, string>>> = {
+  'delivery.send': 'sent', 'session.spawn': 'started', 'session.acquire': 'started', 'pty.spawn': 'started', 'pty.spawnIn': 'started',
+  'session.setModel': 'changed', 'session.setEffort': 'changed', 'session.setThinking': 'changed', 'session.setPermissionMode': 'changed', 'session.mcpToggle': 'changed',
+  'session.queue.edit': 'changed', 'session.queue.setPaused': 'changed', 'session.queue.remove': 'removed', 'session.stopTask': 'stopped', 'session.rewind': 'rewound', 'session.rewindFiles': 'rewound',
+  'scm.commit': 'committed', 'scm.push': 'pushed', 'scm.discard': 'discarded', 'scm.stage': 'staged', 'scm.unstage': 'unstaged', 'scm.pr.create': 'created',
+  'artifacts.update': 'changed', 'artifacts.delete': 'deleted', 'artifacts.create': 'created', 'artifacts.duplicate': 'duplicated', 'artifacts.saveVersion': 'saved', 'artifacts.restore': 'restored',
+};
+
 /**
  * The UX wave (U9, UC-7.5; Interfaces §3): a refusal of `name` by machine `machine` (or by the link, or by this device
  * before a send), in the router's IPC codes as `refusalError` maps them. A command with words (ACT_WORDS) says UC-7.5's
  * sentence, the code in `issues.refusal`, so a control shows `error.message` as it is; any other keeps today's sentence.
  */
 export function refusalResult(name: CommandName, machine: string, code: string): CommandResult<CommandName> {
-  const today = code === 'offline' ? failure('host_unavailable', `Not sent: ${silentWords(machine)}`) : code === 'not-sent' ? failure('host_unavailable', `Not sent: ${machine} never received it`) : refusalError(name, machine, { code });
+  const not = `Not ${DONE[name] ?? 'sent'}`;
+  const away = DONE[name] === undefined ? undefined : { refusal: code };
+  const today = code === 'offline' ? failure('host_unavailable', `${not}: ${silentWords(machine)}`, away) : code === 'not-sent' ? failure('host_unavailable', `${not}: ${machine} never received it`, away) : refusalError(name, machine, { code });
   if (name === 'session.answer') {
     if (code === 'not-offered') return failure('internal', `Not answered: update MAWS on ${machine} to verify this request`, { refusal: code });
     // Keep the reason for the adapter: a refusal after acknowledgement can be an older engine host.

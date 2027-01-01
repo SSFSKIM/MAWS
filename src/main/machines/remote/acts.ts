@@ -2,10 +2,11 @@
 // entry per opId, from the action's building to its outcome. Main builds every action from typed fields and the session's
 // identity; a step-up goes only through the session's signer (RL §5.6).
 //
-// - Sent only within ACT_FRESH_MS of its creation (a step-up act's window runs from its signature, the
-//   time the person confirmed it), and never after the caller's own `sendBy` (P5 O7 M2: a send's pending budget, which a
-//   resume may have spent most of). One the link could not put on a channel in that window resolves `refused offline` and
-//   is never sent.
+// - Nothing a person pressed goes by itself once its machine was away past GRACE_MS of the press (the owner's rule): the
+//   act goes on a channel that came back by then, or that stood all along, else it resolves `refused offline` and is never
+//   sent. So for every act, unless its caller says that it may go `late`, and why. A confirmation is a press of its own.
+// - Sent only within ACT_FRESH_MS of its creation or its confirmation in any case (its machine takes none older), and
+//   never after the caller's own `sendBy` (P5 O7 M2: a send's pending budget, which a resume may have spent most of).
 // - An act is *ambiguous* once a transmission of it may have reached its executing side without its answer reaching the
 //   link: its channel was lost after it went and before a terminal answer, or ACK_TIMEOUT_MS passed. The endpoint checks
 //   freshness, grade and lane B's context before the executor's ledger, and a closed ledger refuses before it looks the
@@ -66,7 +67,8 @@ import { TERMINAL_MEDIA_CAPABILITY } from '@shared/ipc/schema/lane-a';
 import { ADD_DIRECTORY_CAPABILITY, COMPOSER_ACTS_CAPABILITY, FOLDER_STARTS_CAPABILITY, RUN_ACTS_CAPABILITY, SAVE_PARTS_CAPABILITY, SHEET_PICTURES_CAPABILITY, SIDE_THREADS_CAPABILITY, WORKTREE_FORK_CAPABILITY, DELETE_CONVERSATION_CAPABILITY, REMOVE_WORKTREE_CAPABILITY } from '@shared/ipc/remote-unavailable'; // RW9 F6, RW10 G10
 import { WAITED_SENDS_CAPABILITY } from '@shared/sessions/waited';
 import { PRESSED_WAKES_CAPABILITY, TERMINAL_WAKES_CAPABILITY, TERMINAL_WAKING_SEND } from '@shared/sessions/waking';
-import type { RemoteTiming } from './timing';
+import { GRACE_MS } from '@shared/intent/words';
+import { SWAP_MS, type RemoteTiming } from './timing';
 
 export interface ActRequest {
   /** An offered name: a registry command, 'sminos.<rpc>', 'endpoint.grant' | 'endpoint.state', O8's 'record.*'. */
@@ -85,6 +87,11 @@ export interface ActRequest {
   sendBy?: number;
   /** RW6: epoch ms of the person's press, where the act was made later (it waited its turn); absent: as the act is made. */
   pressedAt?: number;
+  /**
+   * It may still go when its machine was away for longer than GRACE_MS: nobody pressed it, or it is as good then as now,
+   * or its maker holds it to its time itself. Each caller says which.
+   */
+  late?: true;
   /** P5 O7 M5a: a capability the peer must list for the act to go (an artifact write's `rl2.artifacts`); `not-offered` else. */
   requires?: string;
   /**
@@ -179,6 +186,8 @@ type Entry = {
   written: { opId: string; ledger: string | null } | null;
   /** When its send window began: its creation, or its signature. */
   windowFrom: number;
+  /** When its machine must be back for it to go by itself (the header's rule). */
+  backBy: number;
   /** The grace for a new operation, separate from a caller's hard deadline. */
   followBy: number;
   following: boolean;
@@ -278,6 +287,9 @@ export class ActTable {
   readonly #noted = new Map<string, string>();
   /** While `onCurrent` runs: what it has written so far. */
   #written: ActsWritten | null = null;
+  /** When the last absence of the machine ended, and when the one that stands began. */
+  #backAt = -Infinity;
+  #lostAt: number | null = null;
 
   constructor(deps: ActTableDeps) {
     this.#deps = deps;
@@ -354,7 +366,7 @@ export class ActTable {
     entry.mode = 'required';
     entry.action = action;
     entry.signed = true;
-    entry.windowFrom = signedAt;
+    this.#confirmed(entry, signedAt);
     if (ended !== null) this.#settle(entry, { state: 'refused', reason: ended });
     else if (this.#deps.signedIn() === null) this.#settle(entry, { state: 'refused', reason: 'offline' });
     else if (!this.#inWindow(entry)) this.#settle(entry, { state: 'refused', reason: 'stale' });
@@ -417,6 +429,7 @@ export class ActTable {
       writing: false,
       written: null,
       windowFrom: createdAt,
+      backBy: request.late === true ? Infinity : (request.pressedAt ?? createdAt) + GRACE_MS,
       followBy: (request.pressedAt ?? createdAt) + this.#deps.timing.FOLLOW_MS,
       following: false,
       sendBy: request.sendBy ?? null,
@@ -495,6 +508,7 @@ export class ActTable {
       writing: false,
       written: null,
       windowFrom: this.#deps.now(),
+      backBy: 0,
       followBy: 0,
       following: false,
       sendBy: null,
@@ -550,6 +564,9 @@ export class ActTable {
    * wrote, since the link writes the subscriptions after it and the wake's bound holds only while it is small.
    */
   onCurrent(): ActsWritten {
+    const now = this.#deps.now();
+    if (this.#lostAt === null || now - this.#lostAt > SWAP_MS) this.#backAt = now;
+    this.#lostAt = null;
     const written: ActsWritten = { messages: 0, bytes: 0 };
     this.#written = written;
     this.#toldHere.clear();
@@ -576,9 +593,10 @@ export class ActTable {
     return sent;
   }
 
-  /** A long sleep ends transfers even if the old channel lives on. An
+  /** A long sleep is an absence, and ends transfers, even if the old channel lives on. An
    * outstanding operation still needs its answer, never another copy. */
-  interruptTransfers(): void {
+  slept(): void {
+    this.#backAt = this.#deps.now();
     for (const entry of this.#entries.values()) {
       if (TRANSFER_PARTS.has(entry.action?.action)) entry.sendBy = 0;
     }
@@ -586,6 +604,7 @@ export class ActTable {
 
   /** The current channel was lost: every act a copy of which went out on it is ambiguous. */
   onLost(): void {
+    this.#lostAt = this.#deps.now();
     for (const entry of this.#entries.values()) {
       if (entry.settled) continue;
       entry.querying = false;
@@ -594,6 +613,7 @@ export class ActTable {
       if (entry.here && TRANSFER_PARTS.has(entry.action.action)) {
         entry.windowFrom = this.#deps.now();
         entry.followBy = entry.windowFrom + this.#deps.timing.FOLLOW_MS;
+        entry.backBy = entry.windowFrom + GRACE_MS;
       }
       entry.here = false;
       this.#clearTimers(entry);
@@ -776,8 +796,14 @@ export class ActTable {
     if (!fits(result.action)) return this.#settle(entry, { state: 'refused', reason: 'too-large' });
     entry.action = result.action;
     entry.signed = true;
-    entry.windowFrom = this.#deps.now();
+    this.#confirmed(entry, this.#deps.now());
     this.#trySend(entry);
+  }
+
+  /** The person confirmed it: its times run from here. */
+  #confirmed(entry: Entry, at: number): void {
+    entry.windowFrom = at;
+    if (entry.backBy < Infinity) entry.backBy = at + GRACE_MS;
   }
 
   /** An act with no copy out: sent now if a channel is current, else held for the rest of its window. */
@@ -834,8 +860,18 @@ export class ActTable {
     return this.#deps.now() < this.#windowEnd(entry);
   }
 
+  /** Whether the machine was never away past `backBy`, now included: a link that only changes its route isn't. */
+  stood(backBy: number): boolean {
+    return this.#deps.current() ? this.#backAt <= backBy : this.#deps.now() < this.#awayBy(backBy);
+  }
+
+  #awayBy(backBy: number): number {
+    return Math.max(backBy, (this.#lostAt ?? -Infinity) + SWAP_MS);
+  }
+
   #windowEnd(entry: Entry): number {
-    return Math.min(entry.windowFrom + this.#deps.timing.ACT_FRESH_MS, entry.sendBy ?? Infinity, entry.following ? entry.followBy : Infinity);
+    const back = this.#deps.current() ? (this.stood(entry.backBy) ? Infinity : -Infinity) : this.#awayBy(entry.backBy);
+    return Math.min(back, entry.windowFrom + this.#deps.timing.ACT_FRESH_MS, entry.sendBy ?? Infinity, entry.following ? entry.followBy : Infinity);
   }
 
   /** Whether the current channel's peer reads `entry`'s executor and lists what a copy of it, or a query of it, needs. */

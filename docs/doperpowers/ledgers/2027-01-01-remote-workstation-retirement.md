@@ -76,4 +76,4 @@ Before the first two go, the app must refuse a host that is too old in words, an
 4. Keep the refusal. Where a machine doesn't list an ability, the app says so; it doesn't try.
 5. Keep the test with an older peer, and turn it from "falls back" into "refuses, and says why".
 
-Already gone: the 60 s hold of a **message** with its Retry, and the old paired, baseline and peer test drivers.
+Already gone: the 60 s for which what a person pressed could wait and then go by itself, the Retry beside it, and the old paired, baseline and peer test drivers.

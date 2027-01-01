@@ -451,7 +451,7 @@ export function createGrants(deps: GrantsDeps): Grants {
     if (!brought.current()) return not({ kind: 'again', why: 'the org line moved since the machine answered' }, true);
     const link = deps.link(ref as MachineRef);
     if (link === null || link.state() !== 'up') return not(offline, true);
-    const handle = link.act({ action: 'endpoint.grant', args: { grant: signed }, stepUp: 'never' });
+    const handle = link.act({ action: 'endpoint.grant', args: { grant: signed }, stepUp: 'never', late: true }); // signed by the person, and brought until it is there or replaced
     return { sent: sentOf(await handle.outcome), op: handle.opId, ahead: true };
   }
 
