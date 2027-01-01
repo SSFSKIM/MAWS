@@ -1084,17 +1084,39 @@ describe('the checkout and the spawn (M4)', () => {
     expect(l.of('remote.upload')).toEqual([0, 1, 2, 3].map((sent) => ({ appSessionId: APP, file: 0, name: 'spec.pdf', sent, parts: 3 })));
   });
 
-  it.each([100, 4500])('joins a short reconnect before the first part without renewing its grace (%i ms left to wait)', async delay => {
+  it.each([[1000, 1100], [3000, 4000], [3000, 6000]])('an upload pressed %i ms into a loss inherits its remaining grace (return at %i ms)', async (press, at) => {
     const l = lab();
     l.link.lose();
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(press);
+    if (press > 2000) l.link.set('down');
     l.link.onAct = act => act.settle({ state: 'done', result: { status: 'ok', paths: ['a.txt'] } });
     const upload = l.cmd('files.upload', { appSessionId: APP, files: [{ name: 'a.txt', bytes: 'YQ==' }] });
-    await vi.advanceTimersByTimeAsync(delay);
+    const said = vi.fn();
+    void upload.then(said);
+    await vi.advanceTimersByTimeAsync(at - press);
     expect(l.link.acts).toHaveLength(0);
+    if (at < 5000) expect(said).not.toHaveBeenCalled();
+    else expect(said.mock.calls[0]?.[0]).toMatchObject({ ok: false, error: { message: expect.stringContaining('Send again') } });
+    l.link.set('up');
     l.link.relink();
-    expect((await upload).ok).toBe(delay < 4000);
-    expect(l.link.acts).toHaveLength(delay < 4000 ? 1 : 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await upload).ok).toBe(at < 5000);
+    expect(l.link.acts).toHaveLength(at < 5000 ? 1 : 0);
+  });
+
+  it('refuses immediately if the machine is long gone, has no known loss, or is removed', async () => {
+    for (const reason of ['long', 'unknown', 'removed']) {
+      const l = lab();
+      if (reason !== 'unknown') l.link.lose();
+      if (reason === 'long') await vi.advanceTimersByTimeAsync(60_000);
+      if (reason === 'removed') l.link.end('removed');
+      else l.link.set('down');
+      const said = vi.fn();
+      void l.cmd('files.upload', { appSessionId: APP, files: [{ name: 'a.txt', bytes: 'YQ==' }] }).then(said);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(said).toHaveBeenCalledWith(expect.objectContaining({ ok: false }));
+      expect(l.link.acts).toHaveLength(0);
+    }
   });
 
   it('a part still moving at the pending bound finishes the upload, but five seconds away cancels even a queued file', async () => {
