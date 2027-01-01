@@ -334,6 +334,72 @@ describe('a read across a cut link', () => {
     await waitFor(() => expect(items()).toEqual(['r', 'new.txt']));
   });
 
+  // A link that comes up by the relay and moves to the direct route: each watch is made again on the new channel, and the
+  // cut comes before its answer.
+  const names = () => {
+    const listing = useFiles.getState().listing(A, '/r');
+    return listing?.status === 'ok' ? listing.value.entries.map(({ name }) => name) : listing?.status;
+  };
+  it.each(['the rows', 'an open file'])('keeps %s when the link is cut while the watch is made again', async (drawn) => {
+    const opened = drawn === 'an open file';
+    const entry = () => useViewer.getState().entries.get(fileKey(OTHER_MACHINE, '/r/there.txt'));
+    const stays = () => {
+      expect(names()).toEqual(['there.txt']);
+      if (!opened) return expect(items()).toEqual(['r', 'there.txt']); // with a file, this narrow tab draws the file in the tree's place
+      expect(entry()).toMatchObject({ status: 'ready', text: 'studio\n' });
+      expect(document.querySelector('.cm-content')?.textContent).toBe('studio');
+    };
+    if (opened) {
+      act(() => void openFile(A, '/r/there.txt', null));
+      await waitFor(() => expect(document.querySelector('.cm-content')?.textContent).toBe('studio'));
+    }
+    const asked = (['folder.watch', 'folder.list', 'folder.read'] as const).map((command) => {
+      const next = deferred<ReturnType<typeof fail>>();
+      there.delay.set(command, next.promise);
+      return next;
+    });
+    act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    stays();
+    roster('down');
+    await act(async () => asked.forEach((next) => next.resolve(fail('studio is not reachable', 'host_unavailable'))));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
+    stays();
+    if (!opened) expect(screen.getByText(PLACE.asOf('studio'))).toBeTruthy();
+    there.delay.clear();
+    there.names = ['new.txt'];
+    there.content = 'changed on studio\n';
+    back();
+    await waitFor(() => expect(names()).toEqual(['new.txt']));
+    if (opened) await waitFor(() => expect(entry()?.text).toBe(there.content));
+    else expect(items()).toEqual(['r', 'new.txt']);
+  });
+
+  it('lets the rows go as soon as the new watch says another folder is there', async () => {
+    const listing = deferred<ReturnType<typeof fail>>();
+    there.delay.set('folder.list', listing.promise);
+    there.now = 'two';
+    act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    await waitFor(() => expect(standing()).toContain(folderNotice('replaced', 'studio').title));
+    expect(items()).toEqual([]);
+    await act(async () => listing.resolve(fail('studio is not reachable', 'host_unavailable')));
+    expect(items()).toEqual([]);
+  });
+
+  it('keeps the rows while what failed meanwhile is read again, the machine back and gone once more', async () => {
+    act(() => void openFile(A, '/r/gone.txt', null));
+    await waitFor(() => expect(useViewer.getState().entries.get(fileKey(OTHER_MACHINE, '/r/gone.txt'))?.status).toBe('error'));
+    roster('down');
+    const lists = main.callsOf('folder.list').length;
+    const next = deferred<ReturnType<typeof fail>>();
+    there.delay.set('folder.list', next.promise);
+    roster('up', 2); // the chat's folder is asked after, and answers as the same one
+    await waitFor(() => expect(main.callsOf('folder.list').length).toBeGreaterThan(lists));
+    expect(names()).toEqual(['there.txt']);
+    roster('down', 2);
+    await act(async () => next.resolve(fail('studio is not reachable', 'host_unavailable')));
+    expect(names()).toEqual(['there.txt']);
+  });
+
   it.each([false, true])('keeps the same editor and handles a change on return (dirty: %s)', async (dirty) => {
     const key = fileKey(OTHER_MACHINE, '/r/there.txt');
     const entry = () => useViewer.getState().entries.get(key);

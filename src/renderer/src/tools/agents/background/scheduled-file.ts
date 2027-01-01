@@ -10,6 +10,9 @@
 import { useEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
+import { IpcCommandError } from '../../../ipc/query';
+import { machineFor } from '../../../ipc/machine';
+import { readLostLink, whenLinkReturns } from '../../../stores/machines';
 import { basename, dirname, joinPath, sameFile } from '../../code/files/tree';
 import { agentWorkClient, type AgentWorkClient } from '../client';
 import { parseScheduledFile, projectRootOf, SCHEDULED_DIR, SCHEDULED_FILE, type DurableJob } from '../model/scheduled';
@@ -27,6 +30,8 @@ export function watchScheduledFile(client: AgentWorkClient, appSessionId: AppSes
   let disposed = false;
   let held: string | null = null; // the directory whose watch this holds
   let reads = 0;
+  let answered = false; // what the file holds was told: a cut link takes none of it back
+  let stopWaiting = () => {};
   let lastHash: string | null | undefined; // the last read's hash; undefined before the first answer
 
   // Whether the root is gone: absent from the roots main still resolves for the session (none resolving is a refusal).
@@ -51,11 +56,20 @@ export function watchScheduledFile(client: AgentWorkClient, appSessionId: AppSes
     } catch (error) {
       if (disposed || n !== reads) return;
       const message = messageOf(error);
+      const machine = machineFor(appSessionId);
+      if (error instanceof IpcCommandError && readLostLink(machine, error.error)) {
+        // nothing is known of the file now, and its watch may have gone with the link: both are asked again when it is back
+        stopWaiting();
+        stopWaiting = whenLinkReturns(machine, settleWatch);
+        if (!answered) onState({ status: 'error', message });
+        return;
+      }
       const none = isNotFound(message) || (await rootGone());
       if (disposed || n !== reads) return;
       lastHash = null;
       state = none ? { status: 'ok', jobs: [] } : { status: 'error', message };
     }
+    answered = state.status === 'ok';
     onState(state);
   };
 
@@ -116,6 +130,7 @@ export function watchScheduledFile(client: AgentWorkClient, appSessionId: AppSes
 
   return () => {
     disposed = true;
+    stopWaiting();
     off();
     if (held !== null) release(held);
     held = null;
