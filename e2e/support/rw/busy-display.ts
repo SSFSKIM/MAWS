@@ -1,7 +1,8 @@
 // A page that stops painting may stop answering CDP too. Keep its last word
 // and the machine's load outside both Electrons, including through a timeout.
 import { cpus, loadavg } from 'node:os';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { frameProof } from '../../../test/support/rw/paint';
 import { applicationOf } from '../launch';
 
 type Side = 'A' | 'C';
@@ -66,6 +67,27 @@ export class BusyDisplay {
       report();
     });
   }
+}
+
+// Playwright crops an element screenshot in CSS pixels even when the native
+// window is zoomed. At 75% that crop missed the whole first row of the tty.
+export async function terminalPixels(screen: Locator) {
+  if (!await screen.evaluate(frameProof)) throw new Error('terminal not visible and stable');
+  const rect = await screen.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+  const page = screen.page();
+  const win = await applicationOf(page).browserWindow(page);
+  try {
+    const image = await win.evaluate(async (w, box) => {
+      const scale = w.webContents.getZoomFactor();
+      const dip = (pixels: number) => Math.round(pixels * scale);
+      const image = await w.webContents.capturePage({ x: dip(box.x), y: dip(box.y), width: dip(box.width), height: dip(box.height) });
+      return image.toPNG().toString('base64');
+    }, rect);
+    return Buffer.from(image, 'base64');
+  } finally { await win.dispose(); }
 }
 
 // Only the isolated pool display or hosted Mac. CDP's focus emulation alone

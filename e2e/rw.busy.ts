@@ -15,7 +15,7 @@ import { commandGate, main, message, primary, state } from './support/rw/app-ses
 import { visibleText } from './support/rw/app-view';
 import { linuxHost } from './support/rw/busy-far';
 import { keepBusyFailure, watchMessageLines } from './support/rw/busy-evidence';
-import { BusyDisplay, front } from './support/rw/busy-display';
+import { BusyDisplay, front, terminalPixels } from './support/rw/busy-display';
 import { moving } from './support/rw/busy-copy';
 import { writer } from './support/rw/busy-peer';
 import { copyEnv, localExchange } from './support/rw/cuts-copy';
@@ -276,7 +276,7 @@ async function together(stage: TwoMachines, ground: Ground, carrier: Carrier, ot
   await front(page);
   const calibration = await calibrate(route, stage.a.app, b.ref, 'busy:' + route.path + '#0');
   console.log('RW_BUSY RTT ms', calibration().rtt);
-  const tty = await echoProbe(stage.a, b, stage.producer.cwd, stream.id);
+  const tty = await echoProbe(stage.a, b, stage.producer.cwd, stream.id, terminalPixels);
   const keys = async (where: string) => {
     await front(page);
     console.log('RW_BUSY before keys', where, JSON.stringify(display.snapshot()));
