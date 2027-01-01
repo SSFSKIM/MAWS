@@ -6,8 +6,13 @@
 // main's realpaths (`/private/tmp/...` for a `/tmp/...` root).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { OTHER_MACHINE } from '../../../../../../test/support/machine';
+import { IpcCommandError } from '../../../ipc/query';
+import { useMachines } from '../../../stores/machines';
+import { STUDIO } from '../../../test-support/code-disk';
 import { fakeAgentWorkClient, flush, type FakeAgentWorkClient } from '../fake-work-client';
 import { watchScheduledFile, type ScheduledFileState } from './scheduled-file';
 
@@ -149,5 +154,34 @@ describe('watchScheduledFile', () => {
     await flush();
     expect(fake.fileCalls.slice(-2)).toEqual(['off filesChanged', `unwatch ${DIR}`]);
     expect(states).toHaveLength(count);
+  });
+
+  it('another machine’s: the jobs stay when the link is cut as its watch is made again, and are read afresh once it is back', async () => {
+    const there = addressOf(OTHER_MACHINE, 'A') as AppSessionId;
+    const roster = (state: 'up' | 'down', generation: number) => useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE, { state, generation })]);
+    roster('up', 1);
+    fake.dirs.add(DIR).add(ROOT);
+    fake.files.set(FILE, DURABLE);
+    let cut = false;
+    const over = <F extends (...args: never[]) => Promise<unknown>>(call: F) => ((...args: never[]) => (cut ? Promise.reject(new IpcCommandError({ code: 'host_unavailable', message: 'studio is not reachable' })) : call(...args))) as unknown as F;
+    const { client } = fake;
+    stop = watchScheduledFile({ ...client, readFile: over(client.readFile), watchDir: over(client.watchDir), listRoots: over(client.listRoots) }, there, ROOT, (state) => states.push(state));
+    await flush();
+    expect(ids(states.at(-1))).toEqual(['598b1690']);
+    cut = true;
+    roster('down', 1);
+    fake.filesChanged({ appSessionId: there, path: REAL(DIR), kind: 'invalidated' });
+    await flush();
+    expect(ids(states.at(-1))).toEqual(['598b1690']);
+    cut = false;
+    fake.files.set(FILE, JSON.stringify({ tasks: [{ id: 'n1', cron: '0 * * * *', prompt: 'new', createdAt: 1 }] }));
+    roster('up', 2);
+    await flush();
+    expect(ids(states.at(-1))).toEqual(['n1']);
+    fake.files.delete(FILE);
+    fake.filesChanged({ appSessionId: there, path: REAL(FILE), kind: 'removed' }); // watched again
+    await flush();
+    expect(ids(states.at(-1))).toEqual([]);
+    useMachines.getState().applyRoster([]);
   });
 });

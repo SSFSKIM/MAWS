@@ -13,15 +13,15 @@
 // when the chat's place changes, nothing drawn of the old one stays (`placeMoved`).
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
 import { WATCH_GRACE_MS } from '@shared/files/timing';
 import type { MachineRef } from '@shared/machine/ref';
 import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
 import { readLostLink, whenLinkReturns } from '../../../stores/machines';
-import { filesAt, placeOf, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
-import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
+import { filesAt, folderIssue, placeOf, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
+import { classifyFailure, failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
 
 export { WATCH_GRACE_MS };
@@ -50,6 +50,7 @@ export interface FilesStore {
   applyChanged(event: FilesChanged): void;
   forget(of: (appSessionId: AppSessionId, machine: MachineRef) => boolean): void; // `machine`: where they were read (RW9 F1). RW4: what was read of these sessions goes; a folder drawn or kept is asked again, by whoever draws it
   placeMoved(appSessionId: AppSessionId): void; // RW9 F1: the chat's files are somewhere else now: listed and watched there, by whoever draws them
+  again(appSessionId: AppSessionId): void; // the chat's folder is the same one and answers again: watched and listed afresh, what is drawn staying until then
   handOver(from: AppSessionId, to: AppSessionId): void; // RW9 F6: the chat has started as `to`: what it had listed is drawn for the session until its own is read
   reset(): void; // tests: forget every listing and hold without unwatching
 }
@@ -79,6 +80,10 @@ async function settled<N extends CommandName>(call: Promise<CommandResult<N>>): 
     return { ok: false, error: { code: 'internal', message: error instanceof Error ? error.message : String(error) } };
   }
 }
+
+// A refused watch whose words are about the folder itself (another one there, none, or not the session's), not about watching.
+const folderGone = (error: IpcError): boolean =>
+  folderIssue(error) !== null || ['outside', 'not-found'].includes(classifyFailure(failureOf(error), { machine: null, mine: null, subject: 'folder' }).cause);
 
 export function createFilesStore(client: MawsBridge, options: { graceMs?: number } = {}) {
   const graceMs = options.graceMs ?? WATCH_GRACE_MS;
@@ -110,6 +115,19 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         listings.delete(key);
         return { listings };
       });
+    // A folder nobody holds any more: a hidden surface's listing stays as it was drawn until it is watched again (or given
+    // back plainly); any other is listed afresh on the next expand.
+    const letGo = (key: string) => {
+      untrack(key);
+      inflight.delete(key);
+      if (keeping(key)) kept.add(key);
+      else drop(key);
+    };
+    // Asked again: rows that are drawn stay until the answer, which a cut link may keep from coming.
+    const askedAgain = (key: string) => {
+      const held = get().listings.get(key);
+      if (held !== undefined && held.status !== 'ok') put(key, { status: 'loading' });
+    };
 
     const list = (appSessionId: AppSessionId, path: string | null) => {
       const key = listingKey(appSessionId, path);
@@ -143,11 +161,21 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         if (at !== generation || inflight.get(key) !== flight) return;
         inflight.delete(key);
         const held = get().listings.get(key);
+        // a folder whose watch was refused has none to tell it that the link is back
+        const now = watched.get(key);
+        if (!result.ok && now?.state === 'failed' && now.stopWaiting === undefined && readLostLink(files.place.machine, result.error)) waitForLink(key, now, files.place.machine);
         if (result.ok) put(key, { status: 'ok', value: result.value });
         else if (held?.status === 'ok' && readLostLink(files.place.machine, result.error)) {
           if (path === null) put(key, { ...held, interrupted: true }); // the roots alone have no watch
         } else put(key, { status: 'error', message: result.error.message, failure: failureOf(result.error) });
         if (flight.again) list(appSessionId, path);
+      });
+    };
+
+    const waitForLink = (key: string, w: Watched, machine: MachineRef) => {
+      w.stopWaiting = whenLinkReturns(machine, () => {
+        if (w.count === 0) return; // the next holder will install it
+        install(key, w);
       });
     };
 
@@ -175,11 +203,10 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         w.state = result.ok ? 'installed' : 'failed';
         if (watched.get(key) !== w) return;
         if (!result.ok && readLostLink(files.place.machine, result.error)) {
-          w.stopWaiting = whenLinkReturns(files.place.machine, () => {
-            if (w.count === 0) return; // the next holder will install it
-            install(key, w);
-          });
+          waitForLink(key, w, files.place.machine);
         }
+        // what was drawn of a folder that isn't there any more goes with that word, not with the listing after it
+        else if (!result.ok && folderGone(result.error) && get().listings.get(key)?.status === 'ok') put(key, { status: 'error', message: result.error.message, failure: failureOf(result.error) });
         if (w.listAfter || get().listings.has(key)) {
           w.listAfter = false;
           list(w.appSessionId, w.path);
@@ -244,12 +271,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
             held.grace = setTimeout(() => {
               held.grace = null;
               if (held.count > 0 || watched.get(key) !== held) return;
-              untrack(key);
-              inflight.delete(key);
-              // unwatched, so no longer kept current: listed afresh on the next expand; a hidden surface's listing stays
-              // as it was drawn until it is watched again (or given back plainly)
-              if (keeping(key)) kept.add(key);
-              else drop(key);
+              letGo(key); // unwatched, so no longer kept current
               void held.ready.then(() => {
                 if (held.state === 'installed') void settled(held.files.unwatch(path));
               });
@@ -269,21 +291,21 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
 
       applyChanged(event) {
         if (event.kind === 'invalidated') {
-          // Main dropped the watch: drop what it guarded; a held directory is re-watched (the boundary runs again) and
-          // re-listed once that answers, so a standing substitution shows as the refusal.
+          // Main dropped the watch: a held directory is re-watched (the boundary runs again) and re-listed once that
+          // answers, so a standing substitution shows as the refusal. What is drawn of it stays till then: a link that
+          // moves to another route says this too, and may be cut before either answers.
           for (const [key, w] of watched) {
             if (w.appSessionId !== event.appSessionId || !sameFile(event.path, w.path)) continue;
             const listed = get().listings.has(key);
             inflight.delete(key); // a listing read before the invalidation lands nowhere
             if (w.count > 0) {
-              if (listed) put(key, { status: 'loading' });
+              askedAgain(key);
               w.listAfter = listed;
               if (w.state === 'installing') w.reinstall = true; // one files.watch in flight per hold
               else install(key, w);
             } else {
               if (w.grace !== null) clearTimeout(w.grace);
-              untrack(key);
-              drop(key);
+              letGo(key);
             }
           }
           return;
@@ -344,6 +366,27 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
             continue;
           }
           put(key, { status: 'loading' });
+          list(appSessionId, path === '' ? null : path);
+        }
+      },
+
+      again(appSessionId) {
+        for (const [key, w] of watched) {
+          if (w.appSessionId !== appSessionId || w.count === 0) continue; // one in its grace is asked by its next holder
+          inflight.delete(key);
+          if (w.state === 'installing') w.reinstall = true;
+          else {
+            const { files, path } = w;
+            if (w.state === 'installed') void settled(files.unwatch(path));
+            install(key, w);
+          }
+        }
+        for (const key of [...get().listings.keys()]) {
+          const cut = key.indexOf('\n');
+          if (key.slice(0, cut) !== appSessionId || kept.has(key)) continue; // a kept one too
+          const path = key.slice(cut + 1);
+          inflight.delete(key);
+          askedAgain(key);
           list(appSessionId, path === '' ? null : path);
         }
       },

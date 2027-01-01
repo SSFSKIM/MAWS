@@ -277,15 +277,17 @@ describe('files store', () => {
     expect(main.callsOf('files.list')).toHaveLength(1);
   });
 
-  it('on invalidated drops the listing and the watch, then re-watches and re-lists a held directory', async () => {
+  it('on invalidated drops the watch, then re-watches and re-lists a held directory, its rows drawn until the answer', async () => {
     const main = mainWith({ '/r': [file('/r/a.ts')] });
     const hold = useFiles.getState().watch(S, '/r');
     useFiles.getState().list(S, '/r');
     await hold.ready;
     await flush();
     main.calls.splice(0);
+    const drawn = useFiles.getState().listing(S, '/r');
+    expect(drawn).toMatchObject({ status: 'ok' });
     useFiles.getState().applyChanged({ appSessionId: S, path: '/r', kind: 'invalidated' });
-    expect(useFiles.getState().listing(S, '/r')).toEqual({ status: 'loading' });
+    expect(useFiles.getState().listing(S, '/r')).toBe(drawn);
     await hold.ready;
     await flush();
     expect(main.calls.map((c) => c.name)).toEqual(['files.watch', 'files.list']);
