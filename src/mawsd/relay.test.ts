@@ -1,6 +1,6 @@
 // A relay's app between its socket and the count (P5 Decision Log 124: `mawsd`'s quiet): a hello waiting on its
 // admission, and a departed app whose drain has not ended its side, each told as it begins and ends.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { HostPort } from '@shared/host/runtime';
 import type { SocketClients } from '@shared/host/socket-server';
@@ -47,6 +47,17 @@ describe('a relay’s app between its socket and the count', () => {
     expect((await admitted).kind).toBe('welcome');
     expect(r.relay.between()).toBe(false);
     expect(r.told).toEqual([true, false]);
+  });
+
+  it('asks for its host while that one is on its way out too', async () => {
+    const wake = vi.fn();
+    const r = upstream();
+    r.hosts.wake('engine-host'); // neither parked nor served
+    const made = relay({ hosts: { ...r.hosts, wake } as unknown as HostSupervisor });
+    const admitted = made.relay.admit();
+    expect(wake).toHaveBeenCalledOnce();
+    r.ready();
+    expect((await admitted).kind).toBe('welcome');
   });
 
   it('is between from a departure until its drain ends the app’s side', () => {
