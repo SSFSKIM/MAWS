@@ -126,6 +126,10 @@ export interface RemoteLink extends MachineLink {
    * relay-to-direct swap, a refusal or `close()`), which `onState` doesn't say through the grace's `up`.
    */
   onChannel(listener: (event: 'current' | 'lost') => void): () => void;
+  /** A transfer joining a reconnect inherits the time already away. */
+  channelLostAt?(): number | null;
+  /** Sleep can outlast the transfer grace even without losing a channel. */
+  onTransferBreak?(listener: () => void): () => void;
   /**
    * RW4: what only the current channel holds outside the link's own tables (a page's lease, a sign-in its act started):
    * while kept, the link doesn't leave that channel by choice. Answers its release; the channel's own end releases it too.
@@ -473,9 +477,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   const capsListeners = new Set<(caps: DeviceCaps) => void>();
   const ledgerListeners = new Set<() => void>();
   const clientListeners = new Set<(request: ClientRequest, answer: (answer: unknown) => void) => void>();
+  let channelLostAt: number | null = null;
+  const transferBreaks = new Set<() => void>();
   const channelListeners = new Set<(event: 'current' | 'lost') => void>();
   const probedListeners = new Set<() => void>(); // board 952
   const channelSaid = (event: 'current' | 'lost'): void => {
+    channelLostAt = event === 'lost' ? now() : null;
     for (const listener of [...channelListeners]) listener(event);
   };
   let skippedRecord: string | null = null;
@@ -1272,6 +1279,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   function open(reason: 'wake' | 'network', sleptMs: number | null): void {
     if (state === 'closed' || state === 'refused') return void log(`probe ${reason}: ${state}`);
     if (held) return void log(`probe ${reason}: held`); // the bench's hold: passed over (P5 O15 M2b Decision Log 20)
+    if (sleptMs !== null && sleptMs > timing.FOLLOW_MS) {
+      acts.interruptTransfers();
+      for (const interrupt of [...transferBreaks]) interrupt();
+    }
     const drop = sleptMs !== null && sleptMs >= WAKE_DROP_MS;
     dropReady(); // made over the path from before
     reach.openWindow(reason);
@@ -1960,6 +1971,11 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     onClient(listener) {
       clientListeners.add(listener);
       return () => void clientListeners.delete(listener);
+    },
+    channelLostAt: () => channelLostAt,
+    onTransferBreak(listener) {
+      transferBreaks.add(listener);
+      return () => void transferBreaks.delete(listener);
     },
     onChannel(listener) {
       channelListeners.add(listener);

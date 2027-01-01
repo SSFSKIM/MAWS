@@ -576,6 +576,14 @@ export class ActTable {
     return sent;
   }
 
+  /** A long sleep ends transfers even if the old channel lives on. An
+   * outstanding operation still needs its answer, never another copy. */
+  interruptTransfers(): void {
+    for (const entry of this.#entries.values()) {
+      if (TRANSFER_PARTS.has(entry.action?.action)) entry.sendBy = 0;
+    }
+  }
+
   /** The current channel was lost: every act a copy of which went out on it is ambiguous. */
   onLost(): void {
     for (const entry of this.#entries.values()) {

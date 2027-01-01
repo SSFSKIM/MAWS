@@ -4,7 +4,7 @@ import { GRACE_MS } from '@shared/intent/words';
 import { MoreSchema, REMOTE_UPLOAD_PART_BYTES, type SavePart } from '@shared/ipc/schema/files';
 import type { ActHandle, ActOutcome, RemoteLink } from './link';
 
-/** Time moving bytes is unbounded. A single absence longer than the grace ends the whole transfer. */
+/** Time moving bytes doesn't spend reconnect grace. One longer absence ends the whole transfer. */
 export function transferGrace(link: RemoteLink, now: () => number) {
   let end!: (result: null) => void;
   const cut = new Promise<null>((resolve) => { end = resolve; });
@@ -18,9 +18,12 @@ export function transferGrace(link: RemoteLink, now: () => number) {
     resume?.();
   };
   const changed = (event: 'lost' | 'current') => {
+    if (expired) return;
     if (event === 'lost' && lost === null) {
-      lost = now();
-      timer = setTimeout(expire, GRACE_MS + 1);
+      lost = link.channelLostAt?.() ?? now();
+      const left = GRACE_MS - (now() - lost);
+      if (left < 0) return expire();
+      timer = setTimeout(expire, left + 1);
     } else if (event === 'current' && lost !== null) {
       if (now() - lost > GRACE_MS) expire();
       clearTimeout(timer);
@@ -29,12 +32,14 @@ export function transferGrace(link: RemoteLink, now: () => number) {
     }
   };
   const off = link.onChannel(changed);
+  const unwatch = link.onTransferBreak?.(expire);
+  if (link.peerCapabilities() === null) changed('lost');
   return {
     cut,
     get expired() { return expired || (lost !== null && now() - lost > GRACE_MS); },
     get away() { return lost !== null; },
     wait: () => new Promise<void>(resolve => { resume = resolve; }),
-    close() { off(); clearTimeout(timer); },
+    close() { off(); unwatch?.(); clearTimeout(timer); },
   };
 }
 

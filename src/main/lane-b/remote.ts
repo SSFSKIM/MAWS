@@ -1057,7 +1057,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     // Watch even while queued. A long break releases the draft, but a slow
     // part is not a pending message: wait for its ledger, not a wall clock.
     const interrupted = () => failure('host_unavailable', `The link to ${link.name} dropped. Send again.`);
-    if (link.peerCapabilities() === null) return Promise.resolve(interrupted());
+    if (link.state() !== 'up') return Promise.resolve(interrupted());
     const grace = transferGrace(link, now);
     const run = before.then(() => uploadInParts(input, {
       part: async (args) => {

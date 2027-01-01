@@ -1084,6 +1084,19 @@ describe('the checkout and the spawn (M4)', () => {
     expect(l.of('remote.upload')).toEqual([0, 1, 2, 3].map((sent) => ({ appSessionId: APP, file: 0, name: 'spec.pdf', sent, parts: 3 })));
   });
 
+  it.each([100, 4500])('joins a short reconnect before the first part without renewing its grace (%i ms left to wait)', async delay => {
+    const l = lab();
+    l.link.lose();
+    await vi.advanceTimersByTimeAsync(1000);
+    l.link.onAct = act => act.settle({ state: 'done', result: { status: 'ok', paths: ['a.txt'] } });
+    const upload = l.cmd('files.upload', { appSessionId: APP, files: [{ name: 'a.txt', bytes: 'YQ==' }] });
+    await vi.advanceTimersByTimeAsync(delay);
+    expect(l.link.acts).toHaveLength(0);
+    l.link.relink();
+    expect((await upload).ok).toBe(delay < 4000);
+    expect(l.link.acts).toHaveLength(delay < 4000 ? 1 : 0);
+  });
+
   it('a part still moving at the pending bound finishes the upload, but five seconds away cancels even a queued file', async () => {
     const l = lab({ timing: { sendPendingMs: 1000 } });
     const file = (name: string) => ({ appSessionId: APP, files: [{ name, bytes: 'YQ==' }] });
