@@ -238,4 +238,47 @@ Full session control and review from mobile or web is later, not this delivery; 
 
 ## Outcomes & Retrospective
 
-Pending.
+**What stands.** From one Mac a person works on any of their machines as on that Mac: sees which session needs them, answers without opening it, opens a conversation of any length, works in a folder before there is a chat, types in a terminal, looks at pages served there, adds and repairs machines. After a lost link each press has one end that is told: done, not sent, or unknown with what to check. Nothing pressed goes out by itself once the machine was away for more than 5 s. What a later client may rely on is in four contracts: [the connection](../../protocol/machine-connection.md), [a session's view](../../protocol/session-view.md), [one operation](../../protocol/one-operation.md), [the folder](../../protocol/folder-binding.md). Each child's own outcomes are in its row above.
+
+**Each journey against its target.** Hosted Macs with simulated routes unless it says otherwise, direct / relay, the 95th percentile unless it says otherwise. A terminal's session and MAWS's own are given where they differ.
+
+| Journey | Target | Measured | Verdict |
+|---|---|---|---|
+| Switch to a warm session | 100 ms | terminal 114 / 134, MAWS 123 / 117; 67 to 72 in quiet rounds | Missed by little |
+| Recent work after a start | 100 ms from the window | 0.3 s at the median, this Mac's own sessions included | Missed: it is the window's own start |
+| Open for the first time | round trip + 300 ms | medians 0.14 s / 0.25 to 0.3 s at 3 to 300 MB; slowest tenth over the relay 0.38 to 0.56 s against 0.34; the first after the app's launch 0.41 s | Met direct, missed at the relay's tail |
+| A new request seen | round trip + 250 ms | 14 to 35 ms after the machine finds it, 0.27 s in the whole journey, single observations | Likely met, no percentile |
+| After wake, who needs me | 2 s | 0.9 s after a cut, once. Real sleep not played | Not shown |
+| First sign of Send and Stop | 100 ms | 20 to 39 ms | Met |
+| Receipt of Send and Stop | round trip + 100 ms | over the relay 156 and 163 ms against 155 | Met to within noise |
+| Steer and answer | the same | 104 to 215 ms in three tries | No percentile |
+| A key beside a large transfer | 100 ms more | usually 14 to 36 ms more; the second slowest of 32 up to 148 | Met usually, missed at the tail |
+| Current and usable after a short drop | 1 s | 0.36 to 0.77 s | Met |
+| First look at a page served there | measured only | 0.5 s / 1.1 s, once | |
+
+**Tenfold, and nine tenths fewer interruptions.** Not claimed. Against the build frozen before this work, coming back after a drop is 3 to 4 times faster in total time and a first opening of MAWS's own session about 4.5 times; single cases went further (a 300 MB conversation from over a minute to under half a second, a key beside a diff on a slow route from 4 s to 0.25 s). The excess over the unavoidable wait was never compared in matched blocks, and interventions weren't counted on the old build, so neither ratio can be given.
+
+@@NIGHT@@
+
+**Parent-Level Acceptance.**
+
+| Clause | Where it was played | Verdict |
+|---|---|---|
+| One busy machine, both kinds of session, a second device, a silent machine: folder before a chat, unopened requests beside a streaming turn, a transfer through two route changes, a lost reply after a restart, an agent's work, a deliberate stop, an idle release, a competing edit, withdrawn access, work signed out | `scripts/rw-busy.sh`, app and host on Linux, both routes, what was painted and what ran | Met |
+| The same from a Mac to a Linux machine | `scripts/rw-busy-mac.sh` on a hosted Mac with a Linux VM | Direct: met but for work signed out, where the test's own local session didn't start. Relay: as far as the transfer and both route changes; the rest was cut off by an overloaded runner, and is met on Linux |
+| Between two real Macs | the night test | @@NIGHT-CLAUSE@@ |
+| Older versions, and the way back | forward and back over lived-in state, Linux, against each installed build; an older peer on hosted Macs | Met |
+| What is kept and logged | sealed copies, folder and setup markers looked for in logs, hub data and caches | Met for these; no exported diagnostics or system backup was searched |
+| Cost at rest | a quiet ten minutes of the day on Linux | 10% more CPU of the app's processes direct, 3% over the relay. Wakes on a Mac not counted |
+| Daily use | the owner, since 1 January 2027 | @@USE@@ |
+
+**Lineage and review.** [Every later change of a binding part is built](../ledgers/2026-12-31-rw12-integration-review.md#lineage), and the review across both repositories found thirteen faults, all mended. What is left for older peers, and when each can go: [the retirement ledger](../ledgers/2027-01-01-remote-workstation-retirement.md). The contracts, when written down from the code, showed one more breach: chats started, "Send to" and changed models still went up to a minute after the press (#1533).
+
+**What it taught.**
+
+- Nearly every grave fault lay between parts that were each green. The plays that put everything on one machine at once found what the scenes of the parts could not, and found it late; one such play should exist from the first integrated proof on.
+- A stand-in kinder than the real program proves nothing: a process record in another system's form, a field always present, a stop followed at once by the next step.
+- A state has to be looked at after it has been left alone.
+- Writing down what a later client may rely on, from the code and not from the designs, is itself a check.
+
+**Not played by anyone:** a person's own first sign-in to Claude Code on a new machine, Touch ID, a Mac's real sleep, a machine that restarts in the middle of an update, and Gatekeeper on a Mac that never had MAWS. Known limits stand in the tech-debt tracker and in each child's outcomes.
