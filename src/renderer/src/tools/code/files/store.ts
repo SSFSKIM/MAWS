@@ -13,7 +13,7 @@
 // when the chat's place changes, nothing drawn of the old one stays (`placeMoved`).
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
 import { WATCH_GRACE_MS } from '@shared/files/timing';
 import type { MachineRef } from '@shared/machine/ref';
@@ -21,7 +21,7 @@ import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
 import { readLostLink, whenLinkReturns } from '../../../stores/machines';
 import { filesAt, folderIssue, placeOf, type PlaceFiles } from '../../../ipc/place'; // RW9 F1
-import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
+import { classifyFailure, failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
 
 export { WATCH_GRACE_MS };
@@ -80,6 +80,10 @@ async function settled<N extends CommandName>(call: Promise<CommandResult<N>>): 
     return { ok: false, error: { code: 'internal', message: error instanceof Error ? error.message : String(error) } };
   }
 }
+
+// A refused watch whose words are about the folder itself (another one there, none, or not the session's), not about watching.
+const folderGone = (error: IpcError): boolean =>
+  folderIssue(error) !== null || ['outside', 'not-found'].includes(classifyFailure(failureOf(error), { machine: null, mine: null, subject: 'folder' }).cause);
 
 export function createFilesStore(client: MawsBridge, options: { graceMs?: number } = {}) {
   const graceMs = options.graceMs ?? WATCH_GRACE_MS;
@@ -157,11 +161,21 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         if (at !== generation || inflight.get(key) !== flight) return;
         inflight.delete(key);
         const held = get().listings.get(key);
+        // a folder whose watch was refused has none to tell it that the link is back
+        const now = watched.get(key);
+        if (!result.ok && now?.state === 'failed' && now.stopWaiting === undefined && readLostLink(files.place.machine, result.error)) waitForLink(key, now, files.place.machine);
         if (result.ok) put(key, { status: 'ok', value: result.value });
         else if (held?.status === 'ok' && readLostLink(files.place.machine, result.error)) {
           if (path === null) put(key, { ...held, interrupted: true }); // the roots alone have no watch
         } else put(key, { status: 'error', message: result.error.message, failure: failureOf(result.error) });
         if (flight.again) list(appSessionId, path);
+      });
+    };
+
+    const waitForLink = (key: string, w: Watched, machine: MachineRef) => {
+      w.stopWaiting = whenLinkReturns(machine, () => {
+        if (w.count === 0) return; // the next holder will install it
+        install(key, w);
       });
     };
 
@@ -189,13 +203,10 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         w.state = result.ok ? 'installed' : 'failed';
         if (watched.get(key) !== w) return;
         if (!result.ok && readLostLink(files.place.machine, result.error)) {
-          w.stopWaiting = whenLinkReturns(files.place.machine, () => {
-            if (w.count === 0) return; // the next holder will install it
-            install(key, w);
-          });
+          waitForLink(key, w, files.place.machine);
         }
-        // its machine says the folder isn't this one any more: what was drawn of it goes with that, not with the listing after it
-        else if (!result.ok && folderIssue(result.error) !== null && get().listings.get(key)?.status === 'ok') put(key, { status: 'error', message: result.error.message, failure: failureOf(result.error) });
+        // what was drawn of a folder that isn't there any more goes with that word, not with the listing after it
+        else if (!result.ok && folderGone(result.error) && get().listings.get(key)?.status === 'ok') put(key, { status: 'error', message: result.error.message, failure: failureOf(result.error) });
         if (w.listAfter || get().listings.has(key)) {
           w.listAfter = false;
           list(w.appSessionId, w.path);

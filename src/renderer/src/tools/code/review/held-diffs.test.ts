@@ -13,12 +13,13 @@ const T: Target = { machine: TEST_MACHINE, directory: '/repo' };
 const KEY = `${TEST_MACHINE}\n/repo`;
 const answer = { patch: '', files: [{ path: 'a.ts', oldPath: null, insertions: 1, deletions: 0, binary: false }] };
 
-function setup() {
+function setup(may: () => boolean = () => true) {
   const fake = fakeClient();
   let state: HeldDiffState = { diffs: new Map(), files: new Map() };
   const diffs = createHeldDiffs<Target>(fake.client, (update) => void (state = { ...state, ...update(state) }), {
     keys: diffKeys((t) => `${t.machine}\n${t.directory}`, '\0'),
     input: (t) => ({ directory: t.directory, scope: 'all' }),
+    may,
   });
   return { fake, diffs, drawn: () => state.diffs.get(KEY), file: (key: string) => state.files.get(key) };
 }
@@ -63,9 +64,9 @@ describe('a file read on its own, its scope read again', () => {
   const FILE = `${OTHER_MACHINE}\n/repo\0new.ts`;
   const patch = (line: string) => `diff --git a/new.ts b/new.ts\nnew file mode 100644\n--- /dev/null\n+++ b/new.ts\n@@ -0,0 +1 @@\n+${line}\n`;
   const hunks = (file: unknown) => JSON.stringify((file as { file?: { hunks: unknown } } | undefined)?.file?.hunks);
-  const read = async () => {
+  const read = async (may?: () => boolean) => {
     useMachines.getState().applyRoster([STUDIO(OTHER_MACHINE)]);
-    const made = setup();
+    const made = setup(may);
     made.diffs.hold(THERE);
     await made.fake.reply('git.diff', answer);
     made.diffs.loadFile(THERE, 'new.ts');
@@ -89,6 +90,21 @@ describe('a file read on its own, its scope read again', () => {
     diffs.loadFile(THERE, 'new.ts');
     await fake.reply('git.diff', { ...answer, patch: patch('two') });
     expect(hunks(file(FILE))).toContain('+two');
+  });
+
+  it('stays drawn while its next read is owed', async () => {
+    let may = true;
+    const { fake, diffs, file } = await read(() => may);
+    await fake.reply('git.diff', { ...answer, patch: patch('two') });
+    diffs.refresh(THERE);
+    await fake.reply('git.diff', answer);
+    may = false; // the link is cut: what its machine serves isn't known
+    diffs.loadFile(THERE, 'new.ts');
+    expect(hunks(file(FILE))).toContain('+two');
+    may = true;
+    diffs.resume();
+    await fake.reply('git.diff', { ...answer, patch: patch('three') });
+    expect(hunks(file(FILE))).toContain('+three');
   });
 
   it('gives way to a refusal', async () => {

@@ -237,6 +237,8 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     const own = input === undefined ? readOf(h.target, path) : asRead(input);
     if (!allowed(h.target)) {
       owedFiles.set(key, { path, read: own });
+      const last = before.get(key);
+      if (last !== undefined) set((s) => (s.files.has(key) ? s : { files: mapWith(s.files, key, last) }));
       return;
     }
     const generation = Symbol();

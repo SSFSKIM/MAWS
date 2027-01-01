@@ -385,6 +385,35 @@ describe('a read across a cut link', () => {
     expect(items()).toEqual([]);
   });
 
+  it('lets the rows go where the new watch says the folder is not there, and lists it again once the link is back', async () => {
+    const listing = deferred<ReturnType<typeof fail>>();
+    there.delay.set('folder.watch', Promise.resolve(fail('not found: /r')));
+    there.delay.set('folder.list', listing.promise);
+    act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    await waitFor(() => expect(useFiles.getState().listing(A, '/r')).toMatchObject({ status: 'error', message: 'not found: /r' }));
+    roster('down');
+    await act(async () => listing.resolve(fail('studio is not reachable', 'host_unavailable')));
+    there.delay.clear();
+    roster('up', 2);
+    await waitFor(() => expect(names()).toEqual(['there.txt']));
+  });
+
+  it('lists again once the link is back where the new watch was refused and the cut took the listing', async () => {
+    const listing = deferred<ReturnType<typeof fail>>();
+    there.delay.set('folder.watch', Promise.resolve(fail('too many watches')));
+    there.delay.set('folder.list', listing.promise);
+    const lists = main.callsOf('folder.list').length;
+    act(() => main.emit('folder.changed', { id: 'id-one', path: '/r', kind: 'invalidated' }, OTHER_MACHINE));
+    await waitFor(() => expect(main.callsOf('folder.list').length).toBeGreaterThan(lists));
+    roster('down');
+    await act(async () => listing.resolve(fail('studio is not reachable', 'host_unavailable')));
+    expect(names()).toEqual(['there.txt']);
+    there.delay.clear();
+    there.names = ['new.txt'];
+    roster('up', 2); // and no invalidation: main has no watch of it
+    await waitFor(() => expect(names()).toEqual(['new.txt']));
+  });
+
   it('keeps the rows while what failed meanwhile is read again, the machine back and gone once more', async () => {
     act(() => void openFile(A, '/r/gone.txt', null));
     await waitFor(() => expect(useViewer.getState().entries.get(fileKey(OTHER_MACHINE, '/r/gone.txt'))?.status).toBe('error'));
