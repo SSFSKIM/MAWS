@@ -58,7 +58,7 @@ export const VIEWS = {
   noQuestions: 'No open questions on this Mac', // frame 2: the empty overview
   noQuestionsNote: 'A session’s questions appear here when it asks.', // frame 2, in --fg-muted (F7)
   noSession: 'This Mac has no questions from this session', // frame 3: a session with no record here, or a path that names none
-  noSessionNote: 'The questions of a session on another Mac are on that Mac and on the hosted page.', // this child's own: a terminal over SSH prints that Mac's address, which opens this Mac's page
+  noSessionNote: 'The questions of a session on another Mac are on that Mac, and on the hosted page if that Mac syncs them.', // this child's own: a terminal over SSH prints that Mac's address, which opens this Mac's page
 } as const;
 
 // What the page itself says of the Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The
