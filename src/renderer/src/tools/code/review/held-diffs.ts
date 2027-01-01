@@ -157,6 +157,9 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
   const fileLoads = new Map<string, symbol>();
   const failedFiles = new Map<string, { path: string; read: DiffRead }>(); // by file key: an own read that failed, for `retryFailed`
   const owedFiles = new Map<string, { path: string; read: DiffRead }>(); // by file key: an own read `may` refused, for `resume`
+  // by file key: what an own read last answered, once its scope was read again: the file is drawn from it until its next
+  // own read answers, and still if the link is cut before that
+  const before = new Map<string, FileDiff>();
   const kept = new Set<string>(); // by diff key: what a hidden surface's release kept drawn, no longer held (M7)
   // review round 1: by diff key, the hold handles given back with `keep` and not yet given back plainly. Each hidden
   // surface owns its keep, apart from who holds the diff, so another surface's plain release never drops what it kept.
@@ -193,7 +196,11 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     if (!result.ok && readLostLink(h.target.machine, result.error)) {
       set((s) => s.diffs.get(key)?.status === 'ok' ? s : { diffs: mapWith(s.diffs, key, next) });
     } else {
-      set((s) => ({ diffs: mapWith(s.diffs, key, next), files: mapWithout(s.files, ofKey) }));
+      set((s) => {
+        for (const k of [...before.keys()]) if (ofKey(k) && !(result.ok && s.files.get(k)?.status === 'ok')) before.delete(k);
+        if (result.ok) for (const [k, file] of s.files) if (ofKey(k) && file.status === 'ok') before.set(k, file);
+        return { diffs: mapWith(s.diffs, key, next), files: mapWithout(s.files, ofKey) };
+      });
       for (const k of [...fileLoads.keys()]) if (ofKey(k)) fileLoads.delete(k);
       for (const k of [...failedFiles.keys()]) if (ofKey(k)) failedFiles.delete(k);
       for (const k of [...owedFiles.keys()]) if (ofKey(k)) owedFiles.delete(k);
@@ -219,6 +226,7 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     for (const k of [...fileLoads.keys()]) if (ofKey(k)) fileLoads.delete(k);
     for (const k of [...failedFiles.keys()]) if (ofKey(k)) failedFiles.delete(k);
     for (const k of [...owedFiles.keys()]) if (ofKey(k)) owedFiles.delete(k);
+    for (const k of [...before.keys()]) if (ofKey(k)) before.delete(k);
     set((s) => ({ diffs: mapWithout(s.diffs, (k) => k === key), files: mapWithout(s.files, ofKey) }));
   };
 
@@ -229,17 +237,21 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     const own = input === undefined ? readOf(h.target, path) : asRead(input);
     if (!allowed(h.target)) {
       owedFiles.set(key, { path, read: own });
+      const last = before.get(key);
+      if (last !== undefined) set((s) => (s.files.has(key) ? s : { files: mapWith(s.files, key, last) }));
       return;
     }
     const generation = Symbol();
     fileLoads.set(key, generation);
     failedFiles.delete(key);
     owedFiles.delete(key);
-    set((s) => ({ files: mapWith(s.files, key, { status: 'loading' }) }));
+    set((s) => ({ files: mapWith(s.files, key, before.get(key) ?? { status: 'loading' }) }));
     void settled(invokeRead(client, own, pathTarget(h.target.machine, h.target.session))).then((result) => {
       if (fileLoads.get(key) !== generation) return; // the scope re-read or was released meanwhile
       const next: FileDiff = result.ok ? { status: 'ok', file: splitPatch(result.value.patch)[0] ?? null } : failedWith(result.error);
       if (!result.ok) failedFiles.set(key, { path, read: own });
+      if (!result.ok && before.has(key) && readLostLink(h.target.machine, result.error)) return;
+      before.delete(key);
       set((s) => ({ files: mapWith(s.files, key, next) }));
     });
   };
@@ -364,6 +376,7 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
       fileLoads.clear();
       failedFiles.clear();
       owedFiles.clear();
+      before.clear();
     },
   };
 }

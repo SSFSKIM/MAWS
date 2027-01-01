@@ -583,8 +583,8 @@ describe('the Changed group (U6b-3a)', () => {
       expect(main.listed(undefined), 'shown again with nothing changed: not listed again').toBe(roots + 1);
     });
 
-    // scalpel-2#4: a folder invalidated in the grace has its listing dropped; shown again, it is listed, not left blank
-    it('lists an expanded folder again when shown, after its listing was dropped while hidden', async () => {
+    // scalpel-2#4: a folder invalidated in the grace is listed when it is shown again, drawn as it was until then
+    it('lists an expanded folder again when shown, after its watch was dropped while hidden', async () => {
       const main = changedMain(TREE, { '/r': statusOf([]) });
       connect();
       const view = await ready(main);
@@ -592,10 +592,13 @@ describe('the Changed group (U6b-3a)', () => {
       view.rerender(renderShown(false));
       await flush();
       act(() => useFiles.getState().applyChanged({ appSessionId: A, path: '/r/src', kind: 'invalidated' }));
-      expect(useFiles.getState().listing(A, '/r/src'), 'dropped while nobody holds it').toBeUndefined();
+      expect(useFiles.getState().listing(A, '/r/src'), 'the hidden tree’s own').toMatchObject({ status: 'ok' });
+      expect(main.listed('/r/src')).toBe(1);
       view.rerender(renderShown(true));
-      await waitFor(() => expect(treeRow('/r/src/cart.ts')).not.toBeNull());
-      expect(main.listed('/r/src')).toBe(2);
+      expect(treeRow('/r/src/cart.ts')).not.toBeNull();
+      await waitFor(() => expect(main.listed('/r/src')).toBe(2));
+      await flush();
+      expect(treeRow('/r/src/cart.ts')).not.toBeNull();
     });
   });
 

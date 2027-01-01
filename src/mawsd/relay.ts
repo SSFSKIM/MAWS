@@ -131,7 +131,7 @@ export class Relay implements ServedRuntime {
     else if (owner === 'engine-host' && hosts.snapshot(owner).state === 'crashed' && hosts.refusal(owner) === null && hosts.facts(owner).reason !== 'held_lock') {
       // crashed for good (its crash limit): an app attaching asks for it again, as the banner's Restart now would
       void hosts.restartSupervisor({ stopSessions: false });
-    }
+    } else if (!answered()) hosts.wake(owner); // on its way out or in: said while it can still be heard, so that an exit under way doesn't rest it
     const holdMs = this.options.holdMs ?? HELLO_HOLD_MS;
     if (!answered()) await this.until(answered, holdMs);
     const welcome = hosts.welcome(owner);

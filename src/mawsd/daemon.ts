@@ -1012,7 +1012,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // host wrote before it saw the departure
     drain: { start: (drained) => (permanentLink ? void departure.then(drained) : recycleEngine(drained)), boundMs: options.departureBoundMs ?? DEPARTURE_BOUND_MS },
     holdMs: options.helloHoldMs,
-    between: () => clientsChanged(), // P5 Decision Log 124: the quiet's
+    between: () => {
+      // a hello waits on the engine host: the one that comes up for it is not asked to exit for the idle time before it
+      if (engineRelay.between()) clocks.engineNeeded(true);
+      clientsChanged(); // P5 Decision Log 124: the quiet's
+    },
   });
 
   // A post-D app's relayed request through the spine's intercept for it; one the spine cannot take (it cannot load: the

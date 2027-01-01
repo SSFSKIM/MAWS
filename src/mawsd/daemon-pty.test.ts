@@ -36,6 +36,7 @@ let calls: { name: string; input: unknown }[];
 // P5 O7 M3: when set before the pty host comes up, its ledger's kill waits on it (the ledger and the table stay real)
 let killGate: Promise<void> | null;
 let killRuns: number;
+let allGate: Promise<void> | null; // what `pty.all` waits for, while a host is asked what runs in it
 
 beforeEach(() => {
   scene = new MawsdScene('maws-mp-');
@@ -43,6 +44,7 @@ beforeEach(() => {
   calls = [];
   killGate = null;
   killRuns = 0;
+  allGate = null;
   scene.ptySpawn = (pid) => bringUp(pid);
   onTestFailed(() => void process.stdout.write(`--- mawsd's log\n${scene.logs.join('\n')}\n`));
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -86,6 +88,7 @@ function bringUp(pid: number, older: object = {}) {
       ((name: string, handler: (input: unknown, ctx: unknown) => Promise<unknown>) =>
         (on as (n: string, h: (input: unknown, ctx: unknown) => Promise<unknown>) => void)(name, async (input, ctx) => {
           calls.push({ name, input });
+          if (name === 'pty.all') await allGate;
           if (held && name === 'pty.op') return held.op(input as never);
           if (held && name === 'pty.opQuery') return held.opQuery(input as never);
           return handler(input, ctx);
@@ -178,9 +181,10 @@ describe('the pty host’s output credit while no app is attached', () => {
 
 describe('an older pty host, met after an update', () => {
   // as the builds before `pty.countsAll` answer: a terminal no session has is in no count
+  const OLDER = { buildId: 'older-build', counts: { liveSessions: 0, rows: 0 }, capabilities: ['socket.ptyFrames'] };
   const meetOlder = async (open: boolean, endpoint: SeamEndpoint | null = null) => {
     const pid = 71_001;
-    const older = bringUp(pid, { buildId: 'older-build', counts: { liveSessions: 0, rows: 0 }, capabilities: ['socket.ptyFrames'] });
+    const older = bringUp(pid, OLDER);
     const host = await older;
     if (open) {
       const path = realpathSync.native(scene.root);
@@ -246,6 +250,25 @@ describe('an older pty host, met after an update', () => {
     await until(() => host.exits.includes('now') && renew.stands('terminals').is !== 'refuses', WAIT_MS, 'the new one');
     expect(await endpoint.s.dispatch('pty-host', 'pty.spawn', { appSessionId: 'app-1', label: 'late', cwd: scene.root, cols: 80, rows: 24 })).toMatchObject({ ok: true });
     expect(scene.processes.kills).toEqual([]);
+  });
+
+  it('found empty while an app’s hello waits, gives way to this build’s, which the app is welcomed with', async () => {
+    let answer!: () => void;
+    allGate = new Promise<void>((resolve) => (answer = resolve));
+    const host = await bringUp(71_004, OLDER);
+    const starting = scene.start();
+    await until(() => calls.some(({ name }) => name === 'pty.all'), WAIT_MS, 'the question what runs there');
+    const waiting = scene.app('pty-host');
+    await new Promise((resolve) => setTimeout(resolve, 100)); // the hello is there; the answer is still to come (within the scene's 300 ms)
+    answer();
+    await starting;
+    const app = await waiting;
+    expect(app.first).toMatchObject({ t: 'welcome' });
+    app.ready();
+    const spawned = await app.request('pty.spawn', { appSessionId: 'app-1', label: 'after', cwd: scene.root, cols: 80, rows: 24 }, WAIT_MS);
+    expect(spawned).toMatchObject({ ok: true });
+    expect(host.exits).toEqual(['now']);
+    expect(registers).toHaveLength(2);
   });
 
   it('is asked to exit once it is found to hold none', async () => {

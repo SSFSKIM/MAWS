@@ -678,7 +678,7 @@ export function connectCodeEvents(client: MawsBridge = ipc): () => void {
     connectChosenFolders(client, {
       returned(appSessionId) {
         if (!failed(appSessionId)) return;
-        useFiles.getState().placeMoved(appSessionId);
+        useFiles.getState().again(appSessionId);
         useViewer.getState().placeMoved(appSessionId);
       },
     }),
