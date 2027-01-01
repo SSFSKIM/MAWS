@@ -5846,6 +5846,7 @@ for (const direct of [false, true]) {
       await page.mouse.move(900, 500);
       await showView(page, 'Attention');
       await openEveryList(page);
+      // `works` joins these, "still running", 30 s after its answer (ANSWER_MS): read before that
       await expect(listHeading(page, 'Needs attention')).toHaveAccessibleName('Needs attention, 3');
       await expect(listHeading(page, 'Working')).toHaveAccessibleName('Working, 1, 1 running');
       await shoot('lists');
