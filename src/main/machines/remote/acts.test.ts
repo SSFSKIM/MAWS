@@ -26,7 +26,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
     (async (request) => {
       const at = new Date().toISOString();
       const action = { v: 1, org: 'org-1', device: 'd1', nonce: 'A'.repeat(22), created: at, opId: request.opId!, opCreated: request.opCreated!, ...request, stepUp: 'B'.repeat(86) } as Action;
-      return { ok: true, action };
+      return { ok: true, action, confirmedAt: Date.now() };
     });
   // M6b: several acts signed at once, each as the one-act fake signs it
   const batches: unknown[][] = [];
@@ -39,7 +39,7 @@ async function harness(options: { sign?: Signer; signActions?: ManySigner } = {}
         if (!one.ok) return one;
         actions.push(one.action);
       }
-      return { ok: true, actions };
+      return { ok: true, actions, confirmedAt: Date.now() };
     });
   const signedIn = {
     identity: { org: 'org-1', member: 'm1', device: 'd1', clientClass: 'native-mac', channelKey: key, build: 't', capabilities: [] },
@@ -460,6 +460,19 @@ describe('after a lost channel', () => {
     expect(h.acts()).toHaveLength(2);
   });
 
+  it('is not refused for the 5 s where the machine came back in time and the act is still being written down', async () => {
+    const h = await harness();
+    h.drop();
+    let written!: () => void;
+    const handle = h.table.act({ ...SEND, leaving: () => new Promise<void>((resolve) => (written = resolve)) }, null);
+    vi.advanceTimersByTime(4990);
+    h.reconnect();
+    vi.advanceTimersByTime(100);
+    written();
+    expect(await settled(handle.outcome)).toBeNull();
+    expect(h.acts()).toHaveLength(1);
+  });
+
   it('doesn’t take a change of route for an absence', async () => {
     const h = await harness();
     const pressedAt = Date.now();
@@ -512,6 +525,19 @@ describe('after a lost channel', () => {
 });
 
 describe('step-up', () => {
+  it('takes a signature nobody was asked for as no press', async () => {
+    let sign!: () => void;
+    const h = await harness({
+      sign: (request) => new Promise((resolve) => (sign = () => resolve({ ok: true, action: { v: 1, org: 'org-1', device: 'd1', nonce: 'A'.repeat(22), created: new Date().toISOString(), ...request, stepUp: 'B'.repeat(86) } as unknown as Action }))),
+    });
+    const handle = h.table.act({ ...SEND, stepUp: 'required' }, null);
+    vi.setSystemTime(Date.now() + 60_000); // asleep as it was signed, on a channel that lived on
+    h.table.slept();
+    sign();
+    expect(await settled(handle.outcome)).toEqual({ state: 'refused', reason: 'offline' });
+    expect(h.acts()).toEqual([]);
+  });
+
   it('counts the 5 s from the confirmation, which is the press', async () => {
     const h = await harness();
     const handle = h.table.act({ ...SEND, stepUp: 'required', pressedAt: Date.now() - 30_000 }, null);

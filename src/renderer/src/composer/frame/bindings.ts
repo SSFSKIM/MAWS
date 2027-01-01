@@ -229,6 +229,7 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
       options: [...(reads.models ?? [])],
       disabled: writable,
       set: async (next) => {
+        const pressedAt = Date.now();
         const refused = await acquired(); // P2-A
         if (refused) return refused;
         const picked = reads.models?.find((m) => m.value === next.model);
@@ -240,7 +241,7 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
           if (!result.value.ok) return { ok: false, error: result.value.error ?? 'The engine refused the model' };
         }
         if (next.effort !== current.effort) {
-          const result = await client.invoke('session.setEffort', { appSessionId, effort: next.effort });
+          const result = await client.invoke('session.setEffort', { appSessionId, effort: next.effort }, ...(same ? [] : [{ pressedAt }]));
           if (!result.ok) return { ok: false, error: result.error.message };
         }
         return { ok: true };

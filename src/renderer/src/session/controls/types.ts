@@ -67,7 +67,8 @@ export interface QueueControls {
   edit(args: Args<'session.queue.edit'>): Promise<CommandResult<'session.queue.edit'>>;
   setPaused(args: Args<'session.queue.setPaused'>): Promise<CommandResult<'session.queue.setPaused'>>;
   cancelSteer(args: Args<'session.steer.cancel'>): Promise<CommandResult<'session.steer.cancel'>>;
-  sendNow(args: Args<'session.steer.sendNow'>): Promise<CommandResult<'session.steer.sendNow'>>;
+  /** `pressedAt`: when the person pressed, where it is not the press's first step. */
+  sendNow(args: Args<'session.steer.sendNow'>, pressedAt?: number): Promise<CommandResult<'session.steer.sendNow'>>;
 }
 
 /** Whether a session another process runs is at rest: its port says no turn runs, and knows it. */

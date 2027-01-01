@@ -14,6 +14,7 @@ export const checkingWords = (machine: string | null): string => (machine === nu
 export const takenWords = (machine: string | null): string => (machine === null ? 'The terminal has it' : `The terminal on ${machine} has it`);
 export const notSentWords = (why: string): string => (/^(not sent|the message wasn’t sent)\b/i.test(why) ? why : `Not sent: ${why}`);
 export const noAnswerWords = (machine: string): string => notSentWords(`${machine} doesn’t answer`);
+export const awayWords = (machine: string): string => notSentWords(`${machine} was away meanwhile`);
 export const unknownWords = (machine: string | null): string => (machine === null ? 'MAWS can’t say whether this arrived' : `${machine} can’t say whether this arrived`);
 export const CLEARED_WORDS = notSentWords('the conversation was cleared');
 export const UNRECORDED_WORDS = notSentWords('this Mac couldn’t save it before sending');

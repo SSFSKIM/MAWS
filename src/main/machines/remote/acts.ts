@@ -4,7 +4,8 @@
 //
 // - Nothing a person pressed goes by itself once its machine was away past GRACE_MS of the press (the owner's rule): the
 //   act goes on a channel that came back by then, or that stood all along, else it resolves `refused offline` and is never
-//   sent. So for every act, unless its caller says that it may go `late`, and why. A confirmation is a press of its own.
+//   sent. So for every act, unless its caller says that it may go `late`, and why. A person's confirmation is a press of its own;
+//   a signature nobody was asked for isn't.
 // - Sent only within ACT_FRESH_MS of its creation or its confirmation in any case (its machine takes none older), and
 //   never after the caller's own `sendBy` (P5 O7 M2: a send's pending budget, which a resume may have spent most of).
 // - An act is *ambiguous* once a transmission of it may have reached its executing side without its answer reaching the
@@ -354,19 +355,19 @@ export class ActTable {
         let handle: ActHandle | null = null;
         return {
           opId: actions[i].opId,
-          send: () => (handle ??= this.#sendSigned(request, built[i], actions[i], signedAt, ended())),
+          send: () => (handle ??= this.#sendSigned(request, built[i], actions[i], signedAt, result.confirmedAt, ended())),
         };
       }),
     };
   }
 
   /** A batch's signed act entered and sent: refused if its link ended, signed out, or its window has passed. */
-  #sendSigned(request: ActRequest, built: Built, action: Action, signedAt: number, ended: 'removed' | 'closed' | null): ActHandle {
+  #sendSigned(request: ActRequest, built: Built, action: Action, signedAt: number, confirmedAt: number | undefined, ended: 'removed' | 'closed' | null): ActHandle {
     const { entry, handle } = this.#enter(request, built);
     entry.mode = 'required';
     entry.action = action;
     entry.signed = true;
-    this.#confirmed(entry, signedAt);
+    this.#signedAt(entry, signedAt, confirmedAt);
     if (ended !== null) this.#settle(entry, { state: 'refused', reason: ended });
     else if (this.#deps.signedIn() === null) this.#settle(entry, { state: 'refused', reason: 'offline' });
     else if (!this.#inWindow(entry)) this.#settle(entry, { state: 'refused', reason: 'stale' });
@@ -796,19 +797,20 @@ export class ActTable {
     if (!fits(result.action)) return this.#settle(entry, { state: 'refused', reason: 'too-large' });
     entry.action = result.action;
     entry.signed = true;
-    this.#confirmed(entry, this.#deps.now());
+    this.#signedAt(entry, this.#deps.now(), result.confirmedAt);
     this.#trySend(entry);
   }
 
-  /** The person confirmed it: its times run from here. */
-  #confirmed(entry: Entry, at: number): void {
+  /** Its machine takes it for so long from its signature, and the person's own time runs from their confirmation. */
+  #signedAt(entry: Entry, at: number, confirmedAt: number | undefined): void {
     entry.windowFrom = at;
-    if (entry.backBy < Infinity) entry.backBy = at + GRACE_MS;
+    if (entry.backBy < Infinity && confirmedAt !== undefined) entry.backBy = confirmedAt + GRACE_MS;
   }
 
   /** An act with no copy out: sent now if a channel is current, else held for the rest of its window. */
   #trySend(entry: Entry): void {
     if (!this.#inWindow(entry) || entry.strayed) return this.#settle(entry, { state: 'refused', reason: 'offline' });
+    if (this.#deps.current()) this.#clearTimers(entry); // the one that waited for a channel
     if (entry.writing) return; // it goes on from there
     if (this.#deps.current()) {
       if (entry.open?.() === false) return this.#settle(entry, { state: 'refused', reason: 'withdrawn' });

@@ -69,9 +69,10 @@ export type Confirm = (prompt: StepUpPrompt) => Promise<Confirmation>;
 
 /** An action as the renderer asks for it: its typed fields. A reseal names the operation's `opId` and `opCreated`. */
 export type StepUpRequest = Pick<Action, 'machine' | 'action' | 'args'> & Partial<Pick<Action, 'session' | 'context' | 'requestDigest' | 'opId' | 'opCreated'>>;
-export type StepUpResult = { ok: true; action: Action } | { ok: false; reason: Exclude<Confirmation, { ok: true }>['reason'] | 'malformed' };
+/** `confirmedAt`: epoch ms of the person's confirmation; absent where nobody was asked. */
+export type StepUpResult = { ok: true; action: Action; confirmedAt?: number } | { ok: false; reason: Exclude<Confirmation, { ok: true }>['reason'] | 'malformed' };
 /** M6b: several acts signed under one confirmation, in the order asked; or none. */
-export type StepUpManyResult = { ok: true; actions: Action[] } | { ok: false; reason: Exclude<StepUpResult, { ok: true }>['reason'] };
+export type StepUpManyResult = { ok: true; actions: Action[]; confirmedAt?: number } | { ok: false; reason: Exclude<StepUpResult, { ok: true }>['reason'] };
 /** The signer `SignedIn.stepUp` holds. */
 export type StepUpSigner = {
   sign(request: StepUpRequest): Promise<StepUpResult>;
@@ -193,10 +194,12 @@ export function createStepUp(deps: { device: { org: string; device: string }; ke
       const shown = build(request);
       if (shown === null) return { ok: false, reason: 'malformed' };
       // Judged on `shown`, the copy that is sealed below, never on the request: what is exempted is what is signed.
-      const answer: Confirmation = (await signsUnasked(shown.action, deps.org, deps.key.pub, now())) ? { ok: true } : await ask(renderAction(shown.action, heldView(deps.org)));
+      const unasked = await signsUnasked(shown.action, deps.org, deps.key.pub, now());
+      const answer: Confirmation = unasked ? { ok: true } : await ask(renderAction(shown.action, heldView(deps.org)));
       if (!answer.ok) return answer;
-      const signed = await seal(shown, now().toISOString());
-      return signed === null ? { ok: false, reason: 'malformed' } : { ok: true, action: signed };
+      const at = now();
+      const signed = await seal(shown, at.toISOString());
+      return signed === null ? { ok: false, reason: 'malformed' } : { ok: true, action: signed, ...(!unasked && { confirmedAt: at.getTime() }) };
     },
     async signActions(requests) {
       const shown = requests.map(build);
@@ -204,14 +207,15 @@ export function createStepUp(deps: { device: { org: string; device: string }; ke
       const asked = shown as Shown[];
       const answer = await ask(renderActions(asked.map((one) => one.action), heldView(deps.org)));
       if (!answer.ok) return answer;
-      const sealedAt = now().toISOString();
+      const confirmedAt = now().getTime();
+      const sealedAt = new Date(confirmedAt).toISOString();
       const signed: Action[] = [];
       for (const one of asked) {
         const action = await seal(one, sealedAt);
         if (action === null) return { ok: false, reason: 'malformed' };
         signed.push(action);
       }
-      return { ok: true, actions: signed };
+      return { ok: true, actions: signed, confirmedAt };
     },
   };
 }

@@ -63,7 +63,7 @@ export { emit } from './events';
 // path-class command was made from (a panel tool's), from the preload envelope's `{machine, session}` form: the bare id of
 // a session on the target machine, which an RL2 link sends as the call's `session` for the machine's `checkout` rule.
 // RW6: `attempt`, a person's message under its record (src/main/intents/), which the adapter that carries it asks and tells
-export type MainContext = HandlerContext & { readonly target: MachineRef; readonly session?: AppSessionId; readonly attempt?: Attempt; readonly shown?: Shown /* RW10 G2 */ };
+export type MainContext = HandlerContext & { readonly target: MachineRef; readonly session?: AppSessionId; readonly attempt?: Attempt; readonly shown?: Shown /* RW10 G2 */; readonly pressedAt?: number /* of a later step of a person's press: when that was */ };
 export type MainHandler<N extends CommandName> = (input: CommandInput<N>, context: MainContext) => CommandOutput<N> | Promise<CommandOutput<N>>;
 export type MachineHandler<N extends CommandName> = (input: CommandInput<N>, context: HandlerContext) => CommandOutput<N> | Promise<CommandOutput<N>>;
 // The supervisor interface M4 implements (`HostSupervisor.dispatch`): forward to the owning host, answer its result.
@@ -144,7 +144,7 @@ type AnyHandler = (input: unknown, context: MainContext) => unknown;
 // The invoke's last argument (src/preload/bridge.ts): a machine, or (P5 O7 M4) a machine with the session a path-class
 // command is made from.
 const ShownSchema = z.strictObject({ launch: z.string().min(1).nullable(), conversation: z.string().min(1).nullable(), rows: z.array(z.string()).max(ROWS_MAX).nullable().optional() }); // RW10 G2
-const InvokeTargetSchema = z.union([MachineRefSchema, z.strictObject({ machine: MachineRefSchema, session: AppSessionIdSchema.optional(), shown: ShownSchema.optional() })]);
+const InvokeTargetSchema = z.union([MachineRefSchema, z.strictObject({ machine: MachineRefSchema, session: AppSessionIdSchema.optional(), shown: ShownSchema.optional(), pressedAt: z.number().optional() })]);
 
 // A router's handler tables, which take registrations before or after `install` (main's startup registers both ways).
 function routerOver<R extends WireRegistry>(registry: R): Omit<Router<R>, 'install'> & { install(options: RouterOptions): void } {
@@ -220,14 +220,15 @@ function routerOver<R extends WireRegistry>(registry: R): Omit<Router<R>, 'insta
     let target = options.local;
     let session: AppSessionId | undefined;
     let shown: Shown | undefined;
+    let pressedAt: number | undefined;
     if (rawMachine !== undefined) {
       // P5 O7 M4: the machine alone, or `{machine, session?}` (the session a path-class command was made from)
       const parsed = InvokeTargetSchema.safeParse(rawMachine);
       if (!parsed.success) return { ok: false, error: ipcError('invalid_input', `${name}: not a machine: ${JSON.stringify(rawMachine)}`, parsed.error.issues) };
       if (typeof parsed.data === 'string') target = parsed.data;
-      else ({ machine: target, session, shown } = parsed.data);
+      else ({ machine: target, session, shown, pressedAt } = parsed.data);
     }
-    return dispatch(name, rawInput, { client: clientOf(event.sender), target, ...(session !== undefined && { session }), ...(shown !== undefined && { shown }) }, options);
+    return dispatch(name, rawInput, { client: clientOf(event.sender), target, ...(session !== undefined && { session }), ...(shown !== undefined && { shown }), ...(pressedAt !== undefined && { pressedAt }) }, options);
   }
 
   // Everything after the sender check, the main-only refusal and the machine's parse: `route`'s rest, (P5 O6 M3)

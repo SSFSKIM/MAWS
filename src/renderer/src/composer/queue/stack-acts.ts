@@ -146,8 +146,8 @@ export function stackActs(appSessionId: AppSessionId, controls: SessionControls 
   const queue = () => controls?.queue() ?? null;
   // the engine's send-now for `messageUuid`: every next-step row it goes with reads "Sending…" until its own `started`;
   // `nothing_waiting` says nothing (decision 13): the row's own state says what became of the message
-  async function sendNowOf(messageUuid: MessageUuid, sending: readonly string[]): Promise<boolean> {
-    const result = await queue()?.sendNow({ messageUuid });
+  async function sendNowOf(messageUuid: MessageUuid, sending: readonly string[], pressedAt?: number): Promise<boolean> {
+    const result = await queue()?.sendNow({ messageUuid }, pressedAt);
     if (!said(result) || !result?.ok) return false;
     if (result.value.outcome !== 'nothing_waiting') setSendingNow(appSessionId, new Set(sending));
     return true;
@@ -159,11 +159,12 @@ export function stackActs(appSessionId: AppSessionId, controls: SessionControls 
     async sendNow(row, nextKeys) {
       if (row.kind === 'next') return sendNowOf(row.messageUuid, nextKeys);
       if (!sendsWithNextStep(refusalsNow(appSessionId), row, turnRunsNow(appSessionId))) return said(await queue()?.promote({ queueId: row.queueId, priority: 'now' }));
+      const pressedAt = Date.now();
       const promoted = await queue()?.promote({ queueId: row.queueId, priority: 'next' });
       if (!said(promoted) || !promoted?.ok) return false;
       const { messageUuid } = promoted.value;
       if (typeof messageUuid !== 'string') return true; // no uuid answered: nothing to send now
-      return sendNowOf(messageUuid, [...nextKeys, messageUuid]); // the message's row is a next-step row now, keyed by its uuid
+      return sendNowOf(messageUuid, [...nextKeys, messageUuid], pressedAt); // the message's row is a next-step row now, keyed by its uuid
     },
     async remove(row) {
       if (row.kind !== 'next') return said(await queue()?.remove({ queueId: row.queueId }));

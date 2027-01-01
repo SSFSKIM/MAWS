@@ -191,7 +191,7 @@ export class ChatStarts {
       rec.asking = asking;
       this.#say(rec);
     };
-    const offs = [reach.onChange(look, lost), page.onGone(cut)];
+    const offs = [reach.onChange(look, lost, cut), page.onGone(cut)];
     rec.off = () => {
       if (away !== null) clearTimeout(away);
       offs.forEach((off) => off());

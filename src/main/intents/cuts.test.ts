@@ -98,6 +98,7 @@ class App {
 
   constructor(readonly machine: Machine, readonly disk: Disk, up = true) {
     if (!up) this.link.set('down');
+    Object.assign(this.link, { stoodSince: (pressedAt: number) => this.link.table.stood(pressedAt + 5_000) });
     // link.adopt drains acts before telling consumers that the new channel is current.
     this.link.onChannel((event) => {
       if (event === 'current') this.link.table.onCurrent();
@@ -213,6 +214,52 @@ const running = async (up = true) => {
 };
 const NO_ANSWER = 'Not sent: mini doesn’t answer';
 const CANT_SAY = 'mini can’t say whether this arrived';
+
+describe('a message whose machine was out of reach meanwhile', () => {
+  const AWAY = 'Not sent: mini was away meanwhile';
+  const heard = (machine: Machine) => {
+    const hear = vi.spyOn(machine, 'hear');
+    return () => hear.mock.calls.filter(([message]) => message.t === 'act').length;
+  };
+
+  it('that waited its turn through a sleep doesn’t go by itself, over the same channel', async () => {
+    const { app, machine } = await running();
+    const acts = heard(machine);
+    app.loses = 'coming';
+    app.press('first');
+    await pass(100);
+    const second = app.press('second');
+    await pass(100);
+    expect(acts()).toBe(1);
+    vi.setSystemTime(Date.now() + 7_000);
+    app.link.table.slept();
+    app.link.sleep();
+    expect(app.stands(second)).toBe(AWAY);
+    await pass(100_000);
+    expect(acts()).toBe(1);
+    expect(app.again(second)).toBe(true);
+  });
+
+  it('that is the last step of an older press doesn’t go by itself, and can be sent again', async () => {
+    const { app, machine } = await running();
+    const acts = heard(machine);
+    const pressedAt = Date.now();
+    app.cut();
+    await pass(10_000);
+    app.back();
+    await pass(100);
+    const id = '00000000-0000-4000-8000-000000000077';
+    const begun = app.book.begin({ id, to: TO, pressedAt, conversation: 'eng-1', draft: null, stored: false, after: true, files: false, text: 'edited', doc: {} }, app.page);
+    expect(begun.refused).toBe(AWAY);
+    app.go(id, 'edited');
+    await pass(100);
+    expect(acts()).toBe(0);
+    expect(app.again(id)).toBe(true);
+    app.go(id, 'edited');
+    await pass(100);
+    expect(acts()).toBe(1);
+  });
+});
 
 describe('a stopped terminal on another machine', () => {
   const id = '00000000-0000-4000-8000-000000000005';

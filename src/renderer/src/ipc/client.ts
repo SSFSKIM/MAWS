@@ -124,7 +124,8 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
         return refused(`${name}: it is made from tab ${from}, which is not a tab of this Mac or names a session as well`) as CommandResult<typeof name>;
       }
       const made = session ?? from;
-      const target = made === undefined && shown === undefined ? machine : { machine, ...(made !== undefined && { session: bareOf(made) }), ...(shown !== undefined && { shown }) };
+      const pressedAt = machine === local ? undefined : opts !== undefined && 'pressedAt' in opts ? opts.pressedAt : undefined;
+      const target = made === undefined && shown === undefined && pressedAt === undefined ? machine : { machine, ...(made !== undefined && { session: bareOf(made) }), ...(shown !== undefined && { shown }), ...(pressedAt !== undefined && { pressedAt }) };
       return answered(name, asked, await bridge().invoke(name, lowered.value as never, target), machine, local);
     },
     on(name, listener) {

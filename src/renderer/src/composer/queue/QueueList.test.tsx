@@ -445,7 +445,7 @@ describe('Send now on an after-the-turn row while a turn runs', () => {
     expect(invoke.mock.calls).toEqual([['session.queue.promote', NEXT]]); // held open: nothing else yet
     await act(async () => promoted({ ok: true, value: { messageUuid: U2 } }));
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
-    expect(invoke.mock.calls).toEqual([['session.queue.promote', NEXT], ['session.steer.sendNow', { appSessionId: APP, messageUuid: U2 }]]);
+    expect(invoke.mock.calls).toEqual([['session.queue.promote', NEXT], ['session.steer.sendNow', { appSessionId: APP, messageUuid: U2 }, { pressedAt: expect.any(Number) }]]);
   });
 
   it('a promote refused, or answering no uuid, sends nothing now: the refusal is said as today', async () => {
@@ -470,7 +470,7 @@ describe('Send now on an after-the-turn row while a turn runs', () => {
     await userEvent.setup().click(within(rows()[1]).getByRole('button', { name: 'Send now' }));
     await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Not sent now: mini doesn’t answer']));
     await waitFor(() => expect((within(rows()[1]).getByRole('button', { name: 'Send now' }) as HTMLButtonElement).disabled).toBe(false));
-    expect(invoke.mock.calls).toEqual([['session.queue.promote', NEXT], ['session.steer.sendNow', { appSessionId: APP, messageUuid: U2 }]]); // no rollback, no interrupt, no second promote
+    expect(invoke.mock.calls).toEqual([['session.queue.promote', NEXT], ['session.steer.sendNow', { appSessionId: APP, messageUuid: U2 }, { pressedAt: expect.any(Number) }]]); // no rollback, no interrupt, no second promote
     expect(screen.queryByText('Sending…')).toBeNull();
     expect(notice()).toBeNull();
   });

@@ -180,6 +180,22 @@ describe('acts', () => {
     expect(await l.cmd('session.setModel', { appSessionId: APP, model: 'opus' })).toMatchObject({ ok: false, error: { message: 'Not changed: mini doesn’t answer' } });
   });
 
+  it('refuses a later step of a press whose machine was away meanwhile, and tells the link when that press was', async () => {
+    const l = lab();
+    await live(l);
+    l.link.peers.push('rl2.send-now', 'rl2.executor.machine');
+    l.link.onAct = settleWith({ state: 'done', result: { outcome: 'delivering' } });
+    let stood = true;
+    (l.link as { stoodSince?: unknown }).stoodSince = () => stood;
+    const pressedAt = Date.now() - 10_000;
+    const step = () => l.route(MINI, 'session.steer.sendNow', { appSessionId: APP, messageUuid: 'm2' }, { client: endableClientRef('page-1'), target: MINI, shown: { launch: 'L1', conversation: `eng-${APP}` }, pressedAt });
+    expect(await step()).toMatchObject({ ok: true });
+    expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'session.steer.sendNow', pressedAt });
+    stood = false;
+    expect(await step()).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not sent now: mini was away meanwhile', issues: { refusal: 'offline' } } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
   it('goes on with nothing after a start whose machine was away for too long meanwhile, and counts a change from its press', async () => {
     const l = lab();
     const sub = await live(l);

@@ -81,6 +81,16 @@ export class FakeLink implements RemoteLink {
     this.machine = machine;
   }
 
+  /** A sleep long enough to end what was under way, over a channel that lives on. */
+  readonly #breaks = new Set<() => void>();
+  onTransferBreak(listener: () => void): () => void {
+    this.#breaks.add(listener);
+    return () => void this.#breaks.delete(listener);
+  }
+  sleep(): void {
+    for (const listener of [...this.#breaks]) listener();
+  }
+
   state(): LinkState {
     return this.#state;
   }
