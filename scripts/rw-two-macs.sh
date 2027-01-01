@@ -88,6 +88,7 @@ echo "arch=$(uname -m)"
 echo "free=$(($(df -k "$HOME" | awk 'END{print $4}') / 1048576))"
 echo "node=$([ -x "$HOME/actions-runner-maws/_work/_tool/node/22.23.3/arm64/bin/node" ] && echo yes)"
 echo "check=$([ -x "$HOME/actions-runner-maws/ci-kit/hooks/desktop-check.sh" ] && echo yes)"
+echo "dialog=$(sed -n 's/^phase=//p' "$HOME/Library/Logs/ci-kit/dialog-alert.state" 2>/dev/null)"
 echo "queue=$([ -x "$HOME/.local/bin/mini-run" ] && echo yes)"
 echo "waiting=$("$HOME/.local/bin/mini-run" show 2>/dev/null | grep -cE '^ +[0-9]+ ')"
 echo "busy=$busy"
@@ -137,6 +138,7 @@ TEXT
   want "$need_gb GB free ($(fact free) now)" at_least "$(fact free)" "$need_gb"
   want "its CI runner's Node, only read" test "$(fact node)" = yes
   want "its desktop check" test "$(fact check)" = yes
+  want "no system dialog waiting on its screen, which its desktop check would refuse once its turn comes" test "$(fact dialog)" != open
   want "its queue" test "$(fact queue)" = yes
   want "ports $hub_port and $((hub_port + 1)) free" test -z "$(fact busy | tr -d ' ')"
   want "nothing of an earlier run" test -z "$(fact left | tr -d ' ')"
