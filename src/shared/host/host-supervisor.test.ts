@@ -383,6 +383,17 @@ describe('an on-demand host', () => {
       expect(spawn).toHaveBeenCalledOnce();
     });
 
+    it('one that dies meanwhile with nothing wanted is followed by none, until something is', async () => {
+      const { old, supervisor, adopted, asked } = await adopting();
+      await until(() => asked.length === 1);
+      await old.die({ keepLock: true });
+      await expect(adopted).resolves.toBe(false);
+      await sleep(100);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(supervisor.parked('engine-host')).toBe(true);
+      expect(await ping(supervisor)).toMatchObject({ ok: true, value: { pid: candidates[0]?.pid } });
+    });
+
     it('one that never says how it stands is told as unreachable, and asked again', async () => {
       let answers = false;
       const old: FakeSupervisor = await startFake({ register: (on) => on('host.supervisorStatus', () => (answers ? Promise.resolve(old.status() as never) : new Promise(() => {}))) });

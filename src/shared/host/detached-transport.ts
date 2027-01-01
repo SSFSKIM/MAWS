@@ -998,6 +998,7 @@ export function createDetachedTransport(options: DetachedTransportOptions, event
       log(`another client replaced this app at supervisor pid ${connection.proc.pid}`);
       return events.lost('replaced');
     }
+    if (connection.unasked) return; // it died, or its link did, while it was asked: nobody waits for it, so nothing is started
     if (connection.exitAsked === 'now') {
       awaitDeath = connection.proc;
       return events.lost('deliberate');
