@@ -115,7 +115,7 @@ function Row({ row, now, folded = false, dismissal, onOpen, hrefOf }: RowProps) 
             {inner}
           </button>
         )}
-        {dismisses !== null && <RowDismiss dismissal={dismisses} title={title} onRefused={setRefused} />}
+        {dismisses !== null && <RowDismiss sheet={`${machine ?? ''}/${sessionOf(row)}`} dismissal={dismisses} title={title} onRefused={setRefused} />}
       </div>
       {refused !== null && (
         <p role="status" data-sheet-row-refused="" className="m-0 px-2.5 pb-1.5 text-ui-sm text-warning [overflow-wrap:anywhere]">

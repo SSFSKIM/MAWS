@@ -488,7 +488,8 @@ export class LiveCopy implements StoreCopy {
   async #readMachine(ref: string): Promise<{ failed: boolean; presses: Promise<boolean> }> {
     const none = Promise.resolve(false);
     const generation = this.#generation;
-    const live = () => generation === this.#generation && this.#held.has(ref);
+    const own = this.#held.get(ref);
+    const live = () => generation === this.#generation && own !== undefined && this.#held.get(ref) === own;
     const since = this.#tick;
     let index: StoreIndex;
     try {
@@ -496,9 +497,7 @@ export class LiveCopy implements StoreCopy {
     } catch (error) {
       // A machine that left the org is no longer the member's to read: nothing of it is kept.
       if (error instanceof StoreRefused && error.error === 'not-found' && live()) {
-        const held = this.#held.get(ref)!;
-        held.pressing.left = [];
-        Object.assign(held, unread());
+        this.#held.set(ref, { machine: own!.machine, ...unread() }); // another, so nothing still being read lands in it
         this.#publish();
         return { failed: false, presses: none };
       }

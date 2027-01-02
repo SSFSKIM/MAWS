@@ -63,7 +63,12 @@ describe('a row’s Dismiss', () => {
     rerender(draw(['q1', 'q2', 'q3'], send));
     fireEvent.click(screen.getByRole('button', { name: /^Dismiss 3:/ }));
     expect(send).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: /^Dismiss all 3\?:/ }), { key: 'Enter', repeat: true })).toBe(false); // one held down confirms nothing
     await act(async () => fireEvent.click(screen.getByRole('button', { name: /^Dismiss all 3\?:/ })));
+    expect(send).toHaveBeenCalledTimes(1);
+    cleanup();
+    render(draw(['q1', 'q2', 'q3'], send)); // the list left and come back to while it is being sent
+    fireEvent.click(screen.getByRole('button', { name: /^Dismissing/ }));
     expect(send).toHaveBeenCalledTimes(1);
   });
 

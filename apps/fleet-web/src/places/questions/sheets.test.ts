@@ -93,8 +93,8 @@ describe('what the person answered or dismissed', () => {
   const verdict = (fields: object) => answered({ receipt, verdicts: { 'line-0001': { at: AT, kind: 'dismiss', id: ID, ...fields } } });
 
   /** The sheet of one question `ID`, everywhere it is counted or listed, under these presses. */
-  function seen(presses: CopiedPress[]) {
-    const model = { ...MODEL, session: SESSION, open: MODEL.open.filter(({ id }) => id === ID), sent: [], pending: [], hidden: [] };
+  function seen(presses: CopiedPress[], holds: Partial<typeof MODEL> = {}) {
+    const model = { ...MODEL, session: SESSION, open: MODEL.open.filter(({ id }) => id === ID), sent: [], pending: [], hidden: [], ...holds };
     const read = sheet(SESSION, SESSION);
     const copy = { records: (_: string, kind: string) => (kind === 'question' ? [{ ...read, body: questionBody(model, SESSION, { [ID]: 'a'.repeat(64) }) }] : []), presses: () => presses };
     const machines = [listing([SESSION])];
@@ -120,6 +120,12 @@ describe('what the person answered or dismissed', () => {
     const [known, unknown] = [seen([]), seen(press({ state: 'unknown' }))];
     expect(unknown.counts).toEqual(LISTED);
     expect([dismissalOf(known.part, known.row, host)?.ids, dismissalOf(unknown.part, unknown.row, host)]).toEqual([[ID], null]);
+  });
+
+  it('is listed again while it is not known whether its Take back arrived, which its sheet asks to send again', () => {
+    const hidden = (presses: CopiedPress[]) => seen(presses, { open: [], hidden: [{ id: ID, key: 'line-0001' }] }).counts;
+    const retract = press({ state: 'unknown' }).map((each) => ({ ...each, lines: [{ v: 1, key: 'line-0002', kind: 'retract', target: 'line-0001' }] as unknown as CopiedPress['lines'] }));
+    expect([hidden([]), hidden(retract)]).toEqual([FOLDED, LISTED]);
   });
 
   it('is dismissed from its row as from its card: a line a question, bounded by what was drawn', async () => {
