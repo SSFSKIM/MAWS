@@ -22,7 +22,7 @@
 // the one a press carries or the copy's queued one: that card offers neither Take back nor Edit until the retract's
 // verdict, and where the retract's own arrival is not known, KS6's words with its Send again.
 import { dateFormats, formatDateTime } from '@shared/app/date-format';
-import type { SheetLine, SheetModel } from '@shared/sheet/model';
+import { waitingQuestions, type SheetLine, type SheetModel, type SheetSummary } from '@shared/sheet/model';
 import { QUESTION_DOOR_SET } from '@shared/sheet/store-host';
 import { copyBehind, type PartCopy, type StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
@@ -123,6 +123,33 @@ export function carriedCards(model: Pick<SheetModel, 'session' | 'open' | 'sent'
   const cards = cardPresses(model, { presses: under, settling: new Map(), mac, live });
   return new Map([...cards].map(([id, card]) => [id, { key: card.key, answer: card.answer, words: card.words, takeBack: false, edit: false, again: again.get(card.key) ?? null }]));
 }
+
+/**
+ * A copied sheet's summary as the presses leave it: a question whose card says its answer or its dismissal was sent waits
+ * on the person no more, though the copy still shows it open, until the press is refused or given up and its card takes an
+ * answer again. One whose press may not have arrived waits on, since its card asks to send it again; so does one the
+ * record shows answered or dismissed whose Take back may not have. Every list and count of several sheets reads this one,
+ * so no two of them disagree with each other or with the cards.
+ */
+export function summaryUnder(summary: SheetSummary, sheet: { model: SheetModel; settling: SheetPresses['settling'] }, presses: readonly StorePress<SheetLine>[]): SheetSummary {
+  const cards = cardPresses(sheet.model, { presses, settling: sheet.settling, mac: '', live: null });
+  const unsure = new Set([...retractsOut(sheet.model.session, presses)].flatMap(([target, again]) => (again === null ? [] : [target])));
+  if (cards.size + unsure.size === 0) return summary;
+  const waiting = waitingQuestions(sheet.model);
+  const left = waiting.filter(({ id }) => !isSent(cards.get(id)));
+  const dismissed = waiting.filter(({ id }) => isSent(cards.get(id)) && cards.get(id)!.answer === 'dismiss').length;
+  const queued = sheet.model.open.filter((question) => question.queued !== undefined && unsure.has(question.queued.key)).length;
+  const hidden = sheet.model.hidden.filter(({ key }) => unsure.has(key)).length;
+  return {
+    ...summary,
+    open: left.length + queued + hidden,
+    openIds: left.map(({ id }) => id),
+    oldestAskedAt: left.map(({ askedAt }) => askedAt).sort()[0] ?? null,
+    queued: summary.queued + waiting.length - left.length - dismissed - queued,
+    hidden: summary.hidden + dismissed - hidden,
+  };
+}
+const isSent = (card: CardPress | undefined): boolean => card !== undefined && card.again === null;
 
 /** The key of a line the presses hold an `applied` verdict for that names question `id`, with the line where the host
  *  holds it. */

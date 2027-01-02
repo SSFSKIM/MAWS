@@ -44,6 +44,7 @@ export interface StoreState {
 
 export interface SheetStore {
   state(): StoreState;
+  listed(): boolean; // whether the summaries are the present connection's: not from its `paired`, or the last one's end, until its `ready`
   subscribe(listener: () => void): () => void;
   opened(): void; // a connection reached `paired`; its `ready` is to come
   ready(sessions: SheetSummary[], door: DoorState): void;
@@ -155,6 +156,7 @@ export function createStore(deps: StoreDeps): SheetStore {
 
   return {
     state: () => state,
+    listed: () => !awaitingReady && state.sessions !== null,
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);

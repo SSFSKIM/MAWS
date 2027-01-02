@@ -12,6 +12,8 @@
 // and every two minutes whatever the feed says. A read that failed is made again without either (docs/doperpowers/plans/
 // 2026-12-22-hosted-store-h8-app.md, section 2): for that machine alone, after `READ_RETRY_MS`, doubling to
 // `READ_RETRY_MAX_MS`, until a read of it succeeds, it leaves the org, or the session ends.
+// A machine's index is read again as soon as the kinds the last one named are in, each kind read beside the others: what
+// became of a week's presses, or a kind whose read fails, holds back no other kind's change.
 //
 // A press's fate is the summary's while it is open (`waiting`, `handed`); once answered it is read by its key, and read
 // again whenever the summary's `parts` rises past what was read (H1 as it landed, 3 to 5).
@@ -107,7 +109,12 @@ type Held = {
   /** Presses' fates as read or answered, with the `parts` they hold, when they were noted (`#tick`), and the view's kind,
    * record and time. */
   fates: Map<string, Noted>;
+  /** The presses to read, which the newest index says, and those being read now, as an index named them. */
+  pressing: Pressing;
 };
+type Pressing = { left: StorePressSummary[]; taken: Set<StorePressSummary>; readers: Set<Promise<void>>; failed: boolean };
+
+const unread = (): Omit<Held, 'machine'> => ({ index: null, read: new Set(), unpressed: null, whole: new Map(), asked: new Map(), asking: new Map(), streams: new Map(), fates: new Map(), pressing: { left: [], taken: new Set(), readers: new Set(), failed: false } });
 
 /** Stands for the machines' own list among what failed to be read. */
 const ROSTER = Symbol('machines');
@@ -368,7 +375,7 @@ export class LiveCopy implements StoreCopy {
     for (const machine of machines) {
       const held = this.#held.get(machine.ref);
       if (held) held.machine = machine;
-      else this.#held.set(machine.ref, { machine, index: null, read: new Set(), unpressed: null, whole: new Map(), asked: new Map(), asking: new Map(), streams: new Map(), fates: new Map() });
+      else this.#held.set(machine.ref, { machine, ...unread() });
     }
     this.#order = machines.map((m) => m.ref);
     this.#rostered = true;
@@ -377,7 +384,8 @@ export class LiveCopy implements StoreCopy {
     await Promise.all(machines.filter((m) => m.store).map((m) => this.readMachine(m.ref)));
   }
 
-  /** Reads one machine's index and reconciles its records and its presses against it; made again later if it failed. */
+  /** Reads one machine's index and reconciles its records and its presses against it; made again later if it failed. The
+   * machine can be read again once its records are in, though its presses are not. */
   readMachine(ref: string): Promise<void> {
     const running = this.#reading.get(ref);
     if (running) {
@@ -387,16 +395,21 @@ export class LiveCopy implements StoreCopy {
     const entry = { again: false, done: Promise.resolve() };
     entry.done = (async () => {
       try {
-        let failed: boolean;
+        let read: { failed: boolean; presses: Promise<boolean> };
         let began: number;
         do {
           entry.again = false;
           began = this.#failedAt;
-          failed = await this.#readMachine(ref);
+          read = await this.#readMachine(ref);
           if (this.#reading.get(ref) !== entry) return; // stopped meanwhile, and perhaps started again
         } while (entry.again);
-        if (failed) this.#readLater(ref);
-        else this.#settled(ref, began);
+        this.#reading.delete(ref);
+        const generation = this.#generation;
+        if (read.failed) this.#readLater(ref);
+        const unsettled = await read.presses;
+        if (generation !== this.#generation) return;
+        if (unsettled) this.#readLater(ref);
+        else if (!read.failed) this.#settled(ref, began);
       } finally {
         if (this.#reading.get(ref) === entry) this.#reading.delete(ref);
       }
@@ -427,7 +440,7 @@ export class LiveCopy implements StoreCopy {
     let held = this.#held.get(ref);
     if (held === undefined) {
       // Pressed before the copy read its machines: held until they are read, which keeps or drops it.
-      held = { machine: { ref, name: ref, store: true }, index: null, read: new Set(), unpressed: null, whole: new Map(), asked: new Map(), asking: new Map(), streams: new Map(), fates: new Map() };
+      held = { machine: { ref, name: ref, store: true }, ...unread() };
       this.#held.set(ref, held);
     }
     this.#note(held, view);
@@ -470,10 +483,13 @@ export class LiveCopy implements StoreCopy {
 
   // ---- Reading -----------------------------------------------------------------------------------------------------
 
-  /** Answers whether anything of it failed and is to be read again. */
-  async #readMachine(ref: string): Promise<boolean> {
+  /** Answers once its records are in whether anything of them failed and is to be read again, and with `presses`, once
+   * those are, whether anything of them is. */
+  async #readMachine(ref: string): Promise<{ failed: boolean; presses: Promise<boolean> }> {
+    const none = Promise.resolve(false);
     const generation = this.#generation;
-    const live = () => generation === this.#generation && this.#held.has(ref);
+    const own = this.#held.get(ref);
+    const live = () => generation === this.#generation && own !== undefined && this.#held.get(ref) === own;
     const since = this.#tick;
     let index: StoreIndex;
     try {
@@ -481,14 +497,13 @@ export class LiveCopy implements StoreCopy {
     } catch (error) {
       // A machine that left the org is no longer the member's to read: nothing of it is kept.
       if (error instanceof StoreRefused && error.error === 'not-found' && live()) {
-        const held = this.#held.get(ref)!;
-        Object.assign(held, { index: null, read: new Set(), unpressed: null, whole: new Map(), asked: new Map(), asking: new Map(), streams: new Map(), fates: new Map() });
+        this.#held.set(ref, { machine: own!.machine, ...unread() }); // another, so nothing still being read lands in it
         this.#publish();
-        return false;
+        return { failed: false, presses: none };
       }
-      return this.#failed(`reading ${ref}'s index`, error);
+      return { failed: this.#failed(`reading ${ref}'s index`, error), presses: none };
     }
-    if (!live()) return false;
+    if (!live()) return { failed: false, presses: none };
     const held = this.#held.get(ref)!;
     held.index = index;
     const kinds = new Set(index.kinds.map((k) => k.kind));
@@ -497,26 +512,28 @@ export class LiveCopy implements StoreCopy {
     for (const kind of [...held.streams.keys()]) if (!kinds.has(kind) || index.kinds.find((k) => k.kind === kind)!.form !== 'streams') held.streams.delete(kind);
     this.#publish();
     // Side by side: what became of a press does not wait for the records, nor a record for a month's presses.
-    const [records, fates] = await Promise.all([this.#readKinds(ref, index.kinds, live), this.#readFates(ref, index.presses, since, live)]);
-    if (live()) this.#publish();
-    return records || fates;
+    const presses = this.#readFates(ref, index.presses, since, live);
+    return { failed: await this.#readKinds(ref, index.kinds, live), presses };
   }
 
   /** Reads what the index names of each kind. Answers whether any of it is to be read again. */
   async #readKinds(ref: string, kinds: readonly StoreIndexKind[], live: () => boolean): Promise<boolean> {
     const held = this.#held.get(ref)!;
-    try {
-      for (const kind of kinds) {
-        if (kind.form === 'whole') await this.#readWhole(ref, kind, live);
-        else await this.#readStreams(ref, kind, live);
-        if (!live()) return false;
-        held.read.add(kind.kind);
-        this.#publish();
-      }
-      return false;
-    } catch (error) {
-      return this.#failed(`reading ${ref}'s records`, error) && live();
-    }
+    const failed = await Promise.all(
+      kinds.map(async (kind) => {
+        try {
+          if (kind.form === 'whole') await this.#readWhole(ref, kind, live);
+          else await this.#readStreams(ref, kind, live);
+          if (!live()) return false;
+          held.read.add(kind.kind);
+          this.#publish();
+          return false;
+        } catch (error) {
+          return live() && this.#failed(`reading ${ref}'s ${kind.kind} records`, error);
+        }
+      }),
+    );
+    return failed.includes(true);
   }
 
   async #readWhole(ref: string, kind: Extract<StoreIndexKind, { form: 'whole' }>, live: () => boolean): Promise<void> {
@@ -608,24 +625,30 @@ export class LiveCopy implements StoreCopy {
     const keys = new Set(presses.map((p) => p.key));
     for (const [key, read] of [...held.fates]) if (!keys.has(key) && read.tick <= since) held.fates.delete(key);
     for (const { key } of presses) this.#arrived(pressId(ref, key));
-    const open = presses.filter((p) => p.state !== 'answered' && !this.#lines.has(pressId(ref, p.key)) && !this.#linesAsked.has(pressId(ref, p.key)));
+    const { pressing } = held;
     const lacks = ({ key, parts }: StorePressSummary) => (held.fates.get(key)?.parts ?? -1) < parts;
+    const open = presses.filter((p) => p.state !== 'answered' && !this.#lines.has(pressId(ref, p.key)) && !this.#linesAsked.has(pressId(ref, p.key)));
     const answered = presses.filter((p) => p.state === 'answered' && lacks(p)).reverse();
-    let failed = false;
-    if (held.unpressed === null) {
-      held.unpressed = new Set(open.map(({ kind }) => kind));
-      this.#publish();
-    }
-    const openOf = new Map<string, number>(); // how many of each kind are still to be read
-    for (const { kind } of open) openOf.set(kind, (openOf.get(kind) ?? 0) + 1);
-    const lacking = [...open, ...answered];
     const { first = () => false } = this.options;
-    const left = [...lacking.filter(first), ...lacking.filter((press) => !first(press))].values(); // one between them all, so each is read once
+    const taken = ({ key, state, parts }: StorePressSummary) => [...pressing.taken].some((one) => one.key === key && one.state === state && one.parts >= parts);
+    const lacking = [...open, ...answered].filter((press) => !taken(press));
+    pressing.left = [...lacking.filter(first), ...lacking.filter((press) => !first(press))];
+    const began = held.unpressed === null;
+    held.unpressed ??= new Set(open.map(({ kind }) => kind));
+    // A kind's open presses are read, or tried, once none is left or being read
+    const openRead = () => {
+      const still = new Set([...pressing.left, ...pressing.taken].flatMap(({ kind, state }) => (state === 'answered' ? [] : [kind])));
+      const done = [...held.unpressed!].filter((kind) => !still.has(kind));
+      for (const kind of done) held.unpressed!.delete(kind);
+      return done.length > 0;
+    };
+    if (openRead() || began) this.#publish();
     const readEach = async () => {
-      for (const press of left) {
-        const { key, kind } = press;
+      for (let press = pressing.left.shift(); press !== undefined; press = pressing.left.shift()) {
+        const { key } = press;
         const isOpen = press.state !== 'answered';
         if (!isOpen && !lacks(press)) continue; // the feed told of it meanwhile
+        pressing.taken.add(press);
         try {
           const view = await (isOpen ? this.client.pressLines(ref, key) : this.client.fate(ref, key));
           if (!live()) return;
@@ -634,16 +657,24 @@ export class LiveCopy implements StoreCopy {
           this.#publishSoon();
         } catch (error) {
           // Asked again at the next read; the other presses are read meanwhile.
-          failed = this.#failed(`reading ${isOpen ? 'the lines' : 'the fate'} of ${key}`, error) || failed;
+          if (this.#failed(`reading ${isOpen ? 'the lines' : 'the fate'} of ${key}`, error)) pressing.failed = true;
           if (!live()) return;
+        } finally {
+          pressing.taken.delete(press);
         }
-        if (!isOpen) continue;
-        openOf.set(kind, openOf.get(kind)! - 1);
-        if (openOf.get(kind) === 0 && held.unpressed?.delete(kind) === true) this.#publish();
+        if (isOpen && openRead()) this.#publish();
       }
     };
-    await Promise.all(Array.from({ length: Math.min(PRESSES_AT_ONCE, lacking.length) }, readEach));
-    return failed && live();
+    // Those already reading take from what this index left
+    if (pressing.readers.size === 0) pressing.failed = false;
+    for (let n = Math.min(PRESSES_AT_ONCE - pressing.readers.size, pressing.left.length); n > 0; n--) {
+      const reader = readEach().finally(() => pressing.readers.delete(reader));
+      pressing.readers.add(reader);
+    }
+    while (pressing.readers.size > 0) await Promise.all(pressing.readers);
+    if (!live()) return false;
+    this.#publish();
+    return pressing.failed;
   }
 
   /** Reads again what failed (a machine, or the machines), once its wait has passed: twice the last one's, from

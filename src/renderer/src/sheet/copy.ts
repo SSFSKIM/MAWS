@@ -132,6 +132,7 @@ export const SHEET_WORDS = {
   },
   // The overview of a machine's sheets (C4's `/`)
   overview: {
+    questions: 'Questions', // own: the name, for a screen reader, of the rows whose sessions are not known to run or not
     running: 'Running',
     stopped: 'Stopped',
     untitled: (session: string) => `Session ${session.slice(0, 8)}`,
@@ -139,6 +140,14 @@ export const SHEET_WORDS = {
     queued: (n: number) => `${n} queued`,
     accepted: (n: number) => `${n} accepted`,
     hidden: (n: number) => `${n} dismissed`,
+    // own: a row's Dismiss, which takes its questions off the list; several take a second press
+    dismiss: (n: number) => (n === 1 ? 'Dismiss' : `Dismiss ${n}`),
+    dismissAll: (n: number) => `Dismiss all ${n}?`,
+    dismissing: 'Dismissing…',
+    // own: the sheets with nothing left for the person, folded, where a surface keeps no list of closed ones
+    settled: (n: number) => `Answered or dismissed (${n})`,
+    answered: (n: number) => `${n} answered`,
+    waits: 'not picked up yet', // by its session, which is stopped, busy or on a Mac that is away
     notDelivered: (n: number) => `${n} not delivered`, // C8 (N23)
     conversationMoved: 'conversation moved', // C8: a record that fell back (the dispatcher's ruling, as the withdrawn card says it)
     unreadable: 'Unreadable',

@@ -1,6 +1,7 @@
 // Questions whole on the site (docs/doperpowers/specs/2026-12-31-hosted-page-whole-design.md, acceptance 3 to 5), over a
 // hub's copy: a question answered yesterday reads back with its answer and picture, for a sheet with nothing open, and
-// counts nowhere; an open question's recording plays and seeks from the store's own route, and one the hub does not hold
+// counts nowhere; a question dismissed from its row leaves the list and its count at once, and comes back where the Mac
+// refuses it; an open question's recording plays and seeks from the store's own route, and one the hub does not hold
 // says where to watch it; the outline leads to a card; and an answer half written outlives a reload and not a sign-out.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -13,6 +14,7 @@ import { signedIn } from './signed';
 const file = (name: string) => new Uint8Array(readFileSync(resolve(import.meta.dirname, '../../../test/fixtures/task-board/files', name)));
 const OPEN = '5eed0000-0000-4000-8000-0000000c0001';
 const DONE = '5eed0000-0000-4000-8000-0000000c0002';
+const LEFT = '5eed0000-0000-4000-8000-0000000c0003'; // one question open, and one whose answer is queued
 
 test('a sheet’s previous questions, recordings, outline and unsent answer, as the local page has them', async ({ browser, admin, rig }) => {
   test.setTimeout(150_000);
@@ -21,7 +23,7 @@ test('a sheet’s previous questions, recordings, outline and unsent answer, as 
   const [webm, png] = [file('run.webm'), file('console.png')];
   const sheet = scripted.pinSheet('mixed-video', OPEN);
   for (const question of sheet.open) for (const video of (question.videos ?? []) as { mediaType: string; [field: string]: unknown }[]) if (video.mediaType === 'video/webm') Object.assign(video, { sha256: createHash('sha256').update(webm).digest('hex'), bytes: webm.byteLength, size: webm.byteLength });
-  await mac.sheets([{ model: sheet, files: [webm] }], 2);
+  await mac.sheets([{ model: sheet, files: [webm] }, { model: scripted.pinSheet('references', LEFT), files: [] }], 3);
   const { context, page } = await signedIn(browser, admin);
   page.setDefaultTimeout(20_000);
   const openSheet = () => page.goto(`${SITE}/machines/${mac.ref}/s/${OPEN}`);
@@ -40,6 +42,26 @@ test('a sheet’s previous questions, recordings, outline and unsent answer, as 
       const card = page.locator('[data-sheet-previous-card="q4"]');
       await expect(card).toContainText('It is lit after dark.');
       await expect.poll(() => card.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    });
+
+    await test.step('a question dismissed from its row stands folded from then on, until its Mac refuses it', async () => {
+      await page.goto(`${SITE}/questions`);
+      const row = page.locator(`[data-sheet-overview] [data-sheet-session="${LEFT}"]`);
+      const count = async () => Number(await page.locator('[data-fleet-count="questions"]').textContent());
+      await expect(row).toContainText('1 question');
+      const before = await count();
+      await row.getByRole('link').focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      await expect(row).toHaveCount(0);
+      expect(await count()).toBe(before - 1);
+      await page.getByRole('button', { name: /closed in the last 14 days/ }).click();
+      await expect(page.locator(`[data-closed-sheet="${LEFT}"]`)).toContainText('1 answered · 1 dismissed · not picked up yet');
+      const { press } = (await mac.handed()).find((handed) => handed.press.record === LEFT)!;
+      expect(press.lines).toMatchObject([{ kind: 'dismiss', id: 'q1', bound: { id: 'q1' } }]);
+      await mac.answer([{ v: 1, key: press.key, at: new Date().toISOString(), part: 'refusal', refusal: 'read-only' }]);
+      await expect(row).toContainText('1 question');
+      expect(await count()).toBe(before);
     });
 
     await test.step('an open question’s recording plays and seeks; one the hub does not hold says where to watch it', async () => {

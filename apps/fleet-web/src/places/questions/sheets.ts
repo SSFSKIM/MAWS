@@ -7,15 +7,20 @@
 //
 // A sheet with nothing open has no question record. Its closed questions are records of their own (@shared/sheet/
 // closed-store), known here by their ids until someone asks to read them: they never count, and nothing waits on them.
+//
+// What a sheet says of itself is `summaryOf` here, for the list, its counts and the tab alike: a question the person
+// answered or dismissed waits on them no more from the moment the hub has the press, whatever the copy still shows.
 import { inboxSort, INBOX_KIND } from '@shared/inbox-store/records';
 import { STORE_KINDS, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { SESSION_KIND, SessionBodySchema } from '@shared/fleet/records';
 import { peerStateOf } from '@shared/peers/model';
 import { CLOSED_KIND, closedAt, closedId, closedOf, type ClosedBody } from '@shared/sheet/closed-store';
-import { sentOfVerdicts, sheetOfRecord, sheetsAt, summaryOf, type CopiedSheet } from '@shared/sheet/store';
-import type { SheetLine, SheetModel } from '@shared/sheet/model';
-import type { StorePress } from '@shared/store-host/host';
-import { listed, movedAway, SHEET_WORDS, type SheetPart } from '../../../../../src/renderer/src/sheet';
+import { sentOfVerdicts, sheetOfRecord, sheetsAt, summaryOf as copiedSummary, type CopiedSheet } from '@shared/sheet/store';
+import { sheetTakes } from '@shared/sheet/store-host';
+import { SEND_MAX_LINES } from '@shared/sheet/words';
+import type { SheetLine, SheetModel, SheetSummary } from '@shared/sheet/model';
+import type { PartCopy, StorePress } from '@shared/store-host/host';
+import { listed, movedAway, needsPerson, settledOf, SHEET_WORDS, summaryUnder, type RowDismissal, type SheetPart, type StoreSheetHost } from '../../../../../src/renderer/src/sheet';
 import { listedClosed } from '@shared/store-client/hosts/sheet';
 import type { MachineCopy, StoreCopy } from '@shared/store-client/copy';
 import { sheetPresses } from '../hosts/surface';
@@ -30,6 +35,12 @@ export function copiedSheets(copy: Pick<StoreCopy, 'records' | 'presses'>, machi
   const presses = sheetPresses(copy, machine);
   const sheets = copy.records(machine, QUESTION).flatMap((read) => sheetOfRecord(read, presses) ?? []);
   return { sheets, presses };
+}
+
+/** A sheet's row, as the presses leave it. */
+export function summaryOf(sheet: Extract<CopiedSheet, { is: 'sheet' | 'unreadable' }>, presses: readonly StorePress<SheetLine>[], title: string | null = null): SheetSummary {
+  const summary = copiedSummary(sheet, title);
+  return sheet.is === 'sheet' ? summaryUnder(summary, sheet, presses) : summary;
 }
 
 /** What a machine's Messages call its sessions, by a sheet's own session: the newest day's word. */
@@ -59,21 +70,46 @@ export function sessionOf(copy: Pick<StoreCopy, 'records'>, machine: string, ses
   return { title: titles.get(keeper) ?? titles.get(session) ?? (row?.alias || null), live: state === null ? null : state !== 'stopped' && state !== 'ended' };
 }
 
+/** A part with the sheets its rows are of, by their sessions, and the presses they were read under. */
+export type DrawnPart = SheetPart & { copy: PartCopy; sheets: ReadonlyMap<string, CopiedSheet>; presses: readonly StorePress<SheetLine>[] };
+
 /** The overview's parts: one a machine that serves the store, its sheets' rows and its stubs. */
-export function sheetParts(copy: Pick<StoreCopy, 'records' | 'presses'>, machines: readonly MachineCopy[]): SheetPart[] {
+export function sheetParts(copy: Pick<StoreCopy, 'records' | 'presses'>, machines: readonly MachineCopy[]): DrawnPart[] {
   return partsOf(machines, QUESTION).map(({ machine, copy: part }) => {
-    const { sheets } = copiedSheets(copy, machine.ref);
+    const { sheets, presses } = copiedSheets(copy, machine.ref);
     return {
       machine,
       sessions: sheets.flatMap((sheet) => {
         if (sheet.is === 'too-large') return [];
         const { title, live } = sessionOf(copy, machine.ref, sheet.session, sheet.keeper);
-        return [{ ...summaryOf(sheet, title), live }];
+        return [{ ...summaryOf(sheet, presses, title), live }];
       }),
       stubs: sheets.flatMap((sheet) => (sheet.is === 'too-large' ? [{ session: sheet.session, title: sheet.title }] : [])),
       copy: part,
+      sheets: new Map(sheets.map((sheet) => [sheet.session, sheet])),
+      presses,
     };
   });
+}
+
+/**
+ * A row's Dismiss: the card's own line for each open question of it, in one press bounded by what was drawn (S16). None
+ * where a card would offer none, and while one of the sheet's presses may not have arrived, which its card sends again.
+ */
+export function dismissalOf(part: DrawnPart, summary: SheetSummary, host: Pick<StoreSheetHost, 'press' | 'newKey' | 'by'>): RowDismissal | null {
+  const sheet = part.sheets.get(summary.session);
+  if (sheet?.is !== 'sheet' || sheet.fellBack || !sheetTakes(part.copy).takes) return null;
+  const ids = (summary.openIds ?? []).slice(0, SEND_MAX_LINES);
+  const { questions } = sheet.shown;
+  if (ids.length === 0 || ids.some((id) => sheet.tooLarge.questions.has(id) || !Object.hasOwn(questions, id))) return null;
+  if (part.presses.some((press) => press.record === sheet.session && press.standing.state === 'unknown')) return null;
+  return {
+    ids,
+    async send() {
+      const pressed = await host.press(sheet.session, ids.map((id) => ({ v: 1, key: host.newKey(), kind: 'dismiss', id, by: host.by })), sheet.shown);
+      return pressed.sent === 'recorded' ? null : pressed.sent === 'unknown' ? SHEET_WORDS.store.notKnown : SHEET_WORDS.notSentNote(pressed.message);
+    },
+  };
 }
 
 // ---- Closed questions --------------------------------------------------------------------------------------------------
@@ -205,28 +241,48 @@ export function sheetHeadAt(copy: Pick<StoreCopy, 'records' | 'presses'>, machin
   return {
     title: title ?? (sheet.is === 'too-large' ? sheet.title : SHEET_WORDS.overview.untitled(sheet.session)),
     stopped: live === false,
-    open: sheet.is === 'sheet' ? summaryOf(sheet, null).open : 0,
+    open: sheet.is === 'sheet' ? summaryOf(sheet, sheetPresses(copy, machine.ref)).open : 0,
     cards: sheet.is === 'sheet' && sheet.model.open.length > 0,
   };
 }
 
-export interface ClosedRow { machine: { ref: string; name: string }; session: string; title: string; count: number; newest: string /* the record that says what the row does */; at: string | null /* null until one is read */ }
+export interface ClosedRow {
+  machine: { ref: string; name: string };
+  session: string;
+  title: string;
+  waits: string | null; // what its session has not picked up yet; null: nothing
+  count: number; // the closed questions the hub keeps of it
+  newest: string | null; // the record that says what the row does; null where none closed yet
+  at: string | null; // null until one is read
+}
 
-/** The sheets with nothing open and something closed, of the machines given: the one closed last first, those not read yet as listed. */
+/**
+ * The sheets with nothing left for the person, of the machines given: first those whose session has not picked up what
+ * they did, which stay for as long as it has not; then those closed in the last 14 days, the one closed last first, and
+ * those not read yet as listed.
+ */
 export function closedRows(copy: Pick<StoreCopy, 'records' | 'presses'>, machines: readonly MachineCopy[]): ClosedRow[] {
   const rows = machines.flatMap((machine) => {
     const { ref, name } = machine;
     if (!machine.store) return [];
-    const open = new Set(copiedSheets(copy, ref).sheets.flatMap((sheet) => (sheet.is === 'too-large' || listed(summaryOf(sheet, null)) ? [sheet.session] : [])));
+    const { sheets, presses } = copiedSheets(copy, ref);
+    const upper = new Set<string>();
+    const settled = new Map<string, { keeper: string; waits: string }>();
+    for (const sheet of sheets) {
+      const summary = sheet.is === 'too-large' ? null : summaryOf(sheet, presses);
+      if (summary === null || needsPerson(summary)) upper.add(sheet.session);
+      else if (listed(summary)) settled.set(sheet.session, { keeper: sheet.keeper, waits: settledOf(summary) });
+    }
     const bodies = closedSheets(copy, ref);
-    return [...closedIn(machine)].flatMap(([session, questions]): ClosedRow[] => {
-      if (open.has(session)) return [];
-      const body = bodies.get(session);
-      const title = sessionOf(copy, ref, session, body?.keeper ?? session).title ?? SHEET_WORDS.overview.untitled(session);
-      return [{ machine: { ref, name }, session, title, count: questions.length, newest: closedId(session, questions[0]!), at: body?.line.at ?? null }];
+    const closings = closedIn(machine);
+    return [...new Set([...settled.keys(), ...closings.keys()])].flatMap((session): ClosedRow[] => {
+      if (upper.has(session)) return [];
+      const [body, left, closed = []] = [bodies.get(session), settled.get(session), closings.get(session)];
+      const title = sessionOf(copy, ref, session, left?.keeper ?? body?.keeper ?? session).title ?? SHEET_WORDS.overview.untitled(session);
+      return [{ machine: { ref, name }, session, title, waits: left?.waits ?? null, count: closed.length, newest: closed.length === 0 ? null : closedId(session, closed[0]!), at: body?.line.at ?? null }];
     });
   });
-  return rows.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+  return rows.sort((a, b) => Number(b.waits !== null) - Number(a.waits !== null) || (b.at ?? '').localeCompare(a.at ?? ''));
 }
 
 const recordings = new WeakMap<StoreRead, ReadonlySet<string>>();

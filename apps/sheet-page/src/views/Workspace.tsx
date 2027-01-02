@@ -20,7 +20,7 @@ import type { Place } from '../route';
 import type { SheetStore, StoreState } from '../store';
 import { isAskAt, summaryAt, titleNameOf, titleOf, withAsks } from '../summaries';
 import { Asks } from './Asks';
-import { Overview } from './Overview';
+import { dismissalBy, Overview } from './Overview';
 import { SheetView } from './SheetView';
 
 const NO_BOARD = { subscribe: () => () => {}, state: () => null };
@@ -79,7 +79,7 @@ export default function Workspace({ place, store, asks, board, messages, api, co
 
   if (place.at === 'board') return board ? <BoardView board={board.store} task={place.task} host={board.host} navigate={navigate} /> : null;
   if (place.at === 'messages') return messages ? <MessagesView store={messages} asks={open} project={place.project} navigate={navigate} /> : null;
-  if (place.at === 'overview') return <Overview sessions={sessions} open={(next) => navigate({ at: 'sheet', session: next })} />;
+  if (place.at === 'overview') return <Overview sessions={sessions} dismissal={dismissalBy(api, host, store.listed, connection, state.door)} open={(next) => navigate({ at: 'sheet', session: next })} />;
   if (state.shown === null || state.shown.session !== place.session) return null;
   return <SheetView asks={asks && here.length > 0 ? <Asks store={asks} asks={here} host={host} /> : null} shown={state.shown} live={summary?.live ?? null} door={state.door} connection={connection} host={host} outline={outline} navigate={navigate} adopted={store.adopted} />;
 }

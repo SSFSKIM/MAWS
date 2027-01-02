@@ -15,7 +15,7 @@ const read = (id: string): StoreRead => ({ envelope: { v: 1, kind: 'task', id, w
 /** A hub of two machines, whose reads fail as `fail` says and are written down as they are asked. */
 function stand() {
   const none = () => null;
-  const state = { hold: none as (what: string) => Promise<unknown> | null, asked: [] as string[], fail: none as (what: string) => Error | null, refs: [A, B], tasks: ['t1'], presses: [] as StorePressSummary[], fate: { key: 'press-0001', state: 'handed' } as PressFate };
+  const state = { hold: none as (what: string) => Promise<unknown> | null, asked: [] as string[], fail: none as (what: string) => Error | null, refs: [A, B], kinds: ['task'], tasks: ['t1'], presses: [] as StorePressSummary[], fate: { key: 'press-0001', state: 'handed' } as PressFate };
   let hear: ((text: string) => void) | null = null;
   const ask = async <T,>(what: string, answer: T): Promise<T> => {
     state.asked.push(what);
@@ -30,13 +30,13 @@ function stand() {
     machine: ref,
     heard: AT,
     silent: false,
-    kinds: [{ kind: 'task', form: 'whole', records: state.tasks.map((id) => ({ id, digest: read(id).digest })), listed: AT, status: { on: true, readOnly: false, set: 9 }, private: 0 }],
+    kinds: state.kinds.map((kind) => ({ kind, form: 'whole' as const, records: state.tasks.map((id) => ({ id, digest: read(id).digest })), listed: AT, status: { on: true, readOnly: false, set: 9 }, private: 0 as const })),
     presses: state.presses,
   });
   const client = {
     machines: () => ask('machines', { v: 1, machines: state.refs.map((ref) => ({ ref, name: ref, store: true })) }),
     index: (ref: string) => ask(`index ${ref}`, index(ref)),
-    records: (ref: string, _kind: string, ids: string[]) => ask(`records ${ref}`, { v: 1, records: ids.map(read), rest: [] }),
+    records: (ref: string, kind: string, ids: string[]) => ask(`records ${ref}${kind === 'task' ? '' : ` ${kind}`}`, { v: 1, records: ids.map(read), rest: [] }),
     fate: (ref: string) => ask(`fate ${ref}`, view()),
     pressLines: (ref: string) => ask(`lines ${ref}`, view()),
     feed: async (): Promise<FeedSocket> => ({ send: () => {}, close: () => {}, listen: (on) => void (hear = on.message) }),
@@ -95,6 +95,16 @@ describe('a read that failed', () => {
     expect(copy.records(A, 'task').map((r) => r.envelope.id)).toEqual(['t1']);
     expect(times(`records ${A}`)).toBe(2);
     expect(times(`records ${B}`)).toBe(1);
+    copy.stop();
+  });
+
+  it('of one kind’s records holds back no other kind’s', async () => {
+    const { state, copy } = stand();
+    state.kinds = ['inbox', 'task'];
+    state.fail = (what) => (what === `records ${A} inbox` ? down() : null);
+    copy.start();
+    await pass(0);
+    expect([copy.records(A, 'inbox').length, copy.records(A, 'task').length]).toEqual([0, 1]);
     copy.stop();
   });
 

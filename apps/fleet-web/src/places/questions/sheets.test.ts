@@ -1,12 +1,14 @@
 // Questions' sheets (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M7b): the record an address opens;
 // while the copy has not read what the index lists, the address waits rather than naming nothing or opening the record
-// the id only keeps. S18's order itself is src/shared/sheet/store-copy.test.ts's and e2e/places.spec.ts's.
+// the id only keeps. S18's order itself is src/shared/sheet/store-copy.test.ts's and e2e/places.spec.ts's. And the list:
+// what the person answered or dismissed leaves it, its counts and the tab together, and comes back as its press does.
 import { describe, expect, it } from 'vitest';
 import type { StoreIndexKind, StoreRead } from 'org-protocol';
 import { questionBody } from '@shared/sheet/store';
 import { pinModel } from '../../../../../src/renderer/src/sheet/test-support/pin';
-import type { MachineCopy } from '@shared/store-client/copy';
-import { addressed, sheetParts } from './sheets';
+import type { CopiedPress, MachineCopy } from '@shared/store-client/copy';
+import { waitingIn } from '../counts';
+import { addressed, closedRows, dismissalOf, sheetHeadAt, sheetParts } from './sheets';
 
 const M = 'm-0123456789abcdef';
 const MODEL = pinModel('answer-applied', 'before')!;
@@ -78,4 +80,61 @@ it('names a session as the machine’s Messages last did, a sheet that outlived 
   const copy = { records: (_: string, kind: string) => (kind === 'inbox' ? heads : [sheet(asked, asked), sheet(unnamed, unnamed)]), presses: () => [] };
   const [part] = sheetParts(copy, [listing([asked, unnamed])]);
   expect(part!.sessions.map(({ title }) => title)).toEqual(['Print the timetable', null]);
+});
+
+describe('what the person answered or dismissed', () => {
+  const SESSION = uuid(1);
+  const AT = '2026-12-07T09:00:00.000Z';
+  const ID = MODEL.open.find((question) => question.queued === undefined)!.id;
+  const line = { v: 1, key: 'line-0001', kind: 'dismiss', id: ID };
+  const press = (standing: CopiedPress['standing']): CopiedPress[] => [{ key: 'press-0001', record: SESSION, recorded: AT, lines: [line] as unknown as CopiedPress['lines'], standing }];
+  const answered = (rest: object) => ({ key: 'press-0001', state: 'answered', at: AT, ...rest }) as CopiedPress['standing'];
+  const receipt = { sheet: 'appended', lines: 1, running: false, startSet: 8 };
+  const verdict = (fields: object) => answered({ receipt, verdicts: { 'line-0001': { at: AT, kind: 'dismiss', id: ID, ...fields } } });
+
+  /** The sheet of one question `ID`, everywhere it is counted or listed, under these presses. */
+  function seen(presses: CopiedPress[], holds: Partial<typeof MODEL> = {}) {
+    const model = { ...MODEL, session: SESSION, open: MODEL.open.filter(({ id }) => id === ID), sent: [], pending: [], hidden: [], ...holds };
+    const read = sheet(SESSION, SESSION);
+    const copy = { records: (_: string, kind: string) => (kind === 'question' ? [{ ...read, body: questionBody(model, SESSION, { [ID]: 'a'.repeat(64) }) }] : []), presses: () => presses };
+    const machines = [listing([SESSION])];
+    const [part] = sheetParts(copy, machines);
+    const row = part!.sessions[0]!;
+    return { part: part!, row, counts: [row.open, waitingIn(copy, machines).questions, sheetHeadAt(copy, machines[0]!, SESSION)!.open, closedRows(copy, machines).length], folded: closedRows(copy, machines)[0]?.waits };
+  }
+  const LISTED = [1, 1, 1, 0];
+  const FOLDED = [0, 0, 0, 1];
+
+  it('stands folded from its press on, in every count alike, until the press is refused, goes stale or is given up', () => {
+    expect(seen([]).counts).toEqual(LISTED);
+    for (const standing of [{ state: 'waiting' }, { state: 'handed' }, answered({ receipt, verdicts: {} }), verdict({ verdict: 'applied' })] as CopiedPress['standing'][]) {
+      expect(seen(press(standing)), JSON.stringify(standing)).toMatchObject({ counts: FOLDED, folded: '1 dismissed · not picked up yet' });
+    }
+    for (const standing of [answered({ refusal: 'read-only' }), answered({ end: 'cancelled' }), verdict({ verdict: 'stale', current: 2 })]) {
+      expect(seen(press(standing)).counts, JSON.stringify(standing)).toEqual(LISTED);
+    }
+  });
+
+  it('waits on while its press may not have arrived, and is then dismissed by its card alone, which sends that press again', () => {
+    const host = { by: 'desk' as const, newKey: () => 'key-00001', press: async () => ({ sent: 'recorded' as const, press: 'press-0002' }) };
+    const [known, unknown] = [seen([]), seen(press({ state: 'unknown' }))];
+    expect(unknown.counts).toEqual(LISTED);
+    expect([dismissalOf(known.part, known.row, host)?.ids, dismissalOf(unknown.part, unknown.row, host)]).toEqual([[ID], null]);
+  });
+
+  it('is listed again while it is not known whether its Take back arrived, which its sheet asks to send again', () => {
+    const hidden = (presses: CopiedPress[]) => seen(presses, { open: [], hidden: [{ id: ID, key: 'line-0001' }] }).counts;
+    const retract = press({ state: 'unknown' }).map((each) => ({ ...each, lines: [{ v: 1, key: 'line-0002', kind: 'retract', target: 'line-0001' }] as unknown as CopiedPress['lines'] }));
+    expect([hidden([]), hidden(retract)]).toEqual([FOLDED, LISTED]);
+  });
+
+  it('is dismissed from its row as from its card: a line a question, bounded by what was drawn', async () => {
+    const { part, row } = seen([]);
+    const sent: unknown[][] = [];
+    const host = { by: 'desk' as const, newKey: () => 'key-00001', press: async (...given: unknown[]) => (sent.push(given), { sent: 'unknown' as const, press: 'press-0002' }) };
+    const said = await dismissalOf(part, row, host)!.send();
+    const drawn = part.sheets.get(SESSION)!;
+    expect(sent).toEqual([[SESSION, [{ v: 1, key: 'key-00001', kind: 'dismiss', id: ID, by: 'desk' }], drawn.is === 'sheet' && drawn.shown]]);
+    expect(said).toContain('not known');
+  });
 });

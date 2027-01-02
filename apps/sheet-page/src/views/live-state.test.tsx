@@ -14,7 +14,7 @@ afterEach(cleanup);
 
 const QUEUED = pinModel('stopped-queue', 'before')!;
 const summary = (live: boolean | null): SheetSummary => ({ session: QUEUED.session, appSessionId: null, title: 'Printer proof layout', live, seq: 1, open: 1, queued: 1, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false });
-const storeOf = (state: StoreState): SheetStore => ({ state: () => state, subscribe: () => () => {}, opened() {}, ready() {}, changed() {}, show() {}, adopted() {}, reset() {}, stale() {} });
+const storeOf = (state: StoreState): SheetStore => ({ state: () => state, listed: () => true, subscribe: () => () => {}, opened() {}, ready() {}, changed() {}, show() {}, adopted() {}, reset() {}, stale() {} });
 const outline = { wide: true, open: false, toggle: () => {}, close: () => {} };
 
 async function drawn(live: boolean | null): Promise<string> {
