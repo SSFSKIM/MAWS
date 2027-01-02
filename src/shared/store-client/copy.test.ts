@@ -14,8 +14,8 @@ const line = (key: string) => ({ v: 1, key, act: 'done', task: 't1' });
 
 /** A hub whose index the test sets, and which answers a press read by its key from `views`. */
 function stand() {
-  const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdIndex: Promise.resolve() as Promise<unknown>, holdLines: Promise.resolve() as Promise<unknown> };
-  const index = (): StoreIndex => ({ v: 1, machine: M, heard: AT, silent: false, kinds: [], presses: state.presses });
+  const state = { kinds: [] as StoreIndex['kinds'], presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdIndex: Promise.resolve() as Promise<unknown>, holdLines: Promise.resolve() as Promise<unknown> };
+  const index = (): StoreIndex => ({ v: 1, machine: M, heard: AT, silent: false, kinds: state.kinds, presses: state.presses });
   let hear: ((text: string) => void) | null = null;
   const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: (on) => void (hear = on.message) };
   const client = {
@@ -87,6 +87,24 @@ describe('a part’s presses', () => {
     expect([copy.pressed(M, 'task'), copy.pressed(M, 'question')]).toEqual([true, false]);
     release();
     await expect.poll(() => copy.pressed(M, 'question')).toBe(true);
+    copy.stop();
+  });
+
+  it('hold back nothing else while they are read: the machine’s index is read again at once, and each press once', async () => {
+    const { state, copy } = stand();
+    let release!: () => void;
+    state.holdLines = new Promise<void>((resolve) => (release = resolve));
+    state.presses = Array.from({ length: 20 }, (_, n) => summary(`press-10${n + 10}`, 'waiting'));
+    for (const { key } of state.presses) state.views.set(key, view({ key, state: 'waiting' }, [line(key)]));
+    copy.start();
+    await expect.poll(() => state.linesAsked.length).toBe(8);
+    state.kinds = [{ kind: 'question', form: 'whole', records: [], listed: AT, status: { on: true, readOnly: false, set: 4 }, private: 0 }];
+    const again = copy.readMachine(M);
+    await expect.poll(() => copy.read(M, 'question')).toBe(true); // what the index names now, with the presses still out
+    release();
+    await again;
+    expect(copy.presses(M, 'task').every((press) => press.lines !== null)).toBe(true);
+    expect(state.linesAsked.toSorted()).toEqual(state.presses.map(({ key }) => key));
     copy.stop();
   });
 

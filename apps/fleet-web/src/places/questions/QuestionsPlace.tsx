@@ -3,16 +3,17 @@
 // mounts them. An address names a machine and an id (V2), which opens by S18's order (sheets.ts); every address the page
 // writes names a storage session. A record too large to send is the sheet's stub view; one this build cannot read says
 // so. A question's address (`?q=`, a notification's) brings that question's card into view. A sheet's memory is the
-// session's (state.ts). A sheet with nothing open that closed something in the last 14 days opens too, on its previous
-// questions, and is listed below the open ones, folded; on a wide window the outline stands beside a sheet, as on the
-// local page, its button the shell's bar's.
+// session's (state.ts). A sheet with nothing left for the person is listed below the others, folded: one that closed
+// something in the last 14 days, which opens on its previous questions, and one whose session has not picked up yet what
+// was answered or dismissed; on a wide window the outline stands beside a sheet, as on the local page, its button the
+// shell's bar's.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { formatClock, formatShortDate } from '@shared/app/date-format';
 import { CLOSED_KIND } from '@shared/sheet/closed-store';
 import type { SheetLine } from '@shared/sheet/model';
 import type { CopiedSheet } from '@shared/sheet/store';
 import { useNow } from '../../../../../src/renderer/src/app/use-now';
-import { SHEET_WORDS, SessionSheet, SheetOutline, SheetOverview, SheetStubView, useChosenLine, type PartCopy, type StoreMachine, type StorePress } from '../../../../../src/renderer/src/sheet';
+import { SHEET_WORDS, SessionSheet, SHEET_ROW, SheetFold, SheetOutline, SheetOverview, SheetStubView, useChosenLine, type PartCopy, type StoreMachine, type StorePress } from '../../../../../src/renderer/src/sheet';
 import { addressOf, type Route } from '../../addresses';
 import { useShell } from '../../shell/context';
 import { SHELL } from '../../shell/copy';
@@ -22,7 +23,7 @@ import { Note } from '../Note';
 import { partCopyOf } from '@shared/store-client/parts';
 import { Unsynced } from '../Unsynced';
 import type { MachineCopy } from '@shared/store-client/copy';
-import { addressed, closedRows, drawnWith, movedFrom, sheetParts, type ClosedRow } from './sheets';
+import { addressed, closedRows, dismissalOf, drawnWith, movedFrom, sheetParts, type ClosedRow } from './sheets';
 
 const ALL: Route = { at: 'questions', machine: null };
 const OTHER = 'flex min-w-0 items-baseline gap-2 rounded-sm px-1.5 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2';
@@ -39,7 +40,7 @@ function usePageSeen(): boolean {
 }
 
 function Overview({ machine }: { machine: string | null }) {
-  const { copy, go } = useShell();
+  const { copy, places, go } = useShell();
   const machines = useSyncExternalStore(copy.subscribe, copy.machines);
   const rostered = useSyncExternalStore(copy.subscribe, copy.rostered);
   if (!rostered) return null;
@@ -55,6 +56,11 @@ function Overview({ machine }: { machine: string | null }) {
           parts={parts}
           onOpen={(session, ref) => ref !== undefined && go({ at: 'sheet', machine: ref, id: session, question: null })}
           hrefOf={(session, ref) => addressOf({ at: 'sheet', machine: ref ?? '', id: session, question: null })}
+          dismissal={(summary, ref) => {
+            const part = parts.find((each) => each.machine.ref === ref);
+            return part === undefined ? null : dismissalOf(part, summary, places.sheetHost(part.machine.ref));
+          }}
+          settled="elsewhere"
         />
         <ClosedSheets machines={machine === null ? machines : machines.filter((each) => each.ref === machine)} many={all.length > 1} />
       </div>
@@ -63,21 +69,17 @@ function Overview({ machine }: { machine: string | null }) {
   );
 }
 
-const FOLD = 'flex w-full min-w-0 items-baseline gap-2 rounded-sm px-2.5 py-1.5 text-left text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
-
-/** The sheets with nothing open whose questions closed lately, folded: what each row says of itself is read once it is unfolded. */
+/** The sheets with nothing left for the person, folded: what each row says of itself is read once it is unfolded. */
 function ClosedSheets({ machines, many }: { machines: readonly MachineCopy[]; many: boolean }) {
   const { copy } = useShell();
-  const [open, setOpen] = useState(false);
   const rows = closedRows(copy, machines);
   if (rows.length === 0) return null;
   return (
-    <section data-closed-sheets="" className="mt-4 flex min-w-0 flex-col gap-1">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={`${FOLD} text-ui-sm font-semibold text-fg-muted`}>
-        {SHELL.closedSheets(rows.length)}
-      </button>
-      {open && <ClosedList rows={rows} many={many} />}
-    </section>
+    <div data-closed-sheets="" className="@container mt-4">
+      <SheetFold words={SHELL.closedSheets(rows.length)}>
+        <ClosedList rows={rows} many={many} />
+      </SheetFold>
+    </div>
   );
 }
 
@@ -85,17 +87,17 @@ function ClosedList({ rows, many }: { rows: readonly ClosedRow[]; many: boolean 
   const { copy } = useShell();
   const now = useNow();
   useEffect(() => {
-    for (const ref of new Set(rows.map(({ machine }) => machine.ref))) copy.ask(ref, CLOSED_KIND, rows.flatMap(({ machine, newest }) => (machine.ref === ref ? [newest] : [])));
+    for (const ref of new Set(rows.map(({ machine }) => machine.ref))) copy.ask(ref, CLOSED_KIND, rows.flatMap(({ machine, newest }) => (machine.ref === ref && newest !== null ? [newest] : [])));
   }, [copy, rows]);
   return (
     <ul className="m-0 flex list-none flex-col p-0">
-      {rows.map(({ machine, session, title, count, at }) => (
+      {rows.map(({ machine, session, title, waits, count, at }) => (
         <li key={`${machine.ref}/${session}`} data-closed-sheet={session} className="min-w-0">
-          <PageLink to={{ at: 'sheet', machine: machine.ref, id: session, question: null }} className={`${FOLD} no-underline`}>
-            <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+          <PageLink to={{ at: 'sheet', machine: machine.ref, id: session, question: null }} className={SHEET_ROW}>
+            <span className="min-w-0 flex-1 basis-full truncate font-medium @min-[520px]:basis-0">{title}</span>
             {many && <span className="shrink-0 text-ui-sm text-fg-muted">{machine.name}</span>}
-            <span className="shrink-0 text-ui-sm text-fg-muted">{SHELL.closedCount(count)}</span>
-            {at !== null && <time dateTime={at} className="shrink-0 text-right text-ui-sm text-fg-muted tabular-nums">{whenClosed(Date.parse(at), now)}</time>}
+            <span className="shrink-0 text-ui-sm text-fg-muted">{waits ?? SHELL.closedCount(count)}</span>
+            {waits === null && at !== null && <time dateTime={at} className="shrink-0 text-right text-ui-sm text-fg-muted tabular-nums">{whenClosed(Date.parse(at), now)}</time>}
           </PageLink>
         </li>
       ))}
